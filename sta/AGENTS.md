@@ -300,6 +300,17 @@ engine's is `engine->messages()`), `intern.hpp` (`StringPool`), `match.hpp`
 without Tcl, matching real Tcl's canonical form) and `interpolate.hpp`
 (Liberty-style table lookup with linear extrapolation).
 
+Parallel work (STA-004) goes through the engine's `util::Executor`
+(`engine->executor()`): `parallel_for(n, grain, fn(begin, end))`,
+`parallel_invoke`, `reduce` (deterministic), `TaskGroup` and `ThreadLocal`.
+Chunks depend only on `n` and `grain`, so keep any floating-point
+accumulation per chunk and combine with `reduce`. The backend is chosen by
+the `STA_PARALLEL` CMake cache variable (`auto`, `tbb`, `threads`, `serial`);
+`auto` is `threads` until Layout Engine provides `le::tbb` (LE-1). After
+changing parallel code, run the parallel tests under each backend:
+`cmake -DSTA_PARALLEL=<backend> .le/build`, then build `sta_tests` and run
+`ctest -R sta.Parallel --repeat until-fail:10`, and set it back to `auto`.
+
 Tcl layer: SWIG functions returning `int` return 0 or 1 and record the
 reason with `sta::tcl::error()` (`tcl/sta_tcl_common.hpp`); the proc calls
 `sta::_check <command> [..._cmd ...]`, which raises it as a Tcl error.
