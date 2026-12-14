@@ -3,6 +3,7 @@
 // SessionHolder in the extension's data<T>(); internally synchronized.
 
 #include "incremental/change_tracker.hpp"
+#include "util/messages.hpp"
 
 #include <le/extension.hpp>
 
@@ -22,12 +23,15 @@ namespace sta
         /// updates timing.
         void note_changes(const le::ext::MutationEvent &event) { changes_.note(event); }
         incremental::ChangeTracker &changes() { return changes_; }
+        /// @brief The session's diagnostics (plan §4.5); thread-safe.
+        util::MessageLog &messages() { return messages_; }
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
         // results (§3.3) are added by later issues.
         mutable std::shared_mutex mutex_;
         incremental::ChangeTracker changes_;
+        util::MessageLog messages_;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used
