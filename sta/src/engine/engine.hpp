@@ -4,6 +4,7 @@
 
 #include "incremental/change_tracker.hpp"
 #include "util/messages.hpp"
+#include "util/parallel.hpp"
 
 #include <le/extension.hpp>
 
@@ -25,6 +26,11 @@ namespace sta
         incremental::ChangeTracker &changes() { return changes_; }
         /// @brief The session's diagnostics (plan §4.5); thread-safe.
         util::MessageLog &messages() { return messages_; }
+        /// @brief Runs the engine's parallel work (plan §4.3).
+        util::Executor &executor() { return executor_; }
+        /// @brief Sizes the executor from Layout Engine's `max_concurrency`;
+        /// called at the start of each update, with the update's view.
+        void sync_concurrency(const le::ReadView &view) { executor_.set_concurrency(view.max_concurrency()); }
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -32,6 +38,7 @@ namespace sta
         mutable std::shared_mutex mutex_;
         incremental::ChangeTracker changes_;
         util::MessageLog messages_;
+        util::Executor executor_;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used
