@@ -1,0 +1,43 @@
+#pragma once
+// What changed in the database since the engine last compiled it (§5.12).
+// The mutation listener appends here; the update pipeline takes the lot.
+
+#include <le/extension.hpp>
+
+#include <cstddef>
+#include <mutex>
+#include <vector>
+
+namespace sta::incremental
+{
+    /// @brief Changes taken from a ChangeTracker.
+    struct Changes
+    {
+        /// @brief Treat everything as changed (a file read, `link`, an overflow).
+        bool everything = false;
+        std::vector<le::ChangeLogEntry> entries;
+    };
+
+    /// @brief Collects database changes between updates. Thread-safe: the
+    /// listener runs on whichever thread made the change.
+    class ChangeTracker
+    {
+    public:
+        /// @brief Past this many pending entries, the tracker keeps only
+        /// `everything`, so a long session without updates stays bounded.
+        static constexpr std::size_t max_entries = std::size_t{1} << 20;
+
+        /// @brief Records one listener call.
+        void note(const le::ext::MutationEvent &event);
+        /// @brief Returns what changed since the last take() and clears it.
+        Changes take();
+        /// @brief Whether anything is pending.
+        bool empty() const;
+        /// @brief Pending entries (0 when only `everything` is pending).
+        std::size_t size() const;
+
+    private:
+        mutable std::mutex mutex_;
+        Changes pending_;
+    };
+}

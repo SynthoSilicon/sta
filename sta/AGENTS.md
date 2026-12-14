@@ -253,3 +253,41 @@ version constraint; it loads first and must be in the same project.
 
 What it's for, its own conventions, and decisions worth remembering, for
 the next agent. `le` never changes this section.
+
+`sta` is a static timing analysis engine: Liberty (NLDM, CCS, LVF), SDC,
+concurrent scenarios, OCV/AOCV/POCV, crosstalk and glitch, UPF multi-voltage,
+incremental updates, a C++ API for other extensions, text reports and SPICE
+correlation.
+
+**The plan is `plans/PLAN.md`; read it first.** Work one GitHub issue per
+branch (`<issue-number>-<slug>`) and pull request, in the order of its §10.2.
+Each issue names the plan sections it implements. If the code has to differ
+from the plan, change the plan in the same pull request.
+
+Conventions (plan §4), in short:
+- **Layout** (§3.2): public API only in `include/sta/`; private code in
+  `src/<module>/`, included as `"<module>/<file>.hpp"` (`src/` is on the
+  include path); SWIG C functions in `tcl/sta_tcl_<module>.cpp`, procs in
+  `tcl/*.tcl`; C++ tests in `tests/unit/`, Tcl tests in `tests/tcl/`, test data
+  in `tests/data/`. List every new source in `le_extension.cmake` and every
+  new Tcl file in `le_extension.toml`: nothing is globbed.
+- **Code** (§4.1): C++23, namespace `sta` with a sub-namespace per module;
+  errors as `std::expected<T, sta::Error>`; no exceptions across module
+  boundaries; `-Wall -Wextra` clean (LE's headers are system headers).
+- **State** (§3.3): the session's `sta::Engine` lives in
+  `with_data<sta::SessionHolder>()`; get it with `sta::engine(ctx)` (creates)
+  or `sta::existing_engine(ctx)` (may be null). The mutation listener in
+  `src/sta.cpp` only records changes in the engine's `ChangeTracker`; timing
+  updates lazily. `sta_reset` replaces the engine.
+- **Units** (§4.2): SI internally, user units in Tcl.
+- **Parallelism** (§4.3): only through `src/util/parallel.hpp`, deterministic
+  for any thread count.
+- **Persistence** (§4.4): every STA database class is `persistent=False`;
+  nothing STA computes is saved by `write_db`.
+- **Messages** (§4.5): ids `STA-<AREA>-<nnn>`, each listed in
+  `docs/MESSAGES.md`.
+- **Tcl** (§4.9): STA's commands never start with `sta_get_` or
+  `sta_create_`, and never reuse a generated command's words in another order.
+  Every new or changed command gets an entry in `docs/COMMANDS.md`.
+- **Tests** (§4.7): written with the code. Scratch files carry the process id.
+- **Licensing** (§0): OpenSTA is GPL; never copy or paraphrase its code.

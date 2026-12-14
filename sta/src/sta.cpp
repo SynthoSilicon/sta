@@ -1,28 +1,26 @@
-// sta's core: the register function Layout Engine calls at startup,
-// and the operations its Tcl commands share.
+// sta's register function: what Layout Engine calls at startup.
 
-#include "sta/sta.hpp"
+#include "engine/engine.hpp"
 
 // Fails the build if Layout Engine's extension API moves on: the changelog in
 // docs/EXTENSION_SDK.md says what to change.
 static_assert(LE_EXTENSION_API_VERSION == 1, "sta targets extension API v1");
 
-namespace sta
+namespace
 {
-    int placement_count(le::ext::ExtensionContext &ctx)
+    // Runs after every database change, with no lock held. It only records
+    // what changed: timing is brought up to date lazily (§3.3). Without an
+    // engine there is nothing to keep up to date - one created later
+    // compiles everything.
+    void on_mutation(le::ext::ExtensionContext &ctx, const le::ext::MutationEvent &event)
     {
-        // A ReadView holds the session's lock shared for as long as it
-        // lives: keep it short, and open no other view on this thread
-        // meanwhile.
-        const le::ext::ReadView view = ctx.read();
-        const le::LayoutId layout = view.current_layout();
-        if (!view.root().get_layout(layout))
-            return 0;
-        return static_cast<int>(view.root().get_layout_placements(layout).size());
+        if (auto engine = sta::existing_engine(ctx))
+            engine->note_changes(event);
     }
 }
 
 // Called once at startup, in dependency order.
-void le_ext_sta_register(le::ext::Registry &)
+void le_ext_sta_register(le::ext::Registry &registry)
 {
+    registry.add_mutation_listener(&on_mutation);
 }
