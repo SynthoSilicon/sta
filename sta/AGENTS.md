@@ -1,0 +1,255 @@
+# AGENTS.md
+
+Instructions for AI coding agents working on `sta`, a Layout Engine
+extension. `CLAUDE.md` points here.
+
+<!-- le:sdk 0.3.1 begin -->
+## Layout Engine extension SDK (Layout Engine 0.3.1)
+
+`le` writes this section, between the `le:sdk` markers, and rewrites it
+when the project moves to another Layout Engine version. Don't edit it:
+put what you learn about this extension under "This extension" at the end,
+which `le` never touches.
+
+### What this is
+
+Layout Engine is a C++23 EDA layout tool: it reads LEF/DEF and
+SystemVerilog into an in-memory database, draws it in a Dear ImGui window
+and edits it from a Tcl shell, `le_shell`. An extension adds its own C++,
+database classes, Tcl commands, GUI, design-view overlays and data files,
+kept in its own directory and built into Layout Engine: there is no
+binary plugin interface.
+
+- **Script extension:** Tcl procs and data files only; needs no compiler.
+- **Compiled extension:** C++ too. Its manifest's `[contents]` has `cmake`
+  (and `schema` if it adds database classes). Without `schema` it builds
+  against a release's prebuilt SDK: only the extensions compile, then
+  `le_shell` relinks. With `schema` Layout Engine is rebuilt from source
+  with it, which takes far longer: add database classes only when the
+  task needs data saved in the design.
+
+This SDK supports every feature below in every extension, whatever it
+started from. Add what the task needs.
+
+### Before changing anything
+
+1. Read `le_extension.toml`: the name, prefix, versions, and in
+   `[contents]` what the extension has (`cmake`, `schema`, `migrations`,
+   `tcl_procs`, `tcl_tests`, `resources`). If there's a `cmake` file, read
+   its `le_add_extension()` call for the C++, Tcl and GUI sources.
+2. Read the existing sources and tests before adding to them, and follow
+   their patterns.
+3. Read the full SDK reference's section for the feature you're adding
+   (below). Don't guess an API: check the header.
+
+### References
+
+- **The full SDK reference:** `docs/EXTENSION_SDK.md` for Layout Engine
+  0.3.1. It's in the project's Layout Engine: the `[layout_engine]`
+  `path` in `le_project.toml`, `.le/src/layout_engine/` when it's built
+  from GitHub, or `.le/sdk/` when the project builds on the prebuilt SDK
+  (whose headers are under `.le/sdk/include/`, the same paths as below).
+  Online:
+  https://github.com/SynthoSilicon/layout_engine/blob/v0.3.1/docs/EXTENSION_SDK.md
+- **The public headers**, in that source's `src/extension/le/`:
+  `extension.hpp` (registry, `ExtensionContext`, views),
+  `extension_tcl.hpp`, `extension_gui.hpp`, `extension_overlay.hpp`; and
+  `src/api/views.hpp` for every `ReadView`/`WriteView` member. Only what
+  the reference's "What's public" lists is the SDK; anything else in
+  Layout Engine can change in any release.
+- **Working examples of every feature:**
+  `le new-extension sta_example --template full --directory <a scratch directory>`
+  writes an extension with one of everything, each part explained in
+  comments: a database class drawn in the layout, undoable edits, Tcl
+  commands, a GUI window, menu item, toolbar button, shortcut, settings,
+  an overlay, a mutation listener, a resource, and C++ and Tcl tests. Copy
+  its patterns, renamed to `sta`/`Sta`; never add the scratch copy
+  to the project.
+- **Tcl commands:** `help` and `man <command>` in `le_shell`, and
+  `docs/TCL_COMMANDS.md` beside the SDK reference.
+
+### Commands
+
+`le` works in a project: a directory whose `le_project.toml` names a
+Layout Engine and its extensions. Run these there, with this extension
+added (`le add sta --path <this directory>`).
+
+| Command | Does |
+|---|---|
+| `le test sta` | Builds what changed, then runs this extension's C++, generated and Tcl tests. Run it after every change. |
+| `le shell` | Rebuilds if anything changed, then runs `le_shell` with the extension loaded. |
+| `le makemigration sta --name <what_changed>` | Drafts the next schema migration (see Database classes). Add `--non-interactive` to leave renames as TODOs instead of asking. |
+| `le check <file.led>` | Whether a saved design opens with this build. |
+| `le doctor` | What this machine lacks to build the project. |
+
+The build tree is `.le/build` (`compile_commands.json` is there). With no
+project yet: `le init --layout-engine-path <a Layout Engine checkout>`
+(or plain `le init` for a signed Layout Engine release), then `le add`.
+
+### Rules
+
+- **Names.** Every database class, purpose name and label starts with the
+  prefix (`StaMarker`, `STA_MARKER`, `staMarker`); every Tcl command
+  starts with its snake_case form (`sta_...`). C++ symbols, targets and the
+  install directory use the name: `le_ext_sta_register`,
+  `sta_core`, `ext/sta/`. Never redefine a Layout Engine command.
+- **State** lives in `ExtensionContext::data<T>()` (per session, per
+  extension and type), never in globals or statics: `le_shell` and the
+  `le_tcl` module each link their own copy of the extension. State that
+  more than one thread uses (overlays on the render thread, GUI callbacks
+  on the GUI thread, Tcl commands, settings and listeners on the console
+  thread) goes through `with_data<T>()` everywhere.
+- **Edits** go through a `WriteView`'s generated `create_<type>`,
+  `update_<type>` and `delete_<type>` (validated, recorded for undo,
+  reported to listeners) inside `ctx.write(label)` or
+  `ctx.transaction(label)`, one undo step per user action. Call
+  `view.fail()` when the operation fails: its edits roll back.
+  `unrecorded_root()` is for bulk imports only (not validated, not
+  undoable).
+- **Locks.** A view holds the session lock. Never open a second view, or
+  call `ctx.current_*()`, `ctx.write(label)` or `ctx.transaction()`, while
+  one is open on the same thread: it deadlocks (a debug build aborts). Use
+  the open view's members, and keep views short.
+- **Errors** are values: `std::expected<T, std::string>`, `std::optional`
+  or a null pointer from a lookup (`root.get_<type>(id)` returns `T*`). Don't
+  throw for expected failures.
+- **Units.** The database stores lengths in dbu. Convert with
+  `view.units()` (`to_dbu`, `to_um`; an error until a Technology is read),
+  and build shapes in microns with `view.build_shape(owner)`. Tcl commands
+  take lengths in microns.
+- **Core classes are read-only to an extension.** To attach data to a
+  Layer, Net, Placement and so on, make a class of your own with `parent=`
+  on theirs.
+- **Compile options.** Every target compiles with `-Werror=return-type`.
+  The core library (`CORE_SOURCES`) must not depend on Tcl or the GUI.
+- **Tests** are written with the code they cover, not after, and
+  `le test sta` passes before you finish.
+- **The API version.** The register function's
+  `static_assert(LE_EXTENSION_API_VERSION == N, ...)` and the manifest's
+  `[compatibility] extension_api` must both be the version you write
+  against; `layout_engine` in `[compatibility]` should cover the version
+  you build with.
+
+### Adding a feature
+
+Each entry says what to add where; the full reference has the details.
+
+**C++ (making a script extension compiled).** Add `cmake =
+"le_extension.cmake"` to `[contents]` and a `le_extension.cmake` calling
+`le_add_extension(sta CORE_SOURCES src/sta.cpp CORE_INCLUDE include
+TESTS tests/sta_test.cpp)`, all paths inside this directory. A core
+source defines `void le_ext_sta_register(le::ext::Registry &registry)`
+with the `static_assert` above, and registers overlays, settings and
+mutation listeners. Third-party libraries go in `LINK`. Public headers go under
+`include/sta/`.
+
+**Database classes.** `schema_ext.py` (`schema = "schema_ext.py"` in
+`[contents]`) defines `VERSION = "0.1.0"` and `extend(schema)`, appending
+`codegen.schema.Klass`es with `Field`s. Every field `create_<type>` takes
+needs an `example` that differs from its default (the build fails
+without). `index=True` on a `str` field makes it a name, unique in the
+database and the object's Tcl id; with `unique_per_parent=True` too, it's
+unique among its parent's children instead. Each class gets `<Type>Id`/`<Type>Data`/
+`<Type>Changes`, parent/child navigation, delete cascades, undo, `.led`
+storage, the Properties panel, generated Tcl `get_`/`create_`/`update_`/
+`delete_<type>` commands, and generated tests. `persistent=False` keeps a
+class out of `.led` files (session only, no version bump). After adding,
+changing or removing a persistent class or field:
+- before the version's snapshot is committed or released: delete
+  `schema_history/<VERSION>.json` and rebuild to re-record it;
+- after: bump `VERSION`, run `le makemigration`, review the migration in
+  `migrations/`, rebuild, and commit `schema_ext.py`, the new
+  `schema_history/` snapshot and the migration together. Add a golden
+  `.led` file for the new version (the full template's
+  `WriteGoldenFileForThisSchemaVersion` and
+  `EverySchemaVersionsGoldenFileStillLoads` tests show how).
+
+**Geometry, and drawing it.** A class owns Shapes with `Field(name="shapes",
+type="Shape", is_list=True, is_child=True, owner=True)`; create them with
+`view.build_shape(le::ShapeOwner::sta_marker(id))` or `create_shape
+-sta_marker <token>`. Give a class with a `Layout` parent `render=Render(
+purpose=Purpose(name="STA_MARKER", label="staMarker", description=...,
+has_selectable_objects=True))` to draw its shapes in the Layout view on
+its own Layers-panel row; `tiled=True` for many objects per layout,
+`per_layer=True` to draw by layer, `label_field="name"`, and
+`outline_color`/`fill_color`/`fill_pattern` for its look. A click selects
+the object whole (`le::RenderedObject`); Edit mode's Move and Delete act
+on it. `render=` needs no schema version bump.
+
+**Tcl commands.** Three layers, all named `sta_...`:
+1. C++ in `TCL_SOURCES`, taking and returning plain C types (`int`,
+   `double`, `bool`, `const char *`) and status codes, never throwing; get
+   the session with `le::ext::tcl_session()` (`<le/extension_tcl.hpp>`).
+2. SWIG declarations in `TCL_SWIG` (`tcl/sta.i`).
+3. A proc in a `tcl_procs` file that parses flags, calls the C++, raises
+   Tcl errors, and right after its definition calls
+   `register_command_help <name> <usage> <description> <options>`, which
+   gives it `help`, `man`, completion, and all-or-nothing rollback when it
+   fails.
+
+Take objects as core-style tokens (`layer:M1`, `net:VDD`, `sta_marker:a`)
+and resolve them with `view.resolve_token<le::NetId>(token)`. A command
+SWIG can't express goes in `le_ext_sta_init_tcl(Tcl_Interp *)` with
+`TCL_INIT`. A script extension writes only the proc layer, calling
+existing Tcl commands.
+
+**GUI.** `GUI_SOURCES` define `void le_ext_sta_register_gui(
+le::ext::GuiRegistry &registry)`, drawing with Dear ImGui: `add_window`
+(dock `LEFT`/`RIGHT`/`BOTTOM`/`CENTER`), `add_menu_item` (Extensions →
+sta), `add_toolbar_button` (per interaction mode, with a `le::Icon`),
+`add_key_binding` (keys Layout Engine uses are refused), `add_font`, and
+`add_settings_panel`. An `ExtGuiContext` is valid for one call: `read()`
+never waits (an invalid view while an edit runs, so draw from
+`data<T>()`), and changes go through `ctx.run_tcl_command("sta_...")`, so
+they're in the console history and one undo step.
+
+**Overlays.** `registry.add_overlay(draw)` from the core sources, with
+`<le/extension_overlay.hpp>`: Blend2D drawing on the design view through
+`OverlayContext` (`canvas()`, `to_pixel()` for every point, `scale()`,
+`visible_area()`, `root()`). It runs on the render thread under a shared
+lock on every mouse move: read only, quickly, no `read()`/`write()`. When
+only your own state changed, call `request_redraw()` on an
+`ExtensionContext` or `ExtGuiContext` to redraw.
+
+**Settings.** `registry.add_settings({...})`: a format `version` and
+`save`/`load` callbacks over `nlohmann::json`, kept in `settings.json`
+under `"extensions": {"sta": ...}`; `load` gets the version it was
+saved at, so migrate older ones there. Edit them in a
+`GuiRegistry::add_settings_panel` section.
+
+**Reacting to changes.** `registry.add_mutation_listener(fn)` is called
+after every database change (Tcl, GUI, another extension, undo), with no
+lock held: `event.changes` (`le::ChangeLogEntry`s) or `event.everything`.
+Edits made in it join the change's undo step. With `event.replay` (undo
+or redo), update only your `data<T>()` state; don't edit.
+
+**Selection, the view, files and reports.** The views also select and
+deselect, open and fit views, add rulers, read and write LEF/DEF/Verilog/
+`.led` files, and create report tables (`le::ReportTable`, for the
+Reports panel and CSV, session only) for a check's results.
+
+**Resources.** Data files listed in `resources` install under
+`ext/sta/` in a bundle, at the same relative paths.
+
+**Dependencies.** Another extension goes in `[dependencies]` with a
+version constraint; it loads first and must be in the same project.
+
+### Tests
+
+- C++: GoogleTest in `TESTS`, built as `sta_tests` and reported as
+  `sta.<Suite>.<Test>`. Make sessions with `le::Session`, call
+  `le::ext::register_all()` before testing anything registered, and use
+  `le::ext::ExtensionContext(session.handle(), "sta")`.
+- Generated: database classes get `sta_generated_tests` from their
+  fields' examples (create/delete/undo/redo, and each field's update).
+- Tcl: each `tcl_tests` script runs through `le_shell` with every
+  extension loaded; it passes if it finishes and fails on an error.
+- Scratch files must be unique to the test process (put the process id in
+  the name): tests run in parallel, and other builds may run them at the
+  same time.
+<!-- le:sdk end -->
+
+## This extension
+
+What it's for, its own conventions, and decisions worth remembering, for
+the next agent. `le` never changes this section.

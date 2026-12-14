@@ -1,0 +1,20 @@
+# A Layout Engine project: `le install` builds Layout Engine with these
+# extensions into .le/, and `le shell` runs it.
+
+[project]
+name = "sta"
+# startup = "init.tcl"      # sourced after every extension's procs
+
+[layout_engine]
+github = "SynthoSilicon/layout_engine"
+version = ">=0.3, <0.4"
+
+[build]
+type = "Release"
+# cmake_args = ["-DLE_ENABLE_TRACY=OFF"]    # passed to cmake when configuring
+# toolchain = true          # build with le's own toolchain, no system compilers needed (`le toolchain`)
+
+[extensions]
+sta = { path = "sta" }
+
+[trust]
