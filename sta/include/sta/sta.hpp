@@ -1,10 +1,12 @@
 #pragma once
-// sta's core: what its Tcl commands do, callable from C++ and tests.
+// sta's public C++ API for other extensions (§5.14 of plans/PLAN.md).
+// Only headers under include/sta/ are API; everything under src/ is private.
 
 #include <le/extension.hpp>
 
 namespace sta
 {
-    /// @brief How many placements the current layout has (0 with no layout open).
-    int placement_count(le::ext::ExtensionContext &ctx);
+    /// @brief Discards the session's timing engine and starts an empty one
+    /// (`sta_reset`). Database objects are untouched.
+    void reset(le::ext::ExtensionContext &ctx);
 }
