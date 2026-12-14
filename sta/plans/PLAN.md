@@ -2149,8 +2149,10 @@ small, local interims, listed below.
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
-generated tests, docs in `EXTENSION_SDK.md`, and a use in the `full` extension template
-where it fits. They are ordered by need: LE-6, LE-4, LE-7, LE-10 and LE-8 first
+generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
+where it fits, and, wherever extension authors use it, new instructions in the agent
+guide `examples/templates/AGENTS.md.in` (which `le` writes into every extension's
+`AGENTS.md`). They are ordered by need: LE-6, LE-4, LE-7, LE-10 and LE-8 first
 (STA-006 waits for them), then LE-1 (small, any time), LE-9 (parasitics, needed from
 STA-041), LE-5 (computed properties, needed from STA-073), and LE-2 and LE-3 (needed
 from STA-100's consumer test).
