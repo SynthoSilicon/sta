@@ -2,7 +2,7 @@
 name = "sta"
 version = "0.1.0"
 prefix = "Sta"
-description = "sta: a Layout Engine extension"
+description = "Static timing analysis: Liberty, SDC, multi-scenario timing, SI, UPF and SPICE correlation"
 
 [compatibility]
 layout_engine = ">=0.3, <0.4"
@@ -11,4 +11,4 @@ extension_api = 1
 [contents]
 cmake = "le_extension.cmake"
 tcl_procs = ["tcl/sta.tcl"]
-tcl_tests = ["tests/sta_test.tcl"]
+tcl_tests = ["tests/tcl/engine_test.tcl"]
