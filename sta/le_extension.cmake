@@ -9,6 +9,7 @@ le_add_extension(sta
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
+        src/util/parallel.cpp
         src/util/tcl_list.cpp
         src/util/units.cpp
     CORE_INCLUDE  include src
@@ -18,6 +19,7 @@ le_add_extension(sta
         tests/unit/interpolate_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
+        tests/unit/parallel_test.cpp
         tests/unit/tcl_list_test.cpp
         tests/unit/units_test.cpp
     # Tcl commands: SWIG declarations and their C functions (le_tcl only).
@@ -44,3 +46,30 @@ foreach(target sta_core sta_tests sta_tcl)
         endif()
     endif()
 endforeach()
+
+# Plan §4.3: the parallel backend. auto is oneTBB when Layout Engine provides
+# le::tbb (LE-1), else STA's own thread pool; serial is for debugging.
+set(STA_PARALLEL "auto" CACHE STRING "sta's parallel backend: auto, tbb, threads or serial")
+set_property(CACHE STA_PARALLEL PROPERTY STRINGS auto tbb threads serial)
+set(sta_parallel "${STA_PARALLEL}")
+if(sta_parallel STREQUAL "auto")
+    if(TARGET le::tbb)
+        set(sta_parallel tbb)
+    else()
+        set(sta_parallel threads)
+    endif()
+endif()
+if(sta_parallel STREQUAL "tbb")
+    if(TARGET le::tbb)
+        target_link_libraries(sta_core PRIVATE le::tbb)
+    else()
+        find_package(TBB REQUIRED)
+        target_link_libraries(sta_core PRIVATE TBB::tbb)
+    endif()
+    target_compile_definitions(sta_core PRIVATE STA_PARALLEL_TBB)
+elseif(sta_parallel STREQUAL "serial")
+    target_compile_definitions(sta_core PRIVATE STA_PARALLEL_SERIAL)
+elseif(NOT sta_parallel STREQUAL "threads")
+    message(FATAL_ERROR "STA_PARALLEL must be auto, tbb, threads or serial, not ${STA_PARALLEL}")
+endif()
+message(STATUS "sta: parallel backend ${sta_parallel}")
