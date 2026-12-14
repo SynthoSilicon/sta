@@ -320,3 +320,16 @@ documented in `register_command_help` as `{<name> {type ...}}`.
 Not yet wired: printing `MessageLog` lines to the console. Lines are kept
 (`take_output()`) until the first command that reports messages
 (`sta_read_liberty`, STA-017) prints them after it runs.
+
+Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
+`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib`, its coefficients as `.json`,
+and `cells.v`, Verilog stubs of every cell). Every table is
+`a + b*index_1 + c*index_2` (ns, pF), so tests compute expected values from
+the `.json`, within 1e-9. Never edit the output: change the generator, run
+it, and commit both; `designs_test.tcl` fails if they disagree. Add variants
+as new `Variant`s, never by changing an existing library's values. The
+designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
+`tests/data/sdc/`; read one with
+`read_verilog -netlist -library <lib> cells.v <design>.v` (cells.v must be in
+the same call). `get_instances **` lists only the first occurrence of a
+module instantiated twice until LE-4; walk designs to count occurrences.

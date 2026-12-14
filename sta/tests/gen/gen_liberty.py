@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""Writes STA's synthetic Liberty libraries (plan §7.1) and their Verilog
+cell stubs. Deterministic and dependency-free: run it again and the files are
+byte-identical. The output is committed, so tests never run Python.
+
+Every table is a closed form, so a test can compute expected values exactly:
+  delay, transition   v = a + b * S_in + c * C_load      (index_1 S_in, index_2 C_load)
+  setup, hold, ...    v = a + b * S_related + c * S_constrained
+with S in ns and C in pF. The coefficients of every arc are written beside
+each library as <library>.json, and as a comment above each table.
+
+Usage: gen_liberty.py [--out DIR]   (default: ../data/liberty next to this file)
+
+Later issues add variants (CCS, LVF, AOCV, noise, other voltages and
+thresholds); add each as a new Variant below, never by changing an existing
+library's values.
+"""
+
+import argparse
+import json
+import os
+from dataclasses import dataclass, field
+
+SLEWS = [0.01, 0.05, 0.1, 0.2, 0.5]          # ns
+LOADS = [0.001, 0.005, 0.01, 0.05, 0.1]      # pF
+CONSTRAINT_SLEWS = [0.01, 0.1, 0.5]          # ns
+
+
+def num(x):
+    """A value as Liberty text, rounded to 9 decimal places (so float noise such
+    as 2e-19 for 0 never reaches the file); tests compare within 1e-9."""
+    x = round(x, 9)
+    text = f"{x:.9g}"
+    return "0" if text in ("-0", "0") else text
+
+
+@dataclass
+class Arc:
+    related: str
+    sense: str                      # positive_unate | negative_unate | non_unate
+    kind: str = "combinational"     # Liberty timing_type
+    # (a, b, c) per table; None leaves the table out.
+    cell_rise: tuple = None
+    cell_fall: tuple = None
+    rise_transition: tuple = None
+    fall_transition: tuple = None
+    rise_constraint: tuple = None
+    fall_constraint: tuple = None
+    three_state: bool = False
+
+
+@dataclass
+class Pin:
+    name: str
+    direction: str
+    capacitance: float = 0.0
+    function: str = None
+    attrs: list = field(default_factory=list)   # extra "name : value" lines
+    arcs: list = field(default_factory=list)
+    max_capacitance: float = None
+
+
+@dataclass
+class Cell:
+    name: str
+    area: float
+    pins: list
+    groups: list = field(default_factory=list)  # ff/latch/... group text
+    attrs: list = field(default_factory=list)
+    pg: tuple = ("VDD", "VSS")
+
+
+def comb(related, sense, k):
+    """A combinational arc whose coefficients come from k (an int seed)."""
+    return Arc(related, sense,
+               cell_rise=(0.020 + 0.003 * k, 0.20 + 0.01 * k, 2.0 + 0.1 * k),
+               cell_fall=(0.018 + 0.003 * k, 0.15 + 0.01 * k, 1.6 + 0.1 * k),
+               rise_transition=(0.010 + 0.002 * k, 0.10 + 0.005 * k, 4.0 + 0.2 * k),
+               fall_transition=(0.008 + 0.002 * k, 0.08 + 0.005 * k, 3.0 + 0.2 * k))
+
+
+def constraint(related, kind, a):
+    return Arc(related, "non_unate", kind=kind,
+               rise_constraint=(a, 0.10, 0.20), fall_constraint=(a + 0.005, 0.12, 0.18))
+
+
+def out(name, function, arcs, cap_max=0.1, attrs=None):
+    return Pin(name, "output", function=function, arcs=arcs, max_capacitance=cap_max, attrs=attrs or [])
+
+
+def inp(name, cap, arcs=None, attrs=None):
+    return Pin(name, "input", capacitance=cap, arcs=arcs or [], attrs=attrs or [])
+
+
+def cells():
+    result = []
+    for drive, k in (("X1", 0), ("X2", 1)):
+        result.append(Cell(f"INV_{drive}", 1.0 + k, [inp("A", 0.002 * (1 + k)), out("Z", "!A", [comb("A", "negative_unate", 1 + 4 * k)])]))
+        result.append(Cell(f"BUF_{drive}", 1.5 + k, [inp("A", 0.002 * (1 + k)), out("Z", "A", [comb("A", "positive_unate", 2 + 4 * k)])]))
+    result.append(Cell("CKBUF_X1", 1.5, [inp("A", 0.0025), out("Z", "A", [comb("A", "positive_unate", 3)])]))
+    result.append(Cell("NAND2_X1", 1.5, [inp("A", 0.0021), inp("B", 0.0023),
+                                         out("Z", "!(A & B)", [comb("A", "negative_unate", 5), comb("B", "negative_unate", 6)])]))
+    result.append(Cell("NOR2_X1", 1.5, [inp("A", 0.0022), inp("B", 0.0024),
+                                        out("Z", "!(A | B)", [comb("A", "negative_unate", 7), comb("B", "negative_unate", 8)])]))
+    result.append(Cell("AOI21_X1", 2.0, [inp("A1", 0.0021), inp("A2", 0.0022), inp("B", 0.0023),
+                                         out("Z", "!((A1 & A2) | B)", [comb("A1", "negative_unate", 9), comb("A2", "negative_unate", 10),
+                                                                     comb("B", "negative_unate", 11)])]))
+    result.append(Cell("MUX2_X1", 3.0, [inp("I0", 0.0020), inp("I1", 0.0020), inp("S", 0.0030),
+                                        out("Z", "(I0 & !S) | (I1 & S)", [comb("I0", "positive_unate", 12), comb("I1", "positive_unate", 13),
+                                                                          comb("S", "non_unate", 14)])]))
+    result.append(Cell("XOR2_X1", 3.0, [inp("A", 0.0030), inp("B", 0.0031),
+                                        out("Z", "A ^ B", [comb("A", "non_unate", 15), comb("B", "non_unate", 16)])]))
+
+    tbuf_en = comb("EN", "negative_unate", 18)
+    tbuf_en.kind = "three_state_enable"
+    tbuf_dis = Arc("EN", "positive_unate", kind="three_state_disable",
+                   cell_rise=(0.03, 0.1, 0.0), cell_fall=(0.03, 0.1, 0.0))
+    result.append(Cell("TBUF_X1", 2.5, [inp("A", 0.0020), inp("EN", 0.0025),
+                                        out("Z", "A", [comb("A", "positive_unate", 17), tbuf_en, tbuf_dis],
+                                            attrs=['three_state : "!EN"'])]))
+
+    clk_to_q = lambda k: Arc("CK", "non_unate", kind="rising_edge",
+                             cell_rise=(0.08 + 0.01 * k, 0.12, 2.2), cell_fall=(0.07 + 0.01 * k, 0.10, 1.8),
+                             rise_transition=(0.012, 0.05, 4.2), fall_transition=(0.010, 0.05, 3.2))
+    result.append(Cell("DFF_X1", 4.5, [
+        inp("D", 0.0015, [constraint("CK", "setup_rising", 0.040), constraint("CK", "hold_rising", -0.010)]),
+        inp("CK", 0.0018, attrs=["clock : true"]),
+        out("Q", "IQ", [clk_to_q(0)]),
+    ], groups=['ff (IQ, IQN) {\n      clocked_on : "CK";\n      next_state : "D";\n    }']))
+
+    clear_arc = Arc("RN", "positive_unate", kind="clear",
+                    cell_fall=(0.06, 0.10, 1.9), fall_transition=(0.010, 0.05, 3.2))
+    result.append(Cell("DFFR_X1", 5.5, [
+        inp("D", 0.0015, [constraint("CK", "setup_rising", 0.045), constraint("CK", "hold_rising", -0.008)]),
+        inp("CK", 0.0018, attrs=["clock : true"]),
+        inp("RN", 0.0016, [constraint("CK", "recovery_rising", 0.030), constraint("CK", "removal_rising", 0.020)]),
+        out("Q", "IQ", [clk_to_q(1), clear_arc]),
+    ], groups=['ff (IQ, IQN) {\n      clocked_on : "CK";\n      next_state : "D";\n      clear : "!RN";\n    }']))
+
+    d_to_q = comb("D", "positive_unate", 19)
+    g_to_q = Arc("G", "positive_unate", kind="rising_edge",
+                 cell_rise=(0.07, 0.12, 2.1), cell_fall=(0.065, 0.10, 1.7),
+                 rise_transition=(0.012, 0.05, 4.2), fall_transition=(0.010, 0.05, 3.2))
+    result.append(Cell("LATCH_X1", 4.0, [
+        inp("D", 0.0015, [constraint("G", "setup_falling", 0.035), constraint("G", "hold_falling", -0.005)]),
+        inp("G", 0.0018, attrs=["clock : true"]),
+        out("Q", "IQ", [d_to_q, g_to_q]),
+    ], groups=['latch (IQ, IQN) {\n      enable : "G";\n      data_in : "D";\n    }']))
+
+    result.append(Cell("ICG_X1", 5.0, [
+        inp("CK", 0.0020, attrs=["clock : true", "clock_gate_clock_pin : true"]),
+        inp("E", 0.0015, [constraint("CK", "setup_rising", 0.030), constraint("CK", "hold_rising", 0.005)],
+            attrs=["clock_gate_enable_pin : true"]),
+        out("GCK", None, [comb("CK", "positive_unate", 20)],
+            attrs=['state_function : "CK & IQ"', "clock_gate_out_pin : true"]),
+    ], groups=['latch (IQ, IQN) {\n      enable : "!CK";\n      data_in : "E";\n    }'],
+        attrs=["clock_gating_integrated_cell : latch_posedge"]))
+
+    result.append(Cell("TIEHI_X1", 1.0, [out("Z", "1", [])]))
+    result.append(Cell("TIELO_X1", 1.0, [out("Z", "0", [])]))
+    result.append(Cell("LSLH_X1", 3.0, [inp("A", 0.0020), out("Z", "A", [comb("A", "positive_unate", 21)])],
+                       attrs=["is_level_shifter : true", "level_shifter_type : LH"]))
+    result.append(Cell("ISO_X1", 2.0, [inp("A", 0.0020), inp("ISO", 0.0022, attrs=["isolation_cell_enable_pin : true"]),
+                                       out("Z", "A & !ISO", [comb("A", "positive_unate", 22), comb("ISO", "negative_unate", 23)])],
+                       attrs=["is_isolation_cell : true"]))
+    result.append(Cell("AOBUF_X1", 2.0, [inp("A", 0.0020), out("Z", "A", [comb("A", "positive_unate", 24)])],
+                       attrs=["always_on : true"]))
+    return result
+
+
+def table(name, template, coeffs, index1, index2):
+    a, b, c = (round(v, 9) for v in coeffs)
+    rows = [", ".join(num(a + b * x + c * y) for y in index2) for x in index1]
+    body = ", \\\n            ".join(f'"{r}"' for r in rows)
+    return (f"        /* {name} = {num(a)} + {num(b)} * index_1 + {num(c)} * index_2 */\n"
+            f"        {name} ({template}) {{\n"
+            f"          values ( \\\n            {body} \\\n          );\n"
+            f"        }}\n")
+
+
+TABLES = ("cell_rise", "cell_fall", "rise_transition", "fall_transition", "rise_constraint", "fall_constraint")
+
+
+def write_arc(arc):
+    lines = ["      timing () {",
+             f'        related_pin : "{arc.related}";',
+             f"        timing_sense : {arc.sense};"]
+    if arc.kind != "combinational":
+        lines.append(f"        timing_type : {arc.kind};")
+    text = "\n".join(lines) + "\n"
+    for name in TABLES:
+        coeffs = getattr(arc, name)
+        if coeffs is None:
+            continue
+        if "constraint" in name:
+            text += table(name, "constraint_3x3", coeffs, CONSTRAINT_SLEWS, CONSTRAINT_SLEWS)
+        else:
+            text += table(name, "delay_5x5", coeffs, SLEWS, LOADS)
+    return text + "      }\n"
+
+
+@dataclass
+class Variant:
+    file: str
+    name: str
+    voltage: float
+    process: float = 1.0
+    temperature: float = 25.0
+
+
+VARIANTS = [Variant("sta_tt_0p9v_nldm", "sta_tt_0p9v", 0.9)]
+
+
+def liberty(variant, all_cells):
+    v = num(variant.voltage)
+    head = f"""/* Synthetic library for STA's tests, written by tests/gen/gen_liberty.py.
+   Do not edit: change the generator and run it again. Tables are closed forms;
+   their coefficients are in {variant.file}.json and above each table. */
+library ({variant.name}) {{
+  delay_model : table_lookup;
+  technology (cmos);
+  revision : 1.0;
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  pulling_resistance_unit : "1kohm";
+  leakage_power_unit : "1nW";
+  capacitive_load_unit (1, pf);
+  input_threshold_pct_rise : 50;
+  input_threshold_pct_fall : 50;
+  output_threshold_pct_rise : 50;
+  output_threshold_pct_fall : 50;
+  slew_lower_threshold_pct_rise : 20;
+  slew_lower_threshold_pct_fall : 20;
+  slew_upper_threshold_pct_rise : 80;
+  slew_upper_threshold_pct_fall : 80;
+  slew_derate_from_library : 1;
+  nom_process : {num(variant.process)};
+  nom_voltage : {v};
+  nom_temperature : {num(variant.temperature)};
+  default_max_transition : 0.5;
+  default_fanout_load : 1;
+  default_input_pin_cap : 0.002;
+  default_output_pin_cap : 0;
+  operating_conditions (typical) {{
+    process : {num(variant.process)};
+    voltage : {v};
+    temperature : {num(variant.temperature)};
+  }}
+  default_operating_conditions : typical;
+  voltage_map (VDD, {v});
+  voltage_map (VSS, 0);
+  lu_table_template (delay_5x5) {{
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    index_1 ("{', '.join(num(s) for s in SLEWS)}");
+    index_2 ("{', '.join(num(c) for c in LOADS)}");
+  }}
+  lu_table_template (constraint_3x3) {{
+    variable_1 : related_pin_transition;
+    variable_2 : constrained_pin_transition;
+    index_1 ("{', '.join(num(s) for s in CONSTRAINT_SLEWS)}");
+    index_2 ("{', '.join(num(s) for s in CONSTRAINT_SLEWS)}");
+  }}
+"""
+    body = ""
+    for cell in all_cells:
+        body += f"  cell ({cell.name}) {{\n    area : {num(cell.area)};\n"
+        for attr in cell.attrs:
+            body += f"    {attr};\n"
+        body += (f"    pg_pin ({cell.pg[0]}) {{\n      voltage_name : {cell.pg[0]};\n      pg_type : primary_power;\n    }}\n"
+                 f"    pg_pin ({cell.pg[1]}) {{\n      voltage_name : {cell.pg[1]};\n      pg_type : primary_ground;\n    }}\n")
+        for group in cell.groups:
+            body += f"    {group}\n"
+        for pin in cell.pins:
+            body += f"    pin ({pin.name}) {{\n      direction : {pin.direction};\n"
+            body += f"      related_power_pin : {cell.pg[0]};\n      related_ground_pin : {cell.pg[1]};\n"
+            if pin.direction == "input":
+                body += f"      capacitance : {num(pin.capacitance)};\n"
+            if pin.function is not None:
+                body += f'      function : "{pin.function}";\n'
+            if pin.max_capacitance is not None:
+                body += f"      max_capacitance : {num(pin.max_capacitance)};\n"
+            for attr in pin.attrs:
+                body += f"      {attr};\n"
+            for arc in pin.arcs:
+                body += write_arc(arc)
+            body += "    }\n"
+        body += "  }\n"
+    return head + body + "}\n"
+
+
+def coefficients(all_cells):
+    result = {}
+    for cell in all_cells:
+        arcs = []
+        for pin in cell.pins:
+            for arc in pin.arcs:
+                entry = {"from": arc.related, "to": pin.name, "timing_type": arc.kind, "timing_sense": arc.sense}
+                for name in TABLES:
+                    if getattr(arc, name) is not None:
+                        entry[name] = [round(v, 9) for v in getattr(arc, name)]
+                arcs.append(entry)
+        result[cell.name] = {
+            "pins": {p.name: {"direction": p.direction, "capacitance": p.capacitance} for p in cell.pins},
+            "arcs": arcs,
+        }
+    return {"slews_ns": SLEWS, "loads_pf": LOADS, "constraint_slews_ns": CONSTRAINT_SLEWS,
+            "formula": "a + b * index_1 + c * index_2", "cells": result}
+
+
+def verilog_stubs(all_cells):
+    text = ("// Verilog stubs of the synthetic library's cells (tests/gen/gen_liberty.py), so\n"
+            "// read_verilog -netlist resolves them without LEF. Do not edit.\n")
+    for cell in all_cells:
+        ports = [p.name for p in cell.pins]
+        text += f"\nmodule {cell.name} ({', '.join(ports)});\n"
+        for pin in cell.pins:
+            text += f"  {pin.direction} {pin.name};\n"
+        text += "endmodule\n"
+    return text
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", default=os.path.join(here, "..", "data", "liberty"))
+    args = parser.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    all_cells = cells()
+    for variant in VARIANTS:
+        write(os.path.join(args.out, variant.file + ".lib"), liberty(variant, all_cells))
+        write(os.path.join(args.out, variant.file + ".json"),
+              json.dumps(coefficients(all_cells), indent=1, sort_keys=True) + "\n")
+    write(os.path.join(args.out, "cells.v"), verilog_stubs(all_cells))
+
+
+if __name__ == "__main__":
+    main()
