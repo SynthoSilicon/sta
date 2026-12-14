@@ -1,0 +1,83 @@
+# STA's CI (plan §8). build-test runs on every push and pull request; the
+# other jobs are placeholders, switched on by the issues named beside them.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The `le` release used to install the project; le_project.lock pins Layout
+  # Engine itself.
+  LE_WHEEL: https://github.com/SynthoSilicon/layout_engine/releases/download/v0.3.1/layout_engine_le-0.3.1-py3-none-any.whl
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        # What `le doctor` asks for in a source build (GCC 13 is the runner's default).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake bison swig tcl-dev libreadline-dev \
+            libboost-dev libtbb-dev zlib1g-dev libgl-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            python3-venv ccache
+
+      - name: Install le
+        run: pipx install "$LE_WHEEL"
+
+      - name: Cache Layout Engine downloads, build tree and ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.layout_engine/cache
+            .le
+            .ccache
+          key: le-${{ runner.os }}-${{ hashFiles('le_project.lock') }}-${{ github.sha }}
+          restore-keys: |
+            le-${{ runner.os }}-${{ hashFiles('le_project.lock') }}-
+
+      - name: Check the machine
+        run: le doctor
+
+      - name: Install the project
+        run: le install
+
+      - name: Test
+        run: le test sta
+
+  # Nightly thread-sanitizer run with max_concurrency 8 (plan §8). Switched on
+  # by STA-141, once there is parallel code worth checking.
+  tsan:
+    if: false
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "enabled by STA-141"
+
+  # ngspice correlation against cached Sky130 models, STA_SPICE=1 (plan §8,
+  # §5.16.8). Switched on by STA-085.
+  spice:
+    if: false
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "enabled by STA-085"
+
+  # Builds the example consumer extension against the C++ API (plan §8).
+  # Switched on by STA-100, after LE-2 and LE-3.
+  consumer:
+    if: false
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "enabled by STA-100"
