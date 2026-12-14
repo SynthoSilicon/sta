@@ -291,3 +291,21 @@ Conventions (plan §4), in short:
   Every new or changed command gets an entry in `docs/COMMANDS.md`.
 - **Tests** (§4.7): written with the code. Scratch files carry the process id.
 - **Licensing** (§0): OpenSTA is GPL; never copy or paraphrase its code.
+
+Utilities (STA-003) in `src/util/`; use them rather than writing new ones:
+`error.hpp` (`sta::Error`, `Result<T>`, `fail(id, text)`), `units.hpp`
+(`Quantity`, `parse_unit`, `UserUnits`), `messages.hpp` (`MessageLog`, the
+engine's is `engine->messages()`), `intern.hpp` (`StringPool`), `match.hpp`
+(Tcl globs and anchored regexps), `tcl_list.hpp` (split/join Tcl lists
+without Tcl, matching real Tcl's canonical form) and `interpolate.hpp`
+(Liberty-style table lookup with linear extrapolation).
+
+Tcl layer: SWIG functions returning `int` return 0 or 1 and record the
+reason with `sta::tcl::error()` (`tcl/sta_tcl_common.hpp`); the proc calls
+`sta::_check <command> [..._cmd ...]`, which raises it as a Tcl error.
+Returned strings go through `sta::tcl::result()`. Positional arguments are
+documented in `register_command_help` as `{<name> {type ...}}`.
+
+Not yet wired: printing `MessageLog` lines to the console. Lines are kept
+(`take_output()`) until the first command that reports messages
+(`sta_read_liberty`, STA-017) prints them after it runs.

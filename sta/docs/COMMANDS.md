@@ -20,3 +20,44 @@ sta_reset [-help]
 Discards the session's timing engine (compiled inputs, timing results and caches)
 and starts an empty one. Database objects are not changed, so the next query
 compiles everything from them again. Returns nothing.
+
+## Messages
+
+Every diagnostic has an id `STA-<AREA>-<nnn>` (see `MESSAGES.md`). Each id is
+printed at most its limit times (100 by default); further ones are only counted.
+
+### sta_suppress_message
+
+```
+sta_suppress_message [-help] ids
+```
+
+Stops printing the messages with these ids. They are still counted. Every id is
+checked before any is suppressed.
+
+### sta_unsuppress_message
+
+```
+sta_unsuppress_message [-help] ids
+```
+
+Prints the messages with these ids again.
+
+### sta_set_message_limit
+
+```
+sta_set_message_limit [-help] [-id id] limit
+```
+
+Sets how many times a message is printed before further ones are only counted:
+for one id with `-id`, otherwise for every id that has no limit of its own.
+`0` prints none.
+
+### sta_report_messages
+
+```
+sta_report_messages [-help]
+```
+
+Prints each message id that has occurred, with its severity, how many times it
+occurred and was printed, and its first text (marked `(suppressed)` if it is).

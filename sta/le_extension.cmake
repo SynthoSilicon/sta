@@ -6,14 +6,31 @@ le_add_extension(sta
         src/sta.cpp
         src/engine/engine.cpp
         src/incremental/change_tracker.cpp
+        src/util/intern.cpp
+        src/util/match.cpp
+        src/util/messages.cpp
+        src/util/tcl_list.cpp
+        src/util/units.cpp
     CORE_INCLUDE  include src
     TESTS
         tests/unit/engine_test.cpp
+        tests/unit/intern_test.cpp
+        tests/unit/interpolate_test.cpp
+        tests/unit/match_test.cpp
+        tests/unit/messages_test.cpp
+        tests/unit/tcl_list_test.cpp
+        tests/unit/units_test.cpp
     # Tcl commands: SWIG declarations and their C functions (le_tcl only).
     TCL_SWIG      tcl/sta.i
     TCL_SOURCES
         tcl/sta_tcl_engine.cpp
+        tcl/sta_tcl_messages.cpp
 )
+
+# C++ tests find their data files here (tests/data/...).
+if(TARGET sta_tests)
+    target_compile_definitions(sta_tests PRIVATE STA_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/tests/data")
+endif()
 
 # Plan §4.1: STA's own sources are warning-free under -Wall -Wextra. LE's
 # headers are included as system headers, so their warnings don't drown ours;

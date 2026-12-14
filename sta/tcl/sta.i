@@ -1,7 +1,21 @@
 // sta's SWIG declarations, %include'd into the le_tcl module (TCL_SWIG).
 // These take and return plain C types; the procs in tcl/*.tcl wrap them.
+// A function returning int returns 0 on success and 1 on failure, with the
+// reason in sta_last_error_cmd().
 %{
 int sta_reset_cmd();
+const char *sta_last_error_cmd();
+int sta_check_message_id_cmd(const char *id);
+int sta_suppress_message_cmd(const char *id);
+int sta_unsuppress_message_cmd(const char *id);
+int sta_set_message_limit_cmd(const char *id, int limit);
+const char *sta_report_messages_cmd();
 %}
 
 int sta_reset_cmd();
+const char *sta_last_error_cmd();
+int sta_check_message_id_cmd(const char *id);
+int sta_suppress_message_cmd(const char *id);
+int sta_unsuppress_message_cmd(const char *id);
+int sta_set_message_limit_cmd(const char *id, int limit);
+const char *sta_report_messages_cmd();
