@@ -19,3 +19,101 @@ register_command_help sta_reset \
     {
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
+
+namespace eval sta {}
+
+# Raises the error a SWIG command recorded when it returned non-zero.
+proc sta::_check {command status} {
+    if {$status != 0} {
+        error "$command: [sta_last_error_cmd]"
+    }
+}
+
+proc sta_suppress_message {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_suppress_message \[-help\] ids - Stops printing the messages with these ids; they are still counted"
+    }
+    if {[llength $args] != 1} {
+        error "sta_suppress_message: expected one argument, a list of message ids"
+    }
+    set ids [lindex $args 0]
+    foreach id $ids { sta::_check sta_suppress_message [sta_check_message_id_cmd $id] }
+    foreach id $ids { sta::_check sta_suppress_message [sta_suppress_message_cmd $id] }
+    return
+}
+register_command_help sta_suppress_message \
+    "sta_suppress_message \[-help\] ids" \
+    "Stops printing the messages with these ids (STA-<AREA>-<nnn>). They are still counted in sta_report_messages." \
+    {
+        {<ids> {type str required 1 description {A list of message ids}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_unsuppress_message {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_unsuppress_message \[-help\] ids - Prints the messages with these ids again"
+    }
+    if {[llength $args] != 1} {
+        error "sta_unsuppress_message: expected one argument, a list of message ids"
+    }
+    set ids [lindex $args 0]
+    foreach id $ids { sta::_check sta_unsuppress_message [sta_check_message_id_cmd $id] }
+    foreach id $ids { sta::_check sta_unsuppress_message [sta_unsuppress_message_cmd $id] }
+    return
+}
+register_command_help sta_unsuppress_message \
+    "sta_unsuppress_message \[-help\] ids" \
+    "Prints the messages with these ids again, after sta_suppress_message." \
+    {
+        {<ids> {type str required 1 description {A list of message ids}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_set_message_limit {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_set_message_limit \[-help\] \[-id id\] limit - Sets how many times a message is printed before it is only counted"
+    }
+    set id ""
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        if {$arg eq "-id"} {
+            if {[incr i] >= [llength $args]} { error "sta_set_message_limit: -id needs a value" }
+            set id [lindex $args $i]
+        } elseif {[string match -* $arg] && ![string is integer -strict $arg]} {
+            error "sta_set_message_limit: unknown option $arg"
+        } else {
+            lappend rest $arg
+        }
+    }
+    if {[llength $rest] != 1 || ![string is integer -strict [lindex $rest 0]]} {
+        error "sta_set_message_limit: expected one integer limit"
+    }
+    sta::_check sta_set_message_limit [sta_set_message_limit_cmd $id [lindex $rest 0]]
+    return
+}
+register_command_help sta_set_message_limit \
+    "sta_set_message_limit \[-help\] \[-id id\] limit" \
+    "Sets how many times a message is printed before further ones are only counted: for one id with -id, else for every id without its own limit (default 100)." \
+    {
+        {-id {type str required 0 description {The message id the limit is for}}}
+        {<limit> {type int required 1 description {How many to print (0 or more)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_report_messages {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_report_messages \[-help\] - Prints how many times each message id occurred"
+    }
+    if {[llength $args] != 0} {
+        error "sta_report_messages: unexpected arguments: $args"
+    }
+    puts -nonewline [sta_report_messages_cmd]
+    return
+}
+register_command_help sta_report_messages \
+    "sta_report_messages \[-help\]" \
+    "Prints each message id that has occurred: its severity, how many times it occurred and was printed, and its first text." \
+    {
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
