@@ -2966,10 +2966,21 @@ plan (the section it affects), and follow-up implementation issues created.
 
 Standards and formats:
 
-- Liberty User Guides and Reference Manual (Synopsys, via the OpenLiberty/TAP-in
-  program): NLDM, CCS timing and noise, LVF, `ocv_derate`.
-- *Using the Synopsys Design Constraints Format*, SDC 2.1 application note (Synopsys
-  TAP-in).
+- *Liberty User Guides and Reference Manual Suite*, version 2020.09, with its release
+  notes, and the CCS timing (v3.4), CCS power (5.0) and CCSN (v1.4) characterization
+  guidelines (Synopsys, via TAP-in): NLDM, CCS timing, power and noise, LVF,
+  `ocv_derate`. **Terms:** the Synopsys Open Source License that comes with the
+  download, covering the Liberty specification and its reference implementation. It
+  allows reproducing them and making derivative works, but any derivative work
+  distributed as source must be under that licence too. Our parser is written
+  independently and copies nothing (§0), so it isn't a derivative and keeps its own
+  licence. The licence's patent grant covers Synopsys's own contribution only, not an
+  independent implementation.
+- *Synopsys Design Constraints* specification, version 2.2, and the SDC 1.1–2.1 command
+  definitions (Synopsys, via TAP-in). **Terms:** not yet confirmed; until they are,
+  read only, and nothing copied.
+- *ITF* (Interconnect Technology Format) book, 2015.06 (Synopsys, via TAP-in), for
+  parasitic extraction inputs. **Terms:** not yet confirmed, as for SDC.
 - IEEE 1801-2018, *Unified Power Format* (UPF 3.1).
 - IEEE 1481-2019, *Integrated Circuit Delay and Power Calculation System* (SPEF).
 
