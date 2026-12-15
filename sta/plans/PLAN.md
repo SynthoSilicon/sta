@@ -33,6 +33,23 @@ information or tools we don't have are research issues (§9), as the request ask
   published papers in §12 can be studied for algorithms; code copied from an MIT/BSD
   source must keep its licence notice. Liberty, SDC, UPF and SPEF are implemented from
   their published specifications.
+- **Sources for formats** (the extension is open source). Implementing a file format is
+  fine; what matters is where the knowledge comes from and what lands in the repo:
+  - Use only public sources: specifications published by their owners (under the terms
+    they're published with), open standards (IEEE 1801, IEEE 1481), open-source tools'
+    documentation and behaviour, and published papers.
+  - Never use material obtained under an NDA, a tool licence or a support account (vendor
+    tool manuals, SolvNet-style articles, customer or foundry documents), even if a
+    contributor has access to it.
+  - Never copy a specification's text, tables or example files; describe and test in our
+    own words and with our own generated data (§7).
+  - Commit no third-party library, SDC or other sample file unless its licence allows
+    redistribution; record the licence beside it. Benchmarks read outside data from
+    `STA_BENCH_DATA` instead.
+  - Name vendors' tools only descriptively ("reads Liberty files"); claim no endorsement.
+  - Record each source used, with its licence or terms, in §12 or in the section it
+    informs. Where no public source settles a detail, make the parser tolerant, choose a
+    behaviour, document it, and confirm it later against samples users may share.
 - Performance decisions are backed by a benchmark (§4.8), as LE requires.
 - **Database classes.** Every STA object users can see is a session-only database class
   in `schema_ext.py` (§3.5). Read the "Database classes" part of `AGENTS.md` and LE's
@@ -302,10 +319,10 @@ database:
 
 | Kind | Classes | Created by | Undo | Users may |
 |---|---|---|---|---|
-| Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | read; update; delete |
+| Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | read; update; delete |
 | Constraint inputs | SDC constraints, power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`sta_read_upf` file | read; update and delete (validated by STA's update checks, LE-6) |
 | Options | `StaAnalysis` (one object) | made by STA; `sta_set_option` | yes | read; update |
-| Imported data | libraries and everything in them, OCV side files | `sta_read_liberty`, `sta_read_ocv` | no (session-managed, LE-6) | read; delete a whole library or file |
+| Imported data | libraries and everything in them | `sta_read_liberty` | no (session-managed, LE-6) | read; delete a whole library |
 | Results | snapshots and their summaries, timing paths and points, violations, noise results and delay-calculation details; correlation runs; messages | `sta_update_timing`; `sta_run_spice_correlation`, `sta_read_spice_correlation`; the message log | no (session-managed) | read; delete; keep a snapshot |
 
 Rules:
@@ -353,7 +370,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | Class | Parent | Key fields and children |
 |---|---|---|
 | `StaAnalysis` | root (one object, `sta`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
-| `StaCorner` | root | `name`; `libraries`, `early_libraries`, `late_libraries` (StaLibrary lists); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (RcCorner, LE-9); `ocv_files` (StaOcvFile list); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
+| `StaCorner` | root | `name`; `libraries`, `early_libraries`, `late_libraries` (StaLibrary lists); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (RcCorner, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
 | `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `si`, `noise`, `active` (bools); child lists: annotation classes |
 
@@ -370,7 +387,8 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `StaLibSequential` | StaLibCell | `kind` (ff, latch, ff_bank, latch_bank, statetable), variables, `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `bits`, statetable rows |
 | `StaLibOcvDerate` | StaLibrary | `name`; child list `tables` (StaLibTable with depth and distance axes) |
 | `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `slope`, `fanout_length` arrays |
-| `StaOcvFile` | root | `file`, `format` (aocv, pocv); child lists `tables` (`StaOcvTable`: `object_type`, `object_spec`, `rf`, `delay_type`, `derate_type`, `path_type`, `depth`, `distance`, `values`) and `coefficients` (`StaPocvCoefficient`) |
+| `StaAocvTable` | root | made by `sta_set_aocv_table` (§5.9.2): `corner` (StaCorner, null = all), `lib_cells` (StaLibCell list, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
+| `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cells` (empty = every cell), `rf`, `early_late`, `coefficient` |
 
 **Constraints (inputs, children of StaMode, STA-030…036)**
 
@@ -1463,14 +1481,19 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
 
 #### 5.9.2 AOCV (STA-111)
 
-- **Tables:** Liberty `ocv_derate` (§5.1.5, `StaLibOcvDerate` objects) and side files
-  (`sta_read_ocv -format aocv ?-corner? file`, read into a `StaOcvFile` with
-  `StaOcvTable` children and attached to the corner): the de facto text format with
-  `version`, `object_type` (lib_cell, design, net), `rf_type`, `delay_type` (cell, net),
-  `derate_type` (early, late), `path_type` (clock, data, clock_and_data),
-  `object_spec` (pattern), `depth`, `distance` and `table` rows. The exact grammar is
-  confirmed against real samples in RES-01. Overlapping specs: the most specific
-  `object_spec` wins (instance > lib cell > design), then the later file.
+- **Tables come from Liberty or Tcl, not side files.** Liberty's `ocv_derate` groups,
+  with `ocv_table_template` axes `path_depth` and `path_distance` (§5.1.5,
+  `StaLibOcvDerate` objects), are the main source. The separate AOCV table files some
+  tools read are defined only in licence-gated tool documentation, so STA doesn't read
+  them (§0 "Sources for formats"; RES-01).
+- **Tcl:** `sta_set_aocv_table ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
+  ?-cell_delay|-net_delay? ?-clock|-data? ?-depth list? ?-distance list? -values list`
+  makes a `StaAocvTable`. It's our own command, documented in `COMMANDS.md`; one undo
+  step; checked by STA's create check (LE-6): axes ascending, `values` sized
+  `|depth| × |distance|`, at least one axis. Users with tables in another tool's file
+  convert them with a short script.
+- **Precedence:** a Tcl table for the cell overrides the cell's Liberty `ocv_derate`;
+  among Tcl tables, one naming the cell beats one for every cell, then the later wins.
 - **GBA depth:** for data cells, `depth(c) = fwd_min(c) + bwd_min(c) − 1`, where
   `fwd_min` is the minimum stage count from any startpoint and `bwd_min` to any endpoint
   (two linear passes). The minimum gives the most pessimistic derate. Clock cells use the
@@ -1489,9 +1512,11 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
 
 - **Per-arc variation:** mean μ (the nominal delay, plus the LVF mean shift when
   present) and σ_early, σ_late, from LVF tables at the same (slew, load) or
-  `coefficient × μ` from a POCV file (`sta_read_ocv -format pocv`:
-  `ocvm_type: pocvm`, per lib cell or design coefficient, rf and early/late; read into
-  `StaPocvCoefficient` objects). σ is
+  `coefficient × μ` from a `StaPocvCoefficient`, set with
+  `sta_set_pocv_coefficient ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
+  coefficient` (our own command; one undo step). LVF tables win over a coefficient for
+  the same arc; a coefficient naming the cell beats one for every cell. Side-file POCV
+  coefficient formats aren't read, for the reason in §5.9.2. σ is
   derated by `set_timing_derate -pocvm_coefficient_scale_factor` and
   `-pocvm_guardband`.
 - **Propagation (GBA):** an arrival carries (μ, σ²). Sum: `μ = μa + μd`,
@@ -1950,7 +1975,7 @@ generated commands make simple inputs and read everything.
 | Setup | `sta_read_liberty`, `sta_link`, `sta_set_active_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
 | Parasitics | `sta_read_spef`, `sta_write_spef`, `sta_estimate_parasitics` |
-| Variation | `sta_read_ocv` |
+| Variation | `sta_set_aocv_table`, `sta_set_pocv_coefficient` |
 | Timing | `sta_update_timing` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
@@ -2247,7 +2272,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 
 | Id | Topic | Why we can't just implement it |
 |---|---|---|
-| RES-01 | Verify vendor formats and tool semantics: exact SDC 2.1 option list (Synopsys TAP-in spec), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), AOCV/POCV side-file grammar, Liberty AOCV/LVF attribute spellings (Liberty User Guide) | Proprietary or licence-gated documents; we need real samples to confirm parsers |
+| RES-01 | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
 | RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm |
 | RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
@@ -2815,23 +2840,24 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 #### M11 Variation
 
 **STA-110 · `set_timing_derate` semantics and derate reporting** · M11 · area:variation · depends STA-070
-- Scope: §5.9.1, plus the common tool-extension options of `set_timing_derate` used by
-  §5.9.2–5.9.3 (`-aocvm_guardband`, `-pocvm_guardband`,
-  `-pocvm_coefficient_scale_factor`).
+- Scope: §5.9.1, plus the `set_timing_derate` options used by §5.9.2–5.9.3
+  (`-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`), which the
+  SDC 2.2 specification includes.
 - Acceptance: precedence and increment tests; the Derate column; cell-check derates on
   setup/hold.
 
 **STA-111 · AOCV** · M11 · area:variation · depends STA-110, STA-014
-- Scope: §5.9.2; `StaOcvFile`/`StaOcvTable`; `sta_read_ocv -format aocv`;
-  `sta_report_aocv`.
+- Scope: §5.9.2; Liberty `ocv_derate` applied; `StaAocvTable` and
+  `sta_set_aocv_table`; `sta_report_aocv`. No side-file reader.
 - Acceptance: GBA depths and distances by hand on fixtures; table lookup and guardband;
-  Liberty and side-file sources give the same results for equal data.
+  a Tcl table and a Liberty `ocv_derate` with equal data give the same results;
+  precedence; the create check rejects bad axes.
 
 **STA-112 · POCV/SOCV and LVF sigma** · M11 · area:variation · depends STA-110, STA-014, STA-066
-- Scope: §5.9.3; `-format pocv` into `StaPocvCoefficient`; Mean/Sigma columns and
-  path-object fields.
-- Acceptance: path σ = √Σσ² by hand; statistical CRPR; LVF tables vs coefficient files;
-  n-sigma slack.
+- Scope: §5.9.3; `StaPocvCoefficient` and `sta_set_pocv_coefficient`; Mean/Sigma
+  columns and path-object fields. No side-file reader.
+- Acceptance: path σ = √Σσ² by hand; statistical CRPR; LVF tables vs coefficients
+  (LVF wins); n-sigma slack.
 
 **STA-113 · LVF moments (mean shift, skewness)** · M11 · area:variation · depends STA-112
 - Scope: §5.9.4.
@@ -2931,7 +2957,8 @@ plan (the section it affects), and follow-up implementation issues created.
 |---|---|
 | Size: the engine is large; a medium-effort model may drift from the design | Small issues with explicit acceptance; the plan is the source of truth and is updated in PRs; reviews compare PRs with the cited section |
 | Accuracy of Ceff and wire models vs SPICE | Correlation early (M8, right after reports), on open PDK data in CI |
-| Proprietary formats and specs (AOCV/POCV files, LVF, SDC details) | RES-01; parsers written to be tolerant; samples from users |
+| Proprietary formats and specs (SDC details, AOCV/POCV side files) | RES-01, from public sources only (§0 "Sources for formats"); parsers written to be tolerant; AOCV and POCV read from Liberty or set in Tcl, with no side-file readers (§5.9.2) |
+| Legal exposure of an open-source implementation of vendor formats | §0 "Sources for formats": public sources only, nothing copied, no unlicensed sample files, sources recorded; legal review of the published spec terms before the first release |
 | Memory on very large designs (LE's netlist already heavy, #401) | Compact arrays, float storage, lazy indexes, a memory benchmark in STA-140 |
 | Tag explosion from exceptions | States only for `-from` pins and `-through`; a counter in `report_analysis_coverage`; benchmark on exception-heavy SDCs |
 | LE releases needed for LE-1…LE-10 | STA pins an LE branch until a release has them (§8); LE-1, LE-2, LE-3, LE-5 and LE-9 have interims (§6) |
@@ -2948,10 +2975,30 @@ plan (the section it affects), and follow-up implementation issues created.
 
 Standards and formats:
 
-- Liberty User Guides and Reference Manual (Synopsys, via the OpenLiberty/TAP-in
-  program): NLDM, CCS timing and noise, LVF, `ocv_derate`.
-- *Using the Synopsys Design Constraints Format*, SDC 2.1 application note (Synopsys
+- *Liberty User Guides and Reference Manual Suite*, version 2020.09, with its release
+  notes, and the CCS timing (v3.4), CCS power (5.0) and CCSN (v1.4) characterization
+  guidelines (Synopsys, via TAP-in): NLDM, CCS timing, power and noise, LVF,
+  `ocv_derate`.
+- *Synopsys Design Constraints* specification, version 2.2, with Synopsys's Tcl SDC
+  parser, its SDC 1.1–2.1 command definitions and sample SDC files (Synopsys, via
   TAP-in).
+- *ITF* (Interconnect Technology Format) book, 2015.06 (Synopsys, via TAP-in), for
+  parasitic extraction inputs.
+
+**Terms of the three TAP-in downloads.** Each comes with its own copy of the Synopsys
+Open Source License, naming that format's specification and reference implementation:
+Liberty, SDC and ITF respectively. (ITF's copy omits one patent-termination sentence.)
+It allows reproducing them, making derivative works and distributing them, but a
+derivative distributed as source must be under that licence, ship a copy of it and
+carry Synopsys's copyright notice. So:
+- our code is written independently and copies nothing (§0), so it isn't a derivative
+  and keeps the extension's own licence;
+- the licence's patent grant covers Synopsys's own contribution only, not an
+  independent implementation;
+- Synopsys's files (such as the sample SDCs) may be redistributed, but only under
+  their licence: in their own directory, with that format's `license.txt` and the
+  copyright notice, and never mixed into our own files. Ask before adding any.
+
 - IEEE 1801-2018, *Unified Power Format* (UPF 3.1).
 - IEEE 1481-2019, *Integrated Circuit Delay and Power Calculation System* (SPEF).
 

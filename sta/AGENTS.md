@@ -291,6 +291,10 @@ Conventions (plan §4), in short:
   Every new or changed command gets an entry in `docs/COMMANDS.md`.
 - **Tests** (§4.7): written with the code. Scratch files carry the process id.
 - **Licensing** (§0): OpenSTA is GPL; never copy or paraphrase its code.
+- **Format sources** (§0): public specifications, open standards, open-source
+  tools and papers only; never NDA- or tool-licence material, never copied spec
+  text or examples, no third-party sample files without a redistribution
+  licence. Record each source and its terms.
 
 Utilities (STA-003) in `src/util/`; use them rather than writing new ones:
 `error.hpp` (`sta::Error`, `Result<T>`, `fail(id, text)`), `units.hpp`
