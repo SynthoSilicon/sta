@@ -712,11 +712,15 @@ Table     axes (variable enum + values, shared), values (float), 0–3 dimension
   `nochange_high_high/high_low/low_high/low_low`, `min_pulse_width`, `minimum_period`,
   `max_clock_tree_path`, `min_clock_tree_path`, `retaining_rise/fall` (stored, not used).
 - Table variables: `input_net_transition`, `total_output_net_capacitance`,
-  `related_pin_transition`, `constrained_pin_transition`, `output_net_length`,
+  `related_pin_transition`, `constrained_pin_transition`,
+  `related_out_total_output_net_capacitance` (the third axis of multi-output cells'
+  delay and LVF tables), `output_net_length`,
   `output_net_wire_cap`, `output_net_pin_cap`, `input_transition_time` (CCS),
   `time`, `input_noise_width`, `input_noise_height`, `input_voltage`,
   `output_voltage`, `normalized_voltage`, `path_depth`, `path_distance`. Index order
-  comes from the template, never assumed.
+  comes from the template, never assumed. Templates with other variables (power,
+  routing and DFM ones such as `routing_width` or `defect_size_diameter`) are kept as
+  unsupported and counted.
 - Power groups (`internal_power`, `leakage_power`) are parsed and dropped. Every other
   attribute STA doesn't model is counted per name (`sta_report_lib -unsupported`), never
   silently lost.
@@ -752,16 +756,33 @@ Table     axes (variable enum + values, shared), values (float), 0–3 dimension
 
 #### 5.1.5 LVF and Liberty OCV (STA-014)
 
-- Per timing group: `ocv_sigma_cell_rise/fall`, `ocv_sigma_rise/fall_transition` and
-  `ocv_sigma_rise/fall_constraint`, each with `sigma_type : early | late |
-  early_and_late`. Moment-based LVF adds `ocv_mean_shift_*`, `ocv_std_dev_*` and
-  `ocv_skewness_*` for the same table names. Store each as tables beside the NLDM
-  table they qualify. LVF is one-sigma data by definition.
-- Liberty AOCV: `ocv_table_template` (variables `path_depth`, `path_distance`),
-  library-level `ocv_derate(name) { ocv_derate_factors(template) { rf_type; derate_type;
-  path_type; index_1; index_2; values } }`, cell attribute `ocv_derate_group`, and
-  `default_ocv_derate_group`. Exact spellings are checked against the Liberty User Guide
-  (RES-01) before this issue closes.
+Checked against the Liberty 2020.09 reference and user guide (RES-01):
+
+- **LVF tables** in a timing group: `ocv_sigma_cell_rise/fall`,
+  `ocv_sigma_rise/fall_transition`, `ocv_sigma_rise/fall_constraint`, and for retain
+  arcs `ocv_sigma_retaining_rise/fall` and `ocv_sigma_retain_rise/fall_slew`. Each
+  names an ordinary `lu_table_template` (so it can be 1-, 2- or 3-D, or scalar) and
+  holds one-sigma absolute offsets from the nominal table. `sigma_type` is `early`,
+  `late` or `early_and_late`, **default `early_and_late`**; a timing group may have one
+  table of each kind per sigma type.
+- **Moment-based LVF** uses the same suffixes with `ocv_mean_shift_`, `ocv_std_dev_`
+  and `ocv_skewness_` (cell, transition, constraint, retaining and retain-slew kinds).
+  Skewness is defined as the cube root of the third central moment, so it is in **time
+  units**, not a dimensionless coefficient (§5.9.4 relies on this).
+- **AOCV:** `ocv_table_template` has `variable_1` (required) and optional `variable_2`,
+  each `path_depth` or `path_distance` (different if both); distances are in the
+  library's `distance_unit`. `ocv_derate(name)` groups, at library or cell level, hold
+  one or more `ocv_derate_factors(template)` tables (scalar, 1-D or 2-D) with
+  **required** `rf_type` (`rise`, `fall`, `rise_and_fall`), `derate_type` (`early`,
+  `late`) and `path_type` (`clock`, `data`, `clock_and_data`); a missing one is an
+  error. A later `ocv_derate` with the same name replaces the earlier. A cell uses the
+  group named by its `ocv_derate_group`, else the library's `default_ocv_derate_group`;
+  a cell-level `ocv_derate` applies only to that cell.
+- **`ocv_arc_depth`** (library, cell or timing group; default 1.0; the most specific
+  wins) is the logic depth an arc contributes to `path_depth` (§5.9.2).
+- **Distance derating of LVF sigma:** a cell's `ocv_derate_distance_group` (else the
+  library's `default_ocv_derate_distance_group`) names an `ocv_derate` group whose
+  tables are indexed by `path_distance` only; it scales the cell's sigma (§5.9.3).
 
 #### 5.1.6 Noise data (STA-015)
 
@@ -897,7 +918,7 @@ SDC is Tcl, and LE already owns `get_pins`, `get_nets` and `get_ports`. So:
    GoogleTest can therefore run any SDC command as `exec(sdc, "create_clock -period 1
    [get_ports clk]")` on a test session, given already-substituted arguments.
 4. `sta_read_sdc ?-mode m? ?-echo? ?-continue_on_error? file` sources the file in the
-   mode's interpreter. It is one LE command, so the whole file is **one undo step**, and
+   mode's interpreter (a `.gz` file is decompressed first, as other SDC readers do). It is one LE command, so the whole file is **one undo step**, and
    each SDC command's `WriteView` joins that step. On error, it reports the file and
    line from `-errorinfo` and fails, and LE rolls the whole file back (all or nothing).
    With `-continue_on_error`, failing commands are reported and skipped and the rest is
@@ -924,7 +945,19 @@ SDC is Tcl, and LE already owns `get_pins`, `get_nets` and `get_ports`. So:
   `-hsc`, `-regexp`, `-nocase`, `-exact`, `-of_objects`, `-filter`, `-quiet`, `-leaf`
   (pins), `-level_sensitive`, `-edge_triggered`, `-clock`,
   `-rise_clock`/`-fall_clock`, `-cells`, `-data_pins`, `-clock_pins`,
-  `-async_pins`, `-output_pins`, `-master_slave`, `-no_hierarchy`.
+  `-slave_clock_pins`, `-async_pins`, `-output_pins`, `-master_slave`,
+  `-no_hierarchy`. SDC 2.2 itself defines only `-hierarchical`, `-hsc`, `-regexp`,
+  `-nocase` and `-of_objects` (cells, nets, pins) on the `get_*` commands, and the
+  options listed for `all_*`; `-filter`, `-quiet`, `-exact` and `-leaf` are extensions
+  real files use, listed as such in `COMMANDS.md`.
+- A `get_*` command with no pattern means `*`. Bus bits use Verilog names in braces
+  (`{d[3]}`). Hierarchy separators may be `/` (default), `@`, `^`, `#`, `.` or `|`, set
+  by `set_hierarchy_separator` or per command by `-hsc`.
+- **Implicit objects.** SDC lets a constraint name an object without a `get_*` command
+  and leaves the lookup order to the tool. STA's order, per argument: ports, then pins,
+  then cells, then nets, after clocks for `-from`/`-to`/`-clock` arguments that take
+  them. A name matching objects of two kinds uses the first and warns. Each command's
+  order is listed in `COMMANDS.md`.
 - `-hierarchical` matches the pattern against each object's name relative to every
   hierarchy level, as in the SDC spec. Without it, a pattern is a path from
   `current_instance`.
@@ -968,41 +1001,62 @@ accumulate (`-add_delay`, `-add` clocks, exceptions) add objects.
 
 #### 5.4.5 Command coverage
 
-All SDC 2.1 commands, plus the common tool extensions that real SDC files contain.
-Tcl built-ins (`set`, `expr`, `list`, …) come from the interpreter.
+All SDC 2.2 commands (the June 2024 version, which adds `set_clock_jitter` and a few
+options to 2.1), plus the common tool extensions that real SDC files contain. Tcl
+built-ins (`set`, `expr`, `list`, …) come from the interpreter. Each command's option
+list follows SDC 2.2's syntax appendix; any option beyond it is an STA extension,
+marked in `COMMANDS.md`.
+
+`sdc_version` is a Tcl variable (`set sdc_version 2.2`), not a command: the reader
+checks it after the file (1.1 to 2.2 accepted; absent means 2.2) and rejects options
+newer than the declared version with a warning.
 
 | Group | Commands | Issue |
 |---|---|---|
-| General | `sdc_version`, `set_units`, `set_hierarchy_separator`, `current_design`, `current_instance` | STA-030 |
+| General | the `sdc_version` variable, `set_units`, `set_hierarchy_separator`, `current_design`, `current_instance` | STA-030 |
 | Objects | `get_*`, `all_*` (above), collection compatibility commands (§4.9) | STA-031 |
-| Clocks | `create_clock`, `create_generated_clock`, `set_clock_latency`, `set_clock_uncertainty`, `set_clock_transition`, `set_propagated_clock`, `set_clock_groups`, `set_sense`, `set_clock_sense` (deprecated alias), `set_ideal_latency`, `set_ideal_network`, `set_ideal_transition`, `set_clock_gating_check`, `set_max_time_borrow`, `set_min_pulse_width` | STA-032 |
-| I/O and environment | `set_input_delay`, `set_output_delay`, `set_load`, `set_driving_cell`, `set_drive`, `set_input_transition`, `set_fanout_load`, `set_port_fanout_number`, `set_resistance`, `set_max_transition`, `set_max_capacitance`, `set_min_capacitance`, `set_max_fanout`, `set_case_analysis`, `set_logic_zero`, `set_logic_one`, `set_logic_dc`, `set_disable_timing`, `set_data_check`, `set_timing_derate` | STA-033 |
-| Exceptions | `set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay`, `group_path` (all `-from/-rise_from/-fall_from/-to/-rise_to/-fall_to/-through/-rise_through/-fall_through`, `-setup/-hold`, `-start/-end`, `-rise/-fall`, `-ignore_clock_latency`, `-reset_path`, `-comment`) | STA-034 |
-| Operating conditions, multi-voltage, power, area | `set_operating_conditions`, `set_wire_load_model`, `set_wire_load_mode`, `set_wire_load_min_block_size`, `set_wire_load_selection_group`, `set_voltage`, `create_voltage_area`, `set_level_shifter_strategy`, `set_level_shifter_threshold`, `set_max_dynamic_power`, `set_max_leakage_power`, `set_max_area`, `set_min_porosity` | STA-035 |
+| Clocks | `create_clock`, `create_generated_clock`, `set_clock_latency`, `set_clock_uncertainty`, `set_clock_transition`, `set_propagated_clock`, `set_clock_groups`, `set_sense`, `set_clock_sense` (deprecated alias), `set_ideal_latency`, `set_ideal_network`, `set_ideal_transition`, `set_clock_gating_check`, `set_max_time_borrow`, `set_min_pulse_width`, `set_clock_jitter` (2.2: `-clock`, `-cycle`, `-duty_cycle`); `create_generated_clock -preinvert` (2.2) | STA-032 |
+| I/O and environment | `set_input_delay`, `set_output_delay`, `set_load`, `set_driving_cell`, `set_drive`, `set_input_transition`, `set_fanout_load`, `set_port_fanout_number`, `set_resistance`, `set_max_transition`, `set_max_capacitance`, `set_min_capacitance`, `set_max_fanout`, `set_case_analysis`, `set_logic_zero`, `set_logic_one`, `set_logic_dc`, `set_disable_timing`, `set_data_check`, `set_timing_derate`; 2.2 adds `set_load -rise/-fall` and `set_max_capacitance -clock_path/-data_path` | STA-033 |
+| Exceptions | `set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay`, `group_path` (all `-from/-rise_from/-fall_from/-to/-rise_to/-fall_to/-through/-rise_through/-fall_through`, `-setup/-hold`, `-start/-end`, `-rise/-fall`, `-ignore_clock_latency`, `-comment`; 2.2's `-probe` on `set_max_delay`/`set_min_delay`; `-reset_path` as an extension) | STA-034 |
+| Operating conditions, multi-voltage, power, area | `set_operating_conditions`, `set_wire_load_model`, `set_wire_load_mode`, `set_wire_load_min_block_size`, `set_wire_load_selection_group`, `set_voltage`, `create_voltage_area`, `set_level_shifter_strategy`, `set_level_shifter_threshold`, `set_max_dynamic_power`, `set_max_leakage_power`, `set_max_area`; `set_min_porosity` (dropped from SDC 2.2; accepted and ignored with an info message) | STA-035 |
 | Editing (delete or update constraint objects; the generated `delete_sta_*s` do the same) | `remove_clock`, `remove_generated_clock`, `remove_clock_latency`, `remove_clock_uncertainty`, `remove_clock_transition`, `remove_propagated_clock`, `remove_clock_groups`, `remove_input_delay`, `remove_output_delay`, `reset_path`, `remove_case_analysis`, `remove_disable_timing`, `remove_ideal_network`, `remove_data_check`, `reset_timing_derate`, `remove_driving_cell`, `remove_clock_gating_check` | STA-036 |
 | Synthesis-only | `set_dont_touch`, `set_dont_use`, `set_ideal_net`… accepted with an info message and ignored (a list in STA-030) | STA-030 |
 
-Anything else is an error (or a warning with `-continue_on_error`). Option semantics
-the spec leaves to tools (for example the driving-cell delay included in input arrival)
-are listed in STA-033/034 with the chosen behaviour, and checked in RES-01.
+Anything else is an error (or a warning with `-continue_on_error`).
+
+**What SDC 2.2 leaves to tools (RES-01).** The specification lists commands and options
+only; it defines no timing semantics. STA's choices are therefore its own, documented
+in `COMMANDS.md`, and compared with OpenSTA's results as an external program (§7.4):
+- the driving-cell delay and `set_drive` slew (§5.7), and exception priority (§5.4.6);
+- `set_clock_jitter`: `-cycle` adds to setup and hold uncertainty between edges of the
+  same clock a whole number of cycles apart; `-duty_cycle` adds to the uncertainty of
+  paths between opposite edges and to the clock's pulse-width checks;
+- `create_generated_clock -preinvert` inverts the master before dividing or
+  multiplying (`-invert` inverts the result);
+- `set_max_delay`/`set_min_delay -probe`: recorded and written back, with a warning that
+  it isn't applied, until a public description of its meaning is found;
+- `set_timing_derate -min_period`/`-min_pulse_width` scale those checks' required
+  values; `-pocvm_subtract_sigma_factor_from_nominal` is recorded and warned about, as
+  for `-probe`.
 
 #### 5.4.6 Exceptions model (STA-034; semantics in STA-063)
 
 - An exception = type (false, multicycle setup/hold with `-start/-end`, max delay, min
   delay, group path) + `from`/`to` point sets (pins, ports, cells (= their pins),
   clocks, each with an rf qualifier) + an ordered list of `through` sets.
-- **Priority** between exceptions of different types: false path > max/min delay >
-  multicycle (group_path is orthogonal). Within one type, the more specific wins, scored
+- **Priority** (STA's choice; SDC doesn't define one) between exceptions of different
+  types: false path > max/min delay > multicycle (group_path is orthogonal). Within one type, the more specific wins, scored
   by from-pin (16) + to-pin (8) + through (4) + from-clock (2) + to-clock (1). Ties go to
-  the later command. `-reset_path` / `reset_path` remove matching exceptions.
+  the later command. `-reset_path` and `reset_path` (extensions) remove matching
+  exceptions.
 - Exceptions are compiled per mode into: (a) startpoint-matched states, (b) `through`
   state machines keyed by pin, (c) endpoint matchers.
 
 #### 5.4.7 Writer (STA-036)
 
 `sta_write_sdc ?-mode m? file` writes the mode's constraint objects, in `sequence`
-order, as canonical SDC 2.1 (fully expanded object names, one command per line, values
-in the mode's units). Objects edited with `update_sta_*` are written with their current
+order, as canonical SDC 2.2, starting with `set sdc_version 2.2` (fully expanded
+object names, one command per line, values in the mode's units). Objects edited with `update_sta_*` are written with their current
 values. It must round-trip: `read → write → read → write` gives an identical file, and
 timing results are identical.
 
@@ -1156,13 +1210,17 @@ net, so wire delays to every load come from one reduction.
   (`-subtract_pin_load`), `set_port_fanout_number` × `set_fanout_load`, and external
   port loads.
 - **Lumped load (no R):** `delay = table(S_in, C_total)`, `slew = table(S_in, C_total)`.
-- **Input ports.** `set_driving_cell` runs the driving cell's arc (`-pin`,
-  `-from_pin`, `-input_transition_rise/fall` (default 0), `-multiply_by`), with the
-  port's actual load and RC, and adds its delay to the port's arrival.
+- **Input ports.** `set_driving_cell` runs the driving cell's arc (`-lib_cell`,
+  `-library`, `-pin`, `-from_pin`, `-input_transition_rise/fall` (default 0), with
+  `-rise/-fall`, `-min/-max`, `-clock`/`-clock_fall` restricting it), with the port's
+  actual load and RC, and adds its delay to the port's arrival. `-dont_scale` uses the
+  driving cell's library values without voltage or k-factor scaling; `-no_design_rule`
+  skips the driving cell's pin limits on the port. These are SDC 2.2's options; the
+  `-multiply_by` some tools add isn't supported.
   `set_drive R`: `delay = R·C_load` and canonical slew `R·C_load·ln((1−l)/(1−h))/(h−l)`
   (an RC charge measured between the library's thresholds `l`, `h`).
-  `set_input_transition` sets the slew with no delay. These choices are checked
-  in RES-01.
+  `set_input_transition` sets the slew with no delay. SDC doesn't define these
+  (RES-01): they are STA's choices, documented in `COMMANDS.md`.
 - **Ideal nets and clocks**: zero wire delay. The slew comes from `set_ideal_transition`
   or `set_clock_transition`, else 0.
 - **Three-state.** `three_state_enable` arcs use the cell_rise/fall tables.
@@ -1470,7 +1528,9 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
 
 - Options: `-early/-late`, `-cell_delay/-net_delay/-cell_check`, `-data/-clock`,
   `-rise/-fall`, `-static/-dynamic`, `-increment`, on the design, lib cells,
-  instances, nets, or pins.
+  instances, nets, or pins; SDC 2.2 adds `-min_period`, `-min_pulse_width`, the
+  `-aocvm_`/`-pocvm_` guardbands and scale factors (§5.9.2–5.9.3), and
+  `-pocvm_subtract_sigma_factor_from_nominal` (recorded, not applied; §5.4.5).
 - Precedence: instance > lib cell > design for cells; net > design for nets. A
   `-increment` derate is added to the base (multiplier `1 + Σincrements`) rather than
   replacing it.
@@ -1494,15 +1554,16 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   convert them with a short script.
 - **Precedence:** a Tcl table for the cell overrides the cell's Liberty `ocv_derate`;
   among Tcl tables, one naming the cell beats one for every cell, then the later wins.
-- **GBA depth:** for data cells, `depth(c) = fwd_min(c) + bwd_min(c) − 1`, where
-  `fwd_min` is the minimum stage count from any startpoint and `bwd_min` to any endpoint
-  (two linear passes). The minimum gives the most pessimistic derate. Clock cells use the
+- **GBA depth:** for data cells, `depth(c) = fwd_min(c) + bwd_min(c) − d(c)`, where
+  `fwd_min` is the minimum depth from any startpoint and `bwd_min` to any endpoint
+  (two linear passes), each stage counting its arc's Liberty `ocv_arc_depth` `d`
+  (default 1, so plain stage counts when libraries don't set it). The minimum gives the most pessimistic derate. Clock cells use the
   stage count along the clock network from the clock root to the sink.
 - **GBA distance:** the diagonal of the union of (forward bounding box of startpoint
   locations reaching c) and (backward bounding box of endpoint locations), via linear
   bbox propagation. With no placement, distance = `aocv_default_distance` (0 = the first
   table column).
-- **PBA:** depth = the path's actual stage count; distance = the diagonal of the path's
+- **PBA:** depth = the sum of the path's arcs' `ocv_arc_depth`; distance = the diagonal of the path's
   cells' bounding box.
 - Final derate = (AOCV derate if a table covers the object, else flat derate) ×
   `set_timing_derate -aocvm_guardband` + increments. 2-D lookup with linear
@@ -1515,7 +1576,10 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   `coefficient × μ` from a `StaPocvCoefficient`, set with
   `sta_set_pocv_coefficient ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
   coefficient` (our own command; one undo step). LVF tables win over a coefficient for
-  the same arc; a coefficient naming the cell beats one for every cell. Side-file POCV
+  the same arc; a coefficient naming the cell beats one for every cell. When the
+  cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), σ is
+  multiplied by that table at the path distance (GBA: the bounding-box distance of
+  §5.9.2; PBA: the path's). Side-file POCV
   coefficient formats aren't read, for the reason in §5.9.2. σ is
   derated by `set_timing_derate -pocvm_coefficient_scale_factor` and
   `-pocvm_guardband`.
@@ -1535,7 +1599,8 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
 #### 5.9.4 LVF moments (STA-113)
 
 - With `ocv_mean_shift`/`ocv_std_dev`/`ocv_skewness` data, arcs carry cumulants:
-  κ1 = μ + mean_shift, κ2 = σ², κ3 = γ·σ³. Path cumulants add.
+  κ1 = μ + mean_shift, κ2 = σ², κ3 = s³, where s is Liberty's `ocv_skewness` (the cube
+  root of the third central moment, in time units; §5.1.5). Path cumulants add.
 - The n-sigma quantile uses the Cornish–Fisher expansion
   `q = κ1 + √κ2·(n + (n² − 1)·γ_p/6)` with `γ_p = κ3/κ2^1.5` (late; early uses −n). It
   is limited to |γ_p| ≤ 1 for stability, with a warning count.
@@ -2272,18 +2337,49 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 
 | Id | Topic | Why we can't just implement it |
 |---|---|---|
-| RES-01 | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
+| RES-01 (done; findings in §9.1) | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
 | RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm |
 | RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
 | RES-05 | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages |
-| RES-06 | Spatially correlated POCV (distance-based sigma correlation) | No public standard data format; needs foundry-style data |
+| RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | Needs licensed simulators (the user's site) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | Needs Monte-Carlo models from the user's PDK |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
+
+### 9.1 RES-01 findings (December 2026)
+
+Sources: the Liberty 2020.09 suite and the SDC 2.2 application note (§12), read only;
+nothing copied. Each finding is written into the section it affects:
+
+- **SDC version.** SDC 2.2 (June 2024) replaces 2.1 as the target. It adds
+  `set_clock_jitter`, `create_generated_clock -preinvert`, `set_load -rise/-fall`,
+  `set_max_capacitance -clock_path/-data_path`, `set_max_delay`/`set_min_delay -probe`
+  and `set_timing_derate` `-min_period`, `-min_pulse_width` and the AOCV/POCV options,
+  and drops `set_min_porosity` (§5.4.5). `sdc_version` is a variable, not a command.
+- **Objects.** SDC defines only five options on `get_*`; the plan's others are
+  extensions. `all_registers -slave_clock_pins` was missing. No pattern means `*`;
+  allowed hierarchy separators; bus names; and implicit object lookup, whose order SDC
+  leaves to tools (§5.4.3).
+- **Semantics.** SDC defines none: the driving-cell and `set_drive` models, exception
+  priority, and the meaning of the new 2.2 options are STA's documented choices, checked
+  against OpenSTA as an external program (§5.4.5, §5.4.6, §5.7). `set_driving_cell` has
+  no `-multiply_by` in SDC; `-reset_path` is an extension.
+- **Liberty LVF.** Spellings confirmed; retain-arc tables added; `sigma_type` defaults
+  to `early_and_late`; LVF tables use ordinary `lu_table_template`s (§5.1.5).
+- **Moment-based LVF.** `ocv_skewness` is the cube root of the third central moment
+  (time units). §5.9.4 had treated it as a dimensionless coefficient; corrected.
+- **Liberty AOCV.** Confirmed `ocv_table_template`/`ocv_derate`/`ocv_derate_factors`
+  with required `rf_type`, `derate_type`, `path_type`; library- or cell-level groups;
+  `default_ocv_derate_group`. Found `ocv_arc_depth` (an arc's depth contribution),
+  now used for path depth (§5.9.2), and `ocv_derate_distance_group`, a distance derate
+  of LVF sigma (§5.9.3; noted under RES-06).
+- **Table variables.** `related_out_total_output_net_capacitance` added (§5.1.2).
+- **Side files.** The Liberty guide maps its AOCV syntax to another tool's AOCV file
+  keywords, but gives no grammar for that file, so §5.9.2's decision stands.
 
 ---
 
@@ -2998,6 +3094,10 @@ carry Synopsys's copyright notice. So:
 - Synopsys's files (such as the sample SDCs) may be redistributed, but only under
   their licence: in their own directory, with that format's `license.txt` and the
   copyright notice, and never mixed into our own files. Ask before adding any.
+- The SDC 2.2 PDF's own front page carries Synopsys's generic proprietary-documentation
+  notice, which reads as stricter than the licence shipped with it. The legal review
+  before the first release (§11) should settle which applies; until then, the
+  documents are only read, as §0 requires anyway.
 
 - IEEE 1801-2018, *Unified Power Format* (UPF 3.1).
 - IEEE 1481-2019, *Integrated Circuit Delay and Power Calculation System* (SPEF).
