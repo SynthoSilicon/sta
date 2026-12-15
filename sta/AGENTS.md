@@ -333,3 +333,11 @@ designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 `read_verilog -netlist -library <lib> cells.v <design>.v` (cells.v must be in
 the same call). `get_instances **` lists only the first occurrence of a
 module instantiated twice until LE-4; walk designs to count occurrences.
+
+Liberty parsing (STA-010) is `liberty::parse_file`/`parse_text` with a
+`liberty::Visitor` (`src/liberty/parser.hpp`): streaming, no syntax tree;
+views stay valid until the call returns, so copy what you keep. Errors come
+back in the `ParseResult` (ids STA-LIB-001…006) for the caller to report;
+use `parse_numbers` for `values`/`index_*` lists. The Nangate45 benchmark
+runs with `STA_BENCH_DATA=<layout_engine>/test_data/ISPD22__final_benchmarks`
+(not in CI); record new measurements in plan §4.8.
