@@ -33,6 +33,23 @@ information or tools we don't have are research issues (§9), as the request ask
   published papers in §12 can be studied for algorithms; code copied from an MIT/BSD
   source must keep its licence notice. Liberty, SDC, UPF and SPEF are implemented from
   their published specifications.
+- **Sources for formats** (the extension is open source). Implementing a file format is
+  fine; what matters is where the knowledge comes from and what lands in the repo:
+  - Use only public sources: specifications published by their owners (under the terms
+    they're published with), open standards (IEEE 1801, IEEE 1481), open-source tools'
+    documentation and behaviour, and published papers.
+  - Never use material obtained under an NDA, a tool licence or a support account (vendor
+    tool manuals, SolvNet-style articles, customer or foundry documents), even if a
+    contributor has access to it.
+  - Never copy a specification's text, tables or example files; describe and test in our
+    own words and with our own generated data (§7).
+  - Commit no third-party library, SDC or other sample file unless its licence allows
+    redistribution; record the licence beside it. Benchmarks read outside data from
+    `STA_BENCH_DATA` instead.
+  - Name vendors' tools only descriptively ("reads Liberty files"); claim no endorsement.
+  - Record each source used, with its licence or terms, in §12 or in the section it
+    informs. Where no public source settles a detail, make the parser tolerant, choose a
+    behaviour, document it, and confirm it later against samples users may share.
 - Performance decisions are backed by a benchmark (§4.8), as LE requires.
 - **Database classes.** Every STA object users can see is a session-only database class
   in `schema_ext.py` (§3.5). Read the "Database classes" part of `AGENTS.md` and LE's
@@ -2247,7 +2264,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 
 | Id | Topic | Why we can't just implement it |
 |---|---|---|
-| RES-01 | Verify vendor formats and tool semantics: exact SDC 2.1 option list (Synopsys TAP-in spec), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), AOCV/POCV side-file grammar, Liberty AOCV/LVF attribute spellings (Liberty User Guide) | Proprietary or licence-gated documents; we need real samples to confirm parsers |
+| RES-01 | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), AOCV/POCV side-file grammar, Liberty AOCV/LVF attribute spellings (the published Liberty reference). **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
 | RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm |
 | RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
@@ -2931,7 +2948,8 @@ plan (the section it affects), and follow-up implementation issues created.
 |---|---|
 | Size: the engine is large; a medium-effort model may drift from the design | Small issues with explicit acceptance; the plan is the source of truth and is updated in PRs; reviews compare PRs with the cited section |
 | Accuracy of Ceff and wire models vs SPICE | Correlation early (M8, right after reports), on open PDK data in CI |
-| Proprietary formats and specs (AOCV/POCV files, LVF, SDC details) | RES-01; parsers written to be tolerant; samples from users |
+| Proprietary formats and specs (AOCV/POCV files, LVF, SDC details) | RES-01, from public sources only (§0 "Sources for formats"); parsers written to be tolerant; samples from users |
+| Legal exposure of an open-source implementation of vendor formats | §0 "Sources for formats": public sources only, nothing copied, no unlicensed sample files, sources recorded; legal review of the published spec terms before the first release |
 | Memory on very large designs (LE's netlist already heavy, #401) | Compact arrays, float storage, lazy indexes, a memory benchmark in STA-140 |
 | Tag explosion from exceptions | States only for `-from` pins and `-through`; a counter in `report_analysis_coverage`; benchmark on exception-heavy SDCs |
 | LE releases needed for LE-1…LE-10 | STA pins an LE branch until a release has them (§8); LE-1, LE-2, LE-3, LE-5 and LE-9 have interims (§6) |
