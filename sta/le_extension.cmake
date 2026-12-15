@@ -6,6 +6,7 @@ le_add_extension(sta
         src/sta.cpp
         src/engine/engine.cpp
         src/incremental/change_tracker.cpp
+        src/liberty/parser.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -17,6 +18,7 @@ le_add_extension(sta
         tests/unit/engine_test.cpp
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp
+        tests/unit/liberty_parser_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
@@ -73,3 +75,14 @@ elseif(NOT sta_parallel STREQUAL "threads")
     message(FATAL_ERROR "STA_PARALLEL must be auto, tbb, threads or serial, not ${STA_PARALLEL}")
 endif()
 message(STATUS "sta: parallel backend ${sta_parallel}")
+
+# Plan §5.1.1: gzip-compressed Liberty files, when zlib is available.
+find_package(ZLIB)
+if(ZLIB_FOUND)
+    target_link_libraries(sta_core PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(sta_core PRIVATE STA_HAVE_ZLIB)
+    if(TARGET sta_tests)
+        target_link_libraries(sta_tests PRIVATE ZLIB::ZLIB)
+        target_compile_definitions(sta_tests PRIVATE STA_HAVE_ZLIB)
+    endif()
+endif()

@@ -585,6 +585,12 @@ measurements, never by intuition. Machine: 8 cores, `max_concurrency 8`.
 | `sta_update_timing` writing 1000 paths (about 50 points each) after an up-to-date update | < 0.5 s |
 | Computed property, e.g. `.sta_max_slack` on 1M pins with `-filter` | < 2 s |
 
+Measured so far (Release build, x86_64 under WSL2):
+
+| Date | Issue | Metric | Result |
+|---|---|---|---|
+| 2026-12-14 | STA-010 | Liberty lexing and parsing, Nangate45 typical CCS (47.3 MB), null visitor, 1 thread | ~400 MB/s (0.12 s), 0 errors; `LibertyParser.BenchNangate45Ccs` with `STA_BENCH_DATA` |
+
 ### 4.9 Tcl conventions
 
 - Three layers, as `AGENTS.md` says: SWIG C functions with plain C types and status
