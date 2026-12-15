@@ -2969,18 +2969,27 @@ Standards and formats:
 - *Liberty User Guides and Reference Manual Suite*, version 2020.09, with its release
   notes, and the CCS timing (v3.4), CCS power (5.0) and CCSN (v1.4) characterization
   guidelines (Synopsys, via TAP-in): NLDM, CCS timing, power and noise, LVF,
-  `ocv_derate`. **Terms:** the Synopsys Open Source License that comes with the
-  download, covering the Liberty specification and its reference implementation. It
-  allows reproducing them and making derivative works, but any derivative work
-  distributed as source must be under that licence too. Our parser is written
-  independently and copies nothing (§0), so it isn't a derivative and keeps its own
-  licence. The licence's patent grant covers Synopsys's own contribution only, not an
-  independent implementation.
-- *Synopsys Design Constraints* specification, version 2.2, and the SDC 1.1–2.1 command
-  definitions (Synopsys, via TAP-in). **Terms:** not yet confirmed; until they are,
-  read only, and nothing copied.
+  `ocv_derate`.
+- *Synopsys Design Constraints* specification, version 2.2, with Synopsys's Tcl SDC
+  parser, its SDC 1.1–2.1 command definitions and sample SDC files (Synopsys, via
+  TAP-in).
 - *ITF* (Interconnect Technology Format) book, 2015.06 (Synopsys, via TAP-in), for
-  parasitic extraction inputs. **Terms:** not yet confirmed, as for SDC.
+  parasitic extraction inputs.
+
+**Terms of the three TAP-in downloads.** Each comes with its own copy of the Synopsys
+Open Source License, naming that format's specification and reference implementation:
+Liberty, SDC and ITF respectively. (ITF's copy omits one patent-termination sentence.)
+It allows reproducing them, making derivative works and distributing them, but a
+derivative distributed as source must be under that licence, ship a copy of it and
+carry Synopsys's copyright notice. So:
+- our code is written independently and copies nothing (§0), so it isn't a derivative
+  and keeps the extension's own licence;
+- the licence's patent grant covers Synopsys's own contribution only, not an
+  independent implementation;
+- Synopsys's files (such as the sample SDCs) may be redistributed, but only kept
+  unmodified-in-licence in their own directory, with that format's `license.txt` and
+  the copyright notice, and never mixed into our own files. Ask before adding any.
+
 - IEEE 1801-2018, *Unified Power Format* (UPF 3.1).
 - IEEE 1481-2019, *Integrated Circuit Delay and Power Calculation System* (SPEF).
 
