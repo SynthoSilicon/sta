@@ -2986,9 +2986,9 @@ carry Synopsys's copyright notice. So:
   and keeps the extension's own licence;
 - the licence's patent grant covers Synopsys's own contribution only, not an
   independent implementation;
-- Synopsys's files (such as the sample SDCs) may be redistributed, but only kept
-  unmodified-in-licence in their own directory, with that format's `license.txt` and
-  the copyright notice, and never mixed into our own files. Ask before adding any.
+- Synopsys's files (such as the sample SDCs) may be redistributed, but only under
+  their licence: in their own directory, with that format's `license.txt` and the
+  copyright notice, and never mixed into our own files. Ask before adding any.
 
 - IEEE 1801-2018, *Unified Power Format* (UPF 3.1).
 - IEEE 1481-2019, *Integrated Circuit Delay and Power Calculation System* (SPEF).
