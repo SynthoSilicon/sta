@@ -234,7 +234,7 @@ sta/
     data/               liberty/ verilog/ sdc/ spef/ upf/ ocv/ spice/ (small, committed)
     golden/             golden report outputs
     gen/                generators for synthetic test data (Python, deterministic)
-  tools/                benchmark runner, Sky130 fetch script, OpenSTA comparison script
+  tools/                benchmark runner, open-PDK fetch script, OpenSTA comparison script
   docs/                 USER_GUIDE.md, COMMANDS.md, OBJECTS.md (every class and property),
                         API.md, PARASITICS.md
   plans/                PROMPT.md, PLAN.md
@@ -2211,9 +2211,10 @@ delay-calc error is separated from upstream slew error.
 
 #### 5.16.8 CI correlation (STA-085)
 
-- `tools/fetch_sky130.sh` (written in STA-080, so every SPICE issue can test locally)
-  downloads the SkyWater SKY130 `sky130_fd_sc_hd` Liberty and cell SPICE netlists and
-  the `sky130_fd_pr` models (Apache-2.0) into a cache directory (`STA_SKY130_DIR`).
+- `tools/fetch_pdk.sh` (written in STA-080, so every SPICE issue can test locally;
+  §7.3a) fetches SKY130 `sky130_fd_sc_hd` Liberty and cell SPICE netlists and the
+  `sky130_fd_pr` models into `STA_PDK_DIR`; the same script fetches GF180MCU and IHP
+  SG13G2. Correlation runs on SKY130 in CI and on the other two locally.
 - A small structural Verilog design (a few register-to-register paths, a clock tree,
   inverters, NANDs, a mux, a latch, an async-reset flop) with a hand-written SPEF.
 - An optional CI job (cached) runs ngspice correlation and checks the tolerances. Locally
@@ -2300,6 +2301,22 @@ libraries, `design_original.v`, `design.sdc`, DEF), LE's `hier/` design and the 
 DEF. `tools/bench.py` runs the scenarios of §4.8 and writes `benchmark_results/*.json`;
 results are compared across commits.
 
+### 7.3a Open PDKs (fetched, not committed)
+
+Three open PDKs, all Apache-2.0, provide real libraries and SPICE models. A fetch script
+(`tools/fetch_pdk.sh <pdk>`, written in STA-080) downloads them
+into a cache directory, `STA_PDK_DIR`, recording each source's commit. Tests that need
+one skip when it's absent.
+
+| PDK | Standard cells | Liberty as shipped | SPICE | Useful for |
+|---|---|---|---|---|
+| SkyWater SKY130 (`google/skywater-pdk` and its `-libs-*` repos) | `sky130_fd_sc_hd` (and hs, ls, ms, lp, hdll) | per-cell `.lib.json` only: complete libraries come from an open_pdks build, which STA-080 chooses and records | `sky130_fd_pr` corners tt/ff/ss/sf/fs and more, **with MOS mismatch models**; per-cell `.spice` netlists | the main correlation PDK (§5.16.8); **CCS-noise libraries** (`ff_n40C_1v95_ccsnoise`, `ss_n40C_1v60_ccsnoise`); many voltages per corner (e.g. ss −40 °C at 1.28–1.76 V) |
+| GlobalFoundries GF180MCU (`google/gf180mcu-pdk`) | `gf180mcu_fd_sc_mcu7t5v0`, `mcu9t5v0` | a library header plus per-cell `.lib` files, assembled by the fetch script | `gf180mcu_fd_pr` corners (statistical MOS sections still to check) | 1.8, 3.3 and 5 V libraries; a second process for correlation |
+| IHP SG13G2 (`IHP-GmbH/IHP-Open-PDK`) | `sg13g2_stdcell` | **complete NLDM libraries** (fast, slow, typ at 1.2 V and 1.5 V nominal) | ngspice models with corner, **statistical and mismatch** libraries | the quickest real Liberty input (no assembly); Monte-Carlo studies |
+
+None ships LVF, CCS timing or AOCV data, so those stay covered by the synthetic
+libraries (§7.1) until a study characterises them (RES-08).
+
 ### 7.4 Reference comparison (optional)
 
 `tools/compare_opensta.py` runs OpenSTA (if installed) as a separate program with the
@@ -2324,7 +2341,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   bumps the lock. Once LE 0.4 (or 0.3.x) ships them, pin the release.
 - **tsan** (nightly): `-DCMAKE_BUILD_TYPE=Debug -fsanitize=thread`, with
   `max_concurrency 8` tests.
-- **spice** (nightly and on demand): ngspice from apt, cached Sky130 (§5.16.8),
+- **spice** (nightly and on demand): ngspice from apt, cached SKY130 (§5.16.8, §7.3a),
   `STA_SPICE=1`.
 - **consumer** (after LE-2/3): builds the consumer extension.
 
@@ -2338,16 +2355,16 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | Id | Topic | Why we can't just implement it |
 |---|---|---|
 | RES-01 (done; findings in §9.1) | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
-| RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm |
+| RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
 | RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
-| RES-05 | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages |
+| RES-05 | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
-| RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | Needs licensed simulators (the user's site) |
-| RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | Needs Monte-Carlo models from the user's PDK |
+| RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
+| RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
-| RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries |
+| RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
 ### 9.1 RES-01 findings (December 2026)
@@ -2871,7 +2888,7 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   and STA's create checks; process runner with a job pool and timeouts; parsers for
   ngspice,
   HSPICE/Xyce `.mt0` and Spectre output (the latter two from captured sample files);
-  `tools/fetch_sky130.sh` (§5.16.8).
+  `tools/fetch_pdk.sh` for SKY130, GF180MCU and IHP SG13G2 (§5.16.8, §7.3a).
 - Acceptance: unit tests on sample netlists and outputs; runner tests with a fake simulator
   script (exit codes, timeouts, parallel limit).
 
@@ -3098,6 +3115,9 @@ carry Synopsys's copyright notice. So:
   notice, which reads as stricter than the licence shipped with it. The legal review
   before the first release (§11) should settle which applies; until then, the
   documents are only read, as §0 requires anyway.
+
+Open PDKs (Apache-2.0; §7.3a): SkyWater SKY130, GlobalFoundries GF180MCU and IHP
+SG13G2, from their GitHub repositories; the fetch script records each commit used.
 
 - IEEE 1801-2018, *Unified Power Format* (UPF 3.1).
 - IEEE 1481-2019, *Integrated Circuit Delay and Power Calculation System* (SPEF).
