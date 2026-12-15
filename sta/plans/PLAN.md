@@ -235,6 +235,7 @@ sta/
     golden/             golden report outputs
     gen/                generators for synthetic test data (Python, deterministic)
   tools/                benchmark runner, open-PDK fetch script, OpenSTA comparison script
+  tools/research/       scripts behind the research findings of §9 (not run by tests)
   docs/                 USER_GUIDE.md, COMMANDS.md, OBJECTS.md (every class and property),
                         API.md, PARASITICS.md
   plans/                PROMPT.md, PLAN.md
@@ -1756,11 +1757,28 @@ See §5.16.6.
   `voltage_map` value for each of the cell's rails equals the instance's rail voltage
   (±1 mV). For multi-rail cells (level shifters), every rail must match.
 - If none matches and `voltage_scaling` is on (the default) and two libraries bracket
-  the voltage (same cell, all other rails equal): interpolate every lookup result
-  linearly in voltage, `d(V) = d1 + (d2 − d1)·(V − V1)/(V2 − V1)`. Applied to delays,
-  slews, constraints, caps and sigmas (not to tables, so each library's thresholds stay
-  valid). Otherwise it is an error (`STA-UPF-021`), and the instance is timed with the
-  nearest library under a warning only if `voltage_scaling nearest` is set.
+  the voltage (same cell, all other rails equal): interpolate every lookup result in
+  voltage, not the tables, so each library's thresholds stay valid. Measured on SKY130
+  (RES-05, §9.2):
+  - **Delays and slews** interpolate `log d` linearly in V:
+    `d(V) = d1·(d2/d1)^((V − V1)/(V2 − V1))`, falling back to linear when either value
+    is ≤ 0 (50 % delays can be negative at slow input slews). This roughly halves
+    linear interpolation's error.
+  - **Constraints, capacitances and sigmas** interpolate linearly.
+  - `voltage_interpolation linear` selects plain linear interpolation for everything,
+    for comparison with other tools.
+  - **Both methods err slow** (delay is convex in V): an interpolated delay is too
+    large at about 90 % of table points. That is pessimistic for setup but
+    **optimistic for hold**. For early (min) analysis, an interpolated delay or slew is
+    therefore scaled by `1 − voltage_interpolation_early_margin` (default 0.04, the
+    p95 of the log method's error at brackets up to 0.15 V wide).
+  - Brackets wider than `voltage_interpolation_max_gap` (default 0.15 V) get a
+    warning (`STA-UPF-022`, once per library pair): at a 0.32 V gap the median
+    error reaches 6–10 %.
+  - `sta_report_mv` lists every interpolated instance with its bracket.
+- With no exact library and no bracket, it is an error (`STA-UPF-021`), and the
+  instance is timed with the nearest library under a warning only if
+  `voltage_scaling nearest` is set.
 - **Cross-domain nets:** a driver at `V_d` and a receiver at `V_r`. The receiver's
   arrival is at `p_r·V_r` on the driver's waveform (0 → `V_d`). For a ramp:
   `shift = (p_r·V_r − p_d·V_d)/V_d · S` (rising; mirrored for falling). If
@@ -2073,7 +2091,8 @@ generated commands make simple inputs and read everything.
 - SI: `si_enabled false`, `si_max_iterations 2`, `si_min_coupling_ratio 0.03`,
   `si_max_aggressors 10`, `si_infinite_windows false`, `si_noise_enabled false`,
   `si_noise_threshold 0.3`.
-- Multi-voltage: `voltage_scaling interpolate`.
+- Multi-voltage: `voltage_scaling interpolate`, `voltage_interpolation log`,
+  `voltage_interpolation_early_margin 0.04`, `voltage_interpolation_max_gap 0.15`.
 - Incremental: `inc_full_threshold 0.3`.
 - Reports: `report_significant_digits 3`.
 - Results: `result_retention 1`, `path_max_paths 10`, `path_nworst 1`,
@@ -2358,7 +2377,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
 | RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
-| RES-05 | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
+| RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
@@ -2397,6 +2416,54 @@ nothing copied. Each finding is written into the section it affects:
 - **Table variables.** `related_out_total_output_net_capacitance` added (§5.1.2).
 - **Side files.** The Liberty guide maps its AOCV syntax to another tool's AOCV file
   keywords, but gives no grammar for that file, so §5.9.2's decision stands.
+
+
+### 9.2 RES-05 findings: interpolating between voltages (December 2026)
+
+**Method.** `tools/research/res05_voltage_interpolation.py` fetches 34 SKY130
+`sky130_fd_sc_hd` cells (inverters, buffers and clock buffers at several drives, NAND/NOR,
+AOI/OAI, XOR, muxes, adders, a tristate buffer, a delay cell, five flops and latches)
+from the per-cell Liberty JSON at a pinned commit. It uses the two corners that have
+several voltages: ss −40 °C (1.28, 1.35, 1.40, 1.44, 1.60, 1.76 V) and ff −40 °C (1.56,
+1.65, 1.76, 1.95 V). For each inner voltage it predicts every table point from the
+bracketing libraries and compares the prediction with the real library. That is about
+9,600 delay and 9,600 slew points, 440 constraint points and 260 pin capacitances per
+voltage. Delays and slews are compared relative to max(|real|, 10 ps); constraints in
+ps.
+
+**Results** (median / p95 error):
+
+| Corner, target (bracket) | Delay, linear | Delay, log | Delay, quadratic | Constraint ≤ 1.5 ns slews, linear / log (ps) |
+|---|---|---|---|---|
+| ss −40 °C, 1.35 V (1.28–1.40) | 4.3 % / 8.4 % | 2.1 % / 3.5 % | 1.1 % / 2.2 % | 55 / 158, 26 / 91 |
+| ss −40 °C, 1.40 V (1.35–1.44) | 1.9 % / 4.3 % | 1.0 % / 3.9 % | 1.0 % / 2.1 % | 16 / 51, 8 / 23 |
+| ss −40 °C, 1.44 V (1.40–1.60) | 3.2 % / 5.9 % | 2.0 % / 3.2 % | 1.7 % / 3.7 % | 24 / 79, 14 / 45 |
+| ss −40 °C, 1.60 V (1.44–1.76) | 10.5 % / 18.0 % | 5.7 % / 9.9 % | 6.2 % / 14.0 % | 47 / 136, 28 / 66 |
+| ff −40 °C, 1.65 V (1.56–1.76) | 1.6 % / 3.1 % | 0.9 % / 2.1 % | 0.4 % / 1.0 % | 3 / 11, 2 / 9 |
+| ff −40 °C, 1.76 V (1.65–1.95) | 2.5 % / 6.6 % | 1.5 % / 4.7 % | 0.7 % / 1.7 % | 5 / 20, 4 / 19 |
+
+Slews behave like delays. Pin capacitances are within 1 % (median) by any method.
+
+**Conclusions:**
+- **Error grows with the bracket's width and towards low voltage.** At gaps of 0.1 V or
+  less, log interpolation is within about 2 % (median) and 4 % (p95); at 0.32 V it
+  reaches 6 % and 10 %.
+- **Interpolated delays are too slow** at 87–99 % of points, by both linear and log
+  methods, because delay is convex in V. That is safe for setup and unsafe for hold,
+  hence the early margin in §5.11.4.
+- **Quadratic interpolation** through a third library is best when the third library is
+  close, but unstable otherwise (maxima of 40–190 % in the ss rows). It isn't the
+  default; it could become an option if users ask.
+- **Constraint tables are noisy in voltage.** In the ss corner, 19–23 % of constraint
+  points (mostly at 5–10 ns transitions) don't lie between their neighbours' values, so
+  no voltage interpolation can match them. Errors of tens of ps on setup and hold at
+  slow corners are the library's, not the method's. `sta_report_mv` warns when
+  constraints come from interpolated libraries.
+- **Other PDKs.** GF180MCU's voltages (1.62/3.0/4.5 V and similar) are too far apart
+  for this study, and IHP SG13G2 has only two voltages per corner.
+
+**Still open in RES-05:** IR-drop-aware timing (per-instance voltage annotation) needs
+an IR-drop data source and SPICE validation.
 
 ---
 
