@@ -429,6 +429,7 @@ netlists, command, options, step, criteria) with child lists `models`
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
 | `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
 | `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
+| `StaVoltageModel` | root | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `libraries`, `rail`, `voltage_min`/`voltage_max`, `source`, `correlation_run`, `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_update_timing` brings timing up to date and writes one
@@ -1756,29 +1757,31 @@ See §5.16.6.
 - **Library selection per instance and corner:** a library containing the cell whose
   `voltage_map` value for each of the cell's rails equals the instance's rail voltage
   (±1 mV). For multi-rail cells (level shifters), every rail must match.
-- If none matches and `voltage_scaling` is on (the default) and two libraries bracket
-  the voltage (same cell, all other rails equal): interpolate every lookup result in
-  voltage, not the tables, so each library's thresholds stay valid. Measured on SKY130
-  (RES-05, §9.2):
-  - **Delays and slews** interpolate `log d` linearly in V:
-    `d(V) = d1·(d2/d1)^((V − V1)/(V2 − V1))`, falling back to linear when either value
-    is ≤ 0 (50 % delays can be negative at slow input slews). This roughly halves
-    linear interpolation's error.
-  - **Constraints, capacitances and sigmas** interpolate linearly.
-  - `voltage_interpolation linear` selects plain linear interpolation for everything,
-    for comparison with other tools.
-  - **Both methods err slow** (delay is convex in V): an interpolated delay is too
-    large at about 90 % of table points. That is pessimistic for setup but
-    **optimistic for hold**. For early (min) analysis, an interpolated delay or slew is
-    therefore scaled by `1 − voltage_interpolation_early_margin` (default 0.04, the
-    p95 of the log method's error at brackets up to 0.15 V wide).
-  - Brackets wider than `voltage_interpolation_max_gap` (default 0.15 V) get a
-    warning (`STA-UPF-022`, once per library pair): at a 0.32 V gap the median
-    error reaches 6–10 %.
-  - `sta_report_mv` lists every interpolated instance with its bracket.
-- With no exact library and no bracket, it is an error (`STA-UPF-021`), and the
-  instance is timed with the nearest library under a warning only if
-  `voltage_scaling nearest` is set.
+- **Between library voltages only after analysis.** An instance whose rail voltage has
+  no exact library is timed by interpolating between two bracketing libraries (same
+  cell, all other rails equal) only when `voltage_scaling interpolate` is set **and**
+  a `StaVoltageModel` (§5.11.6) covers those libraries and that voltage. There are no
+  default margins or gap limits: every number used comes from an analysis of the
+  user's own libraries. Otherwise it is an error (`STA-UPF-021`, naming the libraries
+  and voltage and the command to analyse them). `voltage_scaling` is `exact` by
+  default, so designs whose rails all have exact libraries need no analysis;
+  `nearest` times with the nearest library under a warning, for exploration only.
+  IR-drop-aware timing (per-instance voltages, RES-05) goes through the same gate.
+- **How it interpolates.** Lookup results are interpolated in voltage, not the tables,
+  so each library's thresholds stay valid. The model's `method` says how: `log`
+  (`d(V) = d1·(d2/d1)^((V − V1)/(V2 − V1))`, linear when either value is ≤ 0, since
+  50 % delays can be negative at slow input slews) or `linear`, chosen by the analysis
+  as the one with the smaller p95 error. Constraints, capacitances and sigmas are
+  always linear.
+- **Margins from the model.** Interpolated delays and slews are scaled by
+  `1 + late_margin` for late analysis and `1 − early_margin` for early analysis, with
+  the margins the model measured (§5.11.6). On SKY130 interpolation errs slow at about
+  90 % of points (RES-05, §9.2), so the early margin is the one that matters for hold;
+  the model measures both, since other libraries may differ.
+- **Range.** A voltage outside the model's validated range, or a bracket wider than its
+  `max_gap`, is an error, not an extrapolation.
+- `sta_report_mv` lists every interpolated instance with its bracket, model, method
+  and margins, and warns when its constraints come from interpolated libraries.
 - **Cross-domain nets:** a driver at `V_d` and a receiver at `V_r`. The receiver's
   arrival is at `p_r·V_r` on the driver's waveform (0 → `V_d`). For a ramp:
   `shift = (p_r·V_r − p_d·V_d)/V_d · S` (rising; mirrored for falling). If
@@ -1800,6 +1803,39 @@ See §5.16.6.
   isolation cell);
 - always-on cells on switched supplies;
 - `set_variation` range violations.
+
+#### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)
+
+A `StaVoltageModel` records how accurately a set of libraries interpolates in voltage.
+It is made only by analysis, never by hand (`tcl_create` off), and an update check lets
+users raise its margins but never lower them or widen its range.
+
+| Field | Meaning |
+|---|---|
+| `libraries` | the StaLibrary list, sorted by voltage, that differ only in that rail's voltage (same cells, process and temperature; checked) |
+| `rail`, `voltage_min`, `voltage_max` | the rail and the validated range |
+| `source` | `leave_one_out` or `spice`; `correlation_run` (StaCorrelationRun) for SPICE |
+| `method` | `log` or `linear` (the smaller p95 delay error) |
+| `max_gap` | the widest bracket the analysis measured |
+| `delay_*`, `slew_*`, `constraint_*`, `capacitance_*` | median, p95, max error and the share of points interpolated too slow |
+| `early_margin`, `late_margin` | p95 of the one-sided error that makes early (late) analysis optimistic, for delays and slews |
+| `cells`, `points` | what was measured |
+
+Two ways to make one:
+
+- **`sta_analyze_voltage_scaling -libraries libs ?-cells pattern?`**: the
+  leave-one-out check of RES-05, in C++. Each inner library is predicted from its
+  neighbours at its own index points and compared. It needs three or more libraries;
+  with two it fails and points to the SPICE check. It measures brackets twice as wide
+  as the ones used in timing, so its margins are conservative. It takes seconds and
+  reads only the library objects.
+- **`sta_run_spice_library_check`** (§5.16.9), given voltages between the libraries':
+  SPICE values at those voltages are the truth, so the model measures exactly the
+  brackets used in timing, and also how far the libraries themselves are from the
+  SPICE models.
+
+Each run replaces any earlier model for the same libraries. `sta_report_voltage_models`
+prints them.
 
 ### 5.12 Incremental timing (STA-090…092)
 
@@ -2062,7 +2098,8 @@ generated commands make simple inputs and read everything.
 | Timing | `sta_update_timing` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
-| SPICE | `sta_write_spice_decks`, `sta_run_spice_correlation`, `sta_read_spice_correlation`, `sta_report_spice_correlation` |
+| SPICE | `sta_write_spice_decks`, `sta_run_spice_correlation`, `sta_read_spice_correlation`, `sta_report_spice_correlation`, `sta_run_spice_library_check` |
+| Voltage models | `sta_analyze_voltage_scaling`, `sta_report_voltage_models` |
 | Messages | `sta_suppress_message`, `sta_unsuppress_message`, `sta_set_message_limit`, `sta_report_messages` |
 
 **Generated by LE for STA's classes, and how STA uses them**
@@ -2091,8 +2128,8 @@ generated commands make simple inputs and read everything.
 - SI: `si_enabled false`, `si_max_iterations 2`, `si_min_coupling_ratio 0.03`,
   `si_max_aggressors 10`, `si_infinite_windows false`, `si_noise_enabled false`,
   `si_noise_threshold 0.3`.
-- Multi-voltage: `voltage_scaling interpolate`, `voltage_interpolation log`,
-  `voltage_interpolation_early_margin 0.04`, `voltage_interpolation_max_gap 0.15`.
+- Multi-voltage: `voltage_scaling exact` (`interpolate` needs voltage models, §5.11.6;
+  margins and limits have no defaults).
 - Incremental: `inc_full_threshold 0.3`.
 - Reports: `report_significant_digits 3`.
 - Results: `result_retention 1`, `path_max_paths 10`, `path_nworst 1`,
@@ -2238,6 +2275,34 @@ delay-calc error is separated from upstream slew error.
   inverters, NANDs, a mux, a latch, an async-reset flop) with a hand-written SPEF.
 - An optional CI job (cached) runs ngspice correlation and checks the tolerances. Locally
   it is skipped unless `STA_SPICE=1` and ngspice is on `PATH`.
+
+
+#### 5.16.9 Library check (STA-086)
+
+A design-independent utility that characterises chosen library cells in SPICE and
+compares the results with Liberty:
+
+```
+sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
+    ?-voltages {list}? ?-points corners|diagonal|all? ?-quantities {delay slew constraint}?
+    -dir d ?-jobs n?
+```
+
+- For each cell, arc and chosen index point (`corners`: the table's corner points;
+  `diagonal`: corners plus the diagonal; `all`), it writes an arc deck (§5.16.2): the
+  cell's subckt from the setup, a PWL ramp of the index slew at the library's slew
+  thresholds, a lumped load of the index capacitance, side inputs sensitized
+  (§5.16.4), supplies at the voltage, and `.temp` from the library's
+  `nom_temperature`. Constraints use the bisection of §5.16.5.
+- **At a library's own voltage**, results are compared with that library's tables: a
+  check of the library against the SPICE models.
+- **At other voltages** (`-voltages`, inside the libraries' range), results are
+  compared with interpolation between the bracketing libraries, by both methods, and
+  the run makes a `StaVoltageModel` with `source spice` (§5.11.6).
+- Results are a `StaCorrelationRun` with one `StaCorrelationResult` per quantity
+  (`quantity` `library_delay`, `library_slew`, `library_constraint`), reported by
+  `sta_report_spice_correlation`. Runs use the runner of §5.16.7, at most
+  `max_concurrency` simulator processes at once.
 
 ---
 
@@ -2450,7 +2515,7 @@ Slews behave like delays. Pin capacitances are within 1 % (median) by any method
   reaches 6 % and 10 %.
 - **Interpolated delays are too slow** at 87–99 % of points, by both linear and log
   methods, because delay is convex in V. That is safe for setup and unsafe for hold,
-  hence the early margin in §5.11.4.
+  hence measured early margins in §5.11.4.
 - **Quadratic interpolation** through a third library is best when the third library is
   close, but unstable otherwise (maxima of 40–190 % in the ss rows). It isn't the
   default; it could become an option if users ask.
@@ -2461,6 +2526,14 @@ Slews behave like delays. Pin capacitances are within 1 % (median) by any method
   constraints come from interpolated libraries.
 - **Other PDKs.** GF180MCU's voltages (1.62/3.0/4.5 V and similar) are too far apart
   for this study, and IHP SG13G2 has only two voltages per corner.
+
+**Only SKY130.** The numbers above are for one 130 nm process at two corners; libraries
+closer to threshold (low-voltage advanced nodes) should interpolate worse, others
+better. Delay's convexity in V (and in log V) above threshold makes "errs slow" likely
+to hold generally, but not its size. So STA ships no default margins or gap limits:
+interpolation needs a voltage model measured on the user's libraries (§5.11.6), by the
+leave-one-out check above or by SPICE (STA-086), which also gives the second process
+(IHP SG13G2).
 
 **Still open in RES-05:** IR-drop-aware timing (per-instance voltage annotation) needs
 an IR-drop data source and SPICE validation.
@@ -2499,12 +2572,12 @@ M4: STA-040 (needs 017, 030) → STA-041 → {STA-042, STA-043}
 M5: STA-050 (needs 021, 040, 041) → STA-051 → {STA-052, STA-053}
 M6: STA-060 (needs 050, 032) → STA-061 → STA-062 → {STA-063, STA-064, STA-065, STA-067} → STA-066 (needs 067) ; STA-068 after 062
 M7: STA-070 (needs 062, 067) → {STA-069, STA-071} → STA-072 ; STA-073 (needs 069; LE-5)
-M8: STA-080 → STA-081 → STA-082 → STA-083 → STA-084 → STA-085
+M8: STA-080 → STA-081 → STA-082 → STA-083 → {STA-084 → STA-085, STA-086}
 M9: STA-090 → STA-091 → STA-092
 M10: STA-100 (needs 091; LE-2/LE-3 for the consumer test)
 M11: STA-110 → {STA-111, STA-112} → STA-113 ; STA-114 (needs 111, 112, 066)
 M12: STA-120 → STA-121 → {STA-122, STA-123} → STA-124 (needs 084)
-M13: STA-130 → STA-131 → STA-132 → STA-133
+M13: STA-130 → STA-131 → STA-132 → STA-133 (needs 134) ; STA-134 (needs 017, 086)
 M14: STA-140, STA-141, STA-142 (continuous; close at the end)
 ```
 
@@ -2987,6 +3060,14 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 - Acceptance: the nightly job runs end to end; delay correlation within the initial
   tolerance (5 % mean, 10 % max on stages), adjusted by RES-09.
 
+**STA-086 · SPICE library check** · M8 · area:spice · depends STA-083, STA-017
+- Scope: §5.16.9, `sta_run_spice_library_check`; arc decks without a design; library
+  results in `StaCorrelationRun`. The voltage model it makes comes with STA-134.
+- Acceptance: on SKY130 with ngspice (`STA_SPICE=1`), `inv_1`, `nand2_1` and `dfxtp_1`
+  at the tt library's voltage match its tables within the RES-09 tolerances; a run at
+  an in-between voltage on IHP SG13G2 (two libraries per corner) gives the interpolation
+  error there, recorded in §9.2 as the second process.
+
 #### M9 Incremental
 
 **STA-090 · Change tracking** · M9 · area:incremental · depends STA-036, STA-061
@@ -3096,10 +3177,22 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 - Acceptance: voltages per scenario by precedence; OFF domain handling; isolation
   constants.
 
-**STA-133 · Multi-voltage timing, MV checks and `sta_report_mv`** · M13 · area:upf · depends STA-132, STA-050
-- Scope: §5.11.4–5.11.5; MV decks use per-supply sources (§5.16.3).
-- Acceptance: library selection by voltage; interpolation between 0.9 V and 0.72 V
-  libraries vs hand values; the cross-domain shift; each MV check triggered by a fixture.
+**STA-133 · Multi-voltage timing, MV checks and `sta_report_mv`** · M13 · area:upf · depends STA-132, STA-050, STA-134
+- Scope: §5.11.4–5.11.5; MV decks use per-supply sources (§5.16.3); interpolation only
+  through a voltage model, with its method and margins.
+- Acceptance: library selection by voltage; `voltage_scaling interpolate` without a
+  model fails with `STA-UPF-021`; with one, interpolation between 0.9 V and 0.72 V
+  libraries vs hand values including the margins; outside the model's range or gap is
+  an error; the cross-domain shift; each MV check triggered by a fixture.
+
+**STA-134 · Voltage models** · M13 · area:upf · depends STA-017, STA-086
+- Scope: §5.11.6; `StaVoltageModel` (made only by analysis; its update check only
+  raises margins); `sta_analyze_voltage_scaling` (leave-one-out, ≥ 3 libraries); the
+  model from a `sta_run_spice_library_check` run; `sta_report_voltage_models`.
+- Acceptance: leave-one-out on SKY130 ss −40 °C reproduces §9.2's statistics (from the
+  research script) within 0.1 %; two libraries fail with a pointer to the SPICE check;
+  libraries that differ in more than voltage are refused; margins can be raised but not
+  lowered.
 
 #### M14 Hardening
 
