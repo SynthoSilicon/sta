@@ -44,6 +44,15 @@ expect "kind" [get_properties [lindex $tables 0] .kind] CELL_RISE
 set values [get_properties [lindex $tables 0] .values]
 expect "first value of INV_X1's first table" [format %.6g [expr {[lindex $values 0] * 1e9}]] 0.0272
 expect "25 values" [llength $values] 25
+# A path through lists reads every object it reaches (layout_engine #454).
+expect "every pin's name" [lsort [get_properties $inv .pins.name]] {A Z}
+set all_values [get_properties $inv .arcs.tables.values]
+expect "a list of values per table" [llength $all_values] 4
+expect "the path gives the table's values" [lindex $all_values 0] $values
+expect "every table has 25 values" [lsort -unique [lmap v $all_values {llength $v}]] 25
+# Plain doubles read back exactly, not as six decimals.
+expect "distance unit in metres" [expr {[get_properties sta_library:sta_tt_0p9v .distance_unit] == 1e-6}] 1
+expect "first value in SI" [expr {[lindex $values 0] == 0.0272 * 1e-9}] 1
 # The library's units read in user units: 1 ns and 1 pF.
 expect "time unit" [expr {[get_properties sta_library:sta_tt_0p9v .time_unit] == 1}] 1
 expect "capacitance unit" [expr {[get_properties sta_library:sta_tt_0p9v .capacitance_unit] == 1}] 1
