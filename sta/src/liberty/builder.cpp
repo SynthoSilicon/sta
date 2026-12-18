@@ -136,6 +136,40 @@ namespace sta::liberty
             return kinds;
         }
 
+        // A timing group's table group: its kind and statistic, from an
+        // LVF prefix (ocv_sigma_cell_rise is CELL_RISE, SIGMA).
+        std::optional<std::pair<le::StaTableKind, le::StaTableStatistic>> timing_table(std::string_view name)
+        {
+            using S = le::StaTableStatistic;
+            static const std::array<std::pair<std::string_view, S>, 4> prefixes{{
+                {"ocv_sigma_", S::SIGMA},
+                {"ocv_mean_shift_", S::MEAN_SHIFT},
+                {"ocv_std_dev_", S::STD_DEV},
+                {"ocv_skewness_", S::SKEWNESS},
+            }};
+            S statistic = S::NOMINAL;
+            for (const auto &[prefix, s] : prefixes)
+                if (name.starts_with(prefix))
+                {
+                    name.remove_prefix(prefix.size());
+                    statistic = s;
+                    break;
+                }
+            auto it = table_kinds().find(name);
+            if (it == table_kinds().end())
+                return std::nullopt;
+            using K = le::StaTableKind;
+            if (statistic != S::NOMINAL && (it->second == K::RISE_PROPAGATION || it->second == K::FALL_PROPAGATION ||
+                                            it->second >= K::RECEIVER_CAPACITANCE1_RISE))
+                return std::nullopt;
+            return std::pair{it->second, statistic};
+        }
+
+        bool is_constraint(le::StaTableKind kind)
+        {
+            return kind == le::StaTableKind::RISE_CONSTRAINT || kind == le::StaTableKind::FALL_CONSTRAINT;
+        }
+
         bool is_receiver_capacitance(le::StaTableKind kind)
         {
             using K = le::StaTableKind;
@@ -179,6 +213,11 @@ namespace sta::liberty
             std::array<std::optional<std::string>, 3> index;
             std::vector<std::string> values;
             int line = 0;
+            le::StaTableStatistic statistic = le::StaTableStatistic::NOMINAL;
+            le::StaSigmaType sigma_type = le::StaSigmaType::EARLY_AND_LATE;
+            std::optional<le::StaOcvRfType> rf_type;          // ocv_derate_factors
+            std::optional<le::StaOcvDerateType> derate_type;
+            std::optional<le::StaOcvPathType> path_type;
             std::string name;                 // a driver waveform's driver_waveform_name
             std::string when;                 // a pin receiver_capacitance group's when
             std::vector<VectorSpec> vectors;  // CCS output current
@@ -187,6 +226,14 @@ namespace sta::liberty
         struct TimingSpec
         {
             std::vector<Attribute> attributes;
+            std::vector<TableSpec> tables;
+            int line = 0;
+        };
+
+        // An ocv_derate group as written.
+        struct OcvDerateSpec
+        {
+            std::string name;
             std::vector<TableSpec> tables;
             int line = 0;
         };
@@ -253,6 +300,7 @@ namespace sta::liberty
             std::vector<ModeSpec> modes;
             std::map<std::string, BusType, std::less<>> types;
             int line = 0;
+            std::map<std::string, int> derate_lines; // ocv_derate_group, ocv_derate_distance_group
         };
 
         // Shares equal arrays: one SharedArray per distinct content.
@@ -293,6 +341,7 @@ namespace sta::liberty
             ccs_table,
             ccs_vector,
             receiver_capacitance,
+            ocv_derate,
             pg_pin,
             sequential,
             mode_definition,
@@ -394,6 +443,16 @@ namespace sta::liberty
                     else
                         ctx = skip_group("receiver_capacitance", name);
                     break;
+                case Ctx::ocv_derate:
+                    if (name == "ocv_derate_factors")
+                    {
+                        derate_.tables.push_back(TableSpec{le::StaTableKind::OCV_DERATE_FACTORS, arg0, {}, {}, loc.line});
+                        table_ = &derate_.tables.back();
+                        ctx = Ctx::table;
+                    }
+                    else
+                        ctx = skip_group("ocv_derate", name);
+                    break;
                 case Ctx::ccs_table:
                     if (name == "vector")
                     {
@@ -417,13 +476,14 @@ namespace sta::liberty
                         ctx = skip_group("mode_definition", name);
                     break;
                 case Ctx::timing:
-                    if (auto kind = table_kinds().find(name); kind != table_kinds().end())
+                    if (auto kind = timing_table(name))
                     {
-                        if (is_receiver_capacitance(kind->second) && skip_ccs())
+                        if (is_receiver_capacitance(kind->first) && skip_ccs())
                             ctx = Ctx::skip;
                         else
                         {
-                            timing_->tables.push_back(TableSpec{kind->second, arg0, {}, {}, loc.line});
+                            timing_->tables.push_back(TableSpec{kind->first, arg0, {}, {}, loc.line});
+                            timing_->tables.back().statistic = kind->second;
                             table_ = &timing_->tables.back();
                             ctx = Ctx::table;
                         }
@@ -482,6 +542,9 @@ namespace sta::liberty
                     if (stack_.back() == Ctx::library)
                         finish_driver_waveform();
                     table_ = nullptr;
+                    break;
+                case Ctx::ocv_derate:
+                    finish_ocv_derate(stack_.back() == Ctx::library ? library_->ocv_derates : cell_.build.ocv_derates);
                     break;
                 default:
                     break;
@@ -547,6 +610,7 @@ namespace sta::liberty
                 case Ctx::ccs_table: return "output_current";
                 case Ctx::ccs_vector: return "vector";
                 case Ctx::receiver_capacitance: return "receiver_capacitance";
+                case Ctx::ocv_derate: return "ocv_derate";
                 case Ctx::pg_pin: return "pg_pin";
                 case Ctx::sequential: return "sequential";
                 case Ctx::mode_definition: return "mode_definition";
@@ -614,6 +678,9 @@ namespace sta::liberty
                 pending_.clear();
                 waveform_uses_.clear();
                 skipped_ccs_ = false;
+                derate_lines_.clear();
+                default_derate_line_ = default_distance_line_ = 0;
+                data.ocv_arc_depth = 1.0;
             }
 
             Ctx library_group(std::string_view name, const std::string &arg0, const Location &loc)
@@ -659,6 +726,8 @@ namespace sta::liberty
                     bus_types_[arg0] = BusType{};
                     return Ctx::type;
                 }
+                if (name == "ocv_derate")
+                    return start_ocv_derate(arg0, loc);
                 if (name == "normalized_driver_waveform")
                 {
                     if (skip_ccs())
@@ -734,6 +803,8 @@ namespace sta::liberty
                     cell_.sequentials.push_back(std::move(spec));
                     return Ctx::sequential;
                 }
+                if (name == "ocv_derate")
+                    return start_ocv_derate(arg0, loc);
                 if (name == "mode_definition")
                 {
                     ModeSpec mode;
@@ -742,6 +813,12 @@ namespace sta::liberty
                     return Ctx::mode_definition;
                 }
                 return skip_group("cell", name);
+            }
+
+            Ctx start_ocv_derate(const std::string &name, const Location &loc)
+            {
+                derate_ = OcvDerateSpec{name, {}, loc.line};
+                return Ctx::ocv_derate;
             }
 
             Ctx start_receiver_capacitance()
@@ -807,6 +884,7 @@ namespace sta::liberty
                         unsupported("receiver_capacitance", name);
                     break;
                 case Ctx::ccs_table: unsupported("output_current", name); break;
+                case Ctx::ocv_derate: unsupported("ocv_derate", name); break;
                 case Ctx::pg_pin: pg_pin_attribute(name, values, line); break;
                 case Ctx::sequential:
                     cell_.sequentials.back().attributes.push_back(Attribute{std::string(name), std::move(values), line});
@@ -934,6 +1012,21 @@ namespace sta::liberty
                     data.default_wire_load_selection = trim(v);
                 else if (name == "default_operating_conditions")
                     data.default_operating_conditions = trim(v);
+                else if (name == "default_ocv_derate_group")
+                {
+                    data.default_ocv_derate_group = trim(v);
+                    default_derate_line_ = line;
+                }
+                else if (name == "default_ocv_derate_distance_group")
+                {
+                    data.default_ocv_derate_distance_group = trim(v);
+                    default_distance_line_ = line;
+                }
+                else if (name == "ocv_arc_depth")
+                {
+                    if (auto n = number(v, line, name))
+                        data.ocv_arc_depth = *n;
+                }
                 else if (name.starts_with("k_"))
                 {
                     if (auto n = number(v, line, name))
@@ -1064,6 +1157,16 @@ namespace sta::liberty
                     data.footprint = trim(v);
                 else if (name == "clock_gating_integrated_cell")
                     data.clock_gating = trim(v);
+                else if (name == "ocv_derate_group" || name == "ocv_derate_distance_group")
+                {
+                    (name == "ocv_derate_group" ? data.ocv_derate_group : data.ocv_derate_distance_group) = trim(v);
+                    cell_.derate_lines[std::string(name)] = line;
+                }
+                else if (name == "ocv_arc_depth")
+                {
+                    if (auto n = number(v, line, name))
+                        data.ocv_arc_depth = *n;
+                }
                 else
                     unsupported("cell", name);
             }
@@ -1077,9 +1180,40 @@ namespace sta::liberty
                     table.index[name.back() - '1'] = values[0];
                 else if (name == "driver_waveform_name" && table.kind == le::StaTableKind::NORMALIZED_DRIVER_WAVEFORM)
                     table.name = trim(values[0]);
+                else if (name == "sigma_type" && table.statistic != le::StaTableStatistic::NOMINAL)
+                {
+                    // The reference leaves sigma_type out of constraint
+                    // tables: counted and ignored there.
+                    if (is_constraint(table.kind))
+                        unsupported("ocv_constraint_table", name);
+                    else if (auto t = le::sta_sigma_type_from_string(upper(trim(values[0]))))
+                        table.sigma_type = *t;
+                    else
+                        error(bad_value_id, line, std::format("sigma_type '{}' isn't early, late or early_and_late", trim(values[0])));
+                }
+                else if (table.kind == le::StaTableKind::OCV_DERATE_FACTORS && (name == "rf_type" || name == "derate_type" || name == "path_type"))
+                {
+                    const std::string word = upper(trim(values[0]));
+                    bool ok = false;
+                    if (name == "rf_type")
+                    {
+                        if (auto t = le::sta_ocv_rf_type_from_string(word))
+                            table.rf_type = *t, ok = true;
+                    }
+                    else if (name == "derate_type")
+                    {
+                        if (auto t = le::sta_ocv_derate_type_from_string(word))
+                            table.derate_type = *t, ok = true;
+                    }
+                    else if (auto t = le::sta_ocv_path_type_from_string(word))
+                        table.path_type = *t, ok = true;
+                    if (!ok)
+                        error(bad_value_id, line,
+                              std::format("{} '{}' isn't one of {}", name, trim(values[0]),
+                                          name == "rf_type" ? "rise, fall, rise_and_fall" : name == "derate_type" ? "early, late" : "clock, data, clock_and_data"));
+                }
                 else
                     unsupported("table", name);
-                (void)line;
             }
 
             void vector_attribute(std::string_view name, const std::vector<std::string> &values, int line)
@@ -1455,6 +1589,7 @@ namespace sta::liberty
                 infer_senses();
 
                 library_->cells.push_back(std::move(cell_.build));
+                derate_lines_.push_back(std::move(cell_.derate_lines));
             }
 
             // ---- expressions and sequentials (plan §5.1.3) ----
@@ -1951,6 +2086,11 @@ namespace sta::liberty
                     }
                     else if (a.name == "sdf_cond")
                         base.data.sdf_cond = trim(v);
+                    else if (a.name == "ocv_arc_depth")
+                    {
+                        if (auto n = number(v, a.line, a.name))
+                            base.data.ocv_arc_depth = *n;
+                    }
                     else if (a.name == "mode")
                     {
                         base.data.mode_name = trim(a.values[0]);
@@ -1960,6 +2100,15 @@ namespace sta::liberty
                     else
                         unsupported("timing", a.name);
                 }
+                for (std::size_t i = 0; i < timing.tables.size(); ++i)
+                    for (std::size_t j = 0; j < i; ++j)
+                    {
+                        const TableSpec &a = timing.tables[i], &b = timing.tables[j];
+                        if (a.statistic != le::StaTableStatistic::NOMINAL && a.kind == b.kind && a.statistic == b.statistic &&
+                            a.sigma_type == b.sigma_type)
+                            error(bad_table_id, a.line, std::format("the timing group has two {} {} tables with sigma_type {}",
+                                                                    le::to_string(a.statistic), le::to_string(a.kind), le::to_string(a.sigma_type)));
+                    }
                 for (const TableSpec &spec : timing.tables)
                     if (auto table = spec.kind == le::StaTableKind::OUTPUT_CURRENT_RISE || spec.kind == le::StaTableKind::OUTPUT_CURRENT_FALL
                                          ? make_ccs_table(spec)
@@ -2062,11 +2211,18 @@ namespace sta::liberty
                           std::format("{} has {} values; its indexes need {}", spec.template_name, values.size(), expected));
                     return std::nullopt;
                 }
-                const double value_scale = is_receiver_capacitance(spec.kind) ? lib.capacitance_unit : lib.time_unit;
+                const double value_scale = is_receiver_capacitance(spec.kind)                  ? lib.capacitance_unit
+                                           : spec.kind == le::StaTableKind::OCV_DERATE_FACTORS ? 1.0
+                                                                                               : lib.time_unit;
                 for (double &v : values)
                     v *= value_scale;
                 table.name = spec.name;
                 table.when = spec.when;
+                table.statistic = spec.statistic;
+                table.sigma_type = spec.sigma_type;
+                table.rf_type = spec.rf_type.value_or(le::StaOcvRfType::RISE_AND_FALL);
+                table.derate_type = spec.derate_type.value_or(le::StaOcvDerateType::EARLY);
+                table.path_type = spec.path_type.value_or(le::StaOcvPathType::CLOCK_AND_DATA);
                 table.index_1 = arrays_.get(std::move(index[0]));
                 table.index_2 = arrays_.get(std::move(index[1]));
                 table.index_3 = arrays_.get(std::move(index[2]));
@@ -2237,6 +2393,98 @@ namespace sta::liberty
                 return table;
             }
 
+            // At the end of an ocv_derate group: its tables, checked; a
+            // group of the same name in the same place is replaced.
+            void finish_ocv_derate(std::vector<OcvDerateBuild> &groups)
+            {
+                const OcvDerateSpec &spec = derate_;
+                OcvDerateBuild group;
+                group.data.name = spec.name;
+                group.line = spec.line;
+                if (spec.tables.empty())
+                    return error(bad_value_id, spec.line, std::format("ocv_derate {} has no ocv_derate_factors", spec.name));
+                for (const TableSpec &t : spec.tables)
+                {
+                    if (!t.rf_type || !t.derate_type || !t.path_type)
+                    {
+                        error(bad_value_id, t.line, std::format("ocv_derate_factors needs rf_type, derate_type and path_type"));
+                        continue;
+                    }
+                    auto table = make_table(t);
+                    if (!table)
+                        continue;
+                    using V = le::StaTableVariable;
+                    const std::array<V, 3> v{table->variable_1, table->variable_2, table->variable_3};
+                    const bool axes_ok = (v[0] == V::NONE || v[0] == V::PATH_DEPTH || v[0] == V::PATH_DISTANCE) &&
+                                         (v[1] == V::NONE || ((v[1] == V::PATH_DEPTH || v[1] == V::PATH_DISTANCE) && v[1] != v[0])) && v[2] == V::NONE;
+                    if (!axes_ok)
+                    {
+                        error(unknown_template_id, t.line,
+                              std::format("ocv_derate_factors template {} must be indexed by path_depth, path_distance or both", t.template_name));
+                        continue;
+                    }
+                    group.tables.push_back(std::move(*table));
+                }
+                std::erase_if(groups, [&](const OcvDerateBuild &g) { return g.data.name == spec.name; });
+                groups.push_back(std::move(group));
+            }
+
+            // Every ocv_derate group a cell or the library names must exist;
+            // a distance group's tables are indexed by path_distance alone.
+            void check_ocv_names(const LibraryBuild &library)
+            {
+                auto find = [](const std::vector<OcvDerateBuild> &groups, const std::string &name) -> const OcvDerateBuild *
+                {
+                    for (const OcvDerateBuild &g : groups)
+                        if (g.data.name == name)
+                            return &g;
+                    return nullptr;
+                };
+                std::set<const OcvDerateBuild *> distance_checked;
+                auto check_distance = [&](const OcvDerateBuild &g)
+                {
+                    if (!distance_checked.insert(&g).second)
+                        return;
+                    for (const le::StaLibTableData &t : g.tables)
+                        if (t.variable_1 == le::StaTableVariable::PATH_DEPTH || t.variable_2 != le::StaTableVariable::NONE)
+                        {
+                            error(unknown_template_id, g.line,
+                                  std::format("ocv_derate {} is a distance group, so its tables must be indexed by path_distance alone", g.data.name));
+                            return;
+                        }
+                };
+                const le::StaLibraryData &lib = library.data;
+                if (!lib.default_ocv_derate_group.empty() && !find(library.ocv_derates, lib.default_ocv_derate_group))
+                    error(unknown_name_id, default_derate_line_,
+                          std::format("default_ocv_derate_group {} isn't an ocv_derate group of the library", lib.default_ocv_derate_group));
+                if (!lib.default_ocv_derate_distance_group.empty())
+                {
+                    if (const OcvDerateBuild *g = find(library.ocv_derates, lib.default_ocv_derate_distance_group))
+                        check_distance(*g);
+                    else
+                        error(unknown_name_id, default_distance_line_,
+                              std::format("default_ocv_derate_distance_group {} isn't an ocv_derate group of the library",
+                                          lib.default_ocv_derate_distance_group));
+                }
+                for (std::size_t c = 0; c < library.cells.size(); ++c)
+                {
+                    const CellBuild &cell = library.cells[c];
+                    for (const auto &[attribute, line] : derate_lines_[c])
+                    {
+                        const bool distance = attribute == "ocv_derate_distance_group";
+                        const std::string &name = distance ? cell.data.ocv_derate_distance_group : cell.data.ocv_derate_group;
+                        const OcvDerateBuild *g = find(cell.ocv_derates, name);
+                        if (!g)
+                            g = find(library.ocv_derates, name);
+                        if (!g)
+                            error(unknown_name_id, line,
+                                  std::format("cell {}'s {} {} isn't an ocv_derate group of the cell or the library", cell.data.name, attribute, name));
+                        else if (distance)
+                            check_distance(*g);
+                    }
+                }
+            }
+
             // At the end of a normalized_driver_waveform group.
             void finish_driver_waveform()
             {
@@ -2256,6 +2504,7 @@ namespace sta::liberty
             // records what wasn't modelled.
             void finish_library(LibraryBuild &library)
             {
+                check_ocv_names(library);
                 for (const WaveformUse &use : waveform_uses_)
                     if (std::ranges::none_of(library.driver_waveforms, [&](const le::StaLibTableData &w) { return w.name == use.name; }))
                         error(unknown_name_id, use.line, std::format("{} names driver waveform {}, which the library doesn't define", use.where, use.name));
@@ -2313,6 +2562,9 @@ namespace sta::liberty
             TimingSpec *timing_ = nullptr;
             TableSpec *table_ = nullptr;
             TableSpec waveform_;
+            OcvDerateSpec derate_;
+            std::vector<std::map<std::string, int>> derate_lines_; // by cell
+            int default_derate_line_ = 0, default_distance_line_ = 0;
             std::vector<WaveformUse> waveform_uses_;
             std::size_t receiver_first_ = 0;
             std::string receiver_when_;
@@ -2473,6 +2725,31 @@ namespace sta::liberty
         if (auto r = view.create_sta_lib_sequential_batch(std::move(sequentials)); !r)
             return undo(r.error());
         if (auto r = view.create_sta_lib_mode_batch(std::move(modes)); !r)
+            return undo(r.error());
+        // ocv_derate groups (the library's, then each cell's), then their tables.
+        std::vector<le::StaLibOcvDerateData> derates;
+        std::vector<std::vector<le::StaLibTableData>> derate_tables;
+        for (OcvDerateBuild &g : build.ocv_derates)
+        {
+            g.data.library = lib;
+            derates.push_back(std::move(g.data));
+            derate_tables.push_back(std::move(g.tables));
+        }
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+            for (OcvDerateBuild &g : build.cells[c].ocv_derates)
+            {
+                g.data.cell = (*cell_ids)[c];
+                derates.push_back(std::move(g.data));
+                derate_tables.push_back(std::move(g.tables));
+            }
+        auto derate_ids = view.create_sta_lib_ocv_derate_batch(std::move(derates));
+        if (!derate_ids)
+            return undo(derate_ids.error());
+        std::vector<le::StaLibTableData> factor_tables;
+        for (std::size_t g = 0; g < derate_tables.size(); ++g)
+            for (auto &table : derate_tables[g])
+                table.ocv_derate = (*derate_ids)[g], factor_tables.push_back(std::move(table));
+        if (auto r = view.create_sta_lib_table_batch(std::move(factor_tables)); !r)
             return undo(r.error());
         auto arc_ids = view.create_sta_lib_arc_batch(std::move(arcs));
         if (!arc_ids)

@@ -412,16 +412,16 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`), `driver_waveforms` (`StaLibTable`, STA-013); later `voltages` (`StaLibVoltage`, STA-016), `ocv_derates` (`StaLibOcvDerate`, STA-014) |
-| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (StaLibSequential, ff, latch and statetable groups), `modes` (StaLibMode) (STA-012). Later: flags (level shifter, isolation, always-on, switch, retention; STA-016), `ocv_derate_group` (STA-014). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
+| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`), `driver_waveforms` (`StaLibTable`, STA-013), `ocv_derates` (`StaLibOcvDerate`), `default_ocv_derate_group`, `default_ocv_derate_distance_group`, `ocv_arc_depth` (default 1; STA-014); later `voltages` (`StaLibVoltage`, STA-016) |
+| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (StaLibSequential, ff, latch and statetable groups), `modes` (StaLibMode) (STA-012). `ocv_derate_group`, `ocv_derate_distance_group`, `ocv_arc_depth`, child list `ocv_derates` (its own groups) (STA-014). Later: flags (level shifter, isolation, always-on, switch, retention; STA-016). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
 | `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Later: signal levels (STA-016), child list `tables` (receiver capacitance, noise immunity, CCSN stages; STA-013, STA-015) |
 | `StaLibPinGroup` | StaLibCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
 | `StaLibPgPin` | StaLibCell | `name`, `pg_type`, `voltage_name`; `voltage` comes with STA-016 |
-| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`; child list `tables` |
-| `StaLibTable` | one of StaLibArc, StaLibPin (receiver capacitance; STA-013, noise in STA-015) or StaLibrary (`driver_waveforms`; STA-013) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_sigma_cell_rise … and noise kinds come with STA-014, STA-015), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013); later `sigma_type` (STA-014) |
+| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`, `ocv_arc_depth` (STA-014); child list `tables` |
+| `StaLibTable` | one of StaLibArc, StaLibPin (receiver capacitance; STA-013, noise in STA-015), StaLibrary (`driver_waveforms`; STA-013) or StaLibOcvDerate (STA-014) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_derate_factors (STA-014); noise kinds come with STA-015), `statistic` (nominal, sigma, mean_shift, std_dev, skewness: an LVF table keeps its base kind, so `ocv_sigma_cell_rise` is CELL_RISE, SIGMA; STA-014), `sigma_type`, `rf_type`, `derate_type`, `path_type` (STA-014), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013) |
 | `StaLibSequential` | StaLibCell | `name`, `kind` (ff, latch, ff_bank, latch_bank, statetable), `variable_1`/`_2`, `bank`, `bit`, `bits` (one object per bank bit), `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `input_nodes`, `internal_nodes`, `table` (statetable rows) |
 | `StaLibMode` | StaLibCell | `name`, `values`, `whens`, `sdf_conds` (one per `mode_value`) |
-| `StaLibOcvDerate` | StaLibrary | `name`; child list `tables` (StaLibTable with depth and distance axes) |
+| `StaLibOcvDerate` | one of StaLibrary or StaLibCell (a cell's own group) | `name` (not an index: two parents); child list `tables` (StaLibTable kind OCV_DERATE_FACTORS, with depth and distance axes) |
 | `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
 | `StaWireLoadSelection` | StaLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
 | `StaLibOperatingConditions` | StaLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
@@ -914,6 +914,35 @@ Checked against the Liberty 2020.09 reference and user guide (RES-01):
 - **Distance derating of LVF sigma:** a cell's `ocv_derate_distance_group` (else the
   library's `default_ocv_derate_distance_group`) names an `ocv_derate` group whose
   tables are indexed by `path_distance` only; it scales the cell's sigma (§5.9.3).
+
+How STA-014 builds it:
+- An LVF group keeps its base kind and gets a `statistic`: `ocv_sigma_cell_fall`
+  is a CELL_FALL table with statistic SIGMA, so every statistic shares the
+  nominal table's kinds and code. `CompiledArc::table(kind)` is the nominal
+  table; `CompiledArc::variation(kind, statistic, late)` is the one with that
+  sigma_type, else the early_and_late one. A timing group with two tables of one
+  kind, statistic and sigma_type is an error. The reference leaves `sigma_type`
+  out of constraint tables; there it is counted as unsupported and ignored, not
+  an error, so libraries that set it still load.
+- `ocv_derate` groups are `StaLibOcvDerate` objects under the library or, for a
+  cell-level group, the cell; their `ocv_derate_factors` are StaLibTable (kind
+  OCV_DERATE_FACTORS, values without unit, distances in metres). A missing
+  `rf_type`, `derate_type` or `path_type`, an empty group, or an axis other than
+  `path_depth`/`path_distance` is an error; a later group of the same name in the
+  same place replaces the earlier.
+- A cell's `ocv_derate_group` names one of its own groups, else a library one;
+  with no name it gets `default_ocv_derate_group` (a cell-level group is used only
+  when the cell names it). The same for the distance group, whose tables must be
+  indexed by `path_distance` alone. Names that resolve to nothing are errors.
+  `CompiledCell::ocv_derate`/`ocv_derate_distance` hold the result.
+- `CompiledOcvDerate::factor(rise, late, clock, depth, distance)` picks the
+  matching table that is most specific (rise or fall beats rise_and_fall, then
+  clock or data beats clock_and_data) and looks it up clamped to its indexes.
+- `CompiledArc::ocv_arc_depth` is the timing group's, else the cell's, else the
+  library's (default 1).
+- Test data: `sta_tt_0p9v_ocv.lib`, the synthetic library plus LVF tables (each a
+  fixed fraction of its nominal table; separate early and late cell_fall; moment
+  tables on INV_X2) and AOCV groups in closed form (`sta_tt_0p9v_ocv.json`).
 
 #### 5.1.6 Noise data (STA-015)
 

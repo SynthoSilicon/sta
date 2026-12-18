@@ -21,6 +21,7 @@ namespace sta::incremental
         case K::StaLibTable:
         case K::StaLibSequential:
         case K::StaLibMode:
+        case K::StaLibOcvDerate:
             return true;
         default:
             return false;

@@ -30,6 +30,7 @@ le_add_extension(sta
         tests/unit/liberty_parser_test.cpp
         tests/unit/liberty_sequential_test.cpp
         tests/unit/liberty_ccs_test.cpp
+        tests/unit/liberty_ocv_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp

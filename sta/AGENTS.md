@@ -461,7 +461,7 @@ Not yet wired: printing `MessageLog` lines to the console. Lines are kept
 (`sta_read_liberty`, STA-017) prints them after it runs.
 
 Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
-`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS variant `sta_tt_0p9v_ccs.lib`, each with its coefficients as `.json`,
+`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS and OCV variants `sta_tt_0p9v_ccs.lib` and `sta_tt_0p9v_ocv.lib`, each with its coefficients as `.json`,
 and `cells.v`, Verilog stubs of every cell). Every table is
 `a + b*index_1 + c*index_2` (ns, pF), so tests compute expected values from
 the `.json`, within 1e-9. Never edit the output: change the generator, run
@@ -518,6 +518,17 @@ CCS data out and lists `ccs` in `StaLibrary.skipped` (`sta_read_liberty -skip
 ccs` in STA-017). The synthetic `sta_tt_0p9v_ccs.lib` has the NLDM library's
 tables plus CCS data whose vectors are triangles of charge exactly C·V;
 `LibertyCcs.BenchNangate45Ccs` measures Nangate45's CCS data.
+
+LVF and AOCV (STA-014, plan §5.1.5): an LVF table keeps its base kind with a
+`statistic` (`ocv_sigma_cell_fall` is CELL_FALL, SIGMA) and a `sigma_type`;
+`CompiledArc::table(kind)` is always the nominal one, `variation(kind,
+statistic, late)` the LVF one. `ocv_derate` groups are `StaLibOcvDerate` under
+the library or a cell (no name index: two parents); their factor tables are
+StaLibTable of kind OCV_DERATE_FACTORS. `CompiledCell::ocv_derate` and
+`ocv_derate_distance` are the resolved groups (indices into
+`CompiledLibrary::ocv_derates()`), `CompiledOcvDerate::factor` the clamped,
+most specific lookup, and `CompiledArc::ocv_arc_depth` the resolved depth. Test
+data: `sta_tt_0p9v_ocv.lib`.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
