@@ -10,5 +10,6 @@ extension_api = 1
 
 [contents]
 cmake = "le_extension.cmake"
+schema = "schema_ext.py"
 tcl_procs = ["tcl/sta.tcl"]
-tcl_tests = ["tests/tcl/engine_test.tcl", "tests/tcl/util_test.tcl", "tests/tcl/designs_test.tcl"]
+tcl_tests = ["tests/tcl/engine_test.tcl", "tests/tcl/util_test.tcl", "tests/tcl/designs_test.tcl", "tests/tcl/model_test.tcl"]
