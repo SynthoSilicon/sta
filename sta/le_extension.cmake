@@ -8,6 +8,7 @@ le_add_extension(sta
         src/incremental/change_tracker.cpp
         src/liberty/builder.cpp
         src/liberty/compiled.cpp
+        src/liberty/function.cpp
         src/liberty/parser.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
@@ -25,7 +26,9 @@ le_add_extension(sta
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp
         tests/unit/liberty_builder_test.cpp
+        tests/unit/liberty_function_test.cpp
         tests/unit/liberty_parser_test.cpp
+        tests/unit/liberty_sequential_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp

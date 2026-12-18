@@ -495,6 +495,18 @@ engine's `libraries(root)` gives the immutable `CompiledLibraries`, recompiled
 only after the listener reports a library class changed; read tables through
 `CompiledTable::lookup(TableArgs)`, which follows the template's index order.
 
+Functions and sequentials (STA-012, plan §5.1.3): `liberty::Function`
+(`src/liberty/function.hpp`) parses Liberty Boolean expressions into a DAG
+(`unateness`, `unateness(name, when)`, three-valued `evaluate` for case
+analysis, `rename`, canonical `to_string`) and `TruthTable::of` enumerates up to
+20 variables (compiled pins keep tables up to 16). The builder checks every
+expression's names once the cell is complete, expands banks to one
+`StaLibSequential` per bit (renaming bus, bundle and bank names to the bit),
+derives pin roles and `register_class`, and infers a missing combinational
+`timing_sense` with `liberty::arc_timing_sense`. The Nangate45 bench
+(`LibertySequential.BenchNangate45Unateness`) checks inference against every
+declared sense; run it after changing either.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

@@ -87,6 +87,8 @@ namespace sta::liberty
             cell.name = cell_data->name;
             cell.area = cell_data->area;
             cell.dont_use = cell_data->dont_use;
+            cell.register_class = cell_data->register_class;
+            cell.is_clock_gate = !cell_data->clock_gating.empty();
             std::unordered_map<std::uint64_t, int> by_id;
             auto key = [](le::StaLibPinId pin) { return (std::uint64_t(pin.index) << 32) | pin.generation; };
             for (le::StaLibPinId pin_id : root.get_sta_lib_cell_pins(cell_id))
@@ -95,8 +97,31 @@ namespace sta::liberty
                 if (!pin)
                     continue;
                 const int index = static_cast<int>(cell.pins.size());
-                cell.pins.push_back(CompiledPin{pin_id, pin->name, pin->direction, pin->rise_capacitance, pin->fall_capacitance,
-                                                pin->max_capacitance, pin->max_transition, pin->max_fanout, pin->is_clock});
+                CompiledPin compiled{pin_id,
+                                     pin->name,
+                                     pin->direction,
+                                     pin->rise_capacitance,
+                                     pin->fall_capacitance,
+                                     pin->max_capacitance,
+                                     pin->max_transition,
+                                     pin->max_fanout,
+                                     pin->is_clock,
+                                     {},
+                                     {},
+                                     {}};
+                // The builder checked every expression, so these parse.
+                if (!pin->function.empty())
+                    if (auto f = Function::parse(pin->function))
+                    {
+                        if (f->variables().size() <= truth_table_variables)
+                            if (auto table = TruthTable::of(*f))
+                                compiled.truth_table = std::make_shared<const TruthTable>(std::move(*table));
+                        compiled.function = std::make_shared<const Function>(std::move(*f));
+                    }
+                if (!pin->three_state.empty())
+                    if (auto f = Function::parse(pin->three_state))
+                        compiled.three_state = std::make_shared<const Function>(std::move(*f));
+                cell.pins.push_back(std::move(compiled));
                 cell.pin_index_[pin->name] = index;
                 by_id[key(pin_id)] = index;
             }
