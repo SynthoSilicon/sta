@@ -243,8 +243,8 @@ per-placement reference, give the field `occurrence=True` (a netlist
 class; stored as `le::OccurrenceOf<le::PinId>`, read back as the token it
 was set with); `is_list=True` on a reference field stores a list of them
 (Tcl takes a list of tokens). Both are `-filter`/property-path hops and
-`-of` axes (`get_sta_probes -of pin:u2/u1/A`), and need a
-`persistent=False` class for now. A command
+`-of` axes (`get_sta_probes -of pin:u2/u1/A`), and are saved in `.led`
+files. A command
 SWIG can't express goes in `le_ext_sta_init_tcl(Tcl_Interp *)` with
 `TCL_INIT`. A script extension writes only the proc layer, calling
 existing Tcl commands.
@@ -424,8 +424,10 @@ fails on a class made otherwise. To add a class:
   singular (`delete_sta_clock`); set `tcl_plural` when `get_<plural>` would
   be wrong (`sta_analyses`).
 - A saved class can't reference a session-only one: name libraries and
-  library objects by name and match them when inputs are compiled. Saved
-  occurrence references and reference lists wait for layout_engine #438.
+  library objects by name and match them when inputs are compiled. Occurrence
+  references and reference lists are saved (layout_engine #438); one through a
+  deleted Instance is saved unset, so keep the token text too and warn when it
+  no longer resolves.
 - Give every field an `example` that differs from its default. The generated
   `<Type>Data` has no default member values: build defaults in C++ (as
   `model::default_options()` does) and test them against `schema_ext.py`.
@@ -478,3 +480,9 @@ back in the `ParseResult` (ids STA-LIB-001…006) for the caller to report;
 use `parse_numbers` for `values`/`index_*` lists. The Nangate45 benchmark
 runs with `STA_BENCH_DATA=<layout_engine>/test_data/ISPD22__final_benchmarks`
 (not in CI); record new measurements in plan §4.8.
+
+Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
+layout_engine #453 is fixed, `le install` then fails with missing
+`lefdef/*/include` headers. Delete the stale build stamps first:
+`rm -f .le/build/layout_engine/{lef,def}_lib-prefix/src/*-stamp/*-{configure,build,install,done}`
+(from the project directory), then `le install` and `le test sta`.
