@@ -402,7 +402,7 @@ TEST(LibertyBuilder, UnsupportedAttributesAreCounted)
   cell (X) {
     cell_leakage_power : 1.5;
     leakage_power () { value : 1; }
-    ff (IQ, IQN) { next_state : "D"; clocked_on : "CK"; }
+    test_cell () { pin (A) { direction : input; } }
     pin (A) { direction : input; driver_type : pull_up; internal_power () { rise_power (scalar) { values ("1"); } } }
   }
   cell (Y) { cell_leakage_power : 2; })",
@@ -413,7 +413,7 @@ TEST(LibertyBuilder, UnsupportedAttributesAreCounted)
     for (std::size_t i = 0; i < lib.unsupported_attributes.size(); ++i)
         counts[lib.unsupported_attributes[i]] = lib.unsupported_counts[i];
     EXPECT_EQ(counts, (std::map<std::string, int>{{"cell/cell_leakage_power", 2},
-                                                  {"cell/ff", 1},
+                                                  {"cell/test_cell", 1},
                                                   {"library/power_lut_template", 1},
                                                   {"library/revision", 1},
                                                   {"lu_table_template/routing_width", 1},

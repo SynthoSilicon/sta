@@ -28,6 +28,8 @@ namespace sta::liberty
         constexpr std::string_view duplicate_library_id = "STA-LIB-011";
         constexpr std::string_view bad_value_id = "STA-LIB-012";
         constexpr std::string_view refused_id = "STA-LIB-013";
+        constexpr std::string_view unknown_name_id = "STA-LIB-015";
+        constexpr std::string_view bad_sequential_id = "STA-LIB-016";
 
         std::string upper(std::string_view text)
         {
@@ -191,11 +193,38 @@ namespace sta::liberty
             int to = 0;
         };
 
+        // An ff, latch, ff_bank, latch_bank or statetable group as written.
+        struct SequentialSpec
+        {
+            le::StaSequentialKind kind{};
+            std::vector<std::string> args;
+            std::vector<Attribute> attributes;
+            int line = 0;
+        };
+
+        struct ModeSpec
+        {
+            le::StaLibModeData data{};
+            std::vector<int> lines; // each value's line
+        };
+
+        // A pin attribute holding a Boolean expression, checked once the
+        // cell's names are known.
+        struct ExpressionField
+        {
+            int pin = 0;
+            std::string le::StaLibPinData::*field = nullptr;
+            std::string_view name;
+            int line = 0;
+        };
+
         struct CellSpec
         {
             CellBuild build;
             std::vector<PinSpec> pins;
             std::vector<BusSpec> buses;
+            std::vector<SequentialSpec> sequentials;
+            std::vector<ModeSpec> modes;
             std::map<std::string, BusType, std::less<>> types;
             int line = 0;
         };
@@ -236,8 +265,44 @@ namespace sta::liberty
             timing,
             table,
             pg_pin,
+            sequential,
+            mode_definition,
+            mode_value,
             skip,
         };
+
+        // The sense of an arc from `from` to `pin` under `when`: from the
+        // pin's function, or through a latch when the function is its
+        // state (a transparent latch's data-to-output arc).
+        le::StaTimingSense arc_sense(const std::vector<le::StaLibSequentialData> &sequentials, const le::StaLibPinData &pin,
+                                 const std::string &from, const std::string &when)
+        {
+            auto f = Function::parse(pin.function);
+            if (!f)
+                return le::StaTimingSense::NONE;
+            std::optional<Function> condition;
+            if (!when.empty())
+                if (auto c = Function::parse(when))
+                    condition = std::move(*c);
+            auto sense_of = [&](const Function &g) { return condition ? g.unateness(from, *condition) : g.unateness(from); };
+            Unateness u = sense_of(*f);
+            if (u == Unateness::independent && !pin.state_variable.empty())
+                for (const le::StaLibSequentialData &seq : sequentials)
+                {
+                    const bool latch = seq.kind == le::StaSequentialKind::LATCH || seq.kind == le::StaSequentialKind::LATCH_BANK;
+                    const bool second = seq.variable_2 == pin.state_variable;
+                    if (!latch || seq.data_in.empty() || (seq.variable_1 != pin.state_variable && !second))
+                        continue;
+                    if (auto d = Function::parse(seq.data_in))
+                    {
+                        u = sense_of(*d);
+                        if (second != pin.state_inverted)
+                            u = u == Unateness::positive ? Unateness::negative : u == Unateness::negative ? Unateness::positive : u;
+                    }
+                    break;
+                }
+            return timing_sense(u);
+        }
 
         class Builder : public Visitor
         {
@@ -285,6 +350,19 @@ namespace sta::liberty
                         ctx = start_timing(*pin_, loc);
                     else
                         ctx = skip_group("pin", name);
+                    break;
+                case Ctx::mode_definition:
+                    if (name == "mode_value")
+                    {
+                        ModeSpec &mode = cell_.modes.back();
+                        mode.data.values.push_back(arg0);
+                        mode.data.whens.emplace_back();
+                        mode.data.sdf_conds.emplace_back();
+                        mode.lines.push_back(loc.line);
+                        ctx = Ctx::mode_value;
+                    }
+                    else
+                        ctx = skip_group("mode_definition", name);
                     break;
                 case Ctx::timing:
                     if (auto kind = table_kinds().find(name); kind != table_kinds().end())
@@ -387,6 +465,9 @@ namespace sta::liberty
                 case Ctx::timing: return "timing";
                 case Ctx::table: return "table";
                 case Ctx::pg_pin: return "pg_pin";
+                case Ctx::sequential: return "sequential";
+                case Ctx::mode_definition: return "mode_definition";
+                case Ctx::mode_value: return "mode_value";
                 default: return "";
                 }
             }
@@ -543,6 +624,30 @@ namespace sta::liberty
                     in_cell_type_ = true;
                     return Ctx::type;
                 }
+                static const std::map<std::string, le::StaSequentialKind, std::less<>> sequential_kinds{
+                    {"ff", le::StaSequentialKind::FF},
+                    {"latch", le::StaSequentialKind::LATCH},
+                    {"ff_bank", le::StaSequentialKind::FF_BANK},
+                    {"latch_bank", le::StaSequentialKind::LATCH_BANK},
+                    {"statetable", le::StaSequentialKind::STATETABLE},
+                };
+                if (auto kind = sequential_kinds.find(name); kind != sequential_kinds.end())
+                {
+                    SequentialSpec spec;
+                    spec.kind = kind->second;
+                    spec.line = loc.line;
+                    for (const Value &arg : args)
+                        spec.args.push_back(trim(arg.text));
+                    cell_.sequentials.push_back(std::move(spec));
+                    return Ctx::sequential;
+                }
+                if (name == "mode_definition")
+                {
+                    ModeSpec mode;
+                    mode.data.name = arg0;
+                    cell_.modes.push_back(std::move(mode));
+                    return Ctx::mode_definition;
+                }
                 return skip_group("cell", name);
             }
 
@@ -583,6 +688,20 @@ namespace sta::liberty
                 case Ctx::timing: timing_->attributes.push_back(Attribute{std::string(name), std::move(values), line}); break;
                 case Ctx::table: table_attribute(name, values, line); break;
                 case Ctx::pg_pin: pg_pin_attribute(name, values, line); break;
+                case Ctx::sequential:
+                    cell_.sequentials.back().attributes.push_back(Attribute{std::string(name), std::move(values), line});
+                    break;
+                case Ctx::mode_value:
+                {
+                    le::StaLibModeData &mode = cell_.modes.back().data;
+                    if (name == "when")
+                        mode.whens.back() = trim(values[0]);
+                    else if (name == "sdf_cond")
+                        mode.sdf_conds.back() = trim(values[0]);
+                    else
+                        unsupported("mode_value", name);
+                    break;
+                }
                 default: break;
                 }
             }
@@ -823,6 +942,8 @@ namespace sta::liberty
                 }
                 else if (name == "cell_footprint")
                     data.footprint = trim(v);
+                else if (name == "clock_gating_integrated_cell")
+                    data.clock_gating = trim(v);
                 else
                     unsupported("cell", name);
             }
@@ -911,8 +1032,9 @@ namespace sta::liberty
                 return {};
             }
 
-            void apply_pin_attribute(le::StaLibPinData &pin, const Attribute &a)
+            void apply_pin_attribute(int index, const Attribute &a)
             {
+                le::StaLibPinData &pin = cell_.build.pins[index];
                 const std::string &v = a.values[0];
                 const double cap = library_->data.capacitance_unit;
                 const double time = library_->data.time_unit;
@@ -971,10 +1093,32 @@ namespace sta::liberty
                     optional(pin.min_pulse_width_low, time);
                 else if (n == "min_period")
                     optional(pin.min_period, time);
-                else if (n == "function")
-                    pin.function = trim(v);
-                else if (n == "three_state")
-                    pin.three_state = trim(v);
+                else if (n == "function" || n == "three_state" || n == "state_function" || n == "power_down_function")
+                {
+                    std::string le::StaLibPinData::*field = n == "function"         ? &le::StaLibPinData::function
+                                                            : n == "three_state"    ? &le::StaLibPinData::three_state
+                                                            : n == "state_function" ? &le::StaLibPinData::state_function
+                                                                                    : &le::StaLibPinData::power_down_function;
+                    pin.*field = trim(v);
+                    expressions_.push_back(ExpressionField{index, field, n, a.line});
+                }
+                else if (n == "internal_node")
+                    pin.internal_node = trim(v);
+                else if (n.starts_with("clock_gate_") && n.ends_with("_pin"))
+                {
+                    static const std::map<std::string, le::StaClockGateRole, std::less<>> roles{
+                        {"clock_gate_clock_pin", le::StaClockGateRole::CLOCK},
+                        {"clock_gate_enable_pin", le::StaClockGateRole::ENABLE},
+                        {"clock_gate_test_pin", le::StaClockGateRole::TEST},
+                        {"clock_gate_obs_pin", le::StaClockGateRole::OBSERVE},
+                        {"clock_gate_out_pin", le::StaClockGateRole::OUTPUT},
+                    };
+                    auto role = roles.find(n);
+                    if (role == roles.end())
+                        unsupported("pin", n);
+                    else if (auto b = boolean(v, a.line, n); b && *b)
+                        pin.clock_gate_role = role->second;
+                }
                 else if (n == "clock")
                 {
                     if (auto b = boolean(v, a.line, n))
@@ -994,10 +1138,9 @@ namespace sta::liberty
             {
                 for (int i : pins)
                 {
-                    le::StaLibPinData &pin = cell_.build.pins[i];
                     rise_set_ = fall_set_ = false;
                     for (const Attribute &a : attributes)
-                        apply_pin_attribute(pin, a);
+                        apply_pin_attribute(i, a);
                     if (rise_set_ || fall_set_)
                         explicit_rise_fall_.insert(i);
                 }
@@ -1008,6 +1151,8 @@ namespace sta::liberty
                 pin_names_.clear();
                 groups_.clear();
                 explicit_rise_fall_.clear();
+                expressions_.clear();
+                reported_.clear();
                 CellBuild &build = cell_.build;
 
                 // Buses and bundles: their bits or members, then their own
@@ -1102,6 +1247,11 @@ namespace sta::liberty
                     }
                 }
 
+                // Sequentials, then every expression, now the names are known.
+                build_sequentials();
+                check_pin_expressions();
+                finish_modes();
+
                 // Timing groups: one arc per related pin and pin.
                 auto add_timings = [&](const std::vector<int> &to_pins, const std::vector<TimingSpec> &timings)
                 {
@@ -1120,8 +1270,424 @@ namespace sta::liberty
                 for (PinSpec &pin : cell_.pins)
                     for (const std::string &name : pin.names)
                         add_timings(resolve(name), pin.timings);
+                infer_senses();
 
                 library_->cells.push_back(std::move(cell_.build));
+            }
+
+            // ---- expressions and sequentials (plan §5.1.3) ----
+
+            // Parses an expression of the cell and checks its names. On a bus
+            // bit or bank bit (`bit` >= 0), a name of a bus, bundle or bank
+            // `width` wide means its member `bit`. The result names only
+            // pins, state variables and internal nodes (and pg pins if `pg`).
+            std::optional<Function> expression(const std::string &text, int line, std::string_view what, int bit,
+                                               std::size_t width, bool pg, bool *renamed = nullptr)
+            {
+                if (text.empty())
+                    return std::nullopt;
+                auto parsed = Function::parse(text);
+                if (!parsed)
+                {
+                    if (reported_.insert(std::format("{}:{}", line, text)).second)
+                        error(parsed.error().id, line, std::format("{}: {}", what, parsed.error().text));
+                    return std::nullopt;
+                }
+                Function f = std::move(*parsed);
+                if (bit >= 0)
+                {
+                    bool changed = false;
+                    f = f.rename(
+                        [&](const std::string &name)
+                        {
+                            auto it = vectors_.find(name);
+                            if (it == vectors_.end() || it->second.size() != width)
+                                return name;
+                            changed = true;
+                            return it->second[bit];
+                        });
+                    if (renamed)
+                        *renamed = changed;
+                }
+                bool ok = true;
+                for (const std::string &name : f.variables())
+                {
+                    if (scalars_.contains(name) || (pg && pg_names_.contains(name)))
+                        continue;
+                    ok = false;
+                    if (!reported_.insert(std::format("{}:{}", line, name)).second)
+                        continue;
+                    if (auto it = vectors_.find(name); it != vectors_.end())
+                        error(unknown_name_id, line,
+                              std::format("{} \"{}\" names {}, {} bits wide, where one bit is meant", what, text, name, it->second.size()));
+                    else
+                        error(unknown_name_id, line,
+                              std::format("{} \"{}\" names {}, which isn't a pin, state variable or internal node of cell {}", what, text,
+                                          name, cell_.build.data.name));
+                }
+                if (!ok)
+                    return std::nullopt;
+                return f;
+            }
+
+            // The text to store: as written, or canonical when renamed per bit.
+            static std::string stored(const std::string &text, const std::optional<Function> &f, bool renamed)
+            {
+                return renamed && f ? f->to_string() : text;
+            }
+
+            void build_sequentials()
+            {
+                CellBuild &build = cell_.build;
+                scalars_.clear();
+                vectors_.clear();
+                pg_names_.clear();
+                for (const le::StaLibPinData &pin : build.pins)
+                    scalars_.insert(pin.name);
+                for (const auto &[name, members] : groups_)
+                    for (int i : members)
+                        vectors_[name].push_back(build.pins[i].name);
+                for (const le::StaLibPgPinData &pg : build.pg_pins)
+                    pg_names_.insert(pg.name);
+
+                // First every state variable and internal node, so that any
+                // expression may name any of them.
+                struct Pending
+                {
+                    const SequentialSpec *spec;
+                    int bits;
+                };
+                std::vector<Pending> pending;
+                for (const SequentialSpec &spec : cell_.sequentials)
+                {
+                    const bool bank = spec.kind == le::StaSequentialKind::FF_BANK || spec.kind == le::StaSequentialKind::LATCH_BANK;
+                    if (spec.kind == le::StaSequentialKind::STATETABLE)
+                    {
+                        if (spec.args.size() != 2)
+                        {
+                            error(bad_sequential_id, spec.line, "statetable takes its input nodes and its internal nodes");
+                            continue;
+                        }
+                        for (std::string &node : split_names(spec.args[1]))
+                            scalars_.insert(std::move(node));
+                        pending.push_back({&spec, 1});
+                        continue;
+                    }
+                    const std::string_view group = sequential_group(spec.kind);
+                    if (spec.args.size() != (bank ? 3u : 2u) || spec.args[0].empty())
+                    {
+                        error(bad_sequential_id, spec.line,
+                              bank ? std::format("{} takes two state variables and a width", group)
+                                   : std::format("{} takes two state variables", group));
+                        continue;
+                    }
+                    int bits = 1;
+                    if (bank)
+                    {
+                        const Value value{spec.args[2], false};
+                        const auto n = value.number();
+                        if (!n || *n < 1 || *n != static_cast<int>(*n))
+                        {
+                            error(bad_sequential_id, spec.line, std::format("{} width '{}' isn't a positive integer", group, spec.args[2]));
+                            continue;
+                        }
+                        bits = static_cast<int>(*n);
+                    }
+                    for (std::size_t v = 0; v < 2; ++v)
+                    {
+                        const std::string &variable = spec.args[v];
+                        if (variable.empty())
+                            continue;
+                        if (!bank)
+                        {
+                            scalars_.insert(variable);
+                            continue;
+                        }
+                        std::vector<std::string> members;
+                        for (int k = 0; k < bits; ++k)
+                        {
+                            members.push_back(std::format("{}[{}]", variable, k));
+                            scalars_.insert(members.back());
+                        }
+                        vectors_[variable] = std::move(members);
+                    }
+                    pending.push_back({&spec, bits});
+                }
+
+                for (const Pending &p : pending)
+                {
+                    if (p.spec->kind == le::StaSequentialKind::STATETABLE)
+                        add_statetable(*p.spec);
+                    else
+                        for (int k = 0; k < p.bits; ++k)
+                            add_sequential(*p.spec, p.bits > 1 || p.spec->args.size() == 3 ? k : -1, p.bits);
+                }
+
+                // The cell's register class: its first ff or latch decides;
+                // a statetable alone makes it STATETABLE.
+                using R = le::StaRegisterClass;
+                build.data.register_class = R::NONE;
+                for (const le::StaLibSequentialData &seq : build.sequentials)
+                {
+                    using K = le::StaSequentialKind;
+                    if (seq.kind == K::STATETABLE)
+                    {
+                        build.data.register_class = R::STATETABLE;
+                        continue;
+                    }
+                    build.data.register_class = seq.kind == K::FF_BANK      ? R::FLIP_FLOP_BANK
+                                                : seq.kind == K::LATCH_BANK ? R::LATCH_BANK
+                                                : seq.kind == K::LATCH      ? R::LATCH
+                                                : seq.clocked_on_also.empty() ? R::FLIP_FLOP
+                                                                              : R::MASTER_SLAVE;
+                    break;
+                }
+            }
+
+            static std::string_view sequential_group(le::StaSequentialKind kind)
+            {
+                switch (kind)
+                {
+                case le::StaSequentialKind::FF: return "ff";
+                case le::StaSequentialKind::LATCH: return "latch";
+                case le::StaSequentialKind::FF_BANK: return "ff_bank";
+                case le::StaSequentialKind::LATCH_BANK: return "latch_bank";
+                default: return "statetable";
+                }
+            }
+
+            // One ff or latch, or bit `bit` of a bank `bits` wide.
+            void add_sequential(const SequentialSpec &spec, int bit, int bits)
+            {
+                using K = le::StaSequentialKind;
+                const bool ff = spec.kind == K::FF || spec.kind == K::FF_BANK;
+                const std::string_view group = sequential_group(spec.kind);
+                le::StaLibSequentialData data{};
+                data.kind = spec.kind;
+                data.bit = bit;
+                data.bits = bits;
+                auto variable = [&](const std::string &name) { return bit < 0 || name.empty() ? name : std::format("{}[{}]", name, bit); };
+                data.variable_1 = variable(spec.args[0]);
+                data.variable_2 = variable(spec.args[1]);
+                data.name = data.variable_1;
+                if (bit >= 0)
+                    data.bank = spec.args[0];
+                static const std::map<std::string, std::string le::StaLibSequentialData::*, std::less<>> ff_fields{
+                    {"clocked_on", &le::StaLibSequentialData::clocked_on},
+                    {"clocked_on_also", &le::StaLibSequentialData::clocked_on_also},
+                    {"next_state", &le::StaLibSequentialData::next_state},
+                    {"clear", &le::StaLibSequentialData::clear},
+                    {"preset", &le::StaLibSequentialData::preset},
+                };
+                static const std::map<std::string, std::string le::StaLibSequentialData::*, std::less<>> latch_fields{
+                    {"enable", &le::StaLibSequentialData::enable},
+                    {"enable_also", &le::StaLibSequentialData::enable_also},
+                    {"data_in", &le::StaLibSequentialData::data_in},
+                    {"clear", &le::StaLibSequentialData::clear},
+                    {"preset", &le::StaLibSequentialData::preset},
+                };
+                const auto &fields = ff ? ff_fields : latch_fields;
+                for (const Attribute &a : spec.attributes)
+                {
+                    const std::string v = trim(a.values[0]);
+                    if (auto it = fields.find(a.name); it != fields.end())
+                    {
+                        bool renamed = false;
+                        auto f = expression(v, a.line, a.name, bit, static_cast<std::size_t>(bits), false, &renamed);
+                        data.*(it->second) = stored(v, f, renamed);
+                    }
+                    else if (a.name == "clear_preset_var1" || a.name == "clear_preset_var2")
+                    {
+                        const std::string value = upper(v);
+                        if (value.size() != 1 || std::string_view("LHNTX").find(value[0]) == std::string_view::npos)
+                        {
+                            if (bit <= 0)
+                                error(bad_sequential_id, a.line, std::format("{} '{}' isn't L, H, N, T or X", a.name, v));
+                        }
+                        else
+                            (a.name == "clear_preset_var1" ? data.clear_preset_var1 : data.clear_preset_var2) = value;
+                    }
+                    else if (bit <= 0)
+                        unsupported(group, a.name);
+                }
+                if (bit <= 0)
+                {
+                    if (ff && (data.clocked_on.empty() || data.next_state.empty()))
+                        error(bad_sequential_id, spec.line, std::format("{} ({}) needs clocked_on and next_state", group, spec.args[0]));
+                    if (!ff && data.enable.empty() && data.clear.empty() && data.preset.empty())
+                        error(bad_sequential_id, spec.line, std::format("{} ({}) needs enable, clear or preset", group, spec.args[0]));
+                }
+                mark_roles(data);
+                cell_.build.sequentials.push_back(std::move(data));
+            }
+
+            void add_statetable(const SequentialSpec &spec)
+            {
+                le::StaLibSequentialData data{};
+                data.kind = le::StaSequentialKind::STATETABLE;
+                data.bit = -1;
+                data.bits = 1;
+                data.input_nodes = split_names(spec.args[0]);
+                data.internal_nodes = split_names(spec.args[1]);
+                if (data.internal_nodes.empty())
+                    return error(bad_sequential_id, spec.line, "statetable has no internal nodes");
+                data.name = data.internal_nodes[0];
+                for (const std::string &node : data.input_nodes)
+                    if (!scalars_.contains(node))
+                        error(unknown_name_id, spec.line, std::format("statetable input node {} isn't a pin or internal node of cell {}", node,
+                                                                      cell_.build.data.name));
+                for (const Attribute &a : spec.attributes)
+                {
+                    if (a.name != "table")
+                    {
+                        unsupported("statetable", a.name);
+                        continue;
+                    }
+                    // Rows are separated by commas; each is inputs : current : next.
+                    std::string row;
+                    auto finish_row = [&]
+                    {
+                        std::string text;
+                        for (std::string &word : split_words(row))
+                            text += (text.empty() ? "" : " ") + word;
+                        row.clear();
+                        if (text.empty())
+                            return;
+                        std::vector<std::size_t> counts;
+                        std::size_t count = 0;
+                        for (std::string &word : split_words(text))
+                            if (word == ":")
+                                counts.push_back(count), count = 0;
+                            else
+                                ++count;
+                        counts.push_back(count);
+                        if (counts.size() != 3 || counts[0] != data.input_nodes.size() || counts[1] != data.internal_nodes.size() ||
+                            counts[2] != data.internal_nodes.size())
+                            error(bad_sequential_id, a.line,
+                                  std::format("statetable row \"{}\" needs {} input values : {} current values : {} next values", text,
+                                              data.input_nodes.size(), data.internal_nodes.size(), data.internal_nodes.size()));
+                        data.table.push_back(std::move(text));
+                    };
+                    for (char c : a.values[0])
+                        if (c == ',')
+                            finish_row();
+                        else if (c == ':')
+                            row += " : ";
+                        else
+                            row += c;
+                    finish_row();
+                }
+                if (data.table.empty())
+                    error(bad_sequential_id, spec.line, "statetable has no table");
+                cell_.build.sequentials.push_back(std::move(data));
+            }
+
+            static std::vector<std::string> split_words(std::string_view text)
+            {
+                std::vector<std::string> out;
+                std::string current;
+                for (char c : text)
+                    if (std::isspace(static_cast<unsigned char>(c)))
+                    {
+                        if (!current.empty())
+                            out.push_back(std::move(current)), current.clear();
+                    }
+                    else
+                        current += c;
+                if (!current.empty())
+                    out.push_back(std::move(current));
+                return out;
+            }
+
+            // Marks the pins a register's expressions read.
+            void mark_roles(const le::StaLibSequentialData &data)
+            {
+                auto mark = [&](const std::string &text, bool le::StaLibPinData::*role)
+                {
+                    if (text.empty())
+                        return;
+                    auto f = Function::parse(text);
+                    if (!f)
+                        return;
+                    for (const std::string &name : f->variables())
+                        if (int i = pin_index(name); i >= 0)
+                            cell_.build.pins[i].*role = true;
+                };
+                mark(data.clocked_on, &le::StaLibPinData::register_clock);
+                mark(data.clocked_on_also, &le::StaLibPinData::register_clock);
+                mark(data.enable, &le::StaLibPinData::register_clock);
+                mark(data.enable_also, &le::StaLibPinData::register_clock);
+                mark(data.next_state, &le::StaLibPinData::register_data);
+                mark(data.data_in, &le::StaLibPinData::register_data);
+                mark(data.clear, &le::StaLibPinData::register_clear);
+                mark(data.preset, &le::StaLibPinData::register_preset);
+            }
+
+            // Checks each pin's expressions, renames bus and bank names per
+            // bit, and records which state variable an output shows.
+            void check_pin_expressions()
+            {
+                CellBuild &build = cell_.build;
+                for (const ExpressionField &e : expressions_)
+                {
+                    le::StaLibPinData &pin = build.pins[e.pin];
+                    int bit = -1;
+                    std::size_t width = 0;
+                    if (!pin.bus.empty())
+                        if (auto it = groups_.find(pin.bus); it != groups_.end())
+                        {
+                            width = it->second.size();
+                            bit = static_cast<int>(std::find(it->second.begin(), it->second.end(), e.pin) - it->second.begin());
+                        }
+                    std::string &text = pin.*(e.field);
+                    bool renamed = false;
+                    const bool pg = e.field == &le::StaLibPinData::power_down_function;
+                    auto f = expression(text, e.line, e.name, bit, width, pg, &renamed);
+                    text = stored(text, f, renamed);
+                    if (e.field != &le::StaLibPinData::function || !f)
+                        continue;
+                    const Function::Node &root = f->nodes()[f->root()];
+                    const bool inverted = root.op == Function::Op::not_;
+                    const Function::Node &leaf = inverted ? f->nodes()[root.a] : root;
+                    if (leaf.op != Function::Op::var)
+                        continue;
+                    const std::string &name = f->variables()[leaf.a];
+                    if (pin_index(name) < 0)
+                    {
+                        pin.state_variable = name;
+                        pin.state_inverted = inverted;
+                    }
+                }
+            }
+
+            void finish_modes()
+            {
+                for (ModeSpec &mode : cell_.modes)
+                {
+                    for (std::size_t i = 0; i < mode.data.whens.size(); ++i)
+                        expression(mode.data.whens[i], mode.lines[i], "when", -1, 0, false);
+                    cell_.build.modes.push_back(std::move(mode.data));
+                }
+            }
+
+            // timing_sense, when the library leaves it out of a
+            // combinational arc, from the pin's function.
+            void infer_senses()
+            {
+                using T = le::StaTimingType;
+                CellBuild &build = cell_.build;
+                for (ArcBuild &arc : build.arcs)
+                {
+                    const T type = arc.data.timing_type;
+                    if (arc.data.timing_sense != le::StaTimingSense::NONE || arc.from_pin < 0 ||
+                        (type != T::COMBINATIONAL && type != T::COMBINATIONAL_RISE && type != T::COMBINATIONAL_FALL))
+                        continue;
+                    const le::StaTimingSense sense = arc_sense(build.sequentials, build.pins[arc.to_pin], build.pins[arc.from_pin].name, arc.data.when);
+                    if (sense == le::StaTimingSense::NONE)
+                        continue;
+                    arc.data.timing_sense = sense;
+                    arc.data.timing_sense_inferred = true;
+                }
             }
 
             bool has_attribute(int pin, std::string_view name) const
@@ -1197,7 +1763,10 @@ namespace sta::liberty
                             error(bad_value_id, a.line, std::format("timing_sense '{}' isn't positive_unate, negative_unate or non_unate", v));
                     }
                     else if (a.name == "when")
+                    {
                         base.data.when = trim(v);
+                        expression(base.data.when, a.line, "when", -1, 0, false);
+                    }
                     else if (a.name == "sdf_cond")
                         base.data.sdf_cond = trim(v);
                     else if (a.name == "mode")
@@ -1370,7 +1939,31 @@ namespace sta::liberty
             std::unordered_map<std::string, std::vector<int>> groups_;
             std::set<int> explicit_rise_fall_;
             bool rise_set_ = false, fall_set_ = false;
+            std::vector<ExpressionField> expressions_;
+            std::set<std::string> reported_; // errors already given, by line
+            std::set<std::string, std::less<>> scalars_; // pins, state variables, internal nodes
+            std::map<std::string, std::vector<std::string>, std::less<>> vectors_; // buses, bundles, banks
+            std::set<std::string, std::less<>> pg_names_;
         };
+    }
+
+    le::StaTimingSense arc_timing_sense(const CellBuild &cell, const ArcBuild &arc)
+    {
+        if (arc.from_pin < 0 || arc.to_pin < 0)
+            return le::StaTimingSense::NONE;
+        return arc_sense(cell.sequentials, cell.pins[arc.to_pin], cell.pins[arc.from_pin].name, arc.data.when);
+    }
+
+    le::StaTimingSense timing_sense(Unateness unateness)
+    {
+        switch (unateness)
+        {
+        case Unateness::positive: return le::StaTimingSense::POSITIVE_UNATE;
+        case Unateness::negative: return le::StaTimingSense::NEGATIVE_UNATE;
+        case Unateness::non_unate: return le::StaTimingSense::NON_UNATE;
+        case Unateness::independent: break;
+        }
+        return le::StaTimingSense::NONE;
     }
 
     BuildResult build_text(std::string_view text, std::string_view file, const ParseOptions &options)
@@ -1471,6 +2064,19 @@ namespace sta::liberty
                 arcs.push_back(std::move(arc.data));
                 arc_tables.push_back(std::move(arc.tables));
             }
+        std::vector<le::StaLibSequentialData> sequentials;
+        std::vector<le::StaLibModeData> modes;
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+        {
+            for (auto &seq : build.cells[c].sequentials)
+                seq.cell = (*cell_ids)[c], sequentials.push_back(std::move(seq));
+            for (auto &mode : build.cells[c].modes)
+                mode.cell = (*cell_ids)[c], modes.push_back(std::move(mode));
+        }
+        if (auto r = view.create_sta_lib_sequential_batch(std::move(sequentials)); !r)
+            return undo(r.error());
+        if (auto r = view.create_sta_lib_mode_batch(std::move(modes)); !r)
+            return undo(r.error());
         auto arc_ids = view.create_sta_lib_arc_batch(std::move(arcs));
         if (!arc_ids)
             return undo(arc_ids.error());

@@ -56,12 +56,14 @@ SI. Fields of type time and capacitance read in user units; plain numbers
 | Class | Token | Parent | Children |
 |---|---|---|---|
 | `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections` |
-| `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs` |
+| `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs`, `sequentials`, `modes` |
 | `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | |
 | `StaLibPinGroup` | `sta_lib_pin_group:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibPgPin` | `sta_lib_pg_pin:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibArc` | `sta_lib_arc:<N>` | StaLibCell | `tables` |
 | `StaLibTable` | `sta_lib_table:<N>` | StaLibArc | |
+| `StaLibSequential` | `sta_lib_sequential:LIB/CELL/NAME` | StaLibCell | |
+| `StaLibMode` | `sta_lib_mode:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibOperatingConditions` | `sta_lib_operating_conditions:LIB/NAME` | StaLibrary | |
 | `StaWireLoad` | `sta_wire_load:LIB/NAME` | StaLibrary | |
 | `StaWireLoadSelection` | `sta_wire_load_selection:LIB/NAME` | StaLibrary | |
@@ -73,6 +75,8 @@ sta_read_liberty slow.lib
 get_sta_lib_cells -of sta_library:slow -filter {.area > 2}
 get_properties [get_sta_lib_cells sta_library:slow INV_X1] .arcs.tables.values
 get_sta_lib_pins -of sta_lib_cell:slow/INV_X1 -filter {.direction == INPUT}
+get_sta_lib_cells -of sta_library:slow -filter {.register_class == FLIP_FLOP}
+get_properties sta_lib_cell:slow/DFFR_X1 .sequentials.next_state
 ```
 
 ### StaLibrary
@@ -91,7 +95,7 @@ get_sta_lib_pins -of sta_lib_cell:slow/INV_X1 -filter {.direction == INPUT}
 | `default_max_fanout`, `default_fanout_load` | number | Empty when not given |
 | `default_wire_load`, `default_wire_load_mode`, `default_wire_load_selection`, `default_operating_conditions` | string | |
 | `k_factor_names`, `k_factor_values` | lists | Every `k_*` attribute, in file order, and its value (stored, applied only with `liberty_k_factor_scaling`) |
-| `unsupported_attributes`, `unsupported_counts` | lists | Each group or attribute STA doesn't model, as `parent/name` (`cell/ff`, `pin/driver_type`), and how often it was seen. Power groups (`internal_power`, `leakage_power`) are dropped, not counted |
+| `unsupported_attributes`, `unsupported_counts` | lists | Each group or attribute STA doesn't model, as `parent/name` (`cell/test_cell`, `pin/driver_type`), and how often it was seen. Power groups (`internal_power`, `leakage_power`) are dropped, not counted |
 
 Templates (`lu_table_template` and the like) aren't objects: each table holds
 its own variables and indexes.
@@ -104,6 +108,8 @@ its own variables and indexes.
 | `area` | number | |
 | `dont_use`, `dont_touch`, `is_macro`, `is_pad` | bool | `dont_use`, `dont_touch`, `is_macro_cell`, `pad_cell` |
 | `footprint` | string | `cell_footprint` |
+| `register_class` | `NONE`, `FLIP_FLOP`, `MASTER_SLAVE`, `LATCH`, `FLIP_FLOP_BANK`, `LATCH_BANK`, `STATETABLE` | From its first `ff`, `latch`, `ff_bank` or `latch_bank` group (`MASTER_SLAVE` when the ff has `clocked_on_also`); `STATETABLE` when it has only a statetable |
+| `clock_gating` | string | `clock_gating_integrated_cell` (`latch_posedge`, …); empty when not a clock gate |
 
 ### StaLibPin
 
@@ -119,7 +125,11 @@ A pin, or one bit of a bus (named `D[3]`).
 | `max_capacitance`, `min_capacitance` | capacitance | Empty when not given |
 | `max_transition`, `min_transition`, `min_pulse_width_high`, `min_pulse_width_low`, `min_period` | time | Empty when not given |
 | `max_fanout`, `min_fanout`, `fanout_load` | number | Empty when not given |
-| `function`, `three_state` | string | As written |
+| `function`, `three_state`, `state_function`, `power_down_function` | string | Boolean expressions, as written; on a bus bit, a bus, bundle or bank of the same width named in it is replaced by its bit, and the expression is stored in canonical form (`IQ` on bus `Q[2]` becomes `IQ[2]`) |
+| `internal_node` | string | As written |
+| `register_clock`, `register_data`, `register_clear`, `register_preset` | bool | Whether a register's `clocked_on`/`clocked_on_also`/`enable`/`enable_also`, `next_state`/`data_in`, `clear` or `preset` names it |
+| `state_variable`, `state_inverted` | string, bool | When its function is just a state variable or internal node (`IQ`, `!IQN`): that name, and whether it is inverted |
+| `clock_gate_role` | `NONE`, `CLOCK`, `ENABLE`, `TEST`, `OBSERVE`, `OUTPUT` | Its `clock_gate_*_pin` attribute |
 | `is_clock` | bool | `clock : true` |
 | `related_power_pin`, `related_ground_pin` | string | |
 
@@ -152,7 +162,8 @@ in a bus of four bits makes eight arcs.
 | `to_pin` | StaLibPin | The pin the timing group is in |
 | `related_output_pin` | StaLibPin | For multi-output cells; empty when not given |
 | `timing_type` | `COMBINATIONAL` … `RETAINING_FALL` | Every Liberty `timing_type`; `COMBINATIONAL` when not given |
-| `timing_sense` | `NONE`, `POSITIVE_UNATE`, `NEGATIVE_UNATE`, `NON_UNATE` | `NONE` when not given (STA-012 derives it from the function) |
+| `timing_sense` | `NONE`, `POSITIVE_UNATE`, `NEGATIVE_UNATE`, `NON_UNATE` | As given; when a combinational arc leaves it out, inferred from the pin's function in the related pin, under the arc's `when` (and through a latch's `data_in` when the function is the latch's state). `NONE` when neither gives one |
+| `timing_sense_inferred` | bool | Whether `timing_sense` was inferred |
 | `when`, `sdf_cond` | string | As written |
 | `mode_name`, `mode_value` | string | `mode (name, value)` |
 
@@ -167,6 +178,31 @@ in a bus of four bits makes eight arcs.
 | `values` | list of numbers | SI seconds, row-major: `values[(i * n2 + j) * n3 + k]` is at `index_1[i]`, `index_2[j]`, `index_3[k]` |
 
 Equal arrays are stored once and shared between tables.
+
+### StaLibSequential
+
+An `ff`, `latch` or `statetable` group. An `ff_bank` or `latch_bank` of N bits
+gives N of them, one per bit, named and written per bit.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | `variable_1` (`IQ`, `IQ[2]` for a bank bit), or a statetable's first internal node |
+| `kind` | `FF`, `LATCH`, `FF_BANK`, `LATCH_BANK`, `STATETABLE` | The group |
+| `variable_1`, `variable_2` | string | The state variables (`IQ`, `IQN`; `IQ[2]`, `IQN[2]` for bit 2 of a bank) |
+| `bank`, `bit`, `bits` | string, integers | A bank bit's bank (as written), bit, and the bank's width; empty, `-1` and `1` otherwise |
+| `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset` | string | Boolean expressions; in a bank bit, a bus, bundle or bank of the bank's width is replaced by its bit |
+| `clear_preset_var1`, `clear_preset_var2` | string | `L`, `H`, `N`, `T` or `X` |
+| `input_nodes`, `internal_nodes` | lists of strings | A statetable's nodes |
+| `table` | list of strings | A statetable's rows, `inputs : current : next`, one string each |
+
+### StaLibMode
+
+A `mode_definition` group; arcs name it in `mode_name`.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
+| `values`, `whens`, `sdf_conds` | lists of strings | Each `mode_value`, its `when` and its `sdf_cond`, in the same order |
 
 ### StaLibOperatingConditions
 
