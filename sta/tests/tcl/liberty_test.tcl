@@ -1,4 +1,4 @@
-# Liberty libraries from Tcl (STA-011): sta_read_liberty, the StaLib*
+# Liberty libraries from Tcl (STA-011, STA-012): sta_read_liberty, the StaLib*
 # objects through LE's generated commands and property paths, and deleting a
 # library. Any error fails it.
 
@@ -62,6 +62,23 @@ if {[llength $z_cells] == 0 || [llength $z_cells] >= 20} {
     error "filter by area: $z_cells"
 }
 
+# Sequentials, register classes and pin roles (STA-012).
+set dffr [get_sta_lib_cells -of sta_library:sta_tt_0p9v DFFR_X1]
+expect "register class" [get_properties $dffr .register_class] FLIP_FLOP
+expect "its ff" [get_properties $dffr .sequentials] "sta_lib_sequential:sta_tt_0p9v/DFFR_X1/IQ"
+expect "next_state through the cell" [get_properties $dffr .sequentials.next_state] D
+expect "clear" [get_properties $dffr .sequentials.clear] !RN
+expect "clock pins" [get_sta_lib_pins -of $dffr -filter {.register_clock == 1}] "sta_lib_pin:sta_tt_0p9v/DFFR_X1/CK"
+expect "Q shows IQ" [get_properties [get_sta_lib_pins -of $dffr Q] .state_variable] IQ
+expect "flip-flops" [lsort [get_properties [get_sta_lib_cells -of sta_library:sta_tt_0p9v -filter {.register_class == FLIP_FLOP}] .name]] {DFFR_X1 DFF_X1}
+set icg [get_sta_lib_cells -of sta_library:sta_tt_0p9v ICG_X1]
+expect "clock gate" [get_properties $icg .clock_gating] latch_posedge
+expect "enable pin" [get_properties [get_sta_lib_pins -of $icg -filter {.clock_gate_role == ENABLE}] .name] E
+expect "sequentials in the library" [llength [get_sta_lib_sequentials]] 4
+foreach command {create_sta_lib_sequential update_sta_lib_sequential delete_sta_lib_sequential} {
+    expect "no $command" [info commands $command] ""
+}
+
 # Libraries are made only by sta_read_liberty and never edited.
 foreach command {create_sta_library create_sta_lib_cell update_sta_lib_cell delete_sta_lib_cell update_sta_library} {
     expect "no $command" [info commands $command] ""
@@ -85,6 +102,7 @@ delete_sta_library sta_library:sta_tt_0p9v
 expect "no libraries" [get_sta_libraries] ""
 expect "no cells" [get_sta_lib_cells] ""
 expect "no tables" [get_sta_lib_tables] ""
+expect "no sequentials" [get_sta_lib_sequentials] ""
 catch {undo}
 expect "undo skips libraries" [get_sta_libraries] ""
 

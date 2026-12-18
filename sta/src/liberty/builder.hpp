@@ -4,6 +4,7 @@
 // then creates them in one batch per class. Building touches no session, so
 // files can be built in parallel and created afterwards in file order.
 
+#include "liberty/function.hpp"
 #include "liberty/parser.hpp"
 #include "util/error.hpp"
 
@@ -32,6 +33,8 @@ namespace sta::liberty
         std::vector<le::StaLibPinGroupData> pin_groups;
         std::vector<le::StaLibPgPinData> pg_pins;
         std::vector<ArcBuild> arcs;
+        std::vector<le::StaLibSequentialData> sequentials;
+        std::vector<le::StaLibModeData> modes;
     };
 
     /// @brief One library group, ready to create. Ids of parents are set
@@ -50,10 +53,18 @@ namespace sta::liberty
         /// @brief Every library group of the file, in order.
         std::vector<LibraryBuild> libraries;
         /// @brief Syntax errors (STA-LIB-001…006) and library errors
-        /// (STA-LIB-007…012), each starting with `file:line: `.
+        /// (STA-LIB-007…012, 014…016), each starting with `file:line: `.
         std::vector<Error> errors;
         bool ok() const { return errors.empty(); }
     };
+
+    /// @brief The timing_sense a function's unateness in an arc's related pin gives.
+    le::StaTimingSense timing_sense(Unateness unateness);
+
+    /// @brief The timing_sense an arc's pin function gives (under its
+    /// `when`, and through a latch's data_in when the function is the
+    /// latch's state), whatever the library declared; NONE if it gives none.
+    le::StaTimingSense arc_timing_sense(const CellBuild &cell, const ArcBuild &arc);
 
     /// @brief Builds a Liberty file. Fails only when it can't be read.
     Result<BuildResult> build_file(const std::string &path, const ParseOptions &options = {});

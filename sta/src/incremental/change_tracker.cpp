@@ -19,6 +19,8 @@ namespace sta::incremental
         case K::StaLibPgPin:
         case K::StaLibArc:
         case K::StaLibTable:
+        case K::StaLibSequential:
+        case K::StaLibMode:
             return true;
         default:
             return false;
