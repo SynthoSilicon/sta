@@ -30,15 +30,22 @@ namespace sta::liberty
         double normalized_voltage = 0;    // normalized_voltage (a driver waveform's)
         double path_depth = 0;            // path_depth (AOCV)
         double path_distance = 0;         // path_distance (AOCV; m)
+        double input_voltage = 0;         // input_voltage (CCSN dc_current)
+        double output_voltage = 0;        // output_voltage (CCSN dc_current), iv_output_voltage
+        double input_noise_width = 0;     // input_noise_width
+        double input_noise_height = 0;    // input_noise_height
     };
 
-    /// @brief One CCS output current vector: times (SI, absolute) and the
-    /// current at each (SI; positive into the output for a rising one).
+    /// @brief One vector of a vector table: times (SI, absolute) and, at
+    /// each, the current (CCS output current; SI, positive into the output
+    /// for a rising one) or the voltage (CCSN output voltage and propagated
+    /// noise; SI). The other span is empty.
     struct CcsVector
     {
         double reference_time = 0;
         std::span<const double> times;
         std::span<const double> currents;
+        std::span<const double> voltages;
         bool empty() const { return times.empty(); }
     };
 
@@ -68,14 +75,18 @@ namespace sta::liberty
         /// index's range (AOCV tables aren't extrapolated).
         double lookup_clamped(TableArgs args) const;
 
-        /// @brief Whether it holds CCS output current vectors.
+        /// @brief Whether it holds vectors (CCS output current, CCSN output
+        /// voltage or propagated noise).
         bool is_ccs() const { return !offsets_.empty(); }
-        /// @brief The grid of a CCS table: index_1 and index_2 (index_2 is
-        /// empty for a one-axis grid).
+        /// @brief Its index_1 to index_3: the grid of a vector table (empty
+        /// past the grid's last axis).
         std::span<const double> axis(std::size_t i) const { return {index_[i].begin(), index_[i].end()}; }
-        /// @brief A CCS table's vector at grid point (i, j); empty when the
-        /// library gave none there, or i or j is out of range.
-        CcsVector vector(std::size_t i, std::size_t j = 0) const;
+        /// @brief Its variable_1 to variable_3 (a vector table's grid
+        /// variables, then TIME when there is room).
+        le::StaTableVariable variable(std::size_t i) const { return variables_[i]; }
+        /// @brief A vector table's vector at grid point (i, j, k); empty when
+        /// the library gave none there, or a coordinate is out of range.
+        CcsVector vector(std::size_t i, std::size_t j = 0, std::size_t k = 0) const;
 
     private:
         le::StaTableKind kind_{};
@@ -94,6 +105,35 @@ namespace sta::liberty
         le::SharedArray<unsigned int> offsets_;
         le::SharedArray<double> times_;
         le::SharedArray<double> currents_;
+        le::SharedArray<double> voltages_;
+    };
+
+    /// @brief A CCS noise stage of a pin or an arc, with its tables
+    /// (dc_current, output_voltage_rise/fall, propagated_noise_high/low).
+    struct CompiledCcsnStage
+    {
+        le::StaCcsnStageKind kind{};
+        std::string name;
+        bool is_needed = true;
+        bool is_inverting = false;
+        bool is_pass_gate = false;
+        le::StaCcsnStageType stage_type{};
+        std::optional<double> miller_cap_rise;
+        std::optional<double> miller_cap_fall;
+        std::string when;
+        std::vector<CompiledTable> tables;
+
+        /// @brief Its table of `kind`, or null.
+        const CompiledTable *table(le::StaTableKind kind) const;
+    };
+
+    /// @brief A noise region's hyperbolic noise immunity coefficients
+    /// (height_coefficient, area_coefficient, width_coefficient), in SI.
+    struct HyperbolicNoise
+    {
+        double height = 0; // V
+        double area = 0;   // V*s
+        double width = 0;  // s
     };
 
     struct CompiledPin
@@ -120,6 +160,15 @@ namespace sta::liberty
         /// driver_waveforms(); -1 for the library's default (or none).
         int driver_waveform_rise = -1;
         int driver_waveform_fall = -1;
+        /// @brief Its CCS noise stages (ccsn_first_stage, ccsn_last_stage,
+        /// input_ccb, output_ccb).
+        std::vector<CompiledCcsnStage> ccsn_stages;
+        /// @brief Its hyperbolic noise immunity by region: high, low,
+        /// above_high, below_low.
+        std::array<std::optional<HyperbolicNoise>, 4> hyperbolic_noise;
+
+        /// @brief Its input_ccb or output_ccb named `name`, or null.
+        const CompiledCcsnStage *ccb(std::string_view name) const;
     };
 
     /// @brief The most variables a pin's function has for it to get a truth table.
@@ -136,6 +185,17 @@ namespace sta::liberty
         /// its cell's, else its library's (1 by default).
         double ocv_arc_depth = 1;
         std::vector<CompiledTable> tables;
+        /// @brief Its timing group's ccsn_first_stage and ccsn_last_stage.
+        std::vector<CompiledCcsnStage> ccsn_stages;
+        /// @brief steady_state_resistance by region: high, low, above_high,
+        /// below_low (ohm).
+        std::array<std::optional<double>, 4> steady_state_resistance;
+        bool tied_off = false;
+        /// @brief Its referenced CCS noise: active_input_ccb,
+        /// active_output_ccb and propagating_ccb names.
+        std::vector<std::string> active_input_ccbs;
+        std::vector<std::string> active_output_ccbs;
+        std::vector<std::string> propagating_ccbs;
 
         /// @brief The arc's nominal table of `kind`, or null.
         const CompiledTable *table(le::StaTableKind kind) const;

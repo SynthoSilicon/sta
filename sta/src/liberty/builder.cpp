@@ -31,6 +31,15 @@ namespace sta::liberty
         constexpr std::string_view unknown_name_id = "STA-LIB-015";
         constexpr std::string_view bad_sequential_id = "STA-LIB-016";
 
+        // A table kind as its Liberty group is named (output_current_rise).
+        std::string group_name(le::StaTableKind kind)
+        {
+            std::string out = le::to_string(kind);
+            for (char &c : out)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return out;
+        }
+
         std::string upper(std::string_view text)
         {
             std::string out(text);
@@ -98,6 +107,7 @@ namespace sta::liberty
             case V::INPUT_NOISE_HEIGHT:
             case V::INPUT_VOLTAGE:
             case V::OUTPUT_VOLTAGE:
+            case V::IV_OUTPUT_VOLTAGE:
                 return AxisUnit::voltage;
             case V::OUTPUT_NET_LENGTH:
             case V::PATH_DISTANCE:
@@ -132,8 +142,64 @@ namespace sta::liberty
                 {"receiver_capacitance1_fall", K::RECEIVER_CAPACITANCE1_FALL},
                 {"receiver_capacitance2_rise", K::RECEIVER_CAPACITANCE2_RISE},
                 {"receiver_capacitance2_fall", K::RECEIVER_CAPACITANCE2_FALL},
+                {"noise_immunity_high", K::NOISE_IMMUNITY_HIGH},
+                {"noise_immunity_low", K::NOISE_IMMUNITY_LOW},
+                {"noise_immunity_above_high", K::NOISE_IMMUNITY_ABOVE_HIGH},
+                {"noise_immunity_below_low", K::NOISE_IMMUNITY_BELOW_LOW},
+                {"propagated_noise_height_high", K::PROPAGATED_NOISE_HEIGHT_HIGH},
+                {"propagated_noise_height_low", K::PROPAGATED_NOISE_HEIGHT_LOW},
+                {"propagated_noise_height_above_high", K::PROPAGATED_NOISE_HEIGHT_ABOVE_HIGH},
+                {"propagated_noise_height_below_low", K::PROPAGATED_NOISE_HEIGHT_BELOW_LOW},
+                {"propagated_noise_width_high", K::PROPAGATED_NOISE_WIDTH_HIGH},
+                {"propagated_noise_width_low", K::PROPAGATED_NOISE_WIDTH_LOW},
+                {"propagated_noise_width_above_high", K::PROPAGATED_NOISE_WIDTH_ABOVE_HIGH},
+                {"propagated_noise_width_below_low", K::PROPAGATED_NOISE_WIDTH_BELOW_LOW},
+                {"steady_state_current_high", K::STEADY_STATE_CURRENT_HIGH},
+                {"steady_state_current_low", K::STEADY_STATE_CURRENT_LOW},
+                {"steady_state_current_tristate", K::STEADY_STATE_CURRENT_TRISTATE},
             };
             return kinds;
+        }
+
+        // Noise data (CCSN and legacy): everything from DC_CURRENT on.
+        bool is_noise(le::StaTableKind kind) { return kind >= le::StaTableKind::DC_CURRENT; }
+
+        // What a table's values are measured in, as a multiple of SI.
+        double value_scale(le::StaTableKind kind, const le::StaLibraryData &lib)
+        {
+            using K = le::StaTableKind;
+            switch (kind)
+            {
+            case K::RECEIVER_CAPACITANCE1_RISE:
+            case K::RECEIVER_CAPACITANCE1_FALL:
+            case K::RECEIVER_CAPACITANCE2_RISE:
+            case K::RECEIVER_CAPACITANCE2_FALL:
+                return lib.capacitance_unit;
+            case K::OCV_DERATE_FACTORS:
+                return 1.0;
+            case K::DC_CURRENT:
+            case K::OUTPUT_CURRENT_RISE:
+            case K::OUTPUT_CURRENT_FALL:
+            case K::STEADY_STATE_CURRENT_HIGH:
+            case K::STEADY_STATE_CURRENT_LOW:
+            case K::STEADY_STATE_CURRENT_TRISTATE:
+                return lib.current_unit;
+            case K::OUTPUT_VOLTAGE_RISE:
+            case K::OUTPUT_VOLTAGE_FALL:
+            case K::PROPAGATED_NOISE_HIGH:
+            case K::PROPAGATED_NOISE_LOW:
+            case K::NOISE_IMMUNITY_HIGH:
+            case K::NOISE_IMMUNITY_LOW:
+            case K::NOISE_IMMUNITY_ABOVE_HIGH:
+            case K::NOISE_IMMUNITY_BELOW_LOW:
+            case K::PROPAGATED_NOISE_HEIGHT_HIGH:
+            case K::PROPAGATED_NOISE_HEIGHT_LOW:
+            case K::PROPAGATED_NOISE_HEIGHT_ABOVE_HIGH:
+            case K::PROPAGATED_NOISE_HEIGHT_BELOW_LOW:
+                return lib.voltage_unit;
+            default:
+                return lib.time_unit;
+            }
         }
 
         // A timing group's table group: its kind and statistic, from an
@@ -179,10 +245,11 @@ namespace sta::liberty
 
         struct Template
         {
-            std::array<le::StaTableVariable, 3> variables{le::StaTableVariable::NONE, le::StaTableVariable::NONE,
-                                                         le::StaTableVariable::NONE};
+            // Ordinary tables use three; vectors of propagated noise four.
+            std::array<le::StaTableVariable, 4> variables{le::StaTableVariable::NONE, le::StaTableVariable::NONE,
+                                                         le::StaTableVariable::NONE, le::StaTableVariable::NONE};
             // In the library's units, as written.
-            std::array<std::vector<double>, 3> index;
+            std::array<std::vector<double>, 4> index;
             // A variable STA doesn't model (power, routing, DFM), if any.
             std::string unsupported_variable;
         };
@@ -201,7 +268,7 @@ namespace sta::liberty
         {
             std::string template_name;
             std::optional<double> reference_time;
-            std::array<std::optional<std::vector<double>>, 3> index;
+            std::array<std::optional<std::vector<double>>, 4> index;
             std::optional<std::vector<double>> values;
             int line = 0;
         };
@@ -218,9 +285,28 @@ namespace sta::liberty
             std::optional<le::StaOcvRfType> rf_type;          // ocv_derate_factors
             std::optional<le::StaOcvDerateType> derate_type;
             std::optional<le::StaOcvPathType> path_type;
+            bool polynomial = false;                          // orders/coefs: not modelled
             std::string name;                 // a driver waveform's driver_waveform_name
             std::string when;                 // a pin receiver_capacitance group's when
             std::vector<VectorSpec> vectors;  // CCS output current
+        };
+
+        // A CCS noise stage group as written.
+        struct StageSpec
+        {
+            le::StaCcsnStageKind kind{};
+            std::string name;
+            std::vector<Attribute> attributes;
+            std::vector<TableSpec> tables;
+            int line = 0;
+        };
+
+        // A hyperbolic_noise_* group's coefficients as written.
+        struct HyperbolicSpec
+        {
+            std::string region;
+            std::array<std::optional<double>, 3> coefficients; // height, area, width
+            int line = 0;
         };
 
         struct TimingSpec
@@ -228,6 +314,7 @@ namespace sta::liberty
             std::vector<Attribute> attributes;
             std::vector<TableSpec> tables;
             int line = 0;
+            std::vector<StageSpec> stages;
         };
 
         // An ocv_derate group as written.
@@ -247,6 +334,8 @@ namespace sta::liberty
             std::vector<TimingSpec> timings;
             int line = 0;
             std::vector<TableSpec> tables; // receiver_capacitance tables
+            std::vector<StageSpec> stages;
+            std::vector<HyperbolicSpec> hyperbolic;
         };
 
         struct BusSpec
@@ -342,6 +431,8 @@ namespace sta::liberty
             ccs_vector,
             receiver_capacitance,
             ocv_derate,
+            ccsn_stage,
+            hyperbolic,
             pg_pin,
             sequential,
             mode_definition,
@@ -422,6 +513,8 @@ namespace sta::liberty
                         ctx = start_timing(bus().own, loc);
                     else if (name == "receiver_capacitance")
                         ctx = start_receiver_capacitance();
+                    else if (auto c = start_pin_noise(bus().own, name, arg0, loc))
+                        ctx = *c;
                     else
                         ctx = skip_group(bus_kind_name(), name);
                     break;
@@ -430,6 +523,8 @@ namespace sta::liberty
                         ctx = start_timing(*pin_, loc);
                     else if (name == "receiver_capacitance")
                         ctx = start_receiver_capacitance();
+                    else if (auto c = start_pin_noise(*pin_, name, arg0, loc))
+                        ctx = *c;
                     else
                         ctx = skip_group("pin", name);
                     break;
@@ -442,6 +537,22 @@ namespace sta::liberty
                     }
                     else
                         ctx = skip_group("receiver_capacitance", name);
+                    break;
+                case Ctx::ccsn_stage:
+                    if (name == "dc_current")
+                    {
+                        stage_->tables.push_back(TableSpec{le::StaTableKind::DC_CURRENT, arg0, {}, {}, loc.line});
+                        table_ = &stage_->tables.back();
+                        ctx = Ctx::table;
+                    }
+                    else if (auto kind = vector_kind(name))
+                    {
+                        stage_->tables.push_back(TableSpec{*kind, {}, {}, {}, loc.line});
+                        table_ = &stage_->tables.back();
+                        ctx = Ctx::ccs_table;
+                    }
+                    else
+                        ctx = skip_group("ccsn_stage", name);
                     break;
                 case Ctx::ocv_derate:
                     if (name == "ocv_derate_factors")
@@ -478,7 +589,7 @@ namespace sta::liberty
                 case Ctx::timing:
                     if (auto kind = timing_table(name))
                     {
-                        if (is_receiver_capacitance(kind->first) && skip_ccs())
+                        if ((is_receiver_capacitance(kind->first) && skip_ccs()) || (is_noise(kind->first) && skip_noise()))
                             ctx = Ctx::skip;
                         else
                         {
@@ -488,6 +599,8 @@ namespace sta::liberty
                             ctx = Ctx::table;
                         }
                     }
+                    else if (name == "ccsn_first_stage" || name == "ccsn_last_stage")
+                        ctx = skip_noise() ? Ctx::skip : start_stage(timing_->stages, name, "", loc);
                     else if (name == "output_current_rise" || name == "output_current_fall")
                     {
                         if (skip_ccs())
@@ -611,6 +724,8 @@ namespace sta::liberty
                 case Ctx::ccs_vector: return "vector";
                 case Ctx::receiver_capacitance: return "receiver_capacitance";
                 case Ctx::ocv_derate: return "ocv_derate";
+                case Ctx::ccsn_stage: return "ccsn_stage";
+                case Ctx::hyperbolic: return "hyperbolic_noise";
                 case Ctx::pg_pin: return "pg_pin";
                 case Ctx::sequential: return "sequential";
                 case Ctx::mode_definition: return "mode_definition";
@@ -678,6 +793,7 @@ namespace sta::liberty
                 pending_.clear();
                 waveform_uses_.clear();
                 skipped_ccs_ = false;
+                skipped_noise_ = false;
                 derate_lines_.clear();
                 default_derate_line_ = default_distance_line_ = 0;
                 data.ocv_arc_depth = 1.0;
@@ -815,6 +931,58 @@ namespace sta::liberty
                 return skip_group("cell", name);
             }
 
+            // A pin's (or bus's) CCS noise and hyperbolic noise groups; empty
+            // for any other group.
+            std::optional<Ctx> start_pin_noise(PinSpec &pin, std::string_view name, const std::string &arg0, const Location &loc)
+            {
+                const bool stage = name == "ccsn_first_stage" || name == "ccsn_last_stage" || name == "input_ccb" || name == "output_ccb";
+                const bool hyperbolic = name == "hyperbolic_noise_high" || name == "hyperbolic_noise_low" ||
+                                        name == "hyperbolic_noise_above_high" || name == "hyperbolic_noise_below_low";
+                if (!stage && !hyperbolic)
+                    return std::nullopt;
+                if (skip_noise())
+                    return Ctx::skip;
+                if (stage)
+                    return start_stage(pin.stages, name, arg0, loc);
+                pin.hyperbolic.push_back(HyperbolicSpec{std::string(name.substr(std::string_view("hyperbolic_noise_").size())), {}, loc.line});
+                hyperbolic_ = &pin.hyperbolic.back();
+                return Ctx::hyperbolic;
+            }
+
+            Ctx start_stage(std::vector<StageSpec> &stages, std::string_view name, const std::string &arg0, const Location &loc)
+            {
+                using SK = le::StaCcsnStageKind;
+                const SK kind = name == "ccsn_first_stage" ? SK::FIRST_STAGE
+                                : name == "ccsn_last_stage" ? SK::LAST_STAGE
+                                : name == "input_ccb"       ? SK::INPUT_CCB
+                                                            : SK::OUTPUT_CCB;
+                stages.push_back(StageSpec{kind, trim(arg0), {}, {}, loc.line});
+                stage_ = &stages.back();
+                return Ctx::ccsn_stage;
+            }
+
+            static std::optional<le::StaTableKind> vector_kind(std::string_view name)
+            {
+                using K = le::StaTableKind;
+                if (name == "output_voltage_rise")
+                    return K::OUTPUT_VOLTAGE_RISE;
+                if (name == "output_voltage_fall")
+                    return K::OUTPUT_VOLTAGE_FALL;
+                if (name == "propagated_noise_high")
+                    return K::PROPAGATED_NOISE_HIGH;
+                if (name == "propagated_noise_low")
+                    return K::PROPAGATED_NOISE_LOW;
+                return std::nullopt;
+            }
+
+            // Whether noise data is left out; notes that some was.
+            bool skip_noise()
+            {
+                if (options_.skip_noise)
+                    skipped_noise_ = true;
+                return options_.skip_noise;
+            }
+
             Ctx start_ocv_derate(const std::string &name, const Location &loc)
             {
                 derate_ = OcvDerateSpec{name, {}, loc.line};
@@ -885,6 +1053,17 @@ namespace sta::liberty
                     break;
                 case Ctx::ccs_table: unsupported("output_current", name); break;
                 case Ctx::ocv_derate: unsupported("ocv_derate", name); break;
+                case Ctx::ccsn_stage: stage_->attributes.push_back(Attribute{std::string(name), std::move(values), line}); break;
+                case Ctx::hyperbolic:
+                {
+                    static const std::array<std::string_view, 3> names{"height_coefficient", "area_coefficient", "width_coefficient"};
+                    auto it = std::ranges::find(names, name);
+                    if (it == names.end())
+                        unsupported("hyperbolic_noise", name);
+                    else if (auto n = number(values[0], line, name))
+                        hyperbolic_->coefficients[it - names.begin()] = *n;
+                    break;
+                }
                 case Ctx::pg_pin: pg_pin_attribute(name, values, line); break;
                 case Ctx::sequential:
                     cell_.sequentials.back().attributes.push_back(Attribute{std::string(name), std::move(values), line});
@@ -1042,7 +1221,7 @@ namespace sta::liberty
             void template_attribute(std::string_view name, const std::vector<std::string> &values, int line)
             {
                 Template &t = templates_[template_name_];
-                for (int i = 0; i < 3; ++i)
+                for (int i = 0; i < 4; ++i)
                 {
                     if (name == std::format("variable_{}", i + 1))
                     {
@@ -1180,6 +1359,8 @@ namespace sta::liberty
                     table.index[name.back() - '1'] = values[0];
                 else if (name == "driver_waveform_name" && table.kind == le::StaTableKind::NORMALIZED_DRIVER_WAVEFORM)
                     table.name = trim(values[0]);
+                else if (name == "orders" || name == "coefs")
+                    table.polynomial = true;
                 else if (name == "sigma_type" && table.statistic != le::StaTableStatistic::NOMINAL)
                 {
                     // The reference leaves sigma_type out of constraint
@@ -1224,7 +1405,7 @@ namespace sta::liberty
                     if (auto n = number(values[0], line, name))
                         vector.reference_time = *n;
                 }
-                else if (name == "index_1" || name == "index_2" || name == "index_3")
+                else if (name == "index_1" || name == "index_2" || name == "index_3" || name == "index_4")
                 {
                     if (auto n = numbers(values[0], line, name))
                         vector.index[name.back() - '1'] = std::move(*n);
@@ -1435,7 +1616,36 @@ namespace sta::liberty
                 for (const TableSpec &table : spec.tables)
                     if (auto made = make_table(table))
                         tables.push_back(std::move(*made));
+                std::vector<StageBuild> stages;
+                for (const StageSpec &stage : spec.stages)
+                    if (auto made = make_stage(stage, false))
+                    {
+                        if (!made->data.name.empty())
+                            ccb_names_.insert(made->data.name);
+                        stages.push_back(std::move(*made));
+                    }
                 CellBuild &build = cell_.build;
+                if (build.pin_stages.size() < build.pins.size())
+                    build.pin_stages.resize(build.pins.size());
+                const le::StaLibraryData &lib = library_->data;
+                for (const HyperbolicSpec &h : spec.hyperbolic)
+                {
+                    if (!h.coefficients[0] || !h.coefficients[1] || !h.coefficients[2])
+                    {
+                        error(bad_value_id, h.line, std::format("hyperbolic_noise_{} needs height_coefficient, area_coefficient and width_coefficient", h.region));
+                        continue;
+                    }
+                    const std::vector<double> si{*h.coefficients[0] * lib.voltage_unit, *h.coefficients[1] * lib.voltage_unit * lib.time_unit,
+                                                 *h.coefficients[2] * lib.time_unit};
+                    for (int i : pins)
+                    {
+                        le::StaLibPinData &pin = build.pins[i];
+                        (h.region == "high"         ? pin.hyperbolic_noise_high
+                         : h.region == "low"        ? pin.hyperbolic_noise_low
+                         : h.region == "above_high" ? pin.hyperbolic_noise_above_high
+                                                    : pin.hyperbolic_noise_below_low) = si;
+                    }
+                }
                 for (int i : pins)
                 {
                     rise_set_ = fall_set_ = false;
@@ -1446,12 +1656,29 @@ namespace sta::liberty
                     if (build.pin_tables.size() < build.pins.size())
                         build.pin_tables.resize(build.pins.size());
                     build.pin_tables[i].insert(build.pin_tables[i].end(), tables.begin(), tables.end());
+                    if (build.pin_stages.size() < build.pins.size())
+                        build.pin_stages.resize(build.pins.size());
+                    for (const StageBuild &stage : stages)
+                    {
+                        // The reference puts a pin's first stage on an input
+                        // and its last stage on an output (inout for either).
+                        using SK = le::StaCcsnStageKind;
+                        using D = le::StaPinDirection;
+                        const D d = build.pins[i].direction;
+                        const SK k = stage.data.kind;
+                        if (((k == SK::FIRST_STAGE || k == SK::INPUT_CCB) && d == D::OUTPUT) ||
+                            ((k == SK::LAST_STAGE || k == SK::OUTPUT_CCB) && d == D::INPUT))
+                            error(bad_value_id, stage.line,
+                                  std::format("{} can't be on {} pin {}", stage_group_name(k), le::to_string(d), build.pins[i].name));
+                        build.pin_stages[i].push_back(stage);
+                    }
                 }
             }
 
             void finish_cell()
             {
                 pin_names_.clear();
+                ccb_names_.clear();
                 groups_.clear();
                 explicit_rise_fall_.clear();
                 expressions_.clear();
@@ -1558,6 +1785,10 @@ namespace sta::liberty
                 {
                     for (const TableSpec &table : spec.tables)
                         expression(table.when, table.line, "when", -1, 0, false);
+                    for (const StageSpec &stage : spec.stages)
+                        for (const Attribute &a : stage.attributes)
+                            if (a.name == "when")
+                                expression(trim(a.values[0]), a.line, "when", -1, 0, false);
                 };
                 for (const BusSpec &bus : cell_.buses)
                 {
@@ -2091,6 +2322,41 @@ namespace sta::liberty
                         if (auto n = number(v, a.line, a.name))
                             base.data.ocv_arc_depth = *n;
                     }
+                    else if (a.name.starts_with("steady_state_resistance_"))
+                    {
+                        const std::string_view region = std::string_view(a.name).substr(std::string_view("steady_state_resistance_").size());
+                        std::optional<double> *field = region == "high"         ? &base.data.steady_state_resistance_high
+                                                       : region == "low"        ? &base.data.steady_state_resistance_low
+                                                       : region == "above_high" ? &base.data.steady_state_resistance_above_high
+                                                       : region == "below_low"  ? &base.data.steady_state_resistance_below_low
+                                                                                : nullptr;
+                        if (!field)
+                            unsupported("timing", a.name);
+                        else if (!skip_noise())
+                            if (auto n = number(v, a.line, a.name))
+                                *field = *n * library_->data.resistance_unit;
+                    }
+                    else if (a.name == "tied_off")
+                    {
+                        if (auto b = boolean(v, a.line, a.name))
+                            base.data.tied_off = *b;
+                    }
+                    else if (a.name == "active_input_ccb" || a.name == "active_output_ccb" || a.name == "propagating_ccb")
+                    {
+                        if (skip_noise())
+                            continue;
+                        std::vector<std::string> &list = a.name == "active_input_ccb"    ? base.data.active_input_ccbs
+                                                         : a.name == "active_output_ccb" ? base.data.active_output_ccbs
+                                                                                         : base.data.propagating_ccbs;
+                        for (const std::string &value : a.values)
+                            for (std::string &name : split_names(value))
+                            {
+                                if (!ccb_names_.contains(name))
+                                    error(unknown_name_id, a.line,
+                                          std::format("{} {} isn't an input_ccb or output_ccb of cell {}", a.name, name, cell_.build.data.name));
+                                list.push_back(std::move(name));
+                            }
+                    }
                     else if (a.name == "mode")
                     {
                         base.data.mode_name = trim(a.values[0]);
@@ -2100,6 +2366,9 @@ namespace sta::liberty
                     else
                         unsupported("timing", a.name);
                 }
+                for (const StageSpec &stage : timing.stages)
+                    if (auto made = make_stage(stage, true))
+                        base.stages.push_back(std::move(*made));
                 for (std::size_t i = 0; i < timing.tables.size(); ++i)
                     for (std::size_t j = 0; j < i; ++j)
                     {
@@ -2110,13 +2379,35 @@ namespace sta::liberty
                                                                     le::to_string(a.statistic), le::to_string(a.kind), le::to_string(a.sigma_type)));
                     }
                 for (const TableSpec &spec : timing.tables)
-                    if (auto table = spec.kind == le::StaTableKind::OUTPUT_CURRENT_RISE || spec.kind == le::StaTableKind::OUTPUT_CURRENT_FALL
+                    if (auto table = !spec.vectors.empty() || spec.kind == le::StaTableKind::OUTPUT_CURRENT_RISE ||
+                                             spec.kind == le::StaTableKind::OUTPUT_CURRENT_FALL
                                          ? make_ccs_table(spec)
                                          : make_table(spec))
                         base.tables.push_back(std::move(*table));
+                if (base.data.tied_off)
+                {
+                    // A tied-off output holds only its I-V curves and
+                    // steady-state resistance, for the level it's tied to.
+                    using K = le::StaTableKind;
+                    const std::string &function = cell_.build.pins[to].function;
+                    for (const le::StaLibTableData &t : base.tables)
+                    {
+                        const bool wrong_level = (t.kind == K::STEADY_STATE_CURRENT_HIGH && function == "0") ||
+                                                 (t.kind == K::STEADY_STATE_CURRENT_LOW && function == "1");
+                        const bool not_iv = t.kind != K::STEADY_STATE_CURRENT_HIGH && t.kind != K::STEADY_STATE_CURRENT_LOW &&
+                                            t.kind != K::STEADY_STATE_CURRENT_TRISTATE;
+                        if (wrong_level)
+                            error(bad_value_id, timing.line,
+                                  std::format("tied_off pin {} (function {}) can't have {}", cell_.build.pins[to].name, function, group_name(t.kind)));
+                        else if (not_iv && is_noise(t.kind))
+                            error(bad_value_id, timing.line,
+                                  std::format("tied_off pin {} can't have noise immunity or propagation ({})", cell_.build.pins[to].name,
+                                              group_name(t.kind)));
+                    }
+                }
                 if (!has_related)
                 {
-                    // No related pin: min_pulse_width, minimum_period.
+                    // No related pin: min_pulse_width, minimum_period, tied_off.
                     cell_.build.arcs.push_back(std::move(base));
                     return;
                 }
@@ -2130,6 +2421,12 @@ namespace sta::liberty
 
             std::optional<le::StaLibTableData> make_table(const TableSpec &spec)
             {
+                if (spec.polynomial)
+                {
+                    // Polynomial models (orders, coefs) aren't modelled.
+                    unsupported("polynomial", group_name(spec.kind));
+                    return std::nullopt;
+                }
                 le::StaLibTableData table{};
                 table.kind = spec.kind;
                 table.template_name = spec.template_name;
@@ -2149,6 +2446,12 @@ namespace sta::liberty
                     {
                         error(unknown_template_id, spec.line,
                               std::format("table template {} has variable {}, which STA doesn't support", spec.template_name, t.unsupported_variable));
+                        return std::nullopt;
+                    }
+                    if (t.variables[3] != le::StaTableVariable::NONE)
+                    {
+                        error(unknown_template_id, spec.line,
+                              std::format("table template {} has four variables; only vector tables take four", spec.template_name));
                         return std::nullopt;
                     }
                     for (int i = 0; i < 3; ++i)
@@ -2211,11 +2514,9 @@ namespace sta::liberty
                           std::format("{} has {} values; its indexes need {}", spec.template_name, values.size(), expected));
                     return std::nullopt;
                 }
-                const double value_scale = is_receiver_capacitance(spec.kind)                  ? lib.capacitance_unit
-                                           : spec.kind == le::StaTableKind::OCV_DERATE_FACTORS ? 1.0
-                                                                                               : lib.time_unit;
+                const double scale = value_scale(spec.kind, lib);
                 for (double &v : values)
-                    v *= value_scale;
+                    v *= scale;
                 table.name = spec.name;
                 table.when = spec.when;
                 table.statistic = spec.statistic;
@@ -2234,9 +2535,16 @@ namespace sta::liberty
             // (input transition, load) grid, packed into reference_times,
             // vector_offsets, times and currents. A grid point no vector
             // gives has an empty vector.
+            // A vector table (CCS output current, CCSN output voltage and
+            // propagated noise): one vector per point of its grid (the
+            // template's variables other than time; one to three of them),
+            // packed into reference_times, vector_offsets, times and currents
+            // or voltages. A grid point no vector gives has an empty vector.
             std::optional<le::StaLibTableData> make_ccs_table(const TableSpec &spec)
             {
-                const std::string_view what = spec.kind == le::StaTableKind::OUTPUT_CURRENT_RISE ? "output_current_rise" : "output_current_fall";
+                using K = le::StaTableKind;
+                const bool current = spec.kind == K::OUTPUT_CURRENT_RISE || spec.kind == K::OUTPUT_CURRENT_FALL;
+                const std::string what = group_name(spec.kind);
                 if (spec.vectors.empty())
                 {
                     error(bad_table_id, spec.line, std::format("{} has no vectors", what));
@@ -2257,10 +2565,10 @@ namespace sta::liberty
                     return std::nullopt;
                 }
                 // The template's time axis holds each vector's times; the
-                // others (one or two) make the grid.
+                // others make the grid.
                 int time_axis = -1;
                 std::vector<int> grid_axes;
-                for (int i = 0; i < 3; ++i)
+                for (int i = 0; i < 4; ++i)
                 {
                     if (t.variables[i] == le::StaTableVariable::NONE)
                         break;
@@ -2269,12 +2577,13 @@ namespace sta::liberty
                     else
                         grid_axes.push_back(i);
                 }
-                if (time_axis < 0 || grid_axes.empty() || grid_axes.size() > 2)
+                if (time_axis < 0 || grid_axes.empty() || grid_axes.size() > 3)
                 {
                     error(unknown_template_id, spec.vectors[0].line,
-                          std::format("table template {} needs a time variable and one or two others for CCS vectors", template_name));
+                          std::format("table template {} needs a time variable and one to three others for vectors", template_name));
                     return std::nullopt;
                 }
+                const std::size_t dims = grid_axes.size();
                 const le::StaLibraryData &lib = library_->data;
                 auto scale = [&](int axis)
                 {
@@ -2290,12 +2599,12 @@ namespace sta::liberty
                 };
                 struct Point
                 {
-                    std::array<double, 2> at{};
+                    std::array<double, 3> at{};
                     const VectorSpec *vector = nullptr;
                     const std::vector<double> *times = nullptr;
                 };
                 std::vector<Point> points;
-                std::array<std::vector<double>, 2> grid;
+                std::array<std::vector<double>, 3> grid;
                 for (const VectorSpec &v : spec.vectors)
                 {
                     if (v.template_name != template_name)
@@ -2305,7 +2614,7 @@ namespace sta::liberty
                     }
                     auto index = [&](int axis) -> const std::vector<double> * { return v.index[axis] ? &*v.index[axis] : &t.index[axis]; };
                     Point point{{}, &v, index(time_axis)};
-                    for (std::size_t g = 0; g < grid_axes.size(); ++g)
+                    for (std::size_t g = 0; g < dims; ++g)
                     {
                         const std::vector<double> *values = index(grid_axes[g]);
                         if (values->size() != 1)
@@ -2316,7 +2625,7 @@ namespace sta::liberty
                         point.at[g] = (*values)[0];
                         grid[g].push_back((*values)[0]);
                     }
-                    if (!v.reference_time)
+                    if (current && !v.reference_time)
                     {
                         error(bad_table_id, v.line, "vector has no reference_time");
                         return std::nullopt;
@@ -2341,26 +2650,34 @@ namespace sta::liberty
                     }
                     points.push_back(point);
                 }
-                for (auto &axis : grid)
+                std::array<std::size_t, 3> n{1, 1, 1};
+                for (std::size_t g = 0; g < dims; ++g)
                 {
-                    std::ranges::sort(axis);
-                    axis.erase(std::unique(axis.begin(), axis.end()), axis.end());
+                    std::ranges::sort(grid[g]);
+                    grid[g].erase(std::unique(grid[g].begin(), grid[g].end()), grid[g].end());
+                    n[g] = grid[g].size();
                 }
-                const std::size_t n2 = grid_axes.size() == 2 ? grid[1].size() : 1;
-                const std::size_t count = grid[0].size() * n2;
+                const std::size_t count = n[0] * n[1] * n[2];
                 std::vector<const Point *> at(count, nullptr);
+                bool any_reference = false;
                 for (const Point &p : points)
                 {
-                    const std::size_t i = std::ranges::lower_bound(grid[0], p.at[0]) - grid[0].begin();
-                    const std::size_t j = grid_axes.size() == 2 ? std::ranges::lower_bound(grid[1], p.at[1]) - grid[1].begin() : 0;
-                    if (at[i * n2 + j])
+                    std::size_t point = 0;
+                    for (std::size_t g = 0; g < 3; ++g)
+                    {
+                        const std::size_t i = g < dims ? std::ranges::lower_bound(grid[g], p.at[g]) - grid[g].begin() : 0;
+                        point = point * n[g] + i;
+                    }
+                    if (at[point])
                     {
                         error(bad_table_id, p.vector->line, std::format("{} has two vectors at the same grid point", what));
                         return std::nullopt;
                     }
-                    at[i * n2 + j] = &p;
+                    at[point] = &p;
+                    any_reference = any_reference || p.vector->reference_time.has_value();
                 }
-                std::vector<double> reference_times(count, 0.0), times, currents;
+                const double value_scale = current ? lib.current_unit : lib.voltage_unit;
+                std::vector<double> reference_times(count, 0.0), times, values;
                 std::vector<unsigned int> offsets;
                 offsets.reserve(count + 1);
                 for (const Point *p : at)
@@ -2368,29 +2685,116 @@ namespace sta::liberty
                     offsets.push_back(static_cast<unsigned int>(times.size()));
                     if (!p)
                         continue;
-                    reference_times[offsets.size() - 1] = *p->vector->reference_time * lib.time_unit;
+                    reference_times[offsets.size() - 1] = p->vector->reference_time.value_or(0.0) * lib.time_unit;
                     for (double x : *p->times)
                         times.push_back(x * lib.time_unit);
                     for (double x : *p->vector->values)
-                        currents.push_back(x * lib.current_unit);
+                        values.push_back(x * value_scale);
                 }
                 offsets.push_back(static_cast<unsigned int>(times.size()));
                 le::StaLibTableData table{};
                 table.kind = spec.kind;
                 table.template_name = template_name;
-                table.variable_1 = t.variables[grid_axes[0]];
-                table.variable_2 = grid_axes.size() == 2 ? t.variables[grid_axes[1]] : le::StaTableVariable::TIME;
-                table.variable_3 = grid_axes.size() == 2 ? le::StaTableVariable::TIME : le::StaTableVariable::NONE;
-                for (std::size_t g = 0; g < grid_axes.size(); ++g)
+                // The grid's variables, then TIME where there is room.
+                std::array<le::StaTableVariable, 3> variables{le::StaTableVariable::NONE, le::StaTableVariable::NONE,
+                                                              le::StaTableVariable::NONE};
+                for (std::size_t g = 0; g < dims; ++g)
+                    variables[g] = t.variables[grid_axes[g]];
+                if (dims < 3)
+                    variables[dims] = le::StaTableVariable::TIME;
+                table.variable_1 = variables[0];
+                table.variable_2 = variables[1];
+                table.variable_3 = variables[2];
+                for (std::size_t g = 0; g < dims; ++g)
                     for (double &x : grid[g])
                         x *= scale(grid_axes[g]);
                 table.index_1 = arrays_.get(std::move(grid[0]));
                 table.index_2 = arrays_.get(std::move(grid[1]));
-                table.reference_times = arrays_.get(std::move(reference_times));
+                table.index_3 = arrays_.get(std::move(grid[2]));
+                if (current || any_reference)
+                    table.reference_times = arrays_.get(std::move(reference_times));
                 table.vector_offsets = le::SharedArray<unsigned int>(offsets);
                 table.times = le::SharedArray<double>(times);
-                table.currents = le::SharedArray<double>(currents);
+                (current ? table.currents : table.voltages) = le::SharedArray<double>(values);
                 return table;
+            }
+
+            static std::string_view stage_group_name(le::StaCcsnStageKind kind)
+            {
+                switch (kind)
+                {
+                case le::StaCcsnStageKind::FIRST_STAGE: return "ccsn_first_stage";
+                case le::StaCcsnStageKind::LAST_STAGE: return "ccsn_last_stage";
+                case le::StaCcsnStageKind::INPUT_CCB: return "input_ccb";
+                case le::StaCcsnStageKind::OUTPUT_CCB: return "output_ccb";
+                }
+                return "";
+            }
+
+            // A CCS noise stage: its attributes, checked, and its tables.
+            // `check_when`: whether every pin of the cell is known yet, to
+            // check its when (a pin's stages are checked later).
+            std::optional<StageBuild> make_stage(const StageSpec &spec, bool check_when)
+            {
+                StageBuild stage;
+                stage.line = spec.line;
+                le::StaLibCcsnStageData &data = stage.data;
+                data.kind = spec.kind;
+                data.name = spec.name;
+                data.is_needed = true;
+                const std::string_view group = stage_group_name(spec.kind);
+                if ((spec.kind == le::StaCcsnStageKind::INPUT_CCB || spec.kind == le::StaCcsnStageKind::OUTPUT_CCB) && spec.name.empty())
+                    error(bad_value_id, spec.line, std::format("{} needs a name", group));
+                bool inverting_given = false;
+                const double cap = library_->data.capacitance_unit;
+                for (const Attribute &a : spec.attributes)
+                {
+                    const std::string &v = a.values[0];
+                    if (a.name == "is_needed" || a.name == "is_inverting" || a.name == "is_pass_gate")
+                    {
+                        if (auto b = boolean(v, a.line, a.name))
+                        {
+                            (a.name == "is_needed" ? data.is_needed : a.name == "is_inverting" ? data.is_inverting : data.is_pass_gate) = *b;
+                            inverting_given = inverting_given || a.name == "is_inverting";
+                        }
+                    }
+                    else if (a.name == "stage_type")
+                    {
+                        if (auto t = le::sta_ccsn_stage_type_from_string(upper(trim(v))); t && *t != le::StaCcsnStageType::NONE)
+                            data.stage_type = *t;
+                        else
+                            error(bad_value_id, a.line, std::format("stage_type '{}' isn't pull_up, pull_down or both", trim(v)));
+                    }
+                    else if (a.name == "miller_cap_rise" || a.name == "miller_cap_fall")
+                    {
+                        if (auto n = number(v, a.line, a.name))
+                            (a.name == "miller_cap_rise" ? data.miller_cap_rise : data.miller_cap_fall) = *n * cap;
+                    }
+                    else if (a.name == "related_ccb_node")
+                        data.related_ccb_node = trim(v);
+                    else if (a.name == "when")
+                    {
+                        data.when = trim(v);
+                        if (check_when)
+                            expression(data.when, a.line, "when", -1, 0, false);
+                    }
+                    else if (a.name == "mode")
+                    {
+                        data.mode_name = trim(a.values[0]);
+                        if (a.values.size() > 1)
+                            data.mode_value = trim(a.values[1]);
+                    }
+                    else if (a.name == "input_signal_level" || a.name == "output_signal_level")
+                        data.signal_level = trim(v);
+                    else
+                        unsupported(group, a.name);
+                }
+                if (data.is_needed && !inverting_given)
+                    error(bad_value_id, spec.line, std::format("{} needs is_inverting when is_needed is true", group));
+                for (const TableSpec &t : spec.tables)
+                    if (auto table = t.kind == le::StaTableKind::DC_CURRENT ? make_table(t) : make_ccs_table(t))
+                        stage.tables.push_back(std::move(*table));
+                return stage;
             }
 
             // At the end of an ocv_derate group: its tables, checked; a
@@ -2510,6 +2914,8 @@ namespace sta::liberty
                         error(unknown_name_id, use.line, std::format("{} names driver waveform {}, which the library doesn't define", use.where, use.name));
                 if (skipped_ccs_)
                     library.data.skipped.push_back("ccs");
+                if (skipped_noise_)
+                    library.data.skipped.push_back("noise");
                 le::StaLibraryData &data = library.data;
                 data.nom_voltage *= data.voltage_unit;
                 if (pending_.max_transition)
@@ -2562,6 +2968,10 @@ namespace sta::liberty
             TimingSpec *timing_ = nullptr;
             TableSpec *table_ = nullptr;
             TableSpec waveform_;
+            StageSpec *stage_ = nullptr;
+            HyperbolicSpec *hyperbolic_ = nullptr;
+            bool skipped_noise_ = false;
+            std::set<std::string, std::less<>> ccb_names_; // while finishing a cell
             OcvDerateSpec derate_;
             std::vector<std::map<std::string, int>> derate_lines_; // by cell
             int default_derate_line_ = 0, default_distance_line_ = 0;
@@ -2700,8 +3110,20 @@ namespace sta::liberty
         if (auto r = view.create_sta_lib_pg_pin_batch(std::move(pg_pins)); !r)
             return undo(r.error());
 
+        // CCS noise stages (each pin's, then each arc's) and their tables.
+        std::vector<le::StaLibCcsnStageData> stages;
+        std::vector<std::vector<le::StaLibTableData>> stage_tables;
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+            for (std::size_t p = 0; p < build.cells[c].pin_stages.size(); ++p)
+                for (StageBuild &stage : build.cells[c].pin_stages[p])
+                {
+                    stage.data.pin = (*pin_ids)[first_pin[c] + p];
+                    stages.push_back(std::move(stage.data));
+                    stage_tables.push_back(std::move(stage.tables));
+                }
         std::vector<le::StaLibArcData> arcs;
         std::vector<std::vector<le::StaLibTableData>> arc_tables;
+        std::vector<std::vector<StageBuild>> arc_stages;
         for (std::size_t c = 0; c < build.cells.size(); ++c)
             for (ArcBuild &arc : build.cells[c].arcs)
             {
@@ -2712,6 +3134,7 @@ namespace sta::liberty
                 arc.data.related_output_pin = pin(arc.related_output_pin);
                 arcs.push_back(std::move(arc.data));
                 arc_tables.push_back(std::move(arc.tables));
+                arc_stages.push_back(std::move(arc.stages));
             }
         std::vector<le::StaLibSequentialData> sequentials;
         std::vector<le::StaLibModeData> modes;
@@ -2759,6 +3182,22 @@ namespace sta::liberty
             for (auto &table : arc_tables[a])
                 table.arc = (*arc_ids)[a], tables.push_back(std::move(table));
         if (auto r = view.create_sta_lib_table_batch(std::move(tables)); !r)
+            return undo(r.error());
+        for (std::size_t a = 0; a < arc_stages.size(); ++a)
+            for (StageBuild &stage : arc_stages[a])
+            {
+                stage.data.arc = (*arc_ids)[a];
+                stages.push_back(std::move(stage.data));
+                stage_tables.push_back(std::move(stage.tables));
+            }
+        auto stage_ids = view.create_sta_lib_ccsn_stage_batch(std::move(stages));
+        if (!stage_ids)
+            return undo(stage_ids.error());
+        std::vector<le::StaLibTableData> noise_tables;
+        for (std::size_t s = 0; s < stage_tables.size(); ++s)
+            for (auto &table : stage_tables[s])
+                table.ccsn_stage = (*stage_ids)[s], noise_tables.push_back(std::move(table));
+        if (auto r = view.create_sta_lib_table_batch(std::move(noise_tables)); !r)
             return undo(r.error());
         return lib;
     }

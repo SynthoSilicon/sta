@@ -461,7 +461,7 @@ Not yet wired: printing `MessageLog` lines to the console. Lines are kept
 (`sta_read_liberty`, STA-017) prints them after it runs.
 
 Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
-`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS and OCV variants `sta_tt_0p9v_ccs.lib` and `sta_tt_0p9v_ocv.lib`, each with its coefficients as `.json`,
+`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS, OCV and noise variants `sta_tt_0p9v_ccs.lib`, `sta_tt_0p9v_ocv.lib` and `sta_tt_0p9v_noise.lib`, each with its coefficients as `.json`,
 and `cells.v`, Verilog stubs of every cell). Every table is
 `a + b*index_1 + c*index_2` (ns, pF), so tests compute expected values from
 the `.json`, within 1e-9. Never edit the output: change the generator, run
@@ -529,6 +529,20 @@ StaLibTable of kind OCV_DERATE_FACTORS. `CompiledCell::ocv_derate` and
 `CompiledLibrary::ocv_derates()`), `CompiledOcvDerate::factor` the clamped,
 most specific lookup, and `CompiledArc::ocv_arc_depth` the resolved depth. Test
 data: `sta_tt_0p9v_ocv.lib`.
+
+Noise (STA-015, plan §5.1.6): CCS noise groups (`ccsn_first_stage`,
+`ccsn_last_stage`, `input_ccb`, `output_ccb`) are `StaLibCcsnStage` under a pin
+or an arc, with StaLibTable children: `DC_CURRENT` (2-D) and the vector kinds
+`OUTPUT_VOLTAGE_*` and `PROPAGATED_NOISE_*`, packed like CCS output current
+but into `voltages`; `make_ccs_table` packs grids of one to three axes
+(propagated noise is height × width × load, times in `index_4`), so `Template`
+holds four variables. Legacy noise tables (noise immunity, propagated noise
+height/width, steady-state current) are arc tables; `steady_state_resistance_*`,
+`tied_off` and the CCB references are arc fields, `hyperbolic_noise_*` pin
+fields. `BuildOptions::skip_noise` leaves all of it out (`noise` in `skipped`).
+Read it compiled through `CompiledPin`/`CompiledArc::ccsn_stages`,
+`CompiledPin::ccb(name)` and `CompiledTable::vector(i, j, k)`. Test data:
+`sta_tt_0p9v_noise.lib`. Nangate45 has no noise data.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing

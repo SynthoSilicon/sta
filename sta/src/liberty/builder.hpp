@@ -16,6 +16,15 @@
 
 namespace sta::liberty
 {
+    /// @brief A CCS noise stage (ccsn_first_stage, ccsn_last_stage,
+    /// input_ccb, output_ccb) and its tables.
+    struct StageBuild
+    {
+        le::StaLibCcsnStageData data{};
+        std::vector<le::StaLibTableData> tables;
+        int line = 0;
+    };
+
     /// @brief An arc and its tables; pins are indices into its cell's pins.
     struct ArcBuild
     {
@@ -24,6 +33,8 @@ namespace sta::liberty
         int to_pin = -1;
         int related_output_pin = -1;
         std::vector<le::StaLibTableData> tables;
+        /// @brief Its timing group's ccsn_first_stage and ccsn_last_stage.
+        std::vector<StageBuild> stages;
     };
 
     /// @brief An ocv_derate group and its ocv_derate_factors tables.
@@ -41,6 +52,9 @@ namespace sta::liberty
         /// @brief Each pin's receiver_capacitance tables, by pin index (may
         /// be shorter than pins).
         std::vector<std::vector<le::StaLibTableData>> pin_tables;
+        /// @brief Each pin's CCS noise stages, by pin index (may be shorter
+        /// than pins).
+        std::vector<std::vector<StageBuild>> pin_stages;
         std::vector<le::StaLibPinGroupData> pin_groups;
         std::vector<le::StaLibPgPinData> pg_pins;
         std::vector<ArcBuild> arcs;
@@ -71,6 +85,10 @@ namespace sta::liberty
         /// @brief Leave out CCS data (output current, receiver capacitance,
         /// driver waveforms) to save memory; StaLibrary.skipped lists "ccs".
         bool skip_ccs = false;
+        /// @brief Leave out noise data (CCSN stages, noise immunity,
+        /// propagated noise, steady-state current and resistance,
+        /// hyperbolic noise); StaLibrary.skipped lists "noise".
+        bool skip_noise = false;
     };
 
     struct BuildResult

@@ -412,13 +412,14 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`), `driver_waveforms` (`StaLibTable`, STA-013), `ocv_derates` (`StaLibOcvDerate`), `default_ocv_derate_group`, `default_ocv_derate_distance_group`, `ocv_arc_depth` (default 1; STA-014); later `voltages` (`StaLibVoltage`, STA-016) |
+| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013; `noise`, STA-015); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`), `driver_waveforms` (`StaLibTable`, STA-013), `ocv_derates` (`StaLibOcvDerate`), `default_ocv_derate_group`, `default_ocv_derate_distance_group`, `ocv_arc_depth` (default 1; STA-014); later `voltages` (`StaLibVoltage`, STA-016) |
 | `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (StaLibSequential, ff, latch and statetable groups), `modes` (StaLibMode) (STA-012). `ocv_derate_group`, `ocv_derate_distance_group`, `ocv_arc_depth`, child list `ocv_derates` (its own groups) (STA-014). Later: flags (level shifter, isolation, always-on, switch, retention; STA-016). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
-| `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Later: signal levels (STA-016), child list `tables` (receiver capacitance, noise immunity, CCSN stages; STA-013, STA-015) |
+| `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Child list `tables` (receiver capacitance; STA-013). `hyperbolic_noise_high/low/above_high/below_low` (three coefficients each), child list `ccsn_stages` (StaLibCcsnStage; STA-015). Later: signal levels (STA-016) |
 | `StaLibPinGroup` | StaLibCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
 | `StaLibPgPin` | StaLibCell | `name`, `pg_type`, `voltage_name`; `voltage` comes with STA-016 |
-| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`, `ocv_arc_depth` (STA-014); child list `tables` |
-| `StaLibTable` | one of StaLibArc, StaLibPin (receiver capacitance; STA-013, noise in STA-015), StaLibrary (`driver_waveforms`; STA-013) or StaLibOcvDerate (STA-014) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_derate_factors (STA-014); noise kinds come with STA-015), `statistic` (nominal, sigma, mean_shift, std_dev, skewness: an LVF table keeps its base kind, so `ocv_sigma_cell_rise` is CELL_RISE, SIGMA; STA-014), `sigma_type`, `rf_type`, `derate_type`, `path_type` (STA-014), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013) |
+| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`, `ocv_arc_depth` (STA-014); `steady_state_resistance_*`, `tied_off`, `active_input_ccbs`, `active_output_ccbs`, `propagating_ccbs` (STA-015); child lists `tables` (timing tables, and noise immunity, legacy propagated noise and steady-state current from STA-015), `ccsn_stages` (STA-015) |
+| `StaLibTable` | one of StaLibArc, StaLibPin (receiver capacitance; STA-013), StaLibrary (`driver_waveforms`; STA-013), StaLibOcvDerate (STA-014) or StaLibCcsnStage (STA-015) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_derate_factors (STA-014); dc_current, output_voltage_rise/fall, propagated_noise_high/low, noise_immunity_*, propagated_noise_height_*/width_*, steady_state_current_high/low/tristate (STA-015)), `statistic` (nominal, sigma, mean_shift, std_dev, skewness: an LVF table keeps its base kind, so `ocv_sigma_cell_rise` is CELL_RISE, SIGMA; STA-014), `sigma_type`, `rf_type`, `derate_type`, `path_type` (STA-014), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013); CCSN vectors pack `voltages` the same way, on grids of up to three axes (STA-015) |
+| `StaLibCcsnStage` | one of StaLibPin or StaLibArc (STA-015) | `kind` (first_stage, last_stage, input_ccb, output_ccb), `name` (a CCB's), `is_needed`, `is_inverting`, `is_pass_gate`, `stage_type`, `miller_cap_rise/fall`, `related_ccb_node`, `when`, `mode_name`, `mode_value`, `signal_level`; child list `tables` (dc_current, output_voltage_rise/fall, propagated_noise_high/low) |
 | `StaLibSequential` | StaLibCell | `name`, `kind` (ff, latch, ff_bank, latch_bank, statetable), `variable_1`/`_2`, `bank`, `bit`, `bits` (one object per bank bit), `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `input_nodes`, `internal_nodes`, `table` (statetable rows) |
 | `StaLibMode` | StaLibCell | `name`, `values`, `whens`, `sdf_conds` (one per `mode_value`) |
 | `StaLibOcvDerate` | one of StaLibrary or StaLibCell (a cell's own group) | `name` (not an index: two parents); child list `tables` (StaLibTable kind OCV_DERATE_FACTORS, with depth and distance axes) |
@@ -781,7 +782,8 @@ Table     axes (variable enum + values, shared), values (float), 0–3 dimension
   delay and LVF tables), `output_net_length`,
   `output_net_wire_cap`, `output_net_pin_cap`, `input_transition_time` (CCS),
   `time`, `input_noise_width`, `input_noise_height`, `input_voltage`,
-  `output_voltage`, `normalized_voltage`, `path_depth`, `path_distance`. Index order
+  `output_voltage`, `iv_output_voltage`, `normalized_voltage`, `path_depth`,
+  `path_distance`. Index order
   comes from the template, never assumed. Templates with other variables (power,
   routing and DFM ones such as `routing_width` or `defect_size_diameter`) are kept as
   unsupported and counted.
@@ -954,6 +956,35 @@ How STA-014 builds it:
   `hyperbolic_noise_*`, `steady_state_resistance_*`,
   `steady_state_current_high/low/tristate`.
 - Stored as raw tables for the SI engine (§5.10) to use.
+
+How STA-015 builds it:
+- Each `ccsn_first_stage`, `ccsn_last_stage`, `input_ccb` and `output_ccb` is a
+  `StaLibCcsnStage` under its pin or arc (two parents, so numeric tokens). Its
+  `dc_current` is an ordinary 2-D StaLibTable in amperes; its
+  `output_voltage_rise/fall` and `propagated_noise_high/low` vectors are packed like
+  CCS output current (§5.1.4) into `voltages`. The packer takes one to three grid
+  axes: propagated noise has height, width and load, with its times in `index_4`,
+  so templates hold four variables (only vector tables may use the fourth).
+- A stage with `is_needed` (true by default) needs `is_inverting`. A first stage or
+  input CCB on an output pin, or a last stage or output CCB on an input pin, is an
+  error (inout takes either). A timing group's `active_input_ccb`,
+  `active_output_ccb` and `propagating_ccb` must name CCBs of the cell.
+- Legacy noise tables (noise immunity, propagated noise height and width,
+  steady-state current) are arc tables of their own kinds, in volts, seconds or
+  amperes; `steady_state_resistance_*` and `tied_off` are arc fields;
+  `hyperbolic_noise_*` are pin fields of three coefficients (SI). A `tied_off`
+  timing group needs no related pin and may hold only the I-V curve of the level its
+  pin is tied to. Polynomial forms (`orders`, `coefs`) are counted as unsupported.
+- `BuildOptions::skip_noise` leaves all of it out and lists `noise` in `skipped`.
+- The compiled model gives each pin and arc its `ccsn_stages` (`CompiledCcsnStage`,
+  `table(kind)`), each pin its `hyperbolic_noise` and `ccb(name)`, and each arc its
+  steady-state resistances and CCB references. `TableArgs` gains input/output
+  voltage and noise width/height.
+- Test data: `sta_tt_0p9v_noise.lib`, the synthetic library plus CCSN stages on
+  every pin, timing-level stages, CCB references and legacy data in closed form
+  (`sta_tt_0p9v_noise.json`). Nangate45 has no noise data, so there is no bench;
+  SKY130's CCS-noise libraries (§7.3a) are the real-world check once STA-080 builds
+  them.
 
 #### 5.1.7 Multi-voltage attributes (STA-016)
 

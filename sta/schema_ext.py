@@ -309,6 +309,7 @@ def _library_enums():
         ("NORMALIZED_VOLTAGE", "Voltage as a fraction of the supply"),
         ("PATH_DEPTH", "AOCV path depth (cells)"),
         ("PATH_DISTANCE", "AOCV path distance (m)"),
+        ("IV_OUTPUT_VOLTAGE", "Output voltage of an I-V (steady-state current) table"),
     ]
     p = dict(persistent=False)
     return [
@@ -346,6 +347,26 @@ def _library_enums():
             ("RECEIVER_CAPACITANCE2_FALL", "CCS receiver capacitance, second part of a falling input"),
             ("NORMALIZED_DRIVER_WAVEFORM", "Time at which a driver waveform reaches each fraction of the supply"),
             ("OCV_DERATE_FACTORS", "AOCV derate factors by path depth and distance"),
+            ("DC_CURRENT", "CCSN: DC current of a stage by input and output voltage"),
+            ("OUTPUT_VOLTAGE_RISE", "CCSN: rising output voltage vectors"),
+            ("OUTPUT_VOLTAGE_FALL", "CCSN: falling output voltage vectors"),
+            ("PROPAGATED_NOISE_HIGH", "CCSN: output voltage vectors for propagated noise on a high output"),
+            ("PROPAGATED_NOISE_LOW", "CCSN: output voltage vectors for propagated noise on a low output"),
+            ("NOISE_IMMUNITY_HIGH", "Largest noise height tolerated on a high input"),
+            ("NOISE_IMMUNITY_LOW", "Largest noise height tolerated on a low input"),
+            ("NOISE_IMMUNITY_ABOVE_HIGH", "Largest noise height tolerated above the high rail"),
+            ("NOISE_IMMUNITY_BELOW_LOW", "Largest noise height tolerated below the low rail"),
+            ("PROPAGATED_NOISE_HEIGHT_HIGH", "Height of noise propagated to a high output"),
+            ("PROPAGATED_NOISE_HEIGHT_LOW", "Height of noise propagated to a low output"),
+            ("PROPAGATED_NOISE_HEIGHT_ABOVE_HIGH", "Height of noise propagated above the high rail"),
+            ("PROPAGATED_NOISE_HEIGHT_BELOW_LOW", "Height of noise propagated below the low rail"),
+            ("PROPAGATED_NOISE_WIDTH_HIGH", "Width of noise propagated to a high output"),
+            ("PROPAGATED_NOISE_WIDTH_LOW", "Width of noise propagated to a low output"),
+            ("PROPAGATED_NOISE_WIDTH_ABOVE_HIGH", "Width of noise propagated above the high rail"),
+            ("PROPAGATED_NOISE_WIDTH_BELOW_LOW", "Width of noise propagated below the low rail"),
+            ("STEADY_STATE_CURRENT_HIGH", "Output current of a high output by output voltage (I-V)"),
+            ("STEADY_STATE_CURRENT_LOW", "Output current of a low output by output voltage (I-V)"),
+            ("STEADY_STATE_CURRENT_TRISTATE", "Output current of a three-state output by output voltage (I-V)"),
         ], **p),
         enum("StaTableVariable", "A table axis's Liberty variable", variables, **p),
         enum("StaPinGroupKind", "A group of a cell's pins", [
@@ -387,6 +408,18 @@ def _library_enums():
             ("EARLY_AND_LATE", "Both (the default)"),
             ("EARLY", "Early"),
             ("LATE", "Late"),
+        ], **p),
+        enum("StaCcsnStageKind", "Which CCS noise group a stage is", [
+            ("FIRST_STAGE", "ccsn_first_stage"),
+            ("LAST_STAGE", "ccsn_last_stage"),
+            ("INPUT_CCB", "input_ccb (named, referenced)"),
+            ("OUTPUT_CCB", "output_ccb (named, referenced)"),
+        ], **p),
+        enum("StaCcsnStageType", "A CCS noise stage's stage_type", [
+            ("NONE", "Not given"),
+            ("PULL_UP", "Output always pulled up"),
+            ("PULL_DOWN", "Output always pulled down"),
+            ("BOTH", "Pulled up or down"),
         ], **p),
         enum("StaOcvRfType", "Which transitions an ocv_derate_factors table derates", [
             ("RISE_AND_FALL", "Both"),
@@ -450,7 +483,7 @@ def _library_classes():
             _f("k_factor_values", "double", 0.1, "Their values, in the same order", is_list=True),
             _f("unsupported_attributes", "str", "pin/internal_power", "Groups and attributes STA doesn't model, as parent/name", is_list=True),
             _f("unsupported_counts", "int", 2, "How often each was seen, in the same order", is_list=True),
-            _f("skipped", "str", "ccs", "Kinds of data left out when it was read (ccs)", is_list=True),
+            _f("skipped", "str", "ccs", "Kinds of data left out when it was read (ccs, noise)", is_list=True),
             _children("cells", "StaLibCell", "The library's cells"),
             _children("driver_waveforms", "StaLibTable", "Its normalized_driver_waveform tables"),
             _children("ocv_derates", "StaLibOcvDerate", "Its ocv_derate groups"),
@@ -569,7 +602,12 @@ def _library_classes():
             _f("min_pulse_width_high", "time", 1e-10, "min_pulse_width_high", is_optional=True),
             _f("min_pulse_width_low", "time", 1e-10, "min_pulse_width_low", is_optional=True),
             _f("min_period", "time", 1e-9, "min_period", is_optional=True),
+            _f("hyperbolic_noise_high", "double", 0.3, "hyperbolic_noise_high: height (V), area (V*s) and width (s) coefficients; empty when not given", is_list=True),
+            _f("hyperbolic_noise_low", "double", 0.3, "hyperbolic_noise_low, as hyperbolic_noise_high", is_list=True),
+            _f("hyperbolic_noise_above_high", "double", 0.3, "hyperbolic_noise_above_high, as hyperbolic_noise_high", is_list=True),
+            _f("hyperbolic_noise_below_low", "double", 0.3, "hyperbolic_noise_below_low, as hyperbolic_noise_high", is_list=True),
             _children("tables", "StaLibTable", "Its receiver_capacitance tables"),
+            _children("ccsn_stages", "StaLibCcsnStage", "Its ccsn_first_stage, ccsn_last_stage, input_ccb and output_ccb groups"),
         ],
     )
     pin_group = imported_class(
@@ -612,7 +650,16 @@ def _library_classes():
             _f("mode_name", "str", "test", "mode: its mode group"),
             _f("mode_value", "str", "scan", "mode: its value"),
             _f("ocv_arc_depth", "double", 0.5, "ocv_arc_depth, if given", is_optional=True),
+            _f("steady_state_resistance_high", "resistance", 1e3, "steady_state_resistance_high", is_optional=True),
+            _f("steady_state_resistance_low", "resistance", 1e3, "steady_state_resistance_low", is_optional=True),
+            _f("steady_state_resistance_above_high", "resistance", 1e3, "steady_state_resistance_above_high", is_optional=True),
+            _f("steady_state_resistance_below_low", "resistance", 1e3, "steady_state_resistance_below_low", is_optional=True),
+            _f("tied_off", "bool", True, "tied_off: noise data only, of a tied-off output"),
+            _f("active_input_ccbs", "str", "CCB_A", "active_input_ccb", is_list=True),
+            _f("active_output_ccbs", "str", "CCB_Z", "active_output_ccb", is_list=True),
+            _f("propagating_ccbs", "str", "CCB_A", "propagating_ccb: the related pin's input_ccb, then the output_ccb", is_list=True),
             _children("tables", "StaLibTable", "Its tables"),
+            _children("ccsn_stages", "StaLibCcsnStage", "Its ccsn_first_stage and ccsn_last_stage groups"),
         ],
     )
     table = imported_class(
@@ -623,6 +670,7 @@ def _library_classes():
             Field(name="pin", description="Its pin, if a pin's receiver_capacitance", type="StaLibPin", parent="tables"),
             Field(name="library", description="Its library, if a normalized_driver_waveform", type="StaLibrary", parent="driver_waveforms"),
             Field(name="ocv_derate", description="Its ocv_derate group, if an ocv_derate_factors table", type="StaLibOcvDerate", parent="tables"),
+            Field(name="ccsn_stage", description="Its CCS noise stage, if a stage's table", type="StaLibCcsnStage", parent="tables"),
             _f("kind", "StaTableKind", "CELL_FALL", "What it holds"),
             _f("statistic", "StaTableStatistic", "SIGMA", "Nominal, or which LVF statistic of kind"),
             _f("sigma_type", "StaSigmaType", "LATE", "An LVF table's sigma_type"),
@@ -645,6 +693,7 @@ def _library_classes():
                is_list=True, shared_array=True),
             _f("times", "time", 1e-9, "CCS: every vector's times, one after another", is_list=True, shared_array=True),
             _f("currents", "current", 1e-3, "CCS: every vector's currents, one after another", is_list=True, shared_array=True),
+            _f("voltages", "voltage", 0.5, "CCSN: every vector's voltages, one after another", is_list=True, shared_array=True),
         ],
     )
     sequential = imported_class(
@@ -695,8 +744,30 @@ def _library_classes():
             _children("tables", "StaLibTable", "Its ocv_derate_factors tables"),
         ],
     )
+    ccsn_stage = imported_class(
+        "StaLibCcsnStage",
+        "A CCS noise stage (ccsn_first_stage, ccsn_last_stage, input_ccb, output_ccb) of a pin or an arc",
+        [
+            Field(name="pin", description="Its pin, if a pin's", type="StaLibPin", parent="ccsn_stages"),
+            Field(name="arc", description="Its arc, if a timing group's", type="StaLibArc", parent="ccsn_stages"),
+            _f("kind", "StaCcsnStageKind", "LAST_STAGE", "Which group"),
+            _f("name", "str", "CCB_A", "An input_ccb's or output_ccb's name"),
+            _f("is_needed", "bool", True, "is_needed (true when not given)"),
+            _f("is_inverting", "bool", True, "is_inverting"),
+            _f("is_pass_gate", "bool", True, "is_pass_gate"),
+            _f("stage_type", "StaCcsnStageType", "PULL_UP", "stage_type"),
+            _f("miller_cap_rise", "capacitance", 1e-15, "miller_cap_rise", is_optional=True),
+            _f("miller_cap_fall", "capacitance", 1e-15, "miller_cap_fall", is_optional=True),
+            _f("related_ccb_node", "str", "net1", "related_ccb_node"),
+            _f("when", "str", "!B", "when"),
+            _f("mode_name", "str", "test", "mode: its mode group"),
+            _f("mode_value", "str", "scan", "mode: its value"),
+            _f("signal_level", "str", "VDD", "input_signal_level or output_signal_level"),
+            _children("tables", "StaLibTable", "Its dc_current, output_voltage and propagated_noise tables"),
+        ],
+    )
     return [library, operating_conditions, wire_load, wire_load_selection, cell, pin, pin_group, pg_pin, arc, table,
-            sequential, mode, ocv_derate]
+            sequential, mode, ocv_derate, ccsn_stage]
 
 
 def extend(schema):
