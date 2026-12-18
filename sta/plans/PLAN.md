@@ -2428,7 +2428,8 @@ These go in `SynthoSilicon/layout_engine` as issues, each with an LE PR and a re
 (layout_engine #416–#425). They aren't released yet, so STA-006 pins that commit
 (`rev` with `allow_unsigned`, §8), and the interims below are not needed: each STA issue
 uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fields
-(#451) are merged too; STA-006 pins 90161d0.
+(#451) are merged too; STA-006 pins 90161d0. LE-12 (#454) is merged as well; STA-011
+pins 72a6d86.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
@@ -2448,6 +2449,7 @@ small, local interims, listed below.
 | LE-9 | **Core parasitic classes** `RcCorner` and `NetParasitics` (§5.6.1), session-only for now, with `docs/PARASITICS.md` describing the contract | One neutral place for extraction results that STA, the extraction extension and later IR/EM tools share, with no dependency between them (R8) | STA defines `StaRcCorner`/`StaNetParasitics` with the same fields, and the extractor depends on `sta` |
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
+| LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
@@ -2539,7 +2541,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   zlib1g-dev, python3, ccache), install `le`, then `le install` and `le test sta`.
   Because STA has a schema, this builds Layout Engine from source: cache `.le/` and
   ccache's directory, keyed on `le_project.lock`.
-- **Layout Engine version.** Until LE-1…LE-11 are released, `le_project.toml` pins
+- **Layout Engine version.** Until LE-1…LE-12 are released, `le_project.toml` pins
   `[layout_engine]` to a commit of LE's `main` (`rev = "<sha>"`, `allow_unsigned = true`,
   recorded in `le_project.lock`); an STA PR that needs a later LE feature moves the pin.
   Once LE 0.3.2 (or 0.4) ships them, pin the release again
