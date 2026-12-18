@@ -110,8 +110,8 @@ namespace sta::liberty
             return AxisUnit::none;
         }
 
-        // The table groups of a timing group that STA-011 builds; every one
-        // holds times.
+        // The table groups of a timing group (other than CCS output
+        // current) and of a pin's receiver_capacitance group.
         const std::map<std::string, le::StaTableKind, std::less<>> &table_kinds()
         {
             using K = le::StaTableKind;
@@ -128,8 +128,19 @@ namespace sta::liberty
                 {"retaining_fall", K::RETAINING_FALL},
                 {"retain_rise_slew", K::RETAIN_RISE_SLEW},
                 {"retain_fall_slew", K::RETAIN_FALL_SLEW},
+                {"receiver_capacitance1_rise", K::RECEIVER_CAPACITANCE1_RISE},
+                {"receiver_capacitance1_fall", K::RECEIVER_CAPACITANCE1_FALL},
+                {"receiver_capacitance2_rise", K::RECEIVER_CAPACITANCE2_RISE},
+                {"receiver_capacitance2_fall", K::RECEIVER_CAPACITANCE2_FALL},
             };
             return kinds;
+        }
+
+        bool is_receiver_capacitance(le::StaTableKind kind)
+        {
+            using K = le::StaTableKind;
+            return kind == K::RECEIVER_CAPACITANCE1_RISE || kind == K::RECEIVER_CAPACITANCE1_FALL ||
+                   kind == K::RECEIVER_CAPACITANCE2_RISE || kind == K::RECEIVER_CAPACITANCE2_FALL;
         }
 
         struct Template
@@ -150,6 +161,17 @@ namespace sta::liberty
             int line = 0;
         };
 
+        // One vector group of a CCS output current table, its numbers as
+        // written (in the library's units).
+        struct VectorSpec
+        {
+            std::string template_name;
+            std::optional<double> reference_time;
+            std::array<std::optional<std::vector<double>>, 3> index;
+            std::optional<std::vector<double>> values;
+            int line = 0;
+        };
+
         struct TableSpec
         {
             le::StaTableKind kind{};
@@ -157,6 +179,9 @@ namespace sta::liberty
             std::array<std::optional<std::string>, 3> index;
             std::vector<std::string> values;
             int line = 0;
+            std::string name;                 // a driver waveform's driver_waveform_name
+            std::string when;                 // a pin receiver_capacitance group's when
+            std::vector<VectorSpec> vectors;  // CCS output current
         };
 
         struct TimingSpec
@@ -174,6 +199,7 @@ namespace sta::liberty
             std::vector<Attribute> attributes;
             std::vector<TimingSpec> timings;
             int line = 0;
+            std::vector<TableSpec> tables; // receiver_capacitance tables
         };
 
         struct BusSpec
@@ -264,6 +290,9 @@ namespace sta::liberty
             bus,
             timing,
             table,
+            ccs_table,
+            ccs_vector,
+            receiver_capacitance,
             pg_pin,
             sequential,
             mode_definition,
@@ -342,14 +371,37 @@ namespace sta::liberty
                     }
                     else if (name == "timing")
                         ctx = start_timing(bus().own, loc);
+                    else if (name == "receiver_capacitance")
+                        ctx = start_receiver_capacitance();
                     else
                         ctx = skip_group(bus_kind_name(), name);
                     break;
                 case Ctx::pin:
                     if (name == "timing")
                         ctx = start_timing(*pin_, loc);
+                    else if (name == "receiver_capacitance")
+                        ctx = start_receiver_capacitance();
                     else
                         ctx = skip_group("pin", name);
+                    break;
+                case Ctx::receiver_capacitance:
+                    if (auto kind = table_kinds().find(name); kind != table_kinds().end() && is_receiver_capacitance(kind->second))
+                    {
+                        pin_->tables.push_back(TableSpec{kind->second, arg0, {}, {}, loc.line});
+                        table_ = &pin_->tables.back();
+                        ctx = Ctx::table;
+                    }
+                    else
+                        ctx = skip_group("receiver_capacitance", name);
+                    break;
+                case Ctx::ccs_table:
+                    if (name == "vector")
+                    {
+                        table_->vectors.push_back(VectorSpec{arg0, {}, {}, {}, loc.line});
+                        ctx = Ctx::ccs_vector;
+                    }
+                    else
+                        ctx = skip_group(context_name(parent), name);
                     break;
                 case Ctx::mode_definition:
                     if (name == "mode_value")
@@ -367,8 +419,26 @@ namespace sta::liberty
                 case Ctx::timing:
                     if (auto kind = table_kinds().find(name); kind != table_kinds().end())
                     {
-                        timing_->tables.push_back(TableSpec{kind->second, arg0, {}, {}, loc.line});
-                        ctx = Ctx::table;
+                        if (is_receiver_capacitance(kind->second) && skip_ccs())
+                            ctx = Ctx::skip;
+                        else
+                        {
+                            timing_->tables.push_back(TableSpec{kind->second, arg0, {}, {}, loc.line});
+                            table_ = &timing_->tables.back();
+                            ctx = Ctx::table;
+                        }
+                    }
+                    else if (name == "output_current_rise" || name == "output_current_fall")
+                    {
+                        if (skip_ccs())
+                            ctx = Ctx::skip;
+                        else
+                        {
+                            const auto kind = name == "output_current_rise" ? le::StaTableKind::OUTPUT_CURRENT_RISE : le::StaTableKind::OUTPUT_CURRENT_FALL;
+                            timing_->tables.push_back(TableSpec{kind, {}, {}, {}, loc.line});
+                            table_ = &timing_->tables.back();
+                            ctx = Ctx::ccs_table;
+                        }
                     }
                     else
                         ctx = skip_group("timing", name);
@@ -404,6 +474,15 @@ namespace sta::liberty
                 case Ctx::timing:
                     timing_ = nullptr;
                     break;
+                case Ctx::receiver_capacitance:
+                    for (std::size_t i = receiver_first_; i < pin_->tables.size(); ++i)
+                        pin_->tables[i].when = receiver_when_;
+                    break;
+                case Ctx::table:
+                    if (stack_.back() == Ctx::library)
+                        finish_driver_waveform();
+                    table_ = nullptr;
+                    break;
                 default:
                     break;
                 }
@@ -423,6 +502,7 @@ namespace sta::liberty
             }
 
             void set_file(std::string_view file) { file_ = file; }
+            void set_options(const BuildOptions &options) { options_ = options; }
 
         private:
             // ---- errors and unsupported attributes ----
@@ -464,6 +544,9 @@ namespace sta::liberty
                 case Ctx::bus: return "bus";
                 case Ctx::timing: return "timing";
                 case Ctx::table: return "table";
+                case Ctx::ccs_table: return "output_current";
+                case Ctx::ccs_vector: return "vector";
+                case Ctx::receiver_capacitance: return "receiver_capacitance";
                 case Ctx::pg_pin: return "pg_pin";
                 case Ctx::sequential: return "sequential";
                 case Ctx::mode_definition: return "mode_definition";
@@ -529,6 +612,8 @@ namespace sta::liberty
                 bus_types_.clear();
                 unsupported_.clear();
                 pending_.clear();
+                waveform_uses_.clear();
+                skipped_ccs_ = false;
             }
 
             Ctx library_group(std::string_view name, const std::string &arg0, const Location &loc)
@@ -573,6 +658,14 @@ namespace sta::liberty
                     type_name_ = arg0;
                     bus_types_[arg0] = BusType{};
                     return Ctx::type;
+                }
+                if (name == "normalized_driver_waveform")
+                {
+                    if (skip_ccs())
+                        return Ctx::skip;
+                    waveform_ = TableSpec{le::StaTableKind::NORMALIZED_DRIVER_WAVEFORM, arg0, {}, {}, loc.line};
+                    table_ = &waveform_;
+                    return Ctx::table;
                 }
                 return skip_group("library", name);
             }
@@ -651,6 +744,23 @@ namespace sta::liberty
                 return skip_group("cell", name);
             }
 
+            Ctx start_receiver_capacitance()
+            {
+                if (skip_ccs())
+                    return Ctx::skip;
+                receiver_first_ = pin_->tables.size();
+                receiver_when_.clear();
+                return Ctx::receiver_capacitance;
+            }
+
+            // Whether CCS data is left out; notes that some was.
+            bool skip_ccs()
+            {
+                if (options_.skip_ccs)
+                    skipped_ccs_ = true;
+                return options_.skip_ccs;
+            }
+
             Ctx start_timing(PinSpec &pin, const Location &loc)
             {
                 pin.timings.push_back(TimingSpec{{}, {}, loc.line});
@@ -687,6 +797,16 @@ namespace sta::liberty
                     break;
                 case Ctx::timing: timing_->attributes.push_back(Attribute{std::string(name), std::move(values), line}); break;
                 case Ctx::table: table_attribute(name, values, line); break;
+                case Ctx::ccs_vector: vector_attribute(name, values, line); break;
+                case Ctx::receiver_capacitance:
+                    if (name == "when")
+                    {
+                        receiver_when_ = trim(values[0]);
+                    }
+                    else
+                        unsupported("receiver_capacitance", name);
+                    break;
+                case Ctx::ccs_table: unsupported("output_current", name); break;
                 case Ctx::pg_pin: pg_pin_attribute(name, values, line); break;
                 case Ctx::sequential:
                     cell_.sequentials.back().attributes.push_back(Attribute{std::string(name), std::move(values), line});
@@ -950,14 +1070,45 @@ namespace sta::liberty
 
             void table_attribute(std::string_view name, const std::vector<std::string> &values, int line)
             {
-                TableSpec &table = timing_->tables.back();
+                TableSpec &table = *table_;
                 if (name == "values")
                     table.values = values;
                 else if (name == "index_1" || name == "index_2" || name == "index_3")
                     table.index[name.back() - '1'] = values[0];
+                else if (name == "driver_waveform_name" && table.kind == le::StaTableKind::NORMALIZED_DRIVER_WAVEFORM)
+                    table.name = trim(values[0]);
                 else
                     unsupported("table", name);
                 (void)line;
+            }
+
+            void vector_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                VectorSpec &vector = table_->vectors.back();
+                if (name == "reference_time")
+                {
+                    if (auto n = number(values[0], line, name))
+                        vector.reference_time = *n;
+                }
+                else if (name == "index_1" || name == "index_2" || name == "index_3")
+                {
+                    if (auto n = numbers(values[0], line, name))
+                        vector.index[name.back() - '1'] = std::move(*n);
+                }
+                else if (name == "values")
+                {
+                    std::vector<double> all;
+                    for (const std::string &row : values)
+                    {
+                        auto n = numbers(row, line, name);
+                        if (!n)
+                            return;
+                        all.insert(all.end(), n->begin(), n->end());
+                    }
+                    vector.values = std::move(all);
+                }
+                else
+                    unsupported("vector", name);
             }
 
             void pg_pin_attribute(std::string_view name, const std::vector<std::string> &values, int)
@@ -1124,6 +1275,16 @@ namespace sta::liberty
                     if (auto b = boolean(v, a.line, n))
                         pin.is_clock = *b;
                 }
+                else if (n == "driver_waveform" || n == "driver_waveform_rise" || n == "driver_waveform_fall")
+                {
+                    if (skip_ccs())
+                        return;
+                    std::string le::StaLibPinData::*field = n == "driver_waveform"        ? &le::StaLibPinData::driver_waveform
+                                                            : n == "driver_waveform_rise" ? &le::StaLibPinData::driver_waveform_rise
+                                                                                          : &le::StaLibPinData::driver_waveform_fall;
+                    pin.*field = trim(v);
+                    waveform_uses_.push_back(WaveformUse{trim(v), std::format("cell {} pin {}", cell_.build.data.name, pin.name), a.line});
+                }
                 else if (n == "related_power_pin")
                     pin.related_power_pin = trim(v);
                 else if (n == "related_ground_pin")
@@ -1134,15 +1295,23 @@ namespace sta::liberty
 
             // Applies a pin group's attributes to each pin it names, with
             // the library's default capacitance where none is given.
-            void apply_pins(const std::vector<int> &pins, const std::vector<Attribute> &attributes)
+            void apply_pins(const std::vector<int> &pins, const PinSpec &spec)
             {
+                std::vector<le::StaLibTableData> tables;
+                for (const TableSpec &table : spec.tables)
+                    if (auto made = make_table(table))
+                        tables.push_back(std::move(*made));
+                CellBuild &build = cell_.build;
                 for (int i : pins)
                 {
                     rise_set_ = fall_set_ = false;
-                    for (const Attribute &a : attributes)
+                    for (const Attribute &a : spec.attributes)
                         apply_pin_attribute(i, a);
                     if (rise_set_ || fall_set_)
                         explicit_rise_fall_.insert(i);
+                    if (build.pin_tables.size() < build.pins.size())
+                        build.pin_tables.resize(build.pins.size());
+                    build.pin_tables[i].insert(build.pin_tables[i].end(), tables.begin(), tables.end());
                 }
             }
 
@@ -1195,7 +1364,7 @@ namespace sta::liberty
                     for (int i : bits)
                         group.members.push_back(build.pins[i].name);
                     groups_[bus.name] = bits;
-                    apply_pins(bits, bus.own.attributes);
+                    apply_pins(bits, bus.own);
                     for (const Attribute &a : bus.own.attributes)
                         if (a.name == "direction")
                             if (auto d = le::sta_pin_direction_from_string(upper(trim(a.values[0]))))
@@ -1208,7 +1377,7 @@ namespace sta::liberty
                                 pins = {add_pin(name, pin.line)};
                             if (pins.empty())
                                 error(unknown_pin_id, pin.line, std::format("pin {} isn't a bit of bus {}", name, bus.name));
-                            apply_pins(pins, pin.attributes);
+                            apply_pins(pins, pin);
                         }
                     build.pin_groups.push_back(std::move(group));
                 }
@@ -1218,7 +1387,7 @@ namespace sta::liberty
                         std::vector<int> pins = resolve(name);
                         if (pins.empty())
                             pins = {add_pin(name, pin.line)};
-                        apply_pins(pins, pin.attributes);
+                        apply_pins(pins, pin);
                     }
 
                 // Capacitance defaults: the library's per direction, and
@@ -1251,6 +1420,19 @@ namespace sta::liberty
                 build_sequentials();
                 check_pin_expressions();
                 finish_modes();
+                auto check_whens = [&](const PinSpec &spec)
+                {
+                    for (const TableSpec &table : spec.tables)
+                        expression(table.when, table.line, "when", -1, 0, false);
+                };
+                for (const BusSpec &bus : cell_.buses)
+                {
+                    check_whens(bus.own);
+                    for (const PinSpec &pin : bus.pins)
+                        check_whens(pin);
+                }
+                for (const PinSpec &pin : cell_.pins)
+                    check_whens(pin);
 
                 // Timing groups: one arc per related pin and pin.
                 auto add_timings = [&](const std::vector<int> &to_pins, const std::vector<TimingSpec> &timings)
@@ -1779,7 +1961,9 @@ namespace sta::liberty
                         unsupported("timing", a.name);
                 }
                 for (const TableSpec &spec : timing.tables)
-                    if (auto table = make_table(spec))
+                    if (auto table = spec.kind == le::StaTableKind::OUTPUT_CURRENT_RISE || spec.kind == le::StaTableKind::OUTPUT_CURRENT_FALL
+                                         ? make_ccs_table(spec)
+                                         : make_table(spec))
                         base.tables.push_back(std::move(*table));
                 if (!has_related)
                 {
@@ -1878,8 +2062,11 @@ namespace sta::liberty
                           std::format("{} has {} values; its indexes need {}", spec.template_name, values.size(), expected));
                     return std::nullopt;
                 }
+                const double value_scale = is_receiver_capacitance(spec.kind) ? lib.capacitance_unit : lib.time_unit;
                 for (double &v : values)
-                    v *= lib.time_unit;
+                    v *= value_scale;
+                table.name = spec.name;
+                table.when = spec.when;
                 table.index_1 = arrays_.get(std::move(index[0]));
                 table.index_2 = arrays_.get(std::move(index[1]));
                 table.index_3 = arrays_.get(std::move(index[2]));
@@ -1887,10 +2074,193 @@ namespace sta::liberty
                 return table;
             }
 
+            // A CCS output current table: one vector per point of its
+            // (input transition, load) grid, packed into reference_times,
+            // vector_offsets, times and currents. A grid point no vector
+            // gives has an empty vector.
+            std::optional<le::StaLibTableData> make_ccs_table(const TableSpec &spec)
+            {
+                const std::string_view what = spec.kind == le::StaTableKind::OUTPUT_CURRENT_RISE ? "output_current_rise" : "output_current_fall";
+                if (spec.vectors.empty())
+                {
+                    error(bad_table_id, spec.line, std::format("{} has no vectors", what));
+                    return std::nullopt;
+                }
+                const std::string &template_name = spec.vectors[0].template_name;
+                auto it = templates_.find(template_name);
+                if (it == templates_.end())
+                {
+                    error(unknown_template_id, spec.vectors[0].line, std::format("table template {} isn't defined", template_name));
+                    return std::nullopt;
+                }
+                const Template &t = it->second;
+                if (!t.unsupported_variable.empty())
+                {
+                    error(unknown_template_id, spec.vectors[0].line,
+                          std::format("table template {} has variable {}, which STA doesn't support", template_name, t.unsupported_variable));
+                    return std::nullopt;
+                }
+                // The template's time axis holds each vector's times; the
+                // others (one or two) make the grid.
+                int time_axis = -1;
+                std::vector<int> grid_axes;
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (t.variables[i] == le::StaTableVariable::NONE)
+                        break;
+                    if (t.variables[i] == le::StaTableVariable::TIME && time_axis < 0)
+                        time_axis = i;
+                    else
+                        grid_axes.push_back(i);
+                }
+                if (time_axis < 0 || grid_axes.empty() || grid_axes.size() > 2)
+                {
+                    error(unknown_template_id, spec.vectors[0].line,
+                          std::format("table template {} needs a time variable and one or two others for CCS vectors", template_name));
+                    return std::nullopt;
+                }
+                const le::StaLibraryData &lib = library_->data;
+                auto scale = [&](int axis)
+                {
+                    switch (axis_unit(t.variables[axis]))
+                    {
+                    case AxisUnit::time: return lib.time_unit;
+                    case AxisUnit::capacitance: return lib.capacitance_unit;
+                    case AxisUnit::voltage: return lib.voltage_unit;
+                    case AxisUnit::distance: return lib.distance_unit;
+                    case AxisUnit::none: break;
+                    }
+                    return 1.0;
+                };
+                struct Point
+                {
+                    std::array<double, 2> at{};
+                    const VectorSpec *vector = nullptr;
+                    const std::vector<double> *times = nullptr;
+                };
+                std::vector<Point> points;
+                std::array<std::vector<double>, 2> grid;
+                for (const VectorSpec &v : spec.vectors)
+                {
+                    if (v.template_name != template_name)
+                    {
+                        error(bad_table_id, v.line, std::format("{}'s vectors use templates {} and {}; they must share one", what, template_name, v.template_name));
+                        return std::nullopt;
+                    }
+                    auto index = [&](int axis) -> const std::vector<double> * { return v.index[axis] ? &*v.index[axis] : &t.index[axis]; };
+                    Point point{{}, &v, index(time_axis)};
+                    for (std::size_t g = 0; g < grid_axes.size(); ++g)
+                    {
+                        const std::vector<double> *values = index(grid_axes[g]);
+                        if (values->size() != 1)
+                        {
+                            error(bad_table_id, v.line, std::format("vector index_{} must hold one value, not {}", grid_axes[g] + 1, values->size()));
+                            return std::nullopt;
+                        }
+                        point.at[g] = (*values)[0];
+                        grid[g].push_back((*values)[0]);
+                    }
+                    if (!v.reference_time)
+                    {
+                        error(bad_table_id, v.line, "vector has no reference_time");
+                        return std::nullopt;
+                    }
+                    const std::vector<double> &times = *point.times;
+                    if (times.empty())
+                    {
+                        error(bad_table_id, v.line, std::format("vector index_{} (time) is missing", time_axis + 1));
+                        return std::nullopt;
+                    }
+                    for (std::size_t j = 1; j < times.size(); ++j)
+                        if (!(times[j] > times[j - 1]))
+                        {
+                            error(bad_table_id, v.line, std::format("vector index_{} (time) isn't strictly increasing", time_axis + 1));
+                            return std::nullopt;
+                        }
+                    if (!v.values || v.values->size() != times.size())
+                    {
+                        error(bad_table_id, v.line,
+                              std::format("vector has {} values; its times need {}", v.values ? v.values->size() : 0, times.size()));
+                        return std::nullopt;
+                    }
+                    points.push_back(point);
+                }
+                for (auto &axis : grid)
+                {
+                    std::ranges::sort(axis);
+                    axis.erase(std::unique(axis.begin(), axis.end()), axis.end());
+                }
+                const std::size_t n2 = grid_axes.size() == 2 ? grid[1].size() : 1;
+                const std::size_t count = grid[0].size() * n2;
+                std::vector<const Point *> at(count, nullptr);
+                for (const Point &p : points)
+                {
+                    const std::size_t i = std::ranges::lower_bound(grid[0], p.at[0]) - grid[0].begin();
+                    const std::size_t j = grid_axes.size() == 2 ? std::ranges::lower_bound(grid[1], p.at[1]) - grid[1].begin() : 0;
+                    if (at[i * n2 + j])
+                    {
+                        error(bad_table_id, p.vector->line, std::format("{} has two vectors at the same grid point", what));
+                        return std::nullopt;
+                    }
+                    at[i * n2 + j] = &p;
+                }
+                std::vector<double> reference_times(count, 0.0), times, currents;
+                std::vector<unsigned int> offsets;
+                offsets.reserve(count + 1);
+                for (const Point *p : at)
+                {
+                    offsets.push_back(static_cast<unsigned int>(times.size()));
+                    if (!p)
+                        continue;
+                    reference_times[offsets.size() - 1] = *p->vector->reference_time * lib.time_unit;
+                    for (double x : *p->times)
+                        times.push_back(x * lib.time_unit);
+                    for (double x : *p->vector->values)
+                        currents.push_back(x * lib.current_unit);
+                }
+                offsets.push_back(static_cast<unsigned int>(times.size()));
+                le::StaLibTableData table{};
+                table.kind = spec.kind;
+                table.template_name = template_name;
+                table.variable_1 = t.variables[grid_axes[0]];
+                table.variable_2 = grid_axes.size() == 2 ? t.variables[grid_axes[1]] : le::StaTableVariable::TIME;
+                table.variable_3 = grid_axes.size() == 2 ? le::StaTableVariable::TIME : le::StaTableVariable::NONE;
+                for (std::size_t g = 0; g < grid_axes.size(); ++g)
+                    for (double &x : grid[g])
+                        x *= scale(grid_axes[g]);
+                table.index_1 = arrays_.get(std::move(grid[0]));
+                table.index_2 = arrays_.get(std::move(grid[1]));
+                table.reference_times = arrays_.get(std::move(reference_times));
+                table.vector_offsets = le::SharedArray<unsigned int>(offsets);
+                table.times = le::SharedArray<double>(times);
+                table.currents = le::SharedArray<double>(currents);
+                return table;
+            }
+
+            // At the end of a normalized_driver_waveform group.
+            void finish_driver_waveform()
+            {
+                for (const le::StaLibTableData &existing : library_->driver_waveforms)
+                    if (existing.name == waveform_.name)
+                    {
+                        error(bad_table_id, waveform_.line,
+                              waveform_.name.empty() ? std::string("the library has two default normalized_driver_waveforms")
+                                                     : std::format("the library has two normalized_driver_waveforms named {}", waveform_.name));
+                        return;
+                    }
+                if (auto table = make_table(waveform_))
+                    library_->driver_waveforms.push_back(std::move(*table));
+            }
+
             // At a library's end: scales what waited for the units and
             // records what wasn't modelled.
             void finish_library(LibraryBuild &library)
             {
+                for (const WaveformUse &use : waveform_uses_)
+                    if (std::ranges::none_of(library.driver_waveforms, [&](const le::StaLibTableData &w) { return w.name == use.name; }))
+                        error(unknown_name_id, use.line, std::format("{} names driver waveform {}, which the library doesn't define", use.where, use.name));
+                if (skipped_ccs_)
+                    library.data.skipped.push_back("ccs");
                 le::StaLibraryData &data = library.data;
                 data.nom_voltage *= data.voltage_unit;
                 if (pending_.max_transition)
@@ -1913,6 +2283,13 @@ namespace sta::liberty
             }
 
         private:
+            struct WaveformUse
+            {
+                std::string name;
+                std::string where;
+                int line = 0;
+            };
+
             struct PendingDefaults
             {
                 std::optional<double> max_transition, max_capacitance, input_pin_cap, output_pin_cap, inout_pin_cap;
@@ -1920,6 +2297,7 @@ namespace sta::liberty
             };
 
             BuildResult &result_;
+            BuildOptions options_;
             std::string_view file_;
             std::vector<Ctx> stack_;
             LibraryBuild *library_ = nullptr;
@@ -1933,6 +2311,12 @@ namespace sta::liberty
             CellSpec cell_;
             PinSpec *pin_ = nullptr;
             TimingSpec *timing_ = nullptr;
+            TableSpec *table_ = nullptr;
+            TableSpec waveform_;
+            std::vector<WaveformUse> waveform_uses_;
+            std::size_t receiver_first_ = 0;
+            std::string receiver_when_;
+            bool skipped_ccs_ = false;
             ArrayPool arrays_;
             // While finishing a cell:
             std::unordered_map<std::string, int> pin_names_;
@@ -1966,22 +2350,24 @@ namespace sta::liberty
         return le::StaTimingSense::NONE;
     }
 
-    BuildResult build_text(std::string_view text, std::string_view file, const ParseOptions &options)
+    BuildResult build_text(std::string_view text, std::string_view file, const BuildOptions &options)
     {
         BuildResult result;
         Builder builder(result);
         builder.set_file(file);
-        ParseResult parsed = parse_text(text, file, builder, options);
+        builder.set_options(options);
+        ParseResult parsed = parse_text(text, file, builder, options.parse);
         result.errors.insert(result.errors.begin(), parsed.errors.begin(), parsed.errors.end());
         return result;
     }
 
-    Result<BuildResult> build_file(const std::string &path, const ParseOptions &options)
+    Result<BuildResult> build_file(const std::string &path, const BuildOptions &options)
     {
         BuildResult result;
         Builder builder(result);
         builder.set_file(path);
-        Result<ParseResult> parsed = parse_file(path, builder, options);
+        builder.set_options(options);
+        Result<ParseResult> parsed = parse_file(path, builder, options.parse);
         if (!parsed)
             return std::unexpected(parsed.error());
         result.errors.insert(result.errors.begin(), parsed->errors.begin(), parsed->errors.end());
@@ -2016,6 +2402,10 @@ namespace sta::liberty
             return undo(r.error());
         if (auto r = view.create_sta_wire_load_selection_batch(std::move(build.wire_load_selections)); !r)
             return undo(r.error());
+        for (auto &table : build.driver_waveforms)
+            table.library = lib;
+        if (auto r = view.create_sta_lib_table_batch(std::move(build.driver_waveforms)); !r)
+            return undo(r.error());
 
         std::vector<le::StaLibCellData> cells;
         cells.reserve(build.cells.size());
@@ -2046,6 +2436,13 @@ namespace sta::liberty
         auto pin_ids = view.create_sta_lib_pin_batch(std::move(pins));
         if (!pin_ids)
             return undo(pin_ids.error());
+        std::vector<le::StaLibTableData> pin_tables;
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+            for (std::size_t p = 0; p < build.cells[c].pin_tables.size(); ++p)
+                for (auto &table : build.cells[c].pin_tables[p])
+                    table.pin = (*pin_ids)[first_pin[c] + p], pin_tables.push_back(std::move(table));
+        if (auto r = view.create_sta_lib_table_batch(std::move(pin_tables)); !r)
+            return undo(r.error());
         if (auto r = view.create_sta_lib_pin_group_batch(std::move(groups)); !r)
             return undo(r.error());
         if (auto r = view.create_sta_lib_pg_pin_batch(std::move(pg_pins)); !r)

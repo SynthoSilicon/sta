@@ -412,13 +412,13 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`); later `voltages` (`StaLibVoltage`, STA-016), `ocv_derates` (`StaLibOcvDerate`, STA-014) |
+| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`), `driver_waveforms` (`StaLibTable`, STA-013); later `voltages` (`StaLibVoltage`, STA-016), `ocv_derates` (`StaLibOcvDerate`, STA-014) |
 | `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (StaLibSequential, ff, latch and statetable groups), `modes` (StaLibMode) (STA-012). Later: flags (level shifter, isolation, always-on, switch, retention; STA-016), `ocv_derate_group` (STA-014). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
 | `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Later: signal levels (STA-016), child list `tables` (receiver capacitance, noise immunity, CCSN stages; STA-013, STA-015) |
 | `StaLibPinGroup` | StaLibCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
 | `StaLibPgPin` | StaLibCell | `name`, `pg_type`, `voltage_name`; `voltage` comes with STA-016 |
 | `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`; child list `tables` |
-| `StaLibTable` | StaLibArc (STA-013 and STA-015 add StaLibPin as a second parent) | `kind` (cell_rise … retain_fall_slew; ocv_sigma_cell_rise …, output_current_rise … and noise kinds come with STA-013…015), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7); later `sigma_type` (STA-014) and CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013) |
+| `StaLibTable` | one of StaLibArc, StaLibPin (receiver capacitance; STA-013, noise in STA-015) or StaLibrary (`driver_waveforms`; STA-013) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_sigma_cell_rise … and noise kinds come with STA-014, STA-015), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013); later `sigma_type` (STA-014) |
 | `StaLibSequential` | StaLibCell | `name`, `kind` (ff, latch, ff_bank, latch_bank, statetable), `variable_1`/`_2`, `bank`, `bit`, `bits` (one object per bank bit), `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `input_nodes`, `internal_nodes`, `table` (statetable rows) |
 | `StaLibMode` | StaLibCell | `name`, `values`, `whens`, `sdf_conds` (one per `mode_value`) |
 | `StaLibOcvDerate` | StaLibrary | `name`; child list `tables` (StaLibTable with depth and distance axes) |
@@ -666,6 +666,7 @@ Measured so far (Release build, x86_64 under WSL2):
 |---|---|---|---|
 | 2026-12-14 | STA-010 | Liberty lexing and parsing, Nangate45 typical CCS (47.3 MB), null visitor, 1 thread | ~400 MB/s (0.12 s), 0 errors; `LibertyParser.BenchNangate45Ccs` with `STA_BENCH_DATA` |
 | 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
+| 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
 
 ### 4.9 Tcl conventions
 
@@ -861,6 +862,28 @@ How STA-012 builds it:
   `receiver_capacitance2_rise/fall` tables.
 - `normalized_driver_waveform` and `driver_waveform_rise/fall` (library and pin level).
 - A load option skips CCS data (`sta_read_liberty -skip ccs`) to save memory.
+
+How STA-013 builds it:
+- `output_current_rise/fall` become one `StaLibTable` per arc and edge. Each
+  `vector` gives one input transition and one load (the template's non-time
+  variables; one or two of them) and its times; the table's `index_1` and
+  `index_2` are the sorted grid those values make, and point `i * n2 + j` keeps
+  its `reference_time` and its slice of the packed `times` and `currents`
+  (`vector_offsets`, n + 1 entries). Vectors may come in any order; a grid point
+  without one is an empty slice, and two at one point are an error.
+- Receiver capacitance inside a timing group is an arc table (values in farads);
+  a pin's `receiver_capacitance` groups give tables whose parent is the pin, each
+  keeping its group's `when` (checked like any expression).
+- `normalized_driver_waveform` tables are the library's `driver_waveforms`,
+  named by `driver_waveform_name` (empty for the default); a pin's
+  `driver_waveform`, `driver_waveform_rise` and `driver_waveform_fall` must name
+  one. `CompiledLibrary::driver_waveform` resolves a pin's, falling back to the
+  default.
+- The builder's `BuildOptions::skip_ccs` drops all of it while parsing and
+  records `ccs` in `StaLibrary.skipped`; STA-017 gives it the `-skip ccs` flag.
+- Test data: `sta_tt_0p9v_ccs.lib` is the synthetic library plus CCS. Its
+  vectors are triangles whose trapezoid sum is exactly C_load·VDD, so the
+  charge test needs no tolerance beyond rounding.
 
 #### 5.1.5 LVF and Liberty OCV (STA-014)
 

@@ -461,7 +461,7 @@ Not yet wired: printing `MessageLog` lines to the console. Lines are kept
 (`sta_read_liberty`, STA-017) prints them after it runs.
 
 Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
-`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib`, its coefficients as `.json`,
+`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS variant `sta_tt_0p9v_ccs.lib`, each with its coefficients as `.json`,
 and `cells.v`, Verilog stubs of every cell). Every table is
 `a + b*index_1 + c*index_2` (ns, pF), so tests compute expected values from
 the `.json`, within 1e-9. Never edit the output: change the generator, run
@@ -506,6 +506,18 @@ derives pin roles and `register_class`, and infers a missing combinational
 `timing_sense` with `liberty::arc_timing_sense`. The Nangate45 bench
 (`LibertySequential.BenchNangate45Unateness`) checks inference against every
 declared sense; run it after changing either.
+
+CCS (STA-013, plan §5.1.4): `StaLibTable` has three parents, exactly one set:
+an arc (timing tables, CCS output current, arc receiver capacitance), a pin
+(its `receiver_capacitance` groups, each table keeping the group's `when`) or
+the library (`normalized_driver_waveform`, named by `driver_waveform_name`).
+Output current `vector`s are packed into one table on their (slew, load) grid:
+`reference_times`, `vector_offsets` (n + 1 entries), `times`, `currents`; read a
+vector with `CompiledTable::vector(i, j)`. `BuildOptions::skip_ccs` leaves all
+CCS data out and lists `ccs` in `StaLibrary.skipped` (`sta_read_liberty -skip
+ccs` in STA-017). The synthetic `sta_tt_0p9v_ccs.lib` has the NLDM library's
+tables plus CCS data whose vectors are triangles of charge exactly C·V;
+`LibertyCcs.BenchNangate45Ccs` measures Nangate45's CCS data.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing

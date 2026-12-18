@@ -10,6 +10,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -26,6 +27,17 @@ namespace sta::liberty
         double related_transition = 0;    // related_pin_transition
         double constrained_transition = 0; // constrained_pin_transition
         double related_output_load = 0;   // related_out_total_output_net_capacitance
+        double normalized_voltage = 0;    // normalized_voltage (a driver waveform's)
+    };
+
+    /// @brief One CCS output current vector: times (SI, absolute) and the
+    /// current at each (SI; positive into the output for a rising one).
+    struct CcsVector
+    {
+        double reference_time = 0;
+        std::span<const double> times;
+        std::span<const double> currents;
+        bool empty() const { return times.empty(); }
     };
 
     class CompiledTable
@@ -36,9 +48,22 @@ namespace sta::liberty
 
         le::StaTableKind kind() const { return kind_; }
         std::size_t dimensions() const { return dims_; }
+        /// @brief Its driver_waveform_name (a normalized driver waveform's).
+        const std::string &name() const { return name_; }
+        /// @brief Its when (a pin receiver_capacitance table's).
+        const std::string &when() const { return when_; }
         /// @brief The table's value (SI) at `args`, interpolated linearly and
-        /// extrapolated past its ends.
+        /// extrapolated past its ends. 0 for a CCS output current table.
         double lookup(const TableArgs &args) const;
+
+        /// @brief Whether it holds CCS output current vectors.
+        bool is_ccs() const { return !offsets_.empty(); }
+        /// @brief The grid of a CCS table: index_1 and index_2 (index_2 is
+        /// empty for a one-axis grid).
+        std::span<const double> axis(std::size_t i) const { return {index_[i].begin(), index_[i].end()}; }
+        /// @brief A CCS table's vector at grid point (i, j); empty when the
+        /// library gave none there, or i or j is out of range.
+        CcsVector vector(std::size_t i, std::size_t j = 0) const;
 
     private:
         le::StaTableKind kind_{};
@@ -46,6 +71,12 @@ namespace sta::liberty
         std::array<le::StaTableVariable, 3> variables_{};
         std::array<le::SharedArray<double>, 3> index_;
         le::SharedArray<double> values_;
+        std::string name_;
+        std::string when_;
+        le::SharedArray<double> reference_times_;
+        le::SharedArray<unsigned int> offsets_;
+        le::SharedArray<double> times_;
+        le::SharedArray<double> currents_;
     };
 
     struct CompiledPin
@@ -66,6 +97,12 @@ namespace sta::liberty
         std::shared_ptr<const TruthTable> truth_table;
         /// @brief Its three_state condition, parsed; null when it has none.
         std::shared_ptr<const Function> three_state;
+        /// @brief Its receiver_capacitance tables (CCS), each with its when.
+        std::vector<CompiledTable> receiver_tables;
+        /// @brief Its driver waveforms, as indices into the library's
+        /// driver_waveforms(); -1 for the library's default (or none).
+        int driver_waveform_rise = -1;
+        int driver_waveform_fall = -1;
     };
 
     /// @brief The most variables a pin's function has for it to get a truth table.
@@ -114,6 +151,11 @@ namespace sta::liberty
         /// @brief The library's StaLibraryData as compiled (thresholds, units, defaults).
         const le::StaLibraryData &data() const { return data_; }
         const std::vector<CompiledCell> &cells() const { return cells_; }
+        /// @brief Its normalized driver waveforms.
+        const std::vector<CompiledTable> &driver_waveforms() const { return driver_waveforms_; }
+        /// @brief The driver waveform a pin's index names (-1: the default,
+        /// the one without a name), or null when there is none.
+        const CompiledTable *driver_waveform(int index) const;
         /// @brief A cell by name, or null.
         const CompiledCell *cell(std::string_view name) const;
 
@@ -122,6 +164,7 @@ namespace sta::liberty
         std::string name_;
         le::StaLibraryData data_{};
         std::vector<CompiledCell> cells_;
+        std::vector<CompiledTable> driver_waveforms_;
         std::unordered_map<std::string, int> cell_index_;
     };
 
