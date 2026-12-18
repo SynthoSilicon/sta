@@ -382,6 +382,10 @@ Conventions (plan §4), in short:
 - **Tcl** (§4.9): STA's commands never start with `sta_get_` or
   `sta_create_`, and never reuse a generated command's words in another order.
   Every new or changed command gets an entry in `docs/COMMANDS.md`.
+- **Files** (§4.9): a file STA writes for itself (voltage models, SPICE
+  manifests and results, SDC) is a Tcl script of STA commands, read back with
+  `source`; never JSON or a private format. Industry formats (Liberty, SDF, SPEF,
+  SPICE decks) stay as they are.
 - **Tests** (§4.7): written with the code. Scratch files carry the process id.
 - **Licensing** (§0): OpenSTA is GPL; never copy or paraphrase its code.
 - **Format sources** (§0): public specifications, open standards, open-source

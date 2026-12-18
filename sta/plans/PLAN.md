@@ -342,7 +342,7 @@ database:
 | Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | yes | read; update; delete |
 | Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`sta_read_upf` file | yes | read; update and delete (validated by STA's update checks, LE-6) |
 | Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
-| Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check` | yes | yes (they can take hours of SPICE to make) | read; delete |
+| Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
 | Imported data | libraries and everything in them | `sta_read_liberty` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
 | Results | snapshots and their summaries, timing paths and points, violations, noise results and delay-calculation details; correlation runs; messages | `sta_update_timing`; `sta_run_spice_correlation`, `sta_read_spice_correlation`; the message log | no (session-managed) | no: recomputed each session | read; delete; keep a snapshot |
 
@@ -461,7 +461,7 @@ netlists, command, options, step, criteria) with child lists `models`
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
 | `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
 | `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
-| `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file and date, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
+| `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_update_timing` brings timing up to date and writes one
@@ -685,6 +685,11 @@ Measured so far (Release build, x86_64 under WSL2):
 
   A test (STA-006, run over all commands in STA-142) compares every registered `sta_*`
   command with the generated names and fails on either kind of near match.
+- **STA's own files are Tcl.** A file STA writes for itself (voltage models, SPICE
+  manifests and results, `sta_write_sdc`) is a script of STA commands, read back with
+  `source` or the command that sources it, so users can read, edit, generate and reuse
+  it like any other script. Never JSON or a private format. Industry formats (Liberty,
+  SDF, SPEF, SPICE decks) and LE's CSV export of report tables are kept as they are.
 - Commands that make objects return their tokens (`sta_read_liberty` its libraries,
   `sta_update_timing` its snapshot). A new way to read a value is a property or a class,
   never a new command.
@@ -1857,14 +1862,17 @@ See §5.16.6.
 #### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)
 
 A `StaVoltageModel` records how accurately a set of libraries interpolates in voltage.
-It is made only by analysis, never by hand (`tcl_create` off), and an update check lets
-users raise its margins but never lower them or widen its range.
+It is made by analysis, or by `sta_set_voltage_model`, the command that a model file
+written by analysis holds (below). Generated `create_sta_voltage_model` is off, and an
+update check lets users raise its margins but never lower them or widen its range.
 
 | Field | Meaning |
 |---|---|
-| `libraries` | the StaLibrary list, sorted by voltage, that differ only in that rail's voltage (same cells, process and temperature; checked) |
+| `library_names` | the libraries, sorted by voltage, that differ only in that rail's voltage (same cells, process and temperature; checked); by name, because libraries aren't saved (§3.5.1) |
+| `library_files`, `library_hashes` | each library's file name and the SHA-256 of its contents when the model was made |
 | `rail`, `voltage_min`, `voltage_max` | the rail and the validated range |
-| `source` | `leave_one_out` or `spice`; `correlation_run` (StaCorrelationRun) for SPICE |
+| `source` | `leave_one_out` or `spice`; for SPICE, the run directory (correlation runs are results and aren't saved) |
+| `made_by` | the command that made it (kept when the model is written and set again) |
 | `method` | `log` or `linear` (the smaller p95 delay error) |
 | `max_gap` | the widest bracket the analysis measured |
 | `delay_*`, `slew_*`, `constraint_*`, `capacitance_*` | median, p95, max error and the share of points interpolated too slow |
@@ -1886,6 +1894,31 @@ Two ways to make one:
 
 Each run replaces any earlier model for the same libraries. `sta_report_voltage_models`
 prints them.
+
+**Checking the libraries.** `sta_read_liberty` records each library's SHA-256. A model
+applies only while every library it names is loaded with the hash it was made with; when
+one differs, interpolation through that model is refused with `STA-UPF-022` (the library,
+the hash the model expects, and the command to run the analysis again). This holds for
+models saved in a `.led` file and for models set by `sta_set_voltage_model`.
+
+**Using a model in other designs.** A model describes libraries, not a design, so it can
+be kept beside them. Like every file STA writes for itself (§4.9), a model file is Tcl:
+
+- **`sta_write_voltage_models file ?-libraries libs?`** writes the models (all, or those
+  covering the given libraries) as one `sta_set_voltage_model` command each, after a
+  comment naming the STA version and the date.
+- **`sta_set_voltage_model -libraries libs -library_hashes hashes -rail r -range {min max}
+  -method log|linear -max_gap v -statistics {quantity {median p95 max optimistic} ...}
+  -early_margin m -late_margin m -cells n -points n -source leave_one_out|spice
+  ?-run_directory d? -made_by command`** makes the model, replacing any for the same
+  libraries; it is one undo step and all or nothing. Read a file with `source`.
+  Arguments are checked (`STA-UPF-023`: missing or out-of-range values, statistics
+  inconsistent with the margins). A library that is loaded must have the hash given
+  (`STA-UPF-022`); one that isn't loaded yet is checked when it is.
+
+The command is open to anyone, so a model typed in or edited by hand is possible. That is
+a deliberate act by the owner of the file, not a default, and `sta_report_voltage_models`
+shows each model's `source` and `made_by`, so its origin is visible.
 
 ### 5.12 Incremental timing (STA-090…092)
 
@@ -2149,7 +2182,7 @@ generated commands make simple inputs and read everything.
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
 | SPICE | `sta_write_spice_decks`, `sta_run_spice_correlation`, `sta_read_spice_correlation`, `sta_report_spice_correlation`, `sta_run_spice_library_check` |
-| Voltage models | `sta_analyze_voltage_scaling`, `sta_report_voltage_models` |
+| Voltage models | `sta_analyze_voltage_scaling`, `sta_report_voltage_models`, `sta_write_voltage_models`, `sta_set_voltage_model` |
 | Messages | `sta_suppress_message`, `sta_unsuppress_message`, `sta_set_message_limit`, `sta_report_messages` |
 
 **Generated by LE for STA's classes, and how STA uses them**
@@ -2240,7 +2273,7 @@ delay-calc error is separated from upstream slew error.
 
 #### 5.16.3 Deck contents (STA-082)
 
-- Header comments: path id, scenario, STA values expected (also in `manifest.json`).
+- Header comments: path id, scenario, STA values expected (also in `manifest.tcl`).
 - Models (`.lib`/`.include`), `.temp` from the corner, `.param` for each supply voltage
   from the scenario (§5.11), voltage sources per supply net, cell netlist includes.
 - Each path cell as an `X` instance with ports in subckt order. Side inputs are tied to
@@ -2300,15 +2333,19 @@ delay-calc error is separated from upstream slew error.
 - `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
   ?-si?` writes decks for path objects (typically
   `[get_sta_timing_paths -filter {.slack < 0}]` after `sta_update_timing`),
-  `manifest.json` (deck → path, quantity, STA values) and `run_all.sh`. Stale paths are
+  `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
+  startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
   refused: decks must match current timing.
 - `sta_run_spice_correlation -dir d ?-jobs n?` runs the simulator (at most
   `max_concurrency` processes at once, with a timeout each), parses measurements, does
-  bisections, and writes `results.json`. It also makes a `StaCorrelationRun` with one
+  bisections, and writes `results.tcl` (one `sta_spice_result` command per measured
+  quantity: the deck, the quantity, the SPICE and STA values, the status and message). It also makes a `StaCorrelationRun` with one
   `StaCorrelationResult` per measured quantity (§3.5.2), so results can be filtered
   (`get_sta_correlation_results -filter {.relative_error > 0.05}`) and followed to their
   paths (`.path.points`). `sta_read_spice_correlation -dir d` re-creates the objects
-  from a directory's `results.json` in a new session.
+  by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
+  each deck to the current timing paths by scenario, startpoint, endpoint and edges.
+  `sta_spice_deck` and `sta_spice_result` only do anything inside it.
 - `sta_report_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
   standard deviation, max error (absolute and %), and the 10 worst outliers with their
   decks. It flags results outside `-tolerance` (defaults in RES-09).
@@ -3098,7 +3135,7 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   evaluating the function); an unsensitizable case is reported.
 
 **STA-082 · Stage, path and arc decks for delays and slews** · M8 · area:spice · depends STA-081
-- Scope: §5.16.2–5.16.3 (stage, path, arc); correlation view; `manifest.json`.
+- Scope: §5.16.2–5.16.3 (stage, path, arc); correlation view; `manifest.tcl`.
 - Acceptance: golden decks for fixtures; with ngspice present, the decks run and measure
   every quantity.
 
@@ -3113,7 +3150,7 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   `sta_read_spice_correlation`.
 - Acceptance: the report from canned results (statistics, outliers, tolerance flags);
   failures per deck don't stop the run; result objects link to their paths and
-  re-load from `results.json` in a new session.
+  re-load from `results.tcl` in a new session.
 
 **STA-085 · CI correlation with ngspice and SKY130** · M8 · area:spice, area:infra · depends STA-084, STA-002
 - Scope: §5.16.8; record the first measured errors in RES-09.
@@ -3248,11 +3285,15 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 **STA-134 · Voltage models** · M13 · area:upf · depends STA-017, STA-086
 - Scope: §5.11.6; `StaVoltageModel` (made only by analysis; its update check only
   raises margins); `sta_analyze_voltage_scaling` (leave-one-out, ≥ 3 libraries); the
-  model from a `sta_run_spice_library_check` run; `sta_report_voltage_models`.
+  model from a `sta_run_spice_library_check` run; `sta_report_voltage_models`; library
+  hashes; `sta_write_voltage_models` and `sta_set_voltage_model`.
 - Acceptance: leave-one-out on SKY130 ss −40 °C reproduces §9.2's statistics (from the
   research script) within 0.1 %; two libraries fail with a pointer to the SPICE check;
   libraries that differ in more than voltage are refused; margins can be raised but not
-  lowered.
+  lowered; a model written and sourced into a new session (and a new design) is equal
+  field for field; a changed library refuses its model with `STA-UPF-022`, both from a
+  `.led` file and from a model file; a bad `sta_set_voltage_model` fails with
+  `STA-UPF-023` and changes nothing.
 
 #### M14 Hardening
 
