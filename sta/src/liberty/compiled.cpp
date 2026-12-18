@@ -8,7 +8,8 @@
 namespace sta::liberty
 {
     CompiledTable::CompiledTable(const le::StaLibTableData &data)
-        : kind_(data.kind), variables_{data.variable_1, data.variable_2, data.variable_3},
+        : kind_(data.kind), statistic_(data.statistic), sigma_type_(data.sigma_type), rf_type_(data.rf_type), derate_type_(data.derate_type),
+          path_type_(data.path_type), variables_{data.variable_1, data.variable_2, data.variable_3},
           index_{data.index_1, data.index_2, data.index_3}, values_(data.values), name_(data.name), when_(data.when),
           reference_times_(data.reference_times), offsets_(data.vector_offsets), times_(data.times), currents_(data.currents)
     {
@@ -50,6 +51,10 @@ namespace sta::liberty
                 return args.related_output_load;
             case V::NORMALIZED_VOLTAGE:
                 return args.normalized_voltage;
+            case V::PATH_DEPTH:
+                return args.path_depth;
+            case V::PATH_DISTANCE:
+                return args.path_distance;
             default:
                 return 0.0;
             }
@@ -72,12 +77,69 @@ namespace sta::liberty
         }
     }
 
+    double CompiledTable::lookup_clamped(TableArgs args) const
+    {
+        auto clamp = [&](le::StaTableVariable variable, double &value)
+        {
+            for (std::size_t i = 0; i < dims_; ++i)
+                if (variables_[i] == variable && !index_[i].empty())
+                    value = std::clamp(value, index_[i][0], index_[i][index_[i].size() - 1]);
+        };
+        using V = le::StaTableVariable;
+        clamp(V::PATH_DEPTH, args.path_depth);
+        clamp(V::PATH_DISTANCE, args.path_distance);
+        clamp(V::INPUT_NET_TRANSITION, args.input_transition);
+        clamp(V::TOTAL_OUTPUT_NET_CAPACITANCE, args.output_load);
+        return lookup(args);
+    }
+
     const CompiledTable *CompiledArc::table(le::StaTableKind kind) const
     {
         for (const CompiledTable &t : tables)
-            if (t.kind() == kind)
+            if (t.kind() == kind && t.statistic() == le::StaTableStatistic::NOMINAL)
                 return &t;
         return nullptr;
+    }
+
+    const CompiledTable *CompiledArc::variation(le::StaTableKind kind, le::StaTableStatistic statistic, bool late) const
+    {
+        const le::StaSigmaType wanted = late ? le::StaSigmaType::LATE : le::StaSigmaType::EARLY;
+        const CompiledTable *both = nullptr;
+        for (const CompiledTable &t : tables)
+            if (t.kind() == kind && t.statistic() == statistic)
+            {
+                if (t.sigma_type() == wanted)
+                    return &t;
+                if (t.sigma_type() == le::StaSigmaType::EARLY_AND_LATE)
+                    both = &t;
+            }
+        return both;
+    }
+
+    std::optional<double> CompiledOcvDerate::factor(bool rise, bool late, bool clock, double depth, double distance) const
+    {
+        const CompiledTable *best = nullptr;
+        int best_score = -1;
+        for (const CompiledTable &t : tables)
+        {
+            if ((t.derate_type() == le::StaOcvDerateType::LATE) != late)
+                continue;
+            const bool rf_exact = t.rf_type() == (rise ? le::StaOcvRfType::RISE : le::StaOcvRfType::FALL);
+            if (!rf_exact && t.rf_type() != le::StaOcvRfType::RISE_AND_FALL)
+                continue;
+            const bool path_exact = t.path_type() == (clock ? le::StaOcvPathType::CLOCK : le::StaOcvPathType::DATA);
+            if (!path_exact && t.path_type() != le::StaOcvPathType::CLOCK_AND_DATA)
+                continue;
+            const int score = 2 * rf_exact + path_exact;
+            if (score > best_score)
+                best = &t, best_score = score;
+        }
+        if (!best)
+            return std::nullopt;
+        TableArgs args;
+        args.path_depth = depth;
+        args.path_distance = distance;
+        return best->lookup_clamped(args);
     }
 
     int CompiledCell::pin(std::string_view name) const
@@ -95,6 +157,23 @@ namespace sta::liberty
         library->id_ = id;
         library->name_ = data->name;
         library->data_ = *data;
+        // ocv_derate groups: the library's first, then each cell's.
+        std::unordered_map<std::string, int> library_derates;
+        auto add_derate = [&](le::StaLibOcvDerateId derate_id)
+        {
+            const le::StaLibOcvDerateData *derate = root.get_sta_lib_ocv_derate(derate_id);
+            if (!derate)
+                return -1;
+            CompiledOcvDerate compiled{derate->name, {}};
+            for (le::StaLibTableId table_id : root.get_sta_lib_ocv_derate_tables(derate_id))
+                if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
+                    compiled.tables.emplace_back(*table);
+            library->ocv_derates_.push_back(std::move(compiled));
+            return static_cast<int>(library->ocv_derates_.size()) - 1;
+        };
+        for (le::StaLibOcvDerateId derate_id : root.get_sta_library_ocv_derates(id))
+            if (int index = add_derate(derate_id); index >= 0)
+                library_derates[library->ocv_derates_[index].name] = index;
         std::unordered_map<std::string, int> waveform_index;
         for (le::StaLibTableId table_id : root.get_sta_library_driver_waveforms(id))
             if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
@@ -121,6 +200,27 @@ namespace sta::liberty
             cell.dont_use = cell_data->dont_use;
             cell.register_class = cell_data->register_class;
             cell.is_clock_gate = !cell_data->clock_gating.empty();
+            {
+                // A cell's group names one of its own groups, else one of
+                // the library's; no name means the library's default.
+                std::unordered_map<std::string, int> own;
+                for (le::StaLibOcvDerateId derate_id : root.get_sta_lib_cell_ocv_derates(cell_id))
+                    if (int index = add_derate(derate_id); index >= 0)
+                        own[library->ocv_derates_[index].name] = index;
+                auto group = [&](const std::string &name, const std::string &fallback)
+                {
+                    const std::string &wanted = name.empty() ? fallback : name;
+                    if (wanted.empty())
+                        return -1;
+                    if (!name.empty())
+                        if (auto it = own.find(wanted); it != own.end())
+                            return it->second;
+                    auto it = library_derates.find(wanted);
+                    return it == library_derates.end() ? -1 : it->second;
+                };
+                cell.ocv_derate = group(cell_data->ocv_derate_group, data->default_ocv_derate_group);
+                cell.ocv_derate_distance = group(cell_data->ocv_derate_distance_group, data->default_ocv_derate_distance_group);
+            }
             std::unordered_map<std::uint64_t, int> by_id;
             auto key = [](le::StaLibPinId pin) { return (std::uint64_t(pin.index) << 32) | pin.generation; };
             for (le::StaLibPinId pin_id : root.get_sta_lib_cell_pins(cell_id))
@@ -173,7 +273,13 @@ namespace sta::liberty
                 const le::StaLibArcData *arc = root.get_sta_lib_arc(arc_id);
                 if (!arc)
                     continue;
-                CompiledArc compiled{arc_id, pin_of(arc->from_pin), pin_of(arc->to_pin), arc->timing_type, arc->timing_sense, {}};
+                CompiledArc compiled{arc_id,
+                                     pin_of(arc->from_pin),
+                                     pin_of(arc->to_pin),
+                                     arc->timing_type,
+                                     arc->timing_sense,
+                                     arc->ocv_arc_depth.value_or(cell_data->ocv_arc_depth.value_or(data->ocv_arc_depth)),
+                                     {}};
                 for (le::StaLibTableId table_id : root.get_sta_lib_arc_tables(arc_id))
                     if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
                         compiled.tables.emplace_back(*table);

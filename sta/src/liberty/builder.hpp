@@ -26,6 +26,14 @@ namespace sta::liberty
         std::vector<le::StaLibTableData> tables;
     };
 
+    /// @brief An ocv_derate group and its ocv_derate_factors tables.
+    struct OcvDerateBuild
+    {
+        le::StaLibOcvDerateData data{};
+        std::vector<le::StaLibTableData> tables;
+        int line = 0;
+    };
+
     struct CellBuild
     {
         le::StaLibCellData data{};
@@ -38,6 +46,8 @@ namespace sta::liberty
         std::vector<ArcBuild> arcs;
         std::vector<le::StaLibSequentialData> sequentials;
         std::vector<le::StaLibModeData> modes;
+        /// @brief Its own ocv_derate groups.
+        std::vector<OcvDerateBuild> ocv_derates;
     };
 
     /// @brief One library group, ready to create. Ids of parents are set
@@ -50,6 +60,8 @@ namespace sta::liberty
         std::vector<le::StaWireLoadSelectionData> wire_load_selections;
         /// @brief Its normalized_driver_waveform tables.
         std::vector<le::StaLibTableData> driver_waveforms;
+        /// @brief Its library-level ocv_derate groups.
+        std::vector<OcvDerateBuild> ocv_derates;
         std::vector<CellBuild> cells;
     };
 

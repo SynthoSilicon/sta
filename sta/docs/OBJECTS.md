@@ -55,13 +55,14 @@ SI. Fields of type time and capacitance read in user units; plain numbers
 
 | Class | Token | Parent | Children |
 |---|---|---|---|
-| `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections`, `driver_waveforms` |
-| `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs`, `sequentials`, `modes` |
+| `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections`, `driver_waveforms`, `ocv_derates` |
+| `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs`, `sequentials`, `modes`, `ocv_derates` |
 | `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | `tables` |
 | `StaLibPinGroup` | `sta_lib_pin_group:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibPgPin` | `sta_lib_pg_pin:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibArc` | `sta_lib_arc:<N>` | StaLibCell | `tables` |
-| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc, StaLibPin or StaLibrary (one of them) | |
+| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc, StaLibPin, StaLibrary or StaLibOcvDerate (one of them) | |
+| `StaLibOcvDerate` | `sta_lib_ocv_derate:<N>` | StaLibrary or StaLibCell (one of them) | `tables` |
 | `StaLibSequential` | `sta_lib_sequential:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibMode` | `sta_lib_mode:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibOperatingConditions` | `sta_lib_operating_conditions:LIB/NAME` | StaLibrary | |
@@ -96,6 +97,8 @@ get_properties sta_lib_cell:slow/DFFR_X1 .sequentials.next_state
 | `default_wire_load`, `default_wire_load_mode`, `default_wire_load_selection`, `default_operating_conditions` | string | |
 | `k_factor_names`, `k_factor_values` | lists | Every `k_*` attribute, in file order, and its value (stored, applied only with `liberty_k_factor_scaling`) |
 | `unsupported_attributes`, `unsupported_counts` | lists | Each group or attribute STA doesn't model, as `parent/name` (`cell/test_cell`, `pin/driver_type`), and how often it was seen. Power groups (`internal_power`, `leakage_power`) are dropped, not counted |
+| `default_ocv_derate_group`, `default_ocv_derate_distance_group` | string | The `ocv_derate` groups of cells that name none (AOCV, and the distance derate of LVF sigma) |
+| `ocv_arc_depth` | number | Each arc's AOCV depth unless its cell or timing group gives one; 1 when not given |
 | `skipped` | list | Kinds of data left out when it was read: `ccs` when read with CCS skipped (no output current, receiver capacitance or driver waveforms) |
 
 Templates (`lu_table_template` and the like) aren't objects: each table holds
@@ -111,6 +114,8 @@ its own variables and indexes.
 | `footprint` | string | `cell_footprint` |
 | `register_class` | `NONE`, `FLIP_FLOP`, `MASTER_SLAVE`, `LATCH`, `FLIP_FLOP_BANK`, `LATCH_BANK`, `STATETABLE` | From its first `ff`, `latch`, `ff_bank` or `latch_bank` group (`MASTER_SLAVE` when the ff has `clocked_on_also`); `STATETABLE` when it has only a statetable |
 | `clock_gating` | string | `clock_gating_integrated_cell` (`latch_posedge`, …); empty when not a clock gate |
+| `ocv_derate_group`, `ocv_derate_distance_group` | string | The `ocv_derate` groups it uses: one of its own `ocv_derates`, else the library's; empty for the library's default |
+| `ocv_arc_depth` | number | Its arcs' AOCV depth unless a timing group gives one; empty when not given |
 
 ### StaLibPin
 
@@ -171,13 +176,17 @@ in a bus of four bits makes eight arcs.
 | `timing_sense_inferred` | bool | Whether `timing_sense` was inferred |
 | `when`, `sdf_cond` | string | As written |
 | `mode_name`, `mode_value` | string | `mode (name, value)` |
+| `ocv_arc_depth` | number | The timing group's `ocv_arc_depth`; empty when not given (the cell's, else the library's applies) |
 
 ### StaLibTable
 
 | Field | Type | |
 |---|---|---|
-| `arc`, `pin`, `library` | references | Its parent: an arc's timing table, a pin's receiver capacitance, or a library's driver waveform; the other two are empty |
-| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW`, `OUTPUT_CURRENT_RISE`, `OUTPUT_CURRENT_FALL`, `RECEIVER_CAPACITANCE1_RISE`, `RECEIVER_CAPACITANCE1_FALL`, `RECEIVER_CAPACITANCE2_RISE`, `RECEIVER_CAPACITANCE2_FALL`, `NORMALIZED_DRIVER_WAVEFORM` | The table group |
+| `arc`, `pin`, `library`, `ocv_derate` | references | Its parent: an arc's timing table, a pin's receiver capacitance, a library's driver waveform, or an `ocv_derate` group's factors; the others are empty |
+| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW`, `OUTPUT_CURRENT_RISE`, `OUTPUT_CURRENT_FALL`, `RECEIVER_CAPACITANCE1_RISE`, `RECEIVER_CAPACITANCE1_FALL`, `RECEIVER_CAPACITANCE2_RISE`, `RECEIVER_CAPACITANCE2_FALL`, `NORMALIZED_DRIVER_WAVEFORM`, `OCV_DERATE_FACTORS` | The table group; an LVF group has its base kind (`ocv_sigma_cell_rise` is `CELL_RISE`) |
+| `statistic` | `NOMINAL`, `SIGMA`, `MEAN_SHIFT`, `STD_DEV`, `SKEWNESS` | `NOMINAL`, or the LVF group (`ocv_sigma_*`, `ocv_mean_shift_*`, `ocv_std_dev_*`, `ocv_skewness_*`); all are in seconds, skewness being the cube root of the third central moment |
+| `sigma_type` | `EARLY_AND_LATE`, `EARLY`, `LATE` | An LVF table's `sigma_type` (`EARLY_AND_LATE` when not given; ignored on constraint tables) |
+| `rf_type`, `derate_type`, `path_type` | `RISE_AND_FALL`/`RISE`/`FALL`, `EARLY`/`LATE`, `CLOCK_AND_DATA`/`CLOCK`/`DATA` | An `ocv_derate_factors` table's attributes |
 | `template_name` | string | Its template; `scalar` for a single value |
 | `variable_1`, `variable_2`, `variable_3` | `INPUT_NET_TRANSITION`, `TOTAL_OUTPUT_NET_CAPACITANCE`, … | Each index's variable, in the template's order; `NONE` past the last |
 | `index_1`, `index_2`, `index_3` | lists of numbers | SI (seconds, farads, volts, metres); a table's own `index_*` replaces its template's |
@@ -198,6 +207,18 @@ at `reference_times[p]`, and its times and currents at
 `currents`. A point no vector gives has an empty range. Times are absolute, in
 the session's time unit in Tcl (seconds in C++), currents in its current unit
 (amperes), positive into the output for a rising one.
+
+### StaLibOcvDerate
+
+An `ocv_derate` group: AOCV derate factors by `path_depth` and `path_distance`
+(each `ocv_derate_factors` a `StaLibTable` of kind `OCV_DERATE_FACTORS`, values
+without unit, distances in metres). Under the library, or under a cell for a
+group that applies to that cell only. A later group of the same name in the
+same place replaces the earlier one.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
 
 ### StaLibSequential
 

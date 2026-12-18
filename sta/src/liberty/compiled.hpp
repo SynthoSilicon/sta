@@ -28,6 +28,8 @@ namespace sta::liberty
         double constrained_transition = 0; // constrained_pin_transition
         double related_output_load = 0;   // related_out_total_output_net_capacitance
         double normalized_voltage = 0;    // normalized_voltage (a driver waveform's)
+        double path_depth = 0;            // path_depth (AOCV)
+        double path_distance = 0;         // path_distance (AOCV; m)
     };
 
     /// @brief One CCS output current vector: times (SI, absolute) and the
@@ -47,6 +49,12 @@ namespace sta::liberty
         explicit CompiledTable(const le::StaLibTableData &data);
 
         le::StaTableKind kind() const { return kind_; }
+        le::StaTableStatistic statistic() const { return statistic_; }
+        le::StaSigmaType sigma_type() const { return sigma_type_; }
+        /// @brief An ocv_derate_factors table's types.
+        le::StaOcvRfType rf_type() const { return rf_type_; }
+        le::StaOcvDerateType derate_type() const { return derate_type_; }
+        le::StaOcvPathType path_type() const { return path_type_; }
         std::size_t dimensions() const { return dims_; }
         /// @brief Its driver_waveform_name (a normalized driver waveform's).
         const std::string &name() const { return name_; }
@@ -55,6 +63,10 @@ namespace sta::liberty
         /// @brief The table's value (SI) at `args`, interpolated linearly and
         /// extrapolated past its ends. 0 for a CCS output current table.
         double lookup(const TableArgs &args) const;
+
+        /// @brief The value at `args` with every argument clamped to its
+        /// index's range (AOCV tables aren't extrapolated).
+        double lookup_clamped(TableArgs args) const;
 
         /// @brief Whether it holds CCS output current vectors.
         bool is_ccs() const { return !offsets_.empty(); }
@@ -67,6 +79,11 @@ namespace sta::liberty
 
     private:
         le::StaTableKind kind_{};
+        le::StaTableStatistic statistic_{};
+        le::StaSigmaType sigma_type_{};
+        le::StaOcvRfType rf_type_{};
+        le::StaOcvDerateType derate_type_{};
+        le::StaOcvPathType path_type_{};
         std::size_t dims_ = 0;
         std::array<le::StaTableVariable, 3> variables_{};
         std::array<le::SharedArray<double>, 3> index_;
@@ -115,10 +132,31 @@ namespace sta::liberty
         int to_pin = -1;
         le::StaTimingType timing_type{};
         le::StaTimingSense timing_sense{};
+        /// @brief Its AOCV depth: ocv_arc_depth of its timing group, else
+        /// its cell's, else its library's (1 by default).
+        double ocv_arc_depth = 1;
         std::vector<CompiledTable> tables;
 
-        /// @brief The arc's table of `kind`, or null.
+        /// @brief The arc's nominal table of `kind`, or null.
         const CompiledTable *table(le::StaTableKind kind) const;
+        /// @brief Its LVF table of `kind` and `statistic` for late (or
+        /// early) arrivals: the one with that sigma_type, else the
+        /// early_and_late one; null when there's neither.
+        const CompiledTable *variation(le::StaTableKind kind, le::StaTableStatistic statistic, bool late) const;
+    };
+
+    /// @brief An ocv_derate group's ocv_derate_factors tables.
+    struct CompiledOcvDerate
+    {
+        std::string name;
+        std::vector<CompiledTable> tables;
+
+        /// @brief The derate factor for a rising (or falling) transition, a
+        /// late (or early) arrival on a clock (or data) path at `depth` and
+        /// `distance` (m), from the table that matches most specifically
+        /// (rise or fall over rise_and_fall, then clock or data over
+        /// clock_and_data), clamped to its indexes; empty when none matches.
+        std::optional<double> factor(bool rise, bool late, bool clock, double depth, double distance) const;
     };
 
     struct CompiledCell
@@ -129,6 +167,10 @@ namespace sta::liberty
         bool dont_use = false;
         le::StaRegisterClass register_class{};
         bool is_clock_gate = false;
+        /// @brief Its AOCV and LVF distance derate groups, as indices into
+        /// the library's ocv_derates(); -1 for none.
+        int ocv_derate = -1;
+        int ocv_derate_distance = -1;
         std::vector<CompiledPin> pins;
         std::vector<CompiledArc> arcs;
 
@@ -151,6 +193,13 @@ namespace sta::liberty
         /// @brief The library's StaLibraryData as compiled (thresholds, units, defaults).
         const le::StaLibraryData &data() const { return data_; }
         const std::vector<CompiledCell> &cells() const { return cells_; }
+        /// @brief Every ocv_derate group: the library's and each cell's.
+        const std::vector<CompiledOcvDerate> &ocv_derates() const { return ocv_derates_; }
+        /// @brief An ocv_derate group by a cell's index, or null for -1.
+        const CompiledOcvDerate *ocv_derate(int index) const
+        {
+            return index >= 0 && static_cast<std::size_t>(index) < ocv_derates_.size() ? &ocv_derates_[index] : nullptr;
+        }
         /// @brief Its normalized driver waveforms.
         const std::vector<CompiledTable> &driver_waveforms() const { return driver_waveforms_; }
         /// @brief The driver waveform a pin's index names (-1: the default,
@@ -165,6 +214,7 @@ namespace sta::liberty
         le::StaLibraryData data_{};
         std::vector<CompiledCell> cells_;
         std::vector<CompiledTable> driver_waveforms_;
+        std::vector<CompiledOcvDerate> ocv_derates_;
         std::unordered_map<std::string, int> cell_index_;
     };
 
