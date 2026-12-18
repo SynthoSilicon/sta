@@ -30,6 +30,9 @@ namespace sta::liberty
     {
         le::StaLibCellData data{};
         std::vector<le::StaLibPinData> pins;
+        /// @brief Each pin's receiver_capacitance tables, by pin index (may
+        /// be shorter than pins).
+        std::vector<std::vector<le::StaLibTableData>> pin_tables;
         std::vector<le::StaLibPinGroupData> pin_groups;
         std::vector<le::StaLibPgPinData> pg_pins;
         std::vector<ArcBuild> arcs;
@@ -45,7 +48,17 @@ namespace sta::liberty
         std::vector<le::StaLibOperatingConditionsData> operating_conditions;
         std::vector<le::StaWireLoadData> wire_loads;
         std::vector<le::StaWireLoadSelectionData> wire_load_selections;
+        /// @brief Its normalized_driver_waveform tables.
+        std::vector<le::StaLibTableData> driver_waveforms;
         std::vector<CellBuild> cells;
+    };
+
+    struct BuildOptions
+    {
+        ParseOptions parse;
+        /// @brief Leave out CCS data (output current, receiver capacitance,
+        /// driver waveforms) to save memory; StaLibrary.skipped lists "ccs".
+        bool skip_ccs = false;
     };
 
     struct BuildResult
@@ -67,10 +80,10 @@ namespace sta::liberty
     le::StaTimingSense arc_timing_sense(const CellBuild &cell, const ArcBuild &arc);
 
     /// @brief Builds a Liberty file. Fails only when it can't be read.
-    Result<BuildResult> build_file(const std::string &path, const ParseOptions &options = {});
+    Result<BuildResult> build_file(const std::string &path, const BuildOptions &options = {});
 
     /// @brief Builds Liberty text; `file` names it in errors and in StaLibrary.file.
-    BuildResult build_text(std::string_view text, std::string_view file, const ParseOptions &options = {});
+    BuildResult build_text(std::string_view text, std::string_view file, const BuildOptions &options = {});
 
     /// @brief Creates a built library: the StaLibrary, then one batch per
     /// class. Fails, creating nothing, if a library of that name exists

@@ -2,16 +2,32 @@
 
 #include "util/interpolate.hpp"
 
+#include <algorithm>
 #include <span>
 
 namespace sta::liberty
 {
     CompiledTable::CompiledTable(const le::StaLibTableData &data)
         : kind_(data.kind), variables_{data.variable_1, data.variable_2, data.variable_3},
-          index_{data.index_1, data.index_2, data.index_3}, values_(data.values)
+          index_{data.index_1, data.index_2, data.index_3}, values_(data.values), name_(data.name), when_(data.when),
+          reference_times_(data.reference_times), offsets_(data.vector_offsets), times_(data.times), currents_(data.currents)
     {
         while (dims_ < 3 && variables_[dims_] != le::StaTableVariable::NONE)
             ++dims_;
+    }
+
+    CcsVector CompiledTable::vector(std::size_t i, std::size_t j) const
+    {
+        const std::size_t n1 = index_[0].size();
+        const std::size_t n2 = std::max<std::size_t>(index_[1].size(), 1);
+        if (!is_ccs() || i >= n1 || j >= n2)
+            return {};
+        const std::size_t point = i * n2 + j;
+        if (point + 1 >= offsets_.size())
+            return {};
+        const std::size_t begin = offsets_[point], end = offsets_[point + 1];
+        return CcsVector{reference_times_[point], std::span<const double>(times_.begin() + begin, times_.begin() + end),
+                         std::span<const double>(currents_.begin() + begin, currents_.begin() + end)};
     }
 
     double CompiledTable::lookup(const TableArgs &args) const
@@ -32,10 +48,14 @@ namespace sta::liberty
                 return args.constrained_transition;
             case V::RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE:
                 return args.related_output_load;
+            case V::NORMALIZED_VOLTAGE:
+                return args.normalized_voltage;
             default:
                 return 0.0;
             }
         };
+        if (is_ccs())
+            return 0.0;
         const std::span<const double> values(values_.begin(), values_.end());
         auto axis = [&](std::size_t i) { return std::span<const double>(index_[i].begin(), index_[i].end()); };
         switch (dims_)
@@ -75,6 +95,18 @@ namespace sta::liberty
         library->id_ = id;
         library->name_ = data->name;
         library->data_ = *data;
+        std::unordered_map<std::string, int> waveform_index;
+        for (le::StaLibTableId table_id : root.get_sta_library_driver_waveforms(id))
+            if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
+            {
+                waveform_index[table->name] = static_cast<int>(library->driver_waveforms_.size());
+                library->driver_waveforms_.emplace_back(*table);
+            }
+        auto waveform = [&](const std::string &name)
+        {
+            auto it = waveform_index.find(name);
+            return name.empty() || it == waveform_index.end() ? -1 : it->second;
+        };
         const auto &cell_ids = root.get_sta_library_cells(id);
         library->cells_.reserve(cell_ids.size());
         for (le::StaLibCellId cell_id : cell_ids)
@@ -108,7 +140,13 @@ namespace sta::liberty
                                      pin->is_clock,
                                      {},
                                      {},
-                                     {}};
+                                     {},
+                                     {},
+                                     waveform(pin->driver_waveform_rise.empty() ? pin->driver_waveform : pin->driver_waveform_rise),
+                                     waveform(pin->driver_waveform_fall.empty() ? pin->driver_waveform : pin->driver_waveform_fall)};
+                for (le::StaLibTableId table_id : root.get_sta_lib_pin_tables(pin_id))
+                    if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
+                        compiled.receiver_tables.emplace_back(*table);
                 // The builder checked every expression, so these parse.
                 if (!pin->function.empty())
                     if (auto f = Function::parse(pin->function))
@@ -145,6 +183,16 @@ namespace sta::liberty
             library->cells_.push_back(std::move(cell));
         }
         return library;
+    }
+
+    const CompiledTable *CompiledLibrary::driver_waveform(int index) const
+    {
+        if (index >= 0)
+            return static_cast<std::size_t>(index) < driver_waveforms_.size() ? &driver_waveforms_[index] : nullptr;
+        for (const CompiledTable &table : driver_waveforms_)
+            if (table.name().empty())
+                return &table;
+        return nullptr;
     }
 
     const CompiledCell *CompiledLibrary::cell(std::string_view name) const

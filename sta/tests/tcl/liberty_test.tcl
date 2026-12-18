@@ -1,4 +1,4 @@
-# Liberty libraries from Tcl (STA-011, STA-012): sta_read_liberty, the StaLib*
+# Liberty libraries from Tcl (STA-011, STA-012, STA-013): sta_read_liberty, the StaLib*
 # objects through LE's generated commands and property paths, and deleting a
 # library. Any error fails it.
 
@@ -107,3 +107,38 @@ catch {undo}
 expect "undo skips libraries" [get_sta_libraries] ""
 
 expect "read again" [sta_read_liberty $lib_file] "sta_library:sta_tt_0p9v"
+
+# CCS data (STA-013): output current vectors, receiver capacitance and driver
+# waveforms, in the session's user units (ns, mA, pF).
+set ccs_file [file join $data liberty sta_tt_0p9v_ccs.lib]
+set ccs [sta_read_liberty $ccs_file]
+expect "ccs library" $ccs "sta_library:sta_tt_0p9v_ccs"
+expect "nothing skipped" [get_properties $ccs .skipped] ""
+expect "driver waveforms" [get_properties $ccs .driver_waveforms.name] {{} ramp_sharp}
+expect "waveform kind" [lsort -unique [get_properties $ccs .driver_waveforms.kind]] NORMALIZED_DRIVER_WAVEFORM
+set ccs_inv [get_sta_lib_cells -of $ccs INV_X1]
+set ccs_a [get_sta_lib_pins -of $ccs_inv A]
+expect "receiver tables" [get_properties $ccs_a .tables.kind] \
+    {RECEIVER_CAPACITANCE1_RISE RECEIVER_CAPACITANCE1_FALL RECEIVER_CAPACITANCE2_RISE RECEIVER_CAPACITANCE2_FALL}
+expect "output pin has none" [get_properties [get_sta_lib_pins -of $ccs_inv Z] .tables] ""
+set rise [get_sta_lib_tables -of [lindex [get_sta_lib_arcs -of $ccs_inv] 0] -filter {.kind == OUTPUT_CURRENT_RISE}]
+expect "one rising current table" [llength $rise] 1
+expect "its arc" [get_properties $rise .arc] [lindex [get_sta_lib_arcs -of $ccs_inv] 0]
+expect "no pin parent" [get_properties $rise .pin] ""
+expect "offsets" [get_properties $rise .vector_offsets] {0 8 16 24 32 40 48 56 64 72}
+expect "reference times (ns)" [get_properties $rise .reference_times] {0.005 0.005 0.005 0.05 0.05 0.05 0.25 0.25 0.25}
+set times [get_properties $rise .times]
+set currents [get_properties $rise .currents]
+expect "72 samples" [list [llength $times] [llength $currents]] {72 72}
+# The first vector's charge (mA * ns = pC) is its load (0.001 pF) times 0.9 V.
+set q 0.0
+for {set k 1} {$k < 8} {incr k} {
+    set q [expr {$q + 0.5 * ([lindex $currents $k] + [lindex $currents [expr {$k - 1}]]) * ([lindex $times $k] - [lindex $times [expr {$k - 1}]])}]
+}
+if {abs($q - 0.0009) > 0.0009 * 0.01} {
+    error "first vector's charge: $q pC"
+}
+expect "driver waveform" [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $ccs CKBUF_X1] A] .driver_waveform_rise] ramp_sharp
+delete_sta_library $ccs
+expect "only the NLDM library's tables left" \
+    [llength [get_sta_lib_tables]] [llength [get_sta_lib_tables -of [get_sta_lib_arcs -of [get_sta_lib_cells -of sta_library:sta_tt_0p9v]]]]
