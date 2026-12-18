@@ -57,6 +57,10 @@ namespace sta::liberty
         std::vector<std::vector<StageBuild>> pin_stages;
         std::vector<le::StaLibPinGroupData> pin_groups;
         std::vector<le::StaLibPgPinData> pg_pins;
+        /// @brief Each pin's power and ground rail, as indices into pg_pins
+        /// (-1 for none); one entry per pin.
+        std::vector<int> pin_power_pg;
+        std::vector<int> pin_ground_pg;
         std::vector<ArcBuild> arcs;
         std::vector<le::StaLibSequentialData> sequentials;
         std::vector<le::StaLibModeData> modes;
@@ -69,6 +73,8 @@ namespace sta::liberty
     struct LibraryBuild
     {
         le::StaLibraryData data{};
+        /// @brief Its voltage_map entries, in SI.
+        std::vector<le::StaLibVoltageData> voltages;
         std::vector<le::StaLibOperatingConditionsData> operating_conditions;
         std::vector<le::StaWireLoadData> wire_loads;
         std::vector<le::StaWireLoadSelectionData> wire_load_selections;

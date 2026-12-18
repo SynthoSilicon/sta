@@ -55,7 +55,8 @@ SI. Fields of type time and capacitance read in user units; plain numbers
 
 | Class | Token | Parent | Children |
 |---|---|---|---|
-| `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections`, `driver_waveforms`, `ocv_derates` |
+| `StaLibrary` | `sta_library:NAME` | | `cells`, `voltages`, `operating_conditions`, `wire_loads`, `wire_load_selections`, `driver_waveforms`, `ocv_derates` |
+| `StaLibVoltage` | `sta_lib_voltage:LIB/NAME` | StaLibrary | |
 | `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs`, `sequentials`, `modes`, `ocv_derates` |
 | `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | `tables`, `ccsn_stages` |
 | `StaLibPinGroup` | `sta_lib_pin_group:LIB/CELL/NAME` | StaLibCell | |
@@ -117,6 +118,20 @@ its own variables and indexes.
 | `clock_gating` | string | `clock_gating_integrated_cell` (`latch_posedge`, …); empty when not a clock gate |
 | `ocv_derate_group`, `ocv_derate_distance_group` | string | The `ocv_derate` groups it uses: one of its own `ocv_derates`, else the library's; empty for the library's default |
 | `ocv_arc_depth` | number | Its arcs' AOCV depth unless a timing group gives one; empty when not given |
+| `is_level_shifter`, `level_shifter_type` | bool, `NONE`/`LH`/`HL`/`HL_LH` | |
+| `input_voltage_range`, `output_voltage_range` | lists of voltages | Lower and upper bound; empty when not given |
+| `is_isolation_cell`, `is_clock_isolation_cell`, `always_on` | bool | |
+| `switch_cell_type` | `NONE`, `COARSE_GRAIN`, `FINE_GRAIN` | |
+| `retention_cell` | string | Its retention style; empty when not a retention cell |
+
+### StaLibVoltage
+
+A `voltage_map` entry.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | The supply's name |
+| `voltage` | voltage | |
 
 ### StaLibPin
 
@@ -138,7 +153,14 @@ A pin, or one bit of a bus (named `D[3]`).
 | `state_variable`, `state_inverted` | string, bool | When its function is just a state variable or internal node (`IQ`, `!IQN`): that name, and whether it is inverted |
 | `clock_gate_role` | `NONE`, `CLOCK`, `ENABLE`, `TEST`, `OBSERVE`, `OUTPUT` | Its `clock_gate_*_pin` attribute |
 | `is_clock` | bool | `clock : true` |
-| `related_power_pin`, `related_ground_pin` | string | |
+| `related_power_pin`, `related_ground_pin` | string | As written; each must name a pg_pin of the cell |
+| `power_pin`, `ground_pin` | StaLibPgPin | Its rails: the pg_pin `related_power_pin` (`related_ground_pin`) names, else the cell's only `PRIMARY_POWER` (`PRIMARY_GROUND`) pg_pin; empty when there is none or more than one |
+| `related_bias_pins` | list of strings | `related_bias_pin`: well pg_pins of the cell |
+| `input_signal_level`, `output_signal_level` | string | `voltage_map` names |
+| `input_signal_level_high`/`_low`, `output_signal_level_high`/`_low` | voltage | Empty when not given |
+| `level_shifter_data_pin`, `level_shifter_enable_pin`, `isolation_cell_data_pin`, `isolation_cell_enable_pin`, `clock_isolation_cell_clock_pin`, `switch_pin`, `always_on` | bool | |
+| `isolation_enable_condition`, `switch_function`, `pg_function` | string | Boolean expressions (`pg_function` may name pg_pins) |
+| `retention_pin_class`, `retention_disable_value` | `NONE`/`SAVE`/`RESTORE`/`SAVE_RESTORE`, integer | `retention_pin (class, value)`; the value is empty when not given |
 | `driver_waveform`, `driver_waveform_rise`, `driver_waveform_fall` | string | The `driver_waveform_name` of the library's `normalized_driver_waveform` used for this pin (both edges, rising, falling); empty for the library's default |
 
 | `hyperbolic_noise_high`, `hyperbolic_noise_low`, `hyperbolic_noise_above_high`, `hyperbolic_noise_below_low` | lists of numbers | A `hyperbolic_noise_*` group's `height_coefficient` (V), `area_coefficient` (V·s) and `width_coefficient` (s), SI; empty when not given |
@@ -164,7 +186,13 @@ A bus or bundle. Its bits or members are `StaLibPin`s of the same cell.
 
 | Field | Type | |
 |---|---|---|
-| `name`, `pg_type`, `voltage_name` | string | As written |
+| `name`, `voltage_name`, `user_pg_type`, `physical_connection` | string | As written; `voltage_name` must be in the library's `voltage_map` |
+| `pg_type` | `NONE`, `PRIMARY_POWER`, `PRIMARY_GROUND`, `BACKUP_POWER`, `BACKUP_GROUND`, `INTERNAL_POWER`, `INTERNAL_GROUND`, `PWELL`, `NWELL`, `DEEPPWELL`, `DEEPNWELL` | `NONE` when not given |
+| `voltage` | voltage | `voltage_name`'s voltage; empty when not given |
+| `direction` | as StaLibPin | `INPUT` when not given (a switch's controlled pg_pin is `OUTPUT`) |
+| `std_cell_main_rail`, `permit_power_down` | bool | |
+| `related_bias_pins` | list of strings | `related_bias_pin`: well pg_pins of the cell |
+| `switch_function`, `pg_function` | string | Boolean expressions |
 
 ### StaLibArc
 

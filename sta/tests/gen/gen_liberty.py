@@ -48,6 +48,13 @@ The noise variant adds, with the same NLDM tables (voltages in V, currents mA):
   hyperbolic noise    INV_X1's A (high, low) and INV_X2's A (above_high,
                       below_low): height, area and width coefficients
 
+The multi-voltage variant adds, with the same NLDM tables, a second supply
+(MV_VOLTAGES: VDD 0.9 V and VDDL 0.7 V, a backup VDDB and wells) and the cells
+of mv_cells(): level shifters up (LH) and down (HL), an enable level shifter,
+isolation and clock-isolation cells on a backup supply, a coarse-grain header
+switch, a retention flip-flop, an always-on buffer and an inverter with
+back-bias pins. Every cell names its rails (related_power_pin and so on).
+
 Usage: gen_liberty.py [--out DIR]   (default: ../data/liberty next to this file)
 
 Later issues add variants (CCS, LVF, AOCV, noise, other voltages and
@@ -160,6 +167,7 @@ class Pin:
     arcs: list = field(default_factory=list)
     max_capacitance: float = None
     ccs_attrs: list = field(default_factory=list)   # extra lines in the CCS variant only
+    rails: tuple = None                             # (power, ground) when not the cell's pg
 
 
 @dataclass
@@ -170,6 +178,7 @@ class Cell:
     groups: list = field(default_factory=list)  # ff/latch/... group text
     attrs: list = field(default_factory=list)
     pg: tuple = ("VDD", "VSS")
+    pg_groups: list = None    # [(name, [attr lines])]: replaces the default pg_pins
 
 
 def comb(related, sense, k):
@@ -192,6 +201,96 @@ def out(name, function, arcs, cap_max=0.1, attrs=None):
 
 def inp(name, cap, arcs=None, attrs=None):
     return Pin(name, "input", capacitance=cap, arcs=arcs or [], attrs=attrs or [])
+
+
+MV_VOLTAGES = {"VDD": 0.9, "VDDL": 0.7, "VDDB": 0.9, "VSS": 0, "VNW": 0.9, "VPW": 0}
+
+
+def pg(name, pg_type, voltage=None, *extra):
+    return (name, [f"voltage_name : {voltage or name}", f"pg_type : {pg_type}"] + list(extra))
+
+
+def mv_cells():
+    """The multi-voltage variant's own cells."""
+    std = [pg("VDD", "primary_power"), pg("VSS", "primary_ground")]
+    backup = [pg("VDD", "primary_power"), pg("VDDB", "backup_power"), pg("VSS", "primary_ground")]
+    result = []
+
+    def shifter(name, kind, low_in, k, enable=False):
+        src, dst = ("VDDL", "VDD") if low_in else ("VDD", "VDDL")
+        v_in, v_out = MV_VOLTAGES[src], MV_VOLTAGES[dst]
+        a = inp("A", 0.002, attrs=[f"input_signal_level : {src}", "level_shifter_data_pin : true"])
+        a.rails = (src, "VSS")
+        pins = [a]
+        function = "A"
+        arcs = [comb("A", "positive_unate", k)]
+        if enable:
+            en = inp("EN", 0.002, attrs=["level_shifter_enable_pin : true"])
+            en.rails = (dst, "VSS")
+            pins.append(en)
+            function = "A & EN"
+            arcs.append(comb("EN", "positive_unate", k + 1))
+        z = out("Z", function, arcs, attrs=[f"output_signal_level : {dst}"])
+        z.rails = (dst, "VSS")
+        pins.append(z)
+        main = "std_cell_main_rail : true"
+        groups = [pg(src, "primary_power"), pg(dst, "primary_power", None, main), pg("VSS", "primary_ground")]
+        attrs = ["is_level_shifter : true", f"level_shifter_type : {kind}",
+                 f"input_voltage_range ({num(v_in - 0.1)}, {num(v_in + 0.1)})",
+                 f"output_voltage_range ({num(v_out - 0.1)}, {num(v_out + 0.1)})"]
+        return Cell(name, 3.0, pins, attrs=attrs, pg_groups=groups)
+
+    result.append(shifter("LSLH_MV_X1", "LH", True, 30))
+    result.append(shifter("LSHL_MV_X1", "HL", False, 31))
+    result.append(shifter("LSLHEN_MV_X1", "LH", True, 32, enable=True))
+
+    iso_a = inp("A", 0.002, attrs=["isolation_cell_data_pin : true"])
+    iso_en = inp("ISO", 0.0022, attrs=["isolation_cell_enable_pin : true"])
+    iso_en.rails = ("VDDB", "VSS")
+    iso_z = out("Z", "A & !ISO", [comb("A", "positive_unate", 34), comb("ISO", "negative_unate", 35)],
+                attrs=['power_down_function : "!VDDB + VSS"'])
+    iso_z.rails = ("VDDB", "VSS")
+    result.append(Cell("ISO_MV_X1", 2.0, [iso_a, iso_en, iso_z], attrs=["is_isolation_cell : true"], pg_groups=backup))
+
+    ck = inp("CK", 0.002, attrs=["clock : true", "clock_isolation_cell_clock_pin : true"])
+    ck_en = inp("EN", 0.002, attrs=["isolation_cell_enable_pin : true"])
+    result.append(Cell("CKISO_MV_X1", 2.0, [ck, ck_en, out("GCK", "CK & EN", [comb("CK", "positive_unate", 36),
+                                                                          comb("EN", "positive_unate", 37)])],
+                       attrs=["is_isolation_cell : true", "is_clock_isolation_cell : true"], pg_groups=std))
+
+    sleep = inp("SLEEP", 0.003, attrs=["switch_pin : true"])
+    header_groups = [pg("VDD", "primary_power"), pg("VSS", "primary_ground"),
+                     pg("VVDD", "internal_power", "VDD", "direction : output", 'switch_function : "SLEEP"',
+                        'pg_function : "VDD"')]
+    result.append(Cell("HEADER_MV_X1", 4.0, [sleep], attrs=["switch_cell_type : coarse_grain"], pg_groups=header_groups))
+
+    clk_to_q = Arc("CK", "non_unate", kind="rising_edge",
+                   cell_rise=(0.09, 0.12, 2.2), cell_fall=(0.08, 0.10, 1.8),
+                   rise_transition=(0.012, 0.05, 4.2), fall_transition=(0.010, 0.05, 3.2))
+    save = inp("SAVE", 0.0015, attrs=["retention_pin (save, 0)"])
+    save.rails = ("VDDB", "VSS")
+    restore = inp("RESTORE", 0.0015, attrs=["retention_pin (restore, 0)"])
+    restore.rails = ("VDDB", "VSS")
+    result.append(Cell("RDFF_MV_X1", 6.0, [
+        inp("D", 0.0015, [constraint("CK", "setup_rising", 0.05), constraint("CK", "hold_rising", -0.01)]),
+        inp("CK", 0.0018, attrs=["clock : true"]), save, restore, out("Q", "IQ", [clk_to_q]),
+    ], groups=['ff (IQ, IQN) {\n      clocked_on : "CK";\n      next_state : "D";\n    }'],
+        attrs=["retention_cell : rdff"], pg_groups=backup))
+
+    ao_a = inp("A", 0.002)
+    ao_a.rails = ("VDDB", "VSS")
+    ao_z = out("Z", "A", [comb("A", "positive_unate", 38)], attrs=["always_on : true"])
+    ao_z.rails = ("VDDB", "VSS")
+    result.append(Cell("AOBUF_MV_X1", 2.0, [ao_a, ao_z], attrs=["always_on : true"], pg_groups=backup))
+
+    bias = 'related_bias_pin : "VNW VPW"'
+    bb_groups = [pg("VDD", "primary_power", None, 'related_bias_pin : "VNW"'),
+                 pg("VSS", "primary_ground", None, 'related_bias_pin : "VPW"'),
+                 pg("VNW", "nwell"), pg("VPW", "pwell")]
+    result.append(Cell("INVBB_MV_X1", 1.0, [inp("A", 0.002, attrs=[bias]),
+                                            out("Z", "!A", [comb("A", "negative_unate", 39)], attrs=[bias])],
+                       pg_groups=bb_groups))
+    return result
 
 
 def cells():
@@ -501,16 +600,20 @@ class Variant:
     ccs: bool = False
     ocv: bool = False
     noise: bool = False
+    mv: bool = False
 
 
 VARIANTS = [Variant("sta_tt_0p9v_nldm", "sta_tt_0p9v", 0.9),
             Variant("sta_tt_0p9v_ccs", "sta_tt_0p9v_ccs", 0.9, ccs=True),
             Variant("sta_tt_0p9v_ocv", "sta_tt_0p9v_ocv", 0.9, ocv=True),
-            Variant("sta_tt_0p9v_noise", "sta_tt_0p9v_noise", 0.9, noise=True)]
+            Variant("sta_tt_0p9v_noise", "sta_tt_0p9v_noise", 0.9, noise=True),
+            Variant("sta_tt_0p9v_mv", "sta_tt_0p9v_mv", 0.9, mv=True)]
 
 
 def liberty(variant, all_cells):
     v = num(variant.voltage)
+    supplies = MV_VOLTAGES if variant.mv else {"VDD": variant.voltage, "VSS": 0}
+    voltage_maps = "".join(f"  voltage_map ({name}, {num(x)});\n" for name, x in supplies.items())
     head = f"""/* Synthetic library for STA's tests, written by tests/gen/gen_liberty.py.
    Do not edit: change the generator and run it again. Tables are closed forms;
    their coefficients are in {variant.file}.json and above each table. */
@@ -546,9 +649,7 @@ library ({variant.name}) {{
     temperature : {num(variant.temperature)};
   }}
   default_operating_conditions : typical;
-  voltage_map (VDD, {v});
-  voltage_map (VSS, 0);
-  lu_table_template (delay_5x5) {{
+{voltage_maps}  lu_table_template (delay_5x5) {{
     variable_1 : input_net_transition;
     variable_2 : total_output_net_capacitance;
     index_1 ("{', '.join(num(s) for s in SLEWS)}");
@@ -651,13 +752,18 @@ library ({variant.name}) {{
         if variant.ocv:
             for name, tables in AOCV_CELL.get(cell.name, {}).items():
                 body += aocv_group(name, tables, "    ")
-        body += (f"    pg_pin ({cell.pg[0]}) {{\n      voltage_name : {cell.pg[0]};\n      pg_type : primary_power;\n    }}\n"
-                 f"    pg_pin ({cell.pg[1]}) {{\n      voltage_name : {cell.pg[1]};\n      pg_type : primary_ground;\n    }}\n")
+        if cell.pg_groups:
+            for name, attrs in cell.pg_groups:
+                body += f"    pg_pin ({name}) {{\n" + "".join(f"      {a};\n" for a in attrs) + "    }\n"
+        else:
+            body += (f"    pg_pin ({cell.pg[0]}) {{\n      voltage_name : {cell.pg[0]};\n      pg_type : primary_power;\n    }}\n"
+                     f"    pg_pin ({cell.pg[1]}) {{\n      voltage_name : {cell.pg[1]};\n      pg_type : primary_ground;\n    }}\n")
         for group in cell.groups:
             body += f"    {group}\n"
         for pin in cell.pins:
             body += f"    pin ({pin.name}) {{\n      direction : {pin.direction};\n"
-            body += f"      related_power_pin : {cell.pg[0]};\n      related_ground_pin : {cell.pg[1]};\n"
+            power, ground = pin.rails or cell.pg
+            body += f"      related_power_pin : {power};\n      related_ground_pin : {ground};\n"
             if pin.direction == "input":
                 body += f"      capacitance : {num(pin.capacitance)};\n"
             if pin.function is not None:
@@ -748,6 +854,8 @@ def coefficients(all_cells, variant):
             "cell_attributes": OCV_CELL_ATTRS,
             "arc_attributes": {f"{c}/{r}": a for (c, r), a in OCV_ARC_ATTRS.items()},
         }
+    if variant.mv:
+        data["mv"] = {"voltages": MV_VOLTAGES, "cells": [c.name for c in mv_cells()]}
     if variant.noise:
         data["noise"] = {
             "voltage": variant.voltage, "dc_voltages": NOISE_DC_VOLTAGES,
@@ -797,9 +905,10 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     all_cells = cells()
     for variant in VARIANTS:
-        write(os.path.join(args.out, variant.file + ".lib"), liberty(variant, all_cells))
+        lib_cells = all_cells + (mv_cells() if variant.mv else [])
+        write(os.path.join(args.out, variant.file + ".lib"), liberty(variant, lib_cells))
         write(os.path.join(args.out, variant.file + ".json"),
-              json.dumps(coefficients(all_cells, variant), indent=1, sort_keys=True) + "\n")
+              json.dumps(coefficients(lib_cells, variant), indent=1, sort_keys=True) + "\n")
     write(os.path.join(args.out, "cells.v"), verilog_stubs(all_cells))
 
 
