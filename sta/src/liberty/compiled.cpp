@@ -11,24 +11,32 @@ namespace sta::liberty
         : kind_(data.kind), statistic_(data.statistic), sigma_type_(data.sigma_type), rf_type_(data.rf_type), derate_type_(data.derate_type),
           path_type_(data.path_type), variables_{data.variable_1, data.variable_2, data.variable_3},
           index_{data.index_1, data.index_2, data.index_3}, values_(data.values), name_(data.name), when_(data.when),
-          reference_times_(data.reference_times), offsets_(data.vector_offsets), times_(data.times), currents_(data.currents)
+          reference_times_(data.reference_times), offsets_(data.vector_offsets), times_(data.times), currents_(data.currents),
+          voltages_(data.voltages)
     {
         while (dims_ < 3 && variables_[dims_] != le::StaTableVariable::NONE)
             ++dims_;
     }
 
-    CcsVector CompiledTable::vector(std::size_t i, std::size_t j) const
+    CcsVector CompiledTable::vector(std::size_t i, std::size_t j, std::size_t k) const
     {
         const std::size_t n1 = index_[0].size();
         const std::size_t n2 = std::max<std::size_t>(index_[1].size(), 1);
-        if (!is_ccs() || i >= n1 || j >= n2)
+        const std::size_t n3 = std::max<std::size_t>(index_[2].size(), 1);
+        if (!is_ccs() || i >= n1 || j >= n2 || k >= n3)
             return {};
-        const std::size_t point = i * n2 + j;
+        const std::size_t point = (i * n2 + j) * n3 + k;
         if (point + 1 >= offsets_.size())
             return {};
         const std::size_t begin = offsets_[point], end = offsets_[point + 1];
-        return CcsVector{reference_times_[point], std::span<const double>(times_.begin() + begin, times_.begin() + end),
-                         std::span<const double>(currents_.begin() + begin, currents_.begin() + end)};
+        CcsVector v;
+        v.reference_time = point < reference_times_.size() ? reference_times_[point] : 0.0;
+        v.times = std::span<const double>(times_.begin() + begin, times_.begin() + end);
+        if (!currents_.empty())
+            v.currents = std::span<const double>(currents_.begin() + begin, currents_.begin() + end);
+        else if (!voltages_.empty())
+            v.voltages = std::span<const double>(voltages_.begin() + begin, voltages_.begin() + end);
+        return v;
     }
 
     double CompiledTable::lookup(const TableArgs &args) const
@@ -55,6 +63,15 @@ namespace sta::liberty
                 return args.path_depth;
             case V::PATH_DISTANCE:
                 return args.path_distance;
+            case V::INPUT_VOLTAGE:
+                return args.input_voltage;
+            case V::OUTPUT_VOLTAGE:
+            case V::IV_OUTPUT_VOLTAGE:
+                return args.output_voltage;
+            case V::INPUT_NOISE_WIDTH:
+                return args.input_noise_width;
+            case V::INPUT_NOISE_HEIGHT:
+                return args.input_noise_height;
             default:
                 return 0.0;
             }
@@ -140,6 +157,50 @@ namespace sta::liberty
         args.path_depth = depth;
         args.path_distance = distance;
         return best->lookup_clamped(args);
+    }
+
+    const CompiledTable *CompiledCcsnStage::table(le::StaTableKind kind) const
+    {
+        for (const CompiledTable &t : tables)
+            if (t.kind() == kind)
+                return &t;
+        return nullptr;
+    }
+
+    const CompiledCcsnStage *CompiledPin::ccb(std::string_view name) const
+    {
+        for (const CompiledCcsnStage &stage : ccsn_stages)
+            if ((stage.kind == le::StaCcsnStageKind::INPUT_CCB || stage.kind == le::StaCcsnStageKind::OUTPUT_CCB) && stage.name == name)
+                return &stage;
+        return nullptr;
+    }
+
+    namespace
+    {
+        CompiledCcsnStage compile_stage(const le::Root &root, le::StaLibCcsnStageId id, const le::StaLibCcsnStageData &data)
+        {
+            CompiledCcsnStage stage{data.kind,
+                                    data.name,
+                                    data.is_needed,
+                                    data.is_inverting,
+                                    data.is_pass_gate,
+                                    data.stage_type,
+                                    data.miller_cap_rise,
+                                    data.miller_cap_fall,
+                                    data.when,
+                                    {}};
+            for (le::StaLibTableId table_id : root.get_sta_lib_ccsn_stage_tables(id))
+                if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
+                    stage.tables.emplace_back(*table);
+            return stage;
+        }
+
+        std::optional<HyperbolicNoise> hyperbolic(const std::vector<double> &coefficients)
+        {
+            if (coefficients.size() != 3)
+                return std::nullopt;
+            return HyperbolicNoise{coefficients[0], coefficients[1], coefficients[2]};
+        }
     }
 
     int CompiledCell::pin(std::string_view name) const
@@ -247,6 +308,11 @@ namespace sta::liberty
                 for (le::StaLibTableId table_id : root.get_sta_lib_pin_tables(pin_id))
                     if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
                         compiled.receiver_tables.emplace_back(*table);
+                for (le::StaLibCcsnStageId stage_id : root.get_sta_lib_pin_ccsn_stages(pin_id))
+                    if (const le::StaLibCcsnStageData *stage = root.get_sta_lib_ccsn_stage(stage_id))
+                        compiled.ccsn_stages.push_back(compile_stage(root, stage_id, *stage));
+                compiled.hyperbolic_noise = {hyperbolic(pin->hyperbolic_noise_high), hyperbolic(pin->hyperbolic_noise_low),
+                                             hyperbolic(pin->hyperbolic_noise_above_high), hyperbolic(pin->hyperbolic_noise_below_low)};
                 // The builder checked every expression, so these parse.
                 if (!pin->function.empty())
                     if (auto f = Function::parse(pin->function))
@@ -283,6 +349,15 @@ namespace sta::liberty
                 for (le::StaLibTableId table_id : root.get_sta_lib_arc_tables(arc_id))
                     if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
                         compiled.tables.emplace_back(*table);
+                for (le::StaLibCcsnStageId stage_id : root.get_sta_lib_arc_ccsn_stages(arc_id))
+                    if (const le::StaLibCcsnStageData *stage = root.get_sta_lib_ccsn_stage(stage_id))
+                        compiled.ccsn_stages.push_back(compile_stage(root, stage_id, *stage));
+                compiled.steady_state_resistance = {arc->steady_state_resistance_high, arc->steady_state_resistance_low,
+                                                    arc->steady_state_resistance_above_high, arc->steady_state_resistance_below_low};
+                compiled.tied_off = arc->tied_off;
+                compiled.active_input_ccbs = arc->active_input_ccbs;
+                compiled.active_output_ccbs = arc->active_output_ccbs;
+                compiled.propagating_ccbs = arc->propagating_ccbs;
                 cell.arcs.push_back(std::move(compiled));
             }
             library->cell_index_[cell.name] = static_cast<int>(library->cells_.size());
