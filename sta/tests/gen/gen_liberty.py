@@ -9,6 +9,16 @@ Every table is a closed form, so a test can compute expected values exactly:
 with S in ns and C in pF. The coefficients of every arc are written beside
 each library as <library>.json, and as a comment above each table.
 
+The CCS variant adds, with the same NLDM tables:
+  output current      one vector per (S_in, C_load) of CCS_SLEWS x CCS_LOADS: a
+                      triangle from 0 up to a peak and back to 0, so its charge
+                      (the trapezoid sum) is exactly C_load * VDD (pC; mA * ns),
+                      negative for a falling output
+  receiver cap        pin level: r = a + b * S_in (pF), 1-D; arc level (timing
+                      groups): r = a + b * S_in + c * C_load
+  driver waveforms    t = k * v * S_in / 0.6 (the 20-80 % ramp), k = 1 for the
+                      default and 0.8 for "ramp_sharp"
+
 Usage: gen_liberty.py [--out DIR]   (default: ../data/liberty next to this file)
 
 Later issues add variants (CCS, LVF, AOCV, noise, other voltages and
@@ -24,6 +34,16 @@ from dataclasses import dataclass, field
 SLEWS = [0.01, 0.05, 0.1, 0.2, 0.5]          # ns
 LOADS = [0.001, 0.005, 0.01, 0.05, 0.1]      # pF
 CONSTRAINT_SLEWS = [0.01, 0.1, 0.5]          # ns
+CCS_SLEWS = [0.01, 0.1, 0.5]                 # ns
+CCS_LOADS = [0.001, 0.01, 0.1]               # pF
+CCS_FRACTIONS = [0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0]   # of a vector's width; the peak is at 0.4
+CCS_PEAK = 0.4
+NORMALIZED_VOLTAGES = [0, 0.2, 0.4, 0.6, 0.8, 1]
+WAVEFORMS = (("", 1.0), ("ramp_sharp", 0.8))  # driver_waveform_name, k
+# Receiver capacitance (a / pin capacitance, b in pF/ns) by table.
+RECEIVER = {"receiver_capacitance1_rise": (0.95, 0.001), "receiver_capacitance1_fall": (0.93, 0.001),
+            "receiver_capacitance2_rise": (1.05, 0.002), "receiver_capacitance2_fall": (1.07, 0.002)}
+ARC_RECEIVER_C = 0.01                        # arc level: c, pF/pF
 
 
 def num(x):
@@ -58,6 +78,7 @@ class Pin:
     attrs: list = field(default_factory=list)   # extra "name : value" lines
     arcs: list = field(default_factory=list)
     max_capacitance: float = None
+    ccs_attrs: list = field(default_factory=list)   # extra lines in the CCS variant only
 
 
 @dataclass
@@ -97,7 +118,9 @@ def cells():
     for drive, k in (("X1", 0), ("X2", 1)):
         result.append(Cell(f"INV_{drive}", 1.0 + k, [inp("A", 0.002 * (1 + k)), out("Z", "!A", [comb("A", "negative_unate", 1 + 4 * k)])]))
         result.append(Cell(f"BUF_{drive}", 1.5 + k, [inp("A", 0.002 * (1 + k)), out("Z", "A", [comb("A", "positive_unate", 2 + 4 * k)])]))
-    result.append(Cell("CKBUF_X1", 1.5, [inp("A", 0.0025), out("Z", "A", [comb("A", "positive_unate", 3)])]))
+    ckbuf_a = inp("A", 0.0025)
+    ckbuf_a.ccs_attrs = ["driver_waveform_rise : ramp_sharp", "driver_waveform_fall : ramp_sharp"]
+    result.append(Cell("CKBUF_X1", 1.5, [ckbuf_a, out("Z", "A", [comb("A", "positive_unate", 3)])]))
     result.append(Cell("NAND2_X1", 1.5, [inp("A", 0.0021), inp("B", 0.0023),
                                          out("Z", "!(A & B)", [comb("A", "negative_unate", 5), comb("B", "negative_unate", 6)])]))
     result.append(Cell("NOR2_X1", 1.5, [inp("A", 0.0022), inp("B", 0.0024),
@@ -181,7 +204,45 @@ def table(name, template, coeffs, index1, index2):
 TABLES = ("cell_rise", "cell_fall", "rise_transition", "fall_transition", "rise_constraint", "fall_constraint")
 
 
-def write_arc(arc):
+def delay(coeffs, s, c):
+    a, b, k = coeffs
+    return a + b * s + k * c
+
+
+def ccs_vector(coeffs, s, c, voltage, sign):
+    """One output current vector: (reference_time, times, currents)."""
+    d = delay(coeffs, s, c)
+    reference = 0.5 * s
+    start = reference + 0.3 * d
+    width = 2.0 * d
+    peak = sign * 2.0 * c * voltage / width
+    times = [start + f * width for f in CCS_FRACTIONS]
+    currents = [peak * (f / CCS_PEAK if f <= CCS_PEAK else (1 - f) / (1 - CCS_PEAK)) for f in CCS_FRACTIONS]
+    return reference, times, currents
+
+
+def ccs_table(name, coeffs, voltage, sign):
+    text = f"        /* {name}: triangles of charge index_2 * {num(voltage)} */\n        {name} () {{\n"
+    for s in CCS_SLEWS:
+        for c in CCS_LOADS:
+            reference, times, currents = ccs_vector(coeffs, s, c, voltage, sign)
+            text += (f"          vector (ccs_current) {{\n"
+                     f"            reference_time : {num(reference)};\n"
+                     f'            index_1 ("{num(s)}");\n'
+                     f'            index_2 ("{num(c)}");\n'
+                     f'            index_3 ("{", ".join(num(t) for t in times)}");\n'
+                     f'            values ("{", ".join(num(i) for i in currents)}");\n'
+                     f"          }}\n")
+    return text + "        }\n"
+
+
+def receiver_table_1d(name, a, b, indent):
+    values = ", ".join(num(a + b * s) for s in SLEWS)
+    return (f"{indent}/* {name} = {num(a)} + {num(b)} * index_1 */\n"
+            f"{indent}{name} (receiver_5) {{\n{indent}  values (\"{values}\");\n{indent}}}\n")
+
+
+def write_arc(arc, variant=None, related_cap=None):
     lines = ["      timing () {",
              f'        related_pin : "{arc.related}";',
              f"        timing_sense : {arc.sense};"]
@@ -196,6 +257,14 @@ def write_arc(arc):
             text += table(name, "constraint_3x3", coeffs, CONSTRAINT_SLEWS, CONSTRAINT_SLEWS)
         else:
             text += table(name, "delay_5x5", coeffs, SLEWS, LOADS)
+    if variant is not None and variant.ccs:
+        if arc.cell_rise is not None and arc.rise_transition is not None:
+            text += ccs_table("output_current_rise", arc.cell_rise, variant.voltage, 1)
+        if arc.cell_fall is not None and arc.fall_transition is not None:
+            text += ccs_table("output_current_fall", arc.cell_fall, variant.voltage, -1)
+        if arc.kind == "combinational" and related_cap:
+            for name, (a, b) in RECEIVER.items():
+                text += table(name, "delay_5x5", (a * related_cap, b, ARC_RECEIVER_C), SLEWS, LOADS)
     return text + "      }\n"
 
 
@@ -206,9 +275,11 @@ class Variant:
     voltage: float
     process: float = 1.0
     temperature: float = 25.0
+    ccs: bool = False
 
 
-VARIANTS = [Variant("sta_tt_0p9v_nldm", "sta_tt_0p9v", 0.9)]
+VARIANTS = [Variant("sta_tt_0p9v_nldm", "sta_tt_0p9v", 0.9),
+            Variant("sta_tt_0p9v_ccs", "sta_tt_0p9v_ccs", 0.9, ccs=True)]
 
 
 def liberty(variant, all_cells):
@@ -263,6 +334,29 @@ library ({variant.name}) {{
     index_2 ("{', '.join(num(s) for s in CONSTRAINT_SLEWS)}");
   }}
 """
+    if variant.ccs:
+        head += f"""  output_current_template (ccs_current) {{
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    variable_3 : time;
+  }}
+  lu_table_template (receiver_5) {{
+    variable_1 : input_net_transition;
+    index_1 ("{', '.join(num(s) for s in SLEWS)}");
+  }}
+  lu_table_template (driver_waveform_5x6) {{
+    variable_1 : input_net_transition;
+    variable_2 : normalized_voltage;
+    index_1 ("{', '.join(num(s) for s in SLEWS)}");
+    index_2 ("{', '.join(num(v) for v in NORMALIZED_VOLTAGES)}");
+  }}
+"""
+        for name, k in WAVEFORMS:
+            rows = ", \\\n      ".join('"' + ", ".join(num(k * v * s / 0.6) for v in NORMALIZED_VOLTAGES) + '"' for s in SLEWS)
+            head += f"  /* t = {num(k)} * index_2 * index_1 / 0.6 */\n  normalized_driver_waveform (driver_waveform_5x6) {{\n"
+            if name:
+                head += f"    driver_waveform_name : {name};\n"
+            head += f"    values ( \\\n      {rows} \\\n    );\n  }}\n"
     body = ""
     for cell in all_cells:
         body += f"  cell ({cell.name}) {{\n    area : {num(cell.area)};\n"
@@ -281,16 +375,22 @@ library ({variant.name}) {{
                 body += f'      function : "{pin.function}";\n'
             if pin.max_capacitance is not None:
                 body += f"      max_capacitance : {num(pin.max_capacitance)};\n"
-            for attr in pin.attrs:
+            for attr in pin.attrs + (pin.ccs_attrs if variant.ccs else []):
                 body += f"      {attr};\n"
+            if variant.ccs and pin.direction == "input":
+                body += "      receiver_capacitance () {\n"
+                for name, (a, b) in RECEIVER.items():
+                    body += receiver_table_1d(name, a * pin.capacitance, b, "        ")
+                body += "      }\n"
+            caps = {p.name: p.capacitance for p in cell.pins}
             for arc in pin.arcs:
-                body += write_arc(arc)
+                body += write_arc(arc, variant, caps.get(arc.related))
             body += "    }\n"
         body += "  }\n"
     return head + body + "}\n"
 
 
-def coefficients(all_cells):
+def coefficients(all_cells, variant):
     result = {}
     for cell in all_cells:
         arcs = []
@@ -305,8 +405,19 @@ def coefficients(all_cells):
             "pins": {p.name: {"direction": p.direction, "capacitance": p.capacitance} for p in cell.pins},
             "arcs": arcs,
         }
-    return {"slews_ns": SLEWS, "loads_pf": LOADS, "constraint_slews_ns": CONSTRAINT_SLEWS,
+    data = {"slews_ns": SLEWS, "loads_pf": LOADS, "constraint_slews_ns": CONSTRAINT_SLEWS,
             "formula": "a + b * index_1 + c * index_2", "cells": result}
+    if variant.ccs:
+        data["ccs"] = {
+            "slews_ns": CCS_SLEWS, "loads_pf": CCS_LOADS, "voltage": variant.voltage,
+            "output_current": "a triangle per vector; charge = index_2 * voltage (pC), negative when falling",
+            "receiver_capacitance": {name: {"a_per_pin_capacitance": a, "b": b} for name, (a, b) in RECEIVER.items()},
+            "receiver_capacitance_formula": "pin: a * capacitance + b * index_1; arc: a * related capacitance + b * index_1 + c * index_2",
+            "arc_receiver_c": ARC_RECEIVER_C,
+            "driver_waveforms": {name or "default": k for name, k in WAVEFORMS},
+            "driver_waveform_formula": "k * index_2 * index_1 / 0.6",
+        }
+    return data
 
 
 def verilog_stubs(all_cells):
@@ -336,7 +447,7 @@ def main():
     for variant in VARIANTS:
         write(os.path.join(args.out, variant.file + ".lib"), liberty(variant, all_cells))
         write(os.path.join(args.out, variant.file + ".json"),
-              json.dumps(coefficients(all_cells), indent=1, sort_keys=True) + "\n")
+              json.dumps(coefficients(all_cells, variant), indent=1, sort_keys=True) + "\n")
     write(os.path.join(args.out, "cells.v"), verilog_stubs(all_cells))
 
 

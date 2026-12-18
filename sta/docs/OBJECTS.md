@@ -55,13 +55,13 @@ SI. Fields of type time and capacitance read in user units; plain numbers
 
 | Class | Token | Parent | Children |
 |---|---|---|---|
-| `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections` |
+| `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections`, `driver_waveforms` |
 | `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs`, `sequentials`, `modes` |
-| `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | |
+| `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | `tables` |
 | `StaLibPinGroup` | `sta_lib_pin_group:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibPgPin` | `sta_lib_pg_pin:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibArc` | `sta_lib_arc:<N>` | StaLibCell | `tables` |
-| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc | |
+| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc, StaLibPin or StaLibrary (one of them) | |
 | `StaLibSequential` | `sta_lib_sequential:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibMode` | `sta_lib_mode:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibOperatingConditions` | `sta_lib_operating_conditions:LIB/NAME` | StaLibrary | |
@@ -96,6 +96,7 @@ get_properties sta_lib_cell:slow/DFFR_X1 .sequentials.next_state
 | `default_wire_load`, `default_wire_load_mode`, `default_wire_load_selection`, `default_operating_conditions` | string | |
 | `k_factor_names`, `k_factor_values` | lists | Every `k_*` attribute, in file order, and its value (stored, applied only with `liberty_k_factor_scaling`) |
 | `unsupported_attributes`, `unsupported_counts` | lists | Each group or attribute STA doesn't model, as `parent/name` (`cell/test_cell`, `pin/driver_type`), and how often it was seen. Power groups (`internal_power`, `leakage_power`) are dropped, not counted |
+| `skipped` | list | Kinds of data left out when it was read: `ccs` when read with CCS skipped (no output current, receiver capacitance or driver waveforms) |
 
 Templates (`lu_table_template` and the like) aren't objects: each table holds
 its own variables and indexes.
@@ -132,6 +133,10 @@ A pin, or one bit of a bus (named `D[3]`).
 | `clock_gate_role` | `NONE`, `CLOCK`, `ENABLE`, `TEST`, `OBSERVE`, `OUTPUT` | Its `clock_gate_*_pin` attribute |
 | `is_clock` | bool | `clock : true` |
 | `related_power_pin`, `related_ground_pin` | string | |
+| `driver_waveform`, `driver_waveform_rise`, `driver_waveform_fall` | string | The `driver_waveform_name` of the library's `normalized_driver_waveform` used for this pin (both edges, rising, falling); empty for the library's default |
+
+Its `tables` are the receiver capacitance tables of its `receiver_capacitance`
+groups (CCS), each with that group's `when`.
 
 ### StaLibPinGroup
 
@@ -171,13 +176,28 @@ in a bus of four bits makes eight arcs.
 
 | Field | Type | |
 |---|---|---|
-| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW` | The table group |
+| `arc`, `pin`, `library` | references | Its parent: an arc's timing table, a pin's receiver capacitance, or a library's driver waveform; the other two are empty |
+| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW`, `OUTPUT_CURRENT_RISE`, `OUTPUT_CURRENT_FALL`, `RECEIVER_CAPACITANCE1_RISE`, `RECEIVER_CAPACITANCE1_FALL`, `RECEIVER_CAPACITANCE2_RISE`, `RECEIVER_CAPACITANCE2_FALL`, `NORMALIZED_DRIVER_WAVEFORM` | The table group |
 | `template_name` | string | Its template; `scalar` for a single value |
 | `variable_1`, `variable_2`, `variable_3` | `INPUT_NET_TRANSITION`, `TOTAL_OUTPUT_NET_CAPACITANCE`, … | Each index's variable, in the template's order; `NONE` past the last |
 | `index_1`, `index_2`, `index_3` | lists of numbers | SI (seconds, farads, volts, metres); a table's own `index_*` replaces its template's |
-| `values` | list of numbers | SI seconds, row-major: `values[(i * n2 + j) * n3 + k]` is at `index_1[i]`, `index_2[j]`, `index_3[k]` |
+| `values` | list of numbers | SI, row-major: `values[(i * n2 + j) * n3 + k]` is at `index_1[i]`, `index_2[j]`, `index_3[k]`; seconds, except farads for receiver capacitance |
+| `name` | string | A driver waveform's `driver_waveform_name`; empty for the library's default |
+| `when` | string | A pin receiver capacitance table's group's `when` |
+| `reference_times`, `vector_offsets`, `times`, `currents` | lists | CCS output current only; see below |
 
 Equal arrays are stored once and shared between tables.
+
+**CCS output current** (`OUTPUT_CURRENT_RISE`, `OUTPUT_CURRENT_FALL`): the
+table's `vector` groups are packed. `index_1` and `index_2` are the grid every
+vector's single input transition and load values make (sorted, SI),
+`variable_1` and `variable_2` their variables and `variable_3` `TIME`; `values`
+and `index_3` are empty. Grid point `p = i * n2 + j` has its `reference_time`
+at `reference_times[p]`, and its times and currents at
+`times[vector_offsets[p] .. vector_offsets[p + 1]]` and the same range of
+`currents`. A point no vector gives has an empty range. Times are absolute, in
+the session's time unit in Tcl (seconds in C++), currents in its current unit
+(amperes), positive into the output for a rising one.
 
 ### StaLibSequential
 
