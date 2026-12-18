@@ -345,6 +345,7 @@ def _library_enums():
             ("RECEIVER_CAPACITANCE2_RISE", "CCS receiver capacitance, second part of a rising input"),
             ("RECEIVER_CAPACITANCE2_FALL", "CCS receiver capacitance, second part of a falling input"),
             ("NORMALIZED_DRIVER_WAVEFORM", "Time at which a driver waveform reaches each fraction of the supply"),
+            ("OCV_DERATE_FACTORS", "AOCV derate factors by path depth and distance"),
         ], **p),
         enum("StaTableVariable", "A table axis's Liberty variable", variables, **p),
         enum("StaPinGroupKind", "A group of a cell's pins", [
@@ -374,6 +375,32 @@ def _library_enums():
             ("TEST", "clock_gate_test_pin"),
             ("OBSERVE", "clock_gate_obs_pin"),
             ("OUTPUT", "clock_gate_out_pin"),
+        ], **p),
+        enum("StaTableStatistic", "What a timing table's values are: nominal, or an LVF statistic of it", [
+            ("NOMINAL", "The nominal value (cell_rise, ...)"),
+            ("SIGMA", "LVF one-sigma offset (ocv_sigma_*)"),
+            ("MEAN_SHIFT", "Moment LVF mean shift (ocv_mean_shift_*)"),
+            ("STD_DEV", "Moment LVF standard deviation (ocv_std_dev_*)"),
+            ("SKEWNESS", "Moment LVF skewness, the cube root of the third central moment, in time (ocv_skewness_*)"),
+        ], **p),
+        enum("StaSigmaType", "Which arrivals an LVF table applies to", [
+            ("EARLY_AND_LATE", "Both (the default)"),
+            ("EARLY", "Early"),
+            ("LATE", "Late"),
+        ], **p),
+        enum("StaOcvRfType", "Which transitions an ocv_derate_factors table derates", [
+            ("RISE_AND_FALL", "Both"),
+            ("RISE", "Rising"),
+            ("FALL", "Falling"),
+        ], **p),
+        enum("StaOcvDerateType", "Which arrivals an ocv_derate_factors table derates", [
+            ("EARLY", "Early"),
+            ("LATE", "Late"),
+        ], **p),
+        enum("StaOcvPathType", "Which paths an ocv_derate_factors table derates", [
+            ("CLOCK_AND_DATA", "Both"),
+            ("CLOCK", "Clock paths"),
+            ("DATA", "Data paths"),
         ], **p),
     ]
 
@@ -416,6 +443,9 @@ def _library_classes():
             _f("default_wire_load_mode", "str", "top", "Default wire load mode"),
             _f("default_wire_load_selection", "str", "sel", "Default wire load selection"),
             _f("default_operating_conditions", "str", "typical", "Default operating conditions"),
+            _f("default_ocv_derate_group", "str", "aocv", "default_ocv_derate_group: the ocv_derate group of cells that name none"),
+            _f("default_ocv_derate_distance_group", "str", "dist", "default_ocv_derate_distance_group: the distance derate of LVF sigma for cells that name none"),
+            _f("ocv_arc_depth", "double", 2.0, "ocv_arc_depth: each arc's AOCV depth unless its cell or timing group gives one", default=1.0),
             _f("k_factor_names", "str", "k_volt_cell_rise", "k-factor attributes, in file order", is_list=True),
             _f("k_factor_values", "double", 0.1, "Their values, in the same order", is_list=True),
             _f("unsupported_attributes", "str", "pin/internal_power", "Groups and attributes STA doesn't model, as parent/name", is_list=True),
@@ -423,6 +453,7 @@ def _library_classes():
             _f("skipped", "str", "ccs", "Kinds of data left out when it was read (ccs)", is_list=True),
             _children("cells", "StaLibCell", "The library's cells"),
             _children("driver_waveforms", "StaLibTable", "Its normalized_driver_waveform tables"),
+            _children("ocv_derates", "StaLibOcvDerate", "Its ocv_derate groups"),
             _children("operating_conditions", "StaLibOperatingConditions", "Its operating_conditions groups"),
             _children("wire_loads", "StaWireLoad", "Its wire_load groups"),
             _children("wire_load_selections", "StaWireLoadSelection", "Its wire_load_selection groups"),
@@ -482,12 +513,16 @@ def _library_classes():
             _f("footprint", "str", "inv", "cell_footprint"),
             _f("register_class", "StaRegisterClass", "FLIP_FLOP", "Its storage, from its ff, latch, bank and statetable groups"),
             _f("clock_gating", "str", "latch_posedge", "clock_gating_integrated_cell (empty when not a clock gate)"),
+            _f("ocv_derate_group", "str", "aocv", "ocv_derate_group"),
+            _f("ocv_derate_distance_group", "str", "dist", "ocv_derate_distance_group"),
+            _f("ocv_arc_depth", "double", 2.0, "ocv_arc_depth, if given", is_optional=True),
             _children("pins", "StaLibPin", "Its pins; a bus's bits are pins named NAME[i]"),
             _children("pin_groups", "StaLibPinGroup", "Its buses and bundles"),
             _children("pg_pins", "StaLibPgPin", "Its power and ground pins"),
             _children("arcs", "StaLibArc", "Its timing arcs"),
             _children("sequentials", "StaLibSequential", "Its ff, latch and statetable groups; one per bit of a bank"),
             _children("modes", "StaLibMode", "Its mode_definition groups"),
+            _children("ocv_derates", "StaLibOcvDerate", "Its own ocv_derate groups, for this cell only"),
         ],
     )
     pin = imported_class(
@@ -576,6 +611,7 @@ def _library_classes():
             _f("sdf_cond", "str", "B == 1'b0", "sdf_cond"),
             _f("mode_name", "str", "test", "mode: its mode group"),
             _f("mode_value", "str", "scan", "mode: its value"),
+            _f("ocv_arc_depth", "double", 0.5, "ocv_arc_depth, if given", is_optional=True),
             _children("tables", "StaLibTable", "Its tables"),
         ],
     )
@@ -586,7 +622,13 @@ def _library_classes():
             Field(name="arc", description="Its arc, if an arc's", type="StaLibArc", parent="tables"),
             Field(name="pin", description="Its pin, if a pin's receiver_capacitance", type="StaLibPin", parent="tables"),
             Field(name="library", description="Its library, if a normalized_driver_waveform", type="StaLibrary", parent="driver_waveforms"),
+            Field(name="ocv_derate", description="Its ocv_derate group, if an ocv_derate_factors table", type="StaLibOcvDerate", parent="tables"),
             _f("kind", "StaTableKind", "CELL_FALL", "What it holds"),
+            _f("statistic", "StaTableStatistic", "SIGMA", "Nominal, or which LVF statistic of kind"),
+            _f("sigma_type", "StaSigmaType", "LATE", "An LVF table's sigma_type"),
+            _f("rf_type", "StaOcvRfType", "RISE", "An ocv_derate_factors table's rf_type"),
+            _f("derate_type", "StaOcvDerateType", "LATE", "An ocv_derate_factors table's derate_type"),
+            _f("path_type", "StaOcvPathType", "DATA", "An ocv_derate_factors table's path_type"),
             _f("template_name", "str", "delay_5x5", "Its lu_table_template (empty for a scalar)"),
             _f("variable_1", "StaTableVariable", "INPUT_NET_TRANSITION", "index_1's variable"),
             _f("variable_2", "StaTableVariable", "TOTAL_OUTPUT_NET_CAPACITANCE", "index_2's variable"),
@@ -643,8 +685,18 @@ def _library_classes():
             _f("sdf_conds", "str", "SE == 1'b1", "Each value's sdf_cond, in the same order", is_list=True),
         ],
     )
+    ocv_derate = imported_class(
+        "StaLibOcvDerate",
+        "An ocv_derate group: AOCV derate factor tables, of the library or of one cell",
+        [
+            Field(name="library", description="Its library, if a library-level group", type="StaLibrary", parent="ocv_derates"),
+            Field(name="cell", description="Its cell, if a cell-level group", type="StaLibCell", parent="ocv_derates"),
+            _f("name", "str", "aocv", "Its name"),
+            _children("tables", "StaLibTable", "Its ocv_derate_factors tables"),
+        ],
+    )
     return [library, operating_conditions, wire_load, wire_load_selection, cell, pin, pin_group, pg_pin, arc, table,
-            sequential, mode]
+            sequential, mode, ocv_derate]
 
 
 def extend(schema):

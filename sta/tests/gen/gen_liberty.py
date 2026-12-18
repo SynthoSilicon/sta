@@ -19,6 +19,14 @@ The CCS variant adds, with the same NLDM tables:
   driver waveforms    t = k * v * S_in / 0.6 (the 20-80 % ramp), k = 1 for the
                       default and 0.8 for "ramp_sharp"
 
+The OCV variant adds, with the same NLDM tables:
+  LVF sigma           each table's coefficients times LVF_SCALE (cell_fall has
+                      separate early and late tables); INV_X2 also has moment
+                      tables (mean shift, std dev, skewness) of cell_rise
+  AOCV                late = 1 + l_d / depth + l_x * distance_um,
+                      early = 1 - e_d / depth - e_x * distance_um (AOCV below),
+                      scalar tables and a distance-only group for LVF sigma
+
 Usage: gen_liberty.py [--out DIR]   (default: ../data/liberty next to this file)
 
 Later issues add variants (CCS, LVF, AOCV, noise, other voltages and
@@ -44,6 +52,33 @@ WAVEFORMS = (("", 1.0), ("ramp_sharp", 0.8))  # driver_waveform_name, k
 RECEIVER = {"receiver_capacitance1_rise": (0.95, 0.001), "receiver_capacitance1_fall": (0.93, 0.001),
             "receiver_capacitance2_rise": (1.05, 0.002), "receiver_capacitance2_fall": (1.07, 0.002)}
 ARC_RECEIVER_C = 0.01                        # arc level: c, pF/pF
+
+# LVF: sigma = scale * nominal coefficients, by table (and sigma_type).
+LVF_SCALE = {("cell_rise", None): 0.05, ("cell_fall", "early"): 0.04, ("cell_fall", "late"): 0.06,
+             ("rise_transition", None): 0.03, ("fall_transition", None): 0.03,
+             ("rise_constraint", None): 0.02, ("fall_constraint", None): 0.02}
+MOMENT_SCALE = {"mean_shift": 0.01, "std_dev": 0.05, "skewness": 0.02}
+MOMENT_CELLS = {"INV_X2"}
+AOCV_DEPTHS = [1, 2, 4, 8]
+AOCV_DISTANCES = [0, 100, 1000]              # um (the default distance_unit)
+# AOCV groups: name -> tables of (template, rf_type, derate_type, path_type, (d, x) or scalar value).
+AOCV = {
+    "aocv_default": [("aocv_2d", "rise_and_fall", "late", "data", (0.1, 0.00005)),
+                     ("aocv_2d", "rise_and_fall", "early", "data", (0.08, 0.00004)),
+                     ("aocv_depth", "rise_and_fall", "late", "clock", (0.05, 0)),
+                     ("aocv_depth", "rise_and_fall", "early", "clock", (0.04, 0))],
+    "aocv_slow": [("scalar", "rise", "late", "clock_and_data", 1.15),
+                  ("aocv_2d", "rise_and_fall", "late", "clock_and_data", (0.2, 0.0001)),
+                  ("aocv_2d", "rise_and_fall", "early", "clock_and_data", (0.16, 0.00008))],
+    "lvf_distance": [("aocv_distance", "rise_and_fall", "late", "clock_and_data", (0, 0.0002)),
+                     ("aocv_distance", "rise_and_fall", "early", "clock_and_data", (0, 0.0001))],
+}
+# A cell's own group (applies to that cell only).
+AOCV_CELL = {"INV_X2": {"aocv_local": [("scalar", "rise_and_fall", "late", "clock_and_data", 1.05),
+                                       ("scalar", "rise_and_fall", "early", "clock_and_data", 0.95)]}}
+OCV_CELL_ATTRS = {"BUF_X1": ["ocv_derate_group : aocv_slow"], "INV_X2": ["ocv_derate_group : aocv_local"],
+                  "AOI21_X1": ["ocv_arc_depth : 2"]}
+OCV_ARC_ATTRS = {("MUX2_X1", "S"): ["ocv_arc_depth : 0.5"]}
 
 
 def num(x):
@@ -242,12 +277,58 @@ def receiver_table_1d(name, a, b, indent):
             f"{indent}{name} (receiver_5) {{\n{indent}  values (\"{values}\");\n{indent}}}\n")
 
 
-def write_arc(arc, variant=None, related_cap=None):
+def aocv_factor(derate_type, coeffs, depth, distance):
+    d, x = coeffs
+    return 1 + d / depth + x * distance if derate_type == "late" else 1 - d / depth - x * distance
+
+
+def aocv_group(name, tables, indent):
+    text = f"{indent}ocv_derate ({name}) {{\n"
+    for template, rf, derate, path, value in tables:
+        text += (f"{indent}  ocv_derate_factors ({template}) {{\n"
+                 f"{indent}    rf_type : {rf};\n{indent}    derate_type : {derate};\n{indent}    path_type : {path};\n")
+        if template == "scalar":
+            text += f'{indent}    values ("{num(value)}");\n'
+        elif template == "aocv_2d":
+            rows = ", ".join('"' + ", ".join(num(aocv_factor(derate, value, dep, dis)) for dis in AOCV_DISTANCES) + '"'
+                             for dep in AOCV_DEPTHS)
+            text += f"{indent}    values ({rows});\n"
+        elif template == "aocv_depth":
+            text += f'{indent}    values ("{", ".join(num(aocv_factor(derate, value, dep, 0)) for dep in AOCV_DEPTHS)}");\n'
+        else:
+            text += f'{indent}    values ("{", ".join(num(aocv_factor(derate, value, 1e30, dis)) for dis in AOCV_DISTANCES)}");\n'
+        text += f"{indent}  }}\n"
+    return text + f"{indent}}}\n"
+
+
+def lvf_tables(arc, cell_name):
+    text = ""
+    for (name, sigma_type), scale in LVF_SCALE.items():
+        coeffs = getattr(arc, name)
+        if coeffs is None:
+            continue
+        scaled = tuple(scale * v for v in coeffs)
+        template, i1, i2 = (("constraint_3x3", CONSTRAINT_SLEWS, CONSTRAINT_SLEWS) if "constraint" in name
+                            else ("delay_5x5", SLEWS, LOADS))
+        t = table("ocv_sigma_" + name, template, scaled, i1, i2)
+        if sigma_type:
+            t = t.replace(f"ocv_sigma_{name} ({template}) {{\n",
+                          f"ocv_sigma_{name} ({template}) {{\n          sigma_type : {sigma_type};\n")
+        text += t
+    if cell_name in MOMENT_CELLS and arc.cell_rise is not None:
+        for moment, scale in MOMENT_SCALE.items():
+            text += table(f"ocv_{moment}_cell_rise", "delay_5x5", tuple(scale * v for v in arc.cell_rise), SLEWS, LOADS)
+    return text
+
+
+def write_arc(arc, variant=None, related_cap=None, cell_name=None):
     lines = ["      timing () {",
              f'        related_pin : "{arc.related}";',
              f"        timing_sense : {arc.sense};"]
     if arc.kind != "combinational":
         lines.append(f"        timing_type : {arc.kind};")
+    if variant is not None and variant.ocv:
+        lines += [f"        {a};" for a in OCV_ARC_ATTRS.get((cell_name, arc.related), [])]
     text = "\n".join(lines) + "\n"
     for name in TABLES:
         coeffs = getattr(arc, name)
@@ -265,6 +346,8 @@ def write_arc(arc, variant=None, related_cap=None):
         if arc.kind == "combinational" and related_cap:
             for name, (a, b) in RECEIVER.items():
                 text += table(name, "delay_5x5", (a * related_cap, b, ARC_RECEIVER_C), SLEWS, LOADS)
+    if variant is not None and variant.ocv:
+        text += lvf_tables(arc, cell_name)
     return text + "      }\n"
 
 
@@ -276,10 +359,12 @@ class Variant:
     process: float = 1.0
     temperature: float = 25.0
     ccs: bool = False
+    ocv: bool = False
 
 
 VARIANTS = [Variant("sta_tt_0p9v_nldm", "sta_tt_0p9v", 0.9),
-            Variant("sta_tt_0p9v_ccs", "sta_tt_0p9v_ccs", 0.9, ccs=True)]
+            Variant("sta_tt_0p9v_ccs", "sta_tt_0p9v_ccs", 0.9, ccs=True),
+            Variant("sta_tt_0p9v_ocv", "sta_tt_0p9v_ocv", 0.9, ocv=True)]
 
 
 def liberty(variant, all_cells):
@@ -357,11 +442,35 @@ library ({variant.name}) {{
             if name:
                 head += f"    driver_waveform_name : {name};\n"
             head += f"    values ( \\\n      {rows} \\\n    );\n  }}\n"
+    if variant.ocv:
+        head += f"""  default_ocv_derate_group : aocv_default;
+  default_ocv_derate_distance_group : lvf_distance;
+  ocv_arc_depth : 1;
+  ocv_table_template (aocv_depth) {{
+    variable_1 : path_depth;
+    index_1 ("{', '.join(num(d) for d in AOCV_DEPTHS)}");
+  }}
+  ocv_table_template (aocv_2d) {{
+    variable_1 : path_depth;
+    variable_2 : path_distance;
+    index_1 ("{', '.join(num(d) for d in AOCV_DEPTHS)}");
+    index_2 ("{', '.join(num(d) for d in AOCV_DISTANCES)}");
+  }}
+  ocv_table_template (aocv_distance) {{
+    variable_1 : path_distance;
+    index_1 ("{', '.join(num(d) for d in AOCV_DISTANCES)}");
+  }}
+"""
+        for name, tables in AOCV.items():
+            head += aocv_group(name, tables, "  ")
     body = ""
     for cell in all_cells:
         body += f"  cell ({cell.name}) {{\n    area : {num(cell.area)};\n"
-        for attr in cell.attrs:
+        for attr in cell.attrs + (OCV_CELL_ATTRS.get(cell.name, []) if variant.ocv else []):
             body += f"    {attr};\n"
+        if variant.ocv:
+            for name, tables in AOCV_CELL.get(cell.name, {}).items():
+                body += aocv_group(name, tables, "    ")
         body += (f"    pg_pin ({cell.pg[0]}) {{\n      voltage_name : {cell.pg[0]};\n      pg_type : primary_power;\n    }}\n"
                  f"    pg_pin ({cell.pg[1]}) {{\n      voltage_name : {cell.pg[1]};\n      pg_type : primary_ground;\n    }}\n")
         for group in cell.groups:
@@ -384,7 +493,7 @@ library ({variant.name}) {{
                 body += "      }\n"
             caps = {p.name: p.capacitance for p in cell.pins}
             for arc in pin.arcs:
-                body += write_arc(arc, variant, caps.get(arc.related))
+                body += write_arc(arc, variant, caps.get(arc.related), cell.name)
             body += "    }\n"
         body += "  }\n"
     return head + body + "}\n"
@@ -416,6 +525,19 @@ def coefficients(all_cells, variant):
             "arc_receiver_c": ARC_RECEIVER_C,
             "driver_waveforms": {name or "default": k for name, k in WAVEFORMS},
             "driver_waveform_formula": "k * index_2 * index_1 / 0.6",
+        }
+    if variant.ocv:
+        data["ocv"] = {
+            "lvf_scale": {f"{name}/{sigma_type or 'early_and_late'}": scale for (name, sigma_type), scale in LVF_SCALE.items()},
+            "lvf_formula": "sigma table = scale * the nominal table's (a, b, c)",
+            "moment_scale": MOMENT_SCALE, "moment_cells": sorted(MOMENT_CELLS),
+            "aocv_depths": AOCV_DEPTHS, "aocv_distances_um": AOCV_DISTANCES,
+            "aocv_formula": "late: 1 + d / depth + x * distance_um; early: 1 - d / depth - x * distance_um; scalar: the value",
+            "aocv_groups": {name: [list(t) for t in tables] for name, tables in AOCV.items()},
+            "aocv_cell_groups": {cell: {name: [list(t) for t in tables] for name, tables in groups.items()}
+                                 for cell, groups in AOCV_CELL.items()},
+            "cell_attributes": OCV_CELL_ATTRS,
+            "arc_attributes": {f"{c}/{r}": a for (c, r), a in OCV_ARC_ATTRS.items()},
         }
     return data
 
