@@ -390,6 +390,25 @@ namespace sta::liberty
             std::map<std::string, BusType, std::less<>> types;
             int line = 0;
             std::map<std::string, int> derate_lines; // ocv_derate_group, ocv_derate_distance_group
+            // Names a pin or pg_pin gives that must be pg_pins of the cell:
+            // related_power_pin, related_ground_pin, related_bias_pin.
+            struct RailUse
+            {
+                int pin = -1; // into build.pins, or -1 for a pg_pin's
+                int pg = -1;  // into build.pg_pins, for a pg_pin's
+                std::string attribute;
+                std::string name;
+                int line = 0;
+            };
+            std::vector<RailUse> rail_uses;
+            // A pg_pin's expressions (pg_function, switch_function).
+            struct PgExpression
+            {
+                int pg = 0;
+                std::string attribute;
+                int line = 0;
+            };
+            std::vector<PgExpression> pg_expressions;
         };
 
         // Shares equal arrays: one SharedArray per distinct content.
@@ -792,6 +811,7 @@ namespace sta::liberty
                 unsupported_.clear();
                 pending_.clear();
                 waveform_uses_.clear();
+                voltage_uses_.clear();
                 skipped_ccs_ = false;
                 skipped_noise_ = false;
                 derate_lines_.clear();
@@ -1120,6 +1140,22 @@ namespace sta::liberty
                 };
                 if (auto it = thresholds.find(name); it != thresholds.end())
                     return set_number(data.*(it->second));
+                if (name == "voltage_map")
+                {
+                    if (values.size() != 2)
+                        return error(bad_value_id, line, "voltage_map takes a name and a voltage");
+                    const std::string supply = trim(values[0]);
+                    auto n = number(values[1], line, name);
+                    if (!n)
+                        return;
+                    if (std::ranges::any_of(library_->voltages, [&](const le::StaLibVoltageData &x) { return x.name == supply; }))
+                        return error(bad_value_id, line, std::format("voltage_map {} is given twice", supply));
+                    le::StaLibVoltageData voltage{};
+                    voltage.name = supply;
+                    voltage.voltage = *n; // scaled when the library ends
+                    library_->voltages.push_back(std::move(voltage));
+                    return;
+                }
                 if (name == "delay_model")
                     data.delay_model = trim(v);
                 else if (name == "time_unit")
@@ -1346,6 +1382,39 @@ namespace sta::liberty
                     if (auto n = number(v, line, name))
                         data.ocv_arc_depth = *n;
                 }
+                else if (name == "is_level_shifter" || name == "is_isolation_cell" || name == "is_clock_isolation_cell" || name == "always_on")
+                {
+                    if (auto b = boolean(v, line, name))
+                        (name == "is_level_shifter"    ? data.is_level_shifter
+                         : name == "is_isolation_cell" ? data.is_isolation_cell
+                         : name == "always_on"         ? data.always_on
+                                                       : data.is_clock_isolation_cell) = *b;
+                }
+                else if (name == "level_shifter_type")
+                {
+                    if (auto t = le::sta_level_shifter_type_from_string(upper(trim(v))); t && *t != le::StaLevelShifterType::NONE)
+                        data.level_shifter_type = *t;
+                    else
+                        error(bad_value_id, line, std::format("level_shifter_type '{}' isn't LH, HL or HL_LH", trim(v)));
+                }
+                else if (name == "input_voltage_range" || name == "output_voltage_range")
+                {
+                    if (values.size() != 2)
+                        return error(bad_value_id, line, std::format("{} takes two numbers", name));
+                    auto lo = number(values[0], line, name), hi = number(values[1], line, name);
+                    if (lo && hi)
+                        (name == "input_voltage_range" ? data.input_voltage_range : data.output_voltage_range) =
+                            std::vector<double>{*lo * library_->data.voltage_unit, *hi * library_->data.voltage_unit};
+                }
+                else if (name == "switch_cell_type")
+                {
+                    if (auto t = le::sta_switch_cell_type_from_string(upper(trim(v))); t && *t != le::StaSwitchCellType::NONE)
+                        data.switch_cell_type = *t;
+                    else
+                        error(bad_value_id, line, std::format("switch_cell_type '{}' isn't coarse_grain or fine_grain", trim(v)));
+                }
+                else if (name == "retention_cell")
+                    data.retention_cell = trim(v);
                 else
                     unsupported("cell", name);
             }
@@ -1426,13 +1495,52 @@ namespace sta::liberty
                     unsupported("vector", name);
             }
 
-            void pg_pin_attribute(std::string_view name, const std::vector<std::string> &values, int)
+            void pg_pin_attribute(std::string_view name, const std::vector<std::string> &values, int line)
             {
                 le::StaLibPgPinData &data = cell_.build.pg_pins.back();
+                const int index = static_cast<int>(cell_.build.pg_pins.size()) - 1;
+                const std::string v = trim(values[0]);
                 if (name == "pg_type")
-                    data.pg_type = trim(values[0]);
+                {
+                    if (auto t = le::sta_pg_type_from_string(upper(v)); t && *t != le::StaPgType::NONE)
+                        data.pg_type = *t;
+                    else
+                        error(bad_value_id, line, std::format("pg_type '{}' isn't one of primary_power, primary_ground, backup_power, "
+                                                              "backup_ground, internal_power, internal_ground, pwell, nwell, deeppwell, deepnwell",
+                                                              v));
+                }
                 else if (name == "voltage_name")
-                    data.voltage_name = trim(values[0]);
+                {
+                    data.voltage_name = v;
+                    voltage_uses_.push_back(VoltageUse{v, std::format("cell {} pg_pin {}'s voltage_name", cell_.build.data.name, data.name), line});
+                }
+                else if (name == "user_pg_type")
+                    data.user_pg_type = v;
+                else if (name == "physical_connection")
+                    data.physical_connection = v;
+                else if (name == "direction")
+                {
+                    if (auto d = le::sta_pin_direction_from_string(upper(v)))
+                        data.direction = *d;
+                    else
+                        error(bad_value_id, line, std::format("direction '{}' isn't input, output, inout or internal", v));
+                }
+                else if (name == "std_cell_main_rail" || name == "permit_power_down")
+                {
+                    if (auto b = boolean(v, line, name))
+                        (name == "std_cell_main_rail" ? data.std_cell_main_rail : data.permit_power_down) = *b;
+                }
+                else if (name == "related_bias_pin")
+                    for (std::string &bias : split_names(v))
+                    {
+                        cell_.rail_uses.push_back(CellSpec::RailUse{-1, index, "related_bias_pin", bias, line});
+                        data.related_bias_pins.push_back(std::move(bias));
+                    }
+                else if (name == "switch_function" || name == "pg_function")
+                {
+                    (name == "switch_function" ? data.switch_function : data.pg_function) = v;
+                    cell_.pg_expressions.push_back(CellSpec::PgExpression{index, std::string(name), line});
+                }
                 else
                     unsupported("pg_pin", name);
             }
@@ -1600,10 +1708,65 @@ namespace sta::liberty
                     pin.*field = trim(v);
                     waveform_uses_.push_back(WaveformUse{trim(v), std::format("cell {} pin {}", cell_.build.data.name, pin.name), a.line});
                 }
-                else if (n == "related_power_pin")
-                    pin.related_power_pin = trim(v);
-                else if (n == "related_ground_pin")
-                    pin.related_ground_pin = trim(v);
+                else if (n == "related_power_pin" || n == "related_ground_pin")
+                {
+                    (n == "related_power_pin" ? pin.related_power_pin : pin.related_ground_pin) = trim(v);
+                    cell_.rail_uses.push_back(CellSpec::RailUse{index, -1, std::string(n), trim(v), a.line});
+                }
+                else if (n == "related_bias_pin")
+                {
+                    pin.related_bias_pins.clear();
+                    for (std::string &bias : split_names(v))
+                    {
+                        cell_.rail_uses.push_back(CellSpec::RailUse{index, -1, "related_bias_pin", bias, a.line});
+                        pin.related_bias_pins.push_back(std::move(bias));
+                    }
+                }
+                else if (n == "input_signal_level" || n == "output_signal_level")
+                {
+                    (n == "input_signal_level" ? pin.input_signal_level : pin.output_signal_level) = trim(v);
+                    voltage_uses_.push_back(VoltageUse{trim(v), std::format("cell {} pin {}'s {}", cell_.build.data.name, pin.name, n), a.line});
+                }
+                else if (n == "input_signal_level_high" || n == "input_signal_level_low" || n == "output_signal_level_high" ||
+                         n == "output_signal_level_low")
+                    optional(n == "input_signal_level_high"  ? pin.input_signal_level_high
+                             : n == "input_signal_level_low" ? pin.input_signal_level_low
+                             : n == "output_signal_level_high" ? pin.output_signal_level_high
+                                                               : pin.output_signal_level_low,
+                             library_->data.voltage_unit);
+                else if (n == "level_shifter_data_pin" || n == "level_shifter_enable_pin" || n == "isolation_cell_data_pin" ||
+                         n == "isolation_cell_enable_pin" || n == "clock_isolation_cell_clock_pin" || n == "switch_pin" || n == "always_on")
+                {
+                    if (auto b = boolean(v, a.line, n))
+                        (n == "level_shifter_data_pin"      ? pin.level_shifter_data_pin
+                         : n == "level_shifter_enable_pin"  ? pin.level_shifter_enable_pin
+                         : n == "isolation_cell_data_pin"   ? pin.isolation_cell_data_pin
+                         : n == "isolation_cell_enable_pin" ? pin.isolation_cell_enable_pin
+                         : n == "switch_pin"                ? pin.switch_pin
+                         : n == "always_on"                 ? pin.always_on
+                                                            : pin.clock_isolation_cell_clock_pin) = *b;
+                }
+                else if (n == "isolation_enable_condition" || n == "switch_function" || n == "pg_function")
+                {
+                    std::string le::StaLibPinData::*field = n == "isolation_enable_condition" ? &le::StaLibPinData::isolation_enable_condition
+                                                            : n == "switch_function"          ? &le::StaLibPinData::switch_function
+                                                                                              : &le::StaLibPinData::pg_function;
+                    pin.*field = trim(v);
+                    expressions_.push_back(ExpressionField{index, field, n, a.line});
+                }
+                else if (n == "retention_pin")
+                {
+                    if (a.values.size() != 2)
+                        return error(bad_value_id, a.line, "retention_pin takes a pin class and a disable value");
+                    const std::string cls = trim(a.values[0]), value = trim(a.values[1]);
+                    auto c = le::sta_retention_pin_class_from_string(upper(cls));
+                    if (!c || *c == le::StaRetentionPinClass::NONE)
+                        return error(bad_value_id, a.line, std::format("retention_pin class '{}' isn't save, restore or save_restore", cls));
+                    if (value != "0" && value != "1")
+                        return error(bad_value_id, a.line, std::format("retention_pin disable value '{}' isn't 0 or 1", value));
+                    pin.retention_pin_class = *c;
+                    pin.retention_disable_value = value == "1" ? 1 : 0;
+                }
                 else
                     unsupported("pin", n);
             }
@@ -1818,9 +1981,72 @@ namespace sta::liberty
                     for (const std::string &name : pin.names)
                         add_timings(resolve(name), pin.timings);
                 infer_senses();
+                resolve_rails();
 
                 library_->cells.push_back(std::move(cell_.build));
                 derate_lines_.push_back(std::move(cell_.derate_lines));
+            }
+
+            // ---- rails (plan §5.1.7) ----
+
+            // Checks the pg_pin names pins and pg_pins give, and each pin's
+            // pg_pin expressions, then picks every pin's power and ground
+            // rail: its related_power_pin/related_ground_pin, else the
+            // cell's only primary_power/primary_ground pg_pin.
+            void resolve_rails()
+            {
+                CellBuild &build = cell_.build;
+                auto pg_index = [&](std::string_view name)
+                {
+                    for (std::size_t i = 0; i < build.pg_pins.size(); ++i)
+                        if (build.pg_pins[i].name == name)
+                            return static_cast<int>(i);
+                    return -1;
+                };
+                auto is_well = [](le::StaPgType t)
+                {
+                    using T = le::StaPgType;
+                    return t == T::PWELL || t == T::NWELL || t == T::DEEPPWELL || t == T::DEEPNWELL;
+                };
+                for (const CellSpec::RailUse &use : cell_.rail_uses)
+                {
+                    const std::string owner = use.pin >= 0 ? std::format("pin {}", build.pins[use.pin].name)
+                                                           : std::format("pg_pin {}", build.pg_pins[use.pg].name);
+                    const int pg = pg_index(use.name);
+                    if (pg < 0)
+                        error(unknown_name_id, use.line,
+                              std::format("{}'s {} {} isn't a pg_pin of cell {}", owner, use.attribute, use.name, build.data.name));
+                    else if (use.attribute == "related_bias_pin" && !is_well(build.pg_pins[pg].pg_type))
+                        error(bad_value_id, use.line,
+                              std::format("{}'s related_bias_pin {} isn't a pwell, nwell, deeppwell or deepnwell pg_pin", owner, use.name));
+                }
+                for (const CellSpec::PgExpression &e : cell_.pg_expressions)
+                {
+                    const le::StaLibPgPinData &pg = build.pg_pins[e.pg];
+                    expression(e.attribute == "pg_function" ? pg.pg_function : pg.switch_function, e.line, e.attribute, -1, 0,
+                               e.attribute == "pg_function");
+                }
+                auto only = [&](le::StaPgType type)
+                {
+                    int found = -1;
+                    for (std::size_t i = 0; i < build.pg_pins.size(); ++i)
+                        if (build.pg_pins[i].pg_type == type)
+                        {
+                            if (found >= 0)
+                                return -1;
+                            found = static_cast<int>(i);
+                        }
+                    return found;
+                };
+                const int power = only(le::StaPgType::PRIMARY_POWER), ground = only(le::StaPgType::PRIMARY_GROUND);
+                build.pin_power_pg.assign(build.pins.size(), -1);
+                build.pin_ground_pg.assign(build.pins.size(), -1);
+                for (std::size_t i = 0; i < build.pins.size(); ++i)
+                {
+                    const le::StaLibPinData &pin = build.pins[i];
+                    build.pin_power_pg[i] = pin.related_power_pin.empty() ? power : pg_index(pin.related_power_pin);
+                    build.pin_ground_pg[i] = pin.related_ground_pin.empty() ? ground : pg_index(pin.related_ground_pin);
+                }
             }
 
             // ---- expressions and sequentials (plan §5.1.3) ----
@@ -2189,7 +2415,7 @@ namespace sta::liberty
                         }
                     std::string &text = pin.*(e.field);
                     bool renamed = false;
-                    const bool pg = e.field == &le::StaLibPinData::power_down_function;
+                    const bool pg = e.field == &le::StaLibPinData::power_down_function || e.field == &le::StaLibPinData::pg_function;
                     auto f = expression(text, e.line, e.name, bit, width, pg, &renamed);
                     text = stored(text, f, renamed);
                     if (e.field != &le::StaLibPinData::function || !f)
@@ -2918,6 +3144,20 @@ namespace sta::liberty
                     library.data.skipped.push_back("noise");
                 le::StaLibraryData &data = library.data;
                 data.nom_voltage *= data.voltage_unit;
+                for (le::StaLibVoltageData &v : library.voltages)
+                    v.voltage *= data.voltage_unit;
+                auto voltage = [&](const std::string &name) -> const le::StaLibVoltageData *
+                {
+                    auto it = std::ranges::find(library.voltages, name, &le::StaLibVoltageData::name);
+                    return it == library.voltages.end() ? nullptr : &*it;
+                };
+                for (const VoltageUse &use : voltage_uses_)
+                    if (!voltage(use.name))
+                        error(unknown_name_id, use.line, std::format("{} {} isn't in the library's voltage_map", use.where, use.name));
+                for (CellBuild &cell : library.cells)
+                    for (le::StaLibPgPinData &pg : cell.pg_pins)
+                        if (const le::StaLibVoltageData *v = voltage(pg.voltage_name))
+                            pg.voltage = v->voltage;
                 if (pending_.max_transition)
                     data.default_max_transition = *pending_.max_transition * data.time_unit;
                 if (pending_.max_capacitance)
@@ -2938,6 +3178,16 @@ namespace sta::liberty
             }
 
         private:
+            // A voltage_map name a pg_pin or pin gives, checked when the
+            // library ends.
+            struct VoltageUse
+            {
+                std::string name;
+                std::string where;
+                int line = 0;
+            };
+            std::vector<VoltageUse> voltage_uses_;
+
             struct WaveformUse
             {
                 std::string name;
@@ -3052,6 +3302,10 @@ namespace sta::liberty
             (void)view.delete_sta_library(lib);
             return fail(std::string(refused_id), std::move(text));
         };
+        for (auto &item : build.voltages)
+            item.library = lib;
+        if (auto r = view.create_sta_lib_voltage_batch(std::move(build.voltages)); !r)
+            return undo(r.error());
         for (auto &item : build.operating_conditions)
             item.library = lib;
         for (auto &item : build.wire_loads)
@@ -3095,6 +3349,29 @@ namespace sta::liberty
             for (auto &pg : build.cells[c].pg_pins)
                 pg.cell = cell, pg_pins.push_back(std::move(pg));
         }
+        // pg_pins first, so pins can name their rails.
+        std::vector<std::size_t> first_pg(build.cells.size());
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+            first_pg[c] = c == 0 ? 0 : first_pg[c - 1] + build.cells[c - 1].pg_pins.size();
+        auto pg_ids = view.create_sta_lib_pg_pin_batch(std::move(pg_pins));
+        if (!pg_ids)
+            return undo(pg_ids.error());
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+        {
+            const CellBuild &cell = build.cells[c];
+            for (std::size_t p = 0; p < cell.pins.size(); ++p)
+            {
+                le::StaLibPinData &pin = pins[first_pin[c] + p];
+                auto rail = [&](const std::vector<int> &rails)
+                {
+                    if (p >= rails.size() || rails[p] < 0)
+                        return le::StaLibPgPinId{};
+                    return (*pg_ids)[first_pg[c] + rails[p]];
+                };
+                pin.power_pin = rail(cell.pin_power_pg);
+                pin.ground_pin = rail(cell.pin_ground_pg);
+            }
+        }
         auto pin_ids = view.create_sta_lib_pin_batch(std::move(pins));
         if (!pin_ids)
             return undo(pin_ids.error());
@@ -3106,8 +3383,6 @@ namespace sta::liberty
         if (auto r = view.create_sta_lib_table_batch(std::move(pin_tables)); !r)
             return undo(r.error());
         if (auto r = view.create_sta_lib_pin_group_batch(std::move(groups)); !r)
-            return undo(r.error());
-        if (auto r = view.create_sta_lib_pg_pin_batch(std::move(pg_pins)); !r)
             return undo(r.error());
 
         // CCS noise stages (each pin's, then each arc's) and their tables.

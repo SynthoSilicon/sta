@@ -203,6 +203,20 @@ namespace sta::liberty
         }
     }
 
+    std::optional<double> CompiledCell::rail_voltage(const CompiledPin &pin, bool power) const
+    {
+        const int index = power ? pin.power_pin : pin.ground_pin;
+        if (index < 0 || static_cast<std::size_t>(index) >= pg_pins.size())
+            return std::nullopt;
+        return pg_pins[index].voltage;
+    }
+
+    std::optional<double> CompiledLibrary::voltage(std::string_view name) const
+    {
+        auto it = voltages_.find(std::string(name));
+        return it == voltages_.end() ? std::nullopt : std::optional<double>(it->second);
+    }
+
     int CompiledCell::pin(std::string_view name) const
     {
         auto it = pin_index_.find(std::string(name));
@@ -218,6 +232,9 @@ namespace sta::liberty
         library->id_ = id;
         library->name_ = data->name;
         library->data_ = *data;
+        for (le::StaLibVoltageId voltage_id : root.get_sta_library_voltages(id))
+            if (const le::StaLibVoltageData *v = root.get_sta_lib_voltage(voltage_id))
+                library->voltages_[v->name] = v->voltage;
         // ocv_derate groups: the library's first, then each cell's.
         std::unordered_map<std::string, int> library_derates;
         auto add_derate = [&](le::StaLibOcvDerateId derate_id)
@@ -261,6 +278,28 @@ namespace sta::liberty
             cell.dont_use = cell_data->dont_use;
             cell.register_class = cell_data->register_class;
             cell.is_clock_gate = !cell_data->clock_gating.empty();
+            cell.is_level_shifter = cell_data->is_level_shifter;
+            cell.level_shifter_type = cell_data->level_shifter_type;
+            cell.is_isolation_cell = cell_data->is_isolation_cell;
+            cell.is_clock_isolation_cell = cell_data->is_clock_isolation_cell;
+            cell.always_on = cell_data->always_on;
+            cell.switch_cell_type = cell_data->switch_cell_type;
+            cell.is_retention_cell = !cell_data->retention_cell.empty();
+            std::unordered_map<std::uint64_t, int> pg_by_id;
+            auto pg_key = [](le::StaLibPgPinId pg) { return (std::uint64_t(pg.index) << 32) | pg.generation; };
+            for (le::StaLibPgPinId pg_id : root.get_sta_lib_cell_pg_pins(cell_id))
+                if (const le::StaLibPgPinData *pg = root.get_sta_lib_pg_pin(pg_id))
+                {
+                    pg_by_id[pg_key(pg_id)] = static_cast<int>(cell.pg_pins.size());
+                    cell.pg_pins.push_back(CompiledPgPin{pg_id, pg->name, pg->pg_type, pg->voltage_name, pg->voltage});
+                }
+            auto pg_of = [&](le::StaLibPgPinId pg)
+            {
+                if (!pg.valid())
+                    return -1;
+                auto it = pg_by_id.find(pg_key(pg));
+                return it == pg_by_id.end() ? -1 : it->second;
+            };
             {
                 // A cell's group names one of its own groups, else one of
                 // the library's; no name means the library's default.
@@ -308,6 +347,16 @@ namespace sta::liberty
                 for (le::StaLibTableId table_id : root.get_sta_lib_pin_tables(pin_id))
                     if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
                         compiled.receiver_tables.emplace_back(*table);
+                compiled.power_pin = pg_of(pin->power_pin);
+                compiled.ground_pin = pg_of(pin->ground_pin);
+                compiled.input_signal_level = pin->input_signal_level;
+                compiled.output_signal_level = pin->output_signal_level;
+                compiled.level_shifter_data_pin = pin->level_shifter_data_pin;
+                compiled.level_shifter_enable_pin = pin->level_shifter_enable_pin;
+                compiled.isolation_cell_data_pin = pin->isolation_cell_data_pin;
+                compiled.isolation_cell_enable_pin = pin->isolation_cell_enable_pin;
+                compiled.switch_pin = pin->switch_pin;
+                compiled.always_on = pin->always_on;
                 for (le::StaLibCcsnStageId stage_id : root.get_sta_lib_pin_ccsn_stages(pin_id))
                     if (const le::StaLibCcsnStageData *stage = root.get_sta_lib_ccsn_stage(stage_id))
                         compiled.ccsn_stages.push_back(compile_stage(root, stage_id, *stage));
