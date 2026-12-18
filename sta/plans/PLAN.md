@@ -163,7 +163,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
 16. **Field types.** Integers, `float`, `double`, `bool`, `str`, `dbu`, enums, references
     to pool classes, and lists of scalars or embedded structs. `occurrence=True` stores a
     netlist reference with its occurrence (`le::OccurrenceOf<XId>`) and `is_list=True`
-    gives reference lists (LE-4); both are session-only until layout_engine #438 (LE-11).
+    gives reference lists (LE-4); both are saved in `.led` files (LE-11, layout_engine #438).
     `time`, `capacitance`, `resistance`, `voltage`, `current`, `power` and `frequency` are
     SI doubles shown in the session's user units, also as lists (LE-10), and
     `shared_array=True` stores an immutable shared list (LE-7).
@@ -370,10 +370,11 @@ Rules:
   classes, because a recorded delete of the parent would cascade into them and undo
   would restore them. They **reference** core objects instead. A reference to a deleted
   object reads as empty (ids carry a generation).
-- Saved occurrence references and reference lists need LE-11 (layout_engine #438).
-  Every constraint class has them, so STA-032 and later issues that add saved classes
-  with them wait for it; until it lands, such a class is not added as session-only to
-  be changed later.
+- Saved occurrence references and reference lists come from LE-11 (layout_engine
+  #438). A reference whose object, or an Instance on its path, was deleted is saved
+  unset. Constraint classes therefore also keep each point's token as text (`source`
+  holds the command), and compiling them warns about a point that no longer resolves
+  instead of dropping it silently (STA-030, STA-034).
 - References to netlist objects are **occurrence references** (LE-4): a pin is its
   instance path from the top plus the pin, so two placements of one module are two
   objects to STA, with tokens like `pin:u_mid2/u_leaf/a`.
@@ -2401,7 +2402,8 @@ These go in `SynthoSilicon/layout_engine` as issues, each with an LE PR and a re
 **Status (December 2026):** LE-1…LE-10 are merged on Layout Engine's `main`
 (layout_engine #416–#425). They aren't released yet, so STA-006 pins that commit
 (`rev` with `allow_unsigned`, §8), and the interims below are not needed: each STA issue
-uses the LE feature directly. LE-11 (#438) is in progress.
+uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fields
+(#451) are merged too; STA-006 pins 90161d0.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
@@ -2420,7 +2422,7 @@ small, local interims, listed below.
 | LE-8 | **Parent-scoped name tokens for any class.** A `unique_per_parent` name gives `type:PARENT/NAME` (like `design:LIB/NAME`) under any named parent, and an extension class can declare `has_current_access`, which generates `current_<type>` and makes `type:NAME` resolve within the current parent | `sta_clock:func/CLK`, `sta_lib_cell:slow/NAND2_X1` instead of numeric tokens (§2 fact 17); `current_sta_scenario` and `current_sta_mode` | None: STA-006 waits for it (§10.2) |
 | LE-9 | **Core parasitic classes** `RcCorner` and `NetParasitics` (§5.6.1), session-only for now, with `docs/PARASITICS.md` describing the contract | One neutral place for extraction results that STA, the extraction extension and later IR/EM tools share, with no dependency between them (R8) | STA defines `StaRcCorner`/`StaNetParasitics` with the same fields, and the extractor depends on `sta` |
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
-| LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: saved classes with such fields (STA-032 onwards) wait for it |
+| LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
@@ -2657,12 +2659,12 @@ an IR-drop data source and SPICE validation.
 
 ```
 LE: LE-6, LE-4, LE-7, LE-10, LE-8 (all before STA-006); then LE-1, LE-9 (needs LE-4, LE-7), LE-5, LE-2, LE-3 (all merged);
-   LE-11 (before STA-032)
+   LE-11 (merged)
 M0: STA-001 → {STA-002, STA-003, STA-005}; STA-003 → STA-004;
     STA-006 (needs 001 and LE-4, LE-6, LE-7, LE-8, LE-10)
 M1: STA-010 → STA-011 (needs 006) → {STA-012, STA-013, STA-014, STA-015, STA-016} → STA-017
 M2: STA-020 (needs 017) → STA-021 → STA-022
-M3: STA-030 (needs 003, 006) → STA-031 (needs 020) → {STA-032, STA-033, STA-034, STA-035} (need LE-11) → STA-036
+M3: STA-030 (needs 003, 006) → STA-031 (needs 020) → {STA-032, STA-033, STA-034, STA-035} → STA-036
 M4: STA-040 (needs 017, 030) → STA-041 → {STA-042, STA-043}
 M5: STA-050 (needs 021, 040, 041) → STA-051 → {STA-052, STA-053}
 M6: STA-060 (needs 050, 032) → STA-061 → STA-062 → {STA-063, STA-064, STA-065, STA-067} → STA-066 (needs 067) ; STA-068 after 062
@@ -2682,7 +2684,7 @@ uses a database class depends on it, so those five come first. Until they land, 
 what doesn't touch the schema: STA-001…STA-005 and the Liberty parser, STA-010. All ten
 are merged (§6), so no interim is built. The saved constraint classes (STA-032 to
 STA-035, and STA-040, STA-053, STA-111, STA-112 and STA-130 where they keep occurrence
-references or reference lists) wait for LE-11; meanwhile M1 and M2 need none.
+references or reference lists) needed LE-11, now merged too.
 
 ### 10.3 Issues
 
