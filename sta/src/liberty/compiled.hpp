@@ -3,6 +3,8 @@
 // delay calculation reads, built from the StaLib* objects and sharing their
 // arrays, so it can be read without the session lock.
 
+#include "liberty/function.hpp"
+
 #include <le/extension.hpp>
 
 #include <array>
@@ -57,7 +59,17 @@ namespace sta::liberty
         std::optional<double> max_transition;
         std::optional<double> max_fanout;
         bool is_clock = false;
+        /// @brief Its function, parsed; null when it has none.
+        std::shared_ptr<const Function> function;
+        /// @brief The function's truth table when it has at most
+        /// truth_table_variables variables; null otherwise.
+        std::shared_ptr<const TruthTable> truth_table;
+        /// @brief Its three_state condition, parsed; null when it has none.
+        std::shared_ptr<const Function> three_state;
     };
+
+    /// @brief The most variables a pin's function has for it to get a truth table.
+    inline constexpr std::size_t truth_table_variables = 16;
 
     struct CompiledArc
     {
@@ -78,6 +90,8 @@ namespace sta::liberty
         std::string name;
         double area = 0;
         bool dont_use = false;
+        le::StaRegisterClass register_class{};
+        bool is_clock_gate = false;
         std::vector<CompiledPin> pins;
         std::vector<CompiledArc> arcs;
 

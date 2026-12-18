@@ -413,13 +413,14 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | Class | Parent | Key fields and children |
 |---|---|---|
 | `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`); later `voltages` (`StaLibVoltage`, STA-016), `ocv_derates` (`StaLibOcvDerate`, STA-014) |
-| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. Later: flags (sequential kind, ICG, level shifter, isolation, always-on, switch, retention; STA-012, STA-016), `ocv_derate_group` (STA-014), child lists `sequentials`, `statetables`, `modes` (STA-012). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
-| `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`. Later: clock-gate role (STA-012), signal levels (STA-016), child list `tables` (receiver capacitance, noise immunity, CCSN stages; STA-013, STA-015) |
+| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (StaLibSequential, ff, latch and statetable groups), `modes` (StaLibMode) (STA-012). Later: flags (level shifter, isolation, always-on, switch, retention; STA-016), `ocv_derate_group` (STA-014). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
+| `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Later: signal levels (STA-016), child list `tables` (receiver capacitance, noise immunity, CCSN stages; STA-013, STA-015) |
 | `StaLibPinGroup` | StaLibCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
 | `StaLibPgPin` | StaLibCell | `name`, `pg_type`, `voltage_name`; `voltage` comes with STA-016 |
-| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense`, `when`, `sdf_cond`, `mode_name`, `mode_value`; child list `tables` |
+| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`; child list `tables` |
 | `StaLibTable` | StaLibArc (STA-013 and STA-015 add StaLibPin as a second parent) | `kind` (cell_rise … retain_fall_slew; ocv_sigma_cell_rise …, output_current_rise … and noise kinds come with STA-013…015), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7); later `sigma_type` (STA-014) and CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013) |
-| `StaLibSequential` | StaLibCell | `kind` (ff, latch, ff_bank, latch_bank, statetable), variables, `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `bits`, statetable rows |
+| `StaLibSequential` | StaLibCell | `name`, `kind` (ff, latch, ff_bank, latch_bank, statetable), `variable_1`/`_2`, `bank`, `bit`, `bits` (one object per bank bit), `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `input_nodes`, `internal_nodes`, `table` (statetable rows) |
+| `StaLibMode` | StaLibCell | `name`, `values`, `whens`, `sdf_conds` (one per `mode_value`) |
 | `StaLibOcvDerate` | StaLibrary | `name`; child list `tables` (StaLibTable with depth and distance axes) |
 | `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
 | `StaWireLoadSelection` | StaLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
@@ -664,6 +665,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | Date | Issue | Metric | Result |
 |---|---|---|---|
 | 2026-12-14 | STA-010 | Liberty lexing and parsing, Nangate45 typical CCS (47.3 MB), null visitor, 1 thread | ~400 MB/s (0.12 s), 0 errors; `LibertyParser.BenchNangate45Ccs` with `STA_BENCH_DATA` |
+| 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
 
 ### 4.9 Tcl conventions
 
@@ -825,6 +827,29 @@ Table     axes (variable enum + values, shared), values (float), 0–3 dimension
   (edge-triggered, level-sensitive, master–slave via `clocked_on_also`); constant
   outputs under case analysis.
 - Banks (`ff_bank`, `latch_bank`) expand per bit with bus pins.
+
+How STA-012 builds it:
+- `liberty::Function` (`src/liberty/function.hpp`): precedence, from the Liberty
+  2020.09 reference, is inversion, then XOR, then AND, then OR, left to right; names
+  that start with a digit are quoted (`"1A"`). Equal subexpressions share a node.
+  `unateness` enumerates up to 20 variables (beyond that a used variable counts as
+  non-unate); compiled pins keep a truth table when the function has at most 16.
+  Three-valued `evaluate` answers constant outputs under case analysis.
+- Every expression is checked when its cell is complete: a syntax error is
+  STA-LIB-014; a name that isn't a pin, state variable or internal node (or pg pin,
+  for `power_down_function`) is STA-LIB-015; a malformed ff, latch, bank or statetable
+  is STA-LIB-016.
+- `StaLibSequential` holds `ff`, `latch` and `statetable` groups (no separate
+  statetable class); a bank of N bits gives N, `IQ[0]`…, with bus, bundle and bank
+  names in its expressions, and in its bus pins' functions, replaced by the bit.
+- Pins get `register_clock`/`_data`/`_clear`/`_preset`, `state_variable`/
+  `state_inverted` and `clock_gate_role`; cells get `register_class` (the first ff or
+  latch decides) and `clock_gating`. `StaLibMode` holds `mode_definition`.
+- Inference: a combinational arc without `timing_sense` gets the function's
+  unateness in the related pin, counting only assignments where the arc's `when`
+  holds (libraries split non-unate XOR and MUX-select arcs this way), and through a
+  latch's `data_in` when the function is the latch's state; `timing_sense_inferred`
+  marks it. An arc whose function doesn't depend on the pin keeps `NONE`.
 
 #### 5.1.4 CCS timing (STA-013)
 

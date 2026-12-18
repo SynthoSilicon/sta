@@ -344,6 +344,30 @@ def _library_enums():
             ("BUS", "A bus: its bits are pins named NAME[i]"),
             ("BUNDLE", "A bundle: its members are pins of their own names"),
         ], **p),
+        enum("StaSequentialKind", "The Liberty group a sequential element comes from", [
+            ("FF", "ff: an edge-triggered flip-flop"),
+            ("LATCH", "latch: a level-sensitive latch"),
+            ("FF_BANK", "One bit of an ff_bank"),
+            ("LATCH_BANK", "One bit of a latch_bank"),
+            ("STATETABLE", "statetable"),
+        ], **p),
+        enum("StaRegisterClass", "What kind of storage a cell holds", [
+            ("NONE", "Combinational"),
+            ("FLIP_FLOP", "Edge-triggered flip-flop"),
+            ("MASTER_SLAVE", "Master-slave flip-flop (clocked_on_also)"),
+            ("LATCH", "Level-sensitive latch"),
+            ("FLIP_FLOP_BANK", "Multibit flip-flop (ff_bank)"),
+            ("LATCH_BANK", "Multibit latch (latch_bank)"),
+            ("STATETABLE", "Described only by a statetable"),
+        ], **p),
+        enum("StaClockGateRole", "A pin's role in an integrated clock-gating cell", [
+            ("NONE", "None"),
+            ("CLOCK", "clock_gate_clock_pin"),
+            ("ENABLE", "clock_gate_enable_pin"),
+            ("TEST", "clock_gate_test_pin"),
+            ("OBSERVE", "clock_gate_obs_pin"),
+            ("OUTPUT", "clock_gate_out_pin"),
+        ], **p),
     ]
 
 
@@ -447,10 +471,14 @@ def _library_classes():
             _f("is_macro", "bool", True, "is_macro_cell"),
             _f("is_pad", "bool", True, "pad_cell"),
             _f("footprint", "str", "inv", "cell_footprint"),
+            _f("register_class", "StaRegisterClass", "FLIP_FLOP", "Its storage, from its ff, latch, bank and statetable groups"),
+            _f("clock_gating", "str", "latch_posedge", "clock_gating_integrated_cell (empty when not a clock gate)"),
             _children("pins", "StaLibPin", "Its pins; a bus's bits are pins named NAME[i]"),
             _children("pin_groups", "StaLibPinGroup", "Its buses and bundles"),
             _children("pg_pins", "StaLibPgPin", "Its power and ground pins"),
             _children("arcs", "StaLibArc", "Its timing arcs"),
+            _children("sequentials", "StaLibSequential", "Its ff, latch and statetable groups; one per bit of a bank"),
+            _children("modes", "StaLibMode", "Its mode_definition groups"),
         ],
     )
     pin = imported_class(
@@ -478,6 +506,16 @@ def _library_classes():
             _f("fanout_load", "double", 2.0, "fanout_load", is_optional=True),
             _f("function", "str", "!A", "function"),
             _f("three_state", "str", "!EN", "three_state"),
+            _f("state_function", "str", "CK & IQ", "state_function"),
+            _f("internal_node", "str", "IQ", "internal_node"),
+            _f("power_down_function", "str", "!VDD | VSS", "power_down_function"),
+            _f("register_clock", "bool", True, "Clocks a register: in clocked_on, clocked_on_also, enable or enable_also"),
+            _f("register_data", "bool", True, "Feeds a register: in next_state or data_in"),
+            _f("register_clear", "bool", True, "In a register's clear"),
+            _f("register_preset", "bool", True, "In a register's preset"),
+            _f("state_variable", "str", "IQ", "The register variable or internal node its function reads, if it is just that"),
+            _f("state_inverted", "bool", True, "Whether its function inverts state_variable"),
+            _f("clock_gate_role", "StaClockGateRole", "ENABLE", "Its clock_gate_*_pin role"),
             _f("is_clock", "bool", True, "clock : true"),
             _f("related_power_pin", "str", "VDD", "related_power_pin"),
             _f("related_ground_pin", "str", "VSS", "related_ground_pin"),
@@ -519,7 +557,8 @@ def _library_classes():
             _f("to_pin", "StaLibPin", None, "The pin the timing group is in"),
             _f("related_output_pin", "StaLibPin", None, "related_output_pin, for multi-output cells", is_optional=True),
             _f("timing_type", "StaTimingType", "RISING_EDGE", "timing_type"),
-            _f("timing_sense", "StaTimingSense", "NEGATIVE_UNATE", "timing_sense"),
+            _f("timing_sense", "StaTimingSense", "NEGATIVE_UNATE", "timing_sense, or inferred from the pin's function"),
+            _f("timing_sense_inferred", "bool", True, "Whether timing_sense was inferred, not given"),
             _f("when", "str", "!B", "when"),
             _f("sdf_cond", "str", "B == 1'b0", "sdf_cond"),
             _f("mode_name", "str", "test", "mode: its mode group"),
@@ -543,7 +582,46 @@ def _library_classes():
             _f("values", "double", 1e-11, "values (SI)", is_list=True, shared_array=True),
         ],
     )
-    return [library, operating_conditions, wire_load, wire_load_selection, cell, pin, pin_group, pg_pin, arc, table]
+    sequential = imported_class(
+        "StaLibSequential",
+        "A cell's ff, latch or statetable group; a bank gives one per bit",
+        [
+            Field(name="cell", description="Its cell", type="StaLibCell", parent="sequentials"),
+            Field(name="name", description="Its name: variable_1, or the first internal node", type="str", example="IQ", index=True, unique_per_parent=True, read_only=True),
+            _f("kind", "StaSequentialKind", "LATCH", "Which group"),
+            _f("variable_1", "str", "IQ", "The state variable"),
+            _f("variable_2", "str", "IQN", "The inverted state variable"),
+            _f("bank", "str", "IQ", "A bank bit's bank (its variable_1 as written)"),
+            _f("bit", "int", 3, "A bank bit's bit (-1 when not a bank)", default=-1),
+            _f("bits", "int", 4, "A bank's width (1 when not a bank)", default=1),
+            _f("clocked_on", "str", "CK", "clocked_on"),
+            _f("clocked_on_also", "str", "!CK", "clocked_on_also"),
+            _f("next_state", "str", "D", "next_state"),
+            _f("enable", "str", "G", "enable"),
+            _f("enable_also", "str", "G2", "enable_also"),
+            _f("data_in", "str", "D", "data_in"),
+            _f("clear", "str", "!RN", "clear"),
+            _f("preset", "str", "!SN", "preset"),
+            _f("clear_preset_var1", "str", "L", "clear_preset_var1"),
+            _f("clear_preset_var2", "str", "H", "clear_preset_var2"),
+            _f("input_nodes", "str", "D", "A statetable's input nodes", is_list=True),
+            _f("internal_nodes", "str", "IQ", "A statetable's internal nodes", is_list=True),
+            _f("table", "str", "H R : - : H", "A statetable's rows, one string each", is_list=True),
+        ],
+    )
+    mode = imported_class(
+        "StaLibMode",
+        "A cell's mode_definition group; arcs name it in mode_name",
+        [
+            Field(name="cell", description="Its cell", type="StaLibCell", parent="modes"),
+            Field(name="name", description="Its name", type="str", example="test", index=True, unique_per_parent=True, read_only=True),
+            _f("values", "str", "scan", "Its mode_value names", is_list=True),
+            _f("whens", "str", "SE", "Each value's when, in the same order", is_list=True),
+            _f("sdf_conds", "str", "SE == 1'b1", "Each value's sdf_cond, in the same order", is_list=True),
+        ],
+    )
+    return [library, operating_conditions, wire_load, wire_load_selection, cell, pin, pin_group, pg_pin, arc, table,
+            sequential, mode]
 
 
 def extend(schema):
