@@ -7,6 +7,8 @@ le_add_extension(sta
         src/engine/engine.cpp
         src/incremental/change_tracker.cpp
         src/liberty/parser.cpp
+        src/model/analysis.cpp
+        src/model/command_names.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -15,6 +17,8 @@ le_add_extension(sta
         src/util/units.cpp
     CORE_INCLUDE  include src
     TESTS
+        tests/unit/analysis_test.cpp
+        tests/unit/command_names_test.cpp
         tests/unit/engine_test.cpp
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp
@@ -29,11 +33,15 @@ le_add_extension(sta
     TCL_SOURCES
         tcl/sta_tcl_engine.cpp
         tcl/sta_tcl_messages.cpp
+        tcl/sta_tcl_model.cpp
 )
 
-# C++ tests find their data files here (tests/data/...).
+# C++ tests find their data files here (tests/data/...), and the source.
 if(TARGET sta_tests)
-    target_compile_definitions(sta_tests PRIVATE STA_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/tests/data")
+    target_compile_definitions(sta_tests PRIVATE
+        STA_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/tests/data"
+        # analysis_test.cpp reads schema_ext.py to compare option defaults.
+        STA_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}")
 endif()
 
 # Plan §4.1: STA's own sources are warning-free under -Wall -Wextra. LE's

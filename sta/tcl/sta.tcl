@@ -117,3 +117,23 @@ register_command_help sta_report_messages \
     {
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
+
+proc sta_set_option {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_set_option \[-help\] option value - Sets an analysis option (a field of sta_analysis:sta)"
+    }
+    if {[llength $args] != 2} {
+        error "sta_set_option: expected an option and its value"
+    }
+    lassign $args name value
+    sta::_check sta_set_option [sta_set_option_cmd $name $value]
+    return
+}
+register_command_help sta_set_option \
+    "sta_set_option \[-help\] option value" \
+    "Sets an analysis option: a field of the one StaAnalysis object, sta_analysis:sta, which the first call makes. Options are saved with the design and undoable. Read them with report_properties sta_analysis:sta. Docs: COMMANDS.md lists every option, its default and its values." \
+    {
+        {<option> {type str required 1 description {The option's name, such as si_enabled}}}
+        {<value> {type str required 1 description {Its value: true/false, a number, a choice in lower case, or a time in user units}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }

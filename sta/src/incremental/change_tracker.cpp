@@ -9,9 +9,15 @@ namespace sta::incremental
         std::lock_guard lock(mutex_);
         if (pending_.everything)
             return;
+        // STA's own classes are classified as they arrive, so the flag survives
+        // the entries being dropped below.
+        for (const le::ChangeLogEntry &change : event.changes)
+            if (change.klass == le::ChangeKlass::StaAnalysis)
+                pending_.options_changed = true;
         if (event.everything || pending_.entries.size() + event.changes.size() > max_entries)
         {
             pending_.everything = true;
+            pending_.options_changed = true;
             pending_.entries = {};
             return;
         }

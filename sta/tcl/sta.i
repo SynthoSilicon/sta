@@ -10,6 +10,8 @@ int sta_suppress_message_cmd(const char *id);
 int sta_unsuppress_message_cmd(const char *id);
 int sta_set_message_limit_cmd(const char *id, int limit);
 const char *sta_report_messages_cmd();
+const char *sta_check_command_names_cmd(const char *commands, const char *generated);
+int sta_set_option_cmd(const char *name, const char *value);
 %}
 
 int sta_reset_cmd();
@@ -19,3 +21,5 @@ int sta_suppress_message_cmd(const char *id);
 int sta_unsuppress_message_cmd(const char *id);
 int sta_set_message_limit_cmd(const char *id, int limit);
 const char *sta_report_messages_cmd();
+const char *sta_check_command_names_cmd(const char *commands, const char *generated);
+int sta_set_option_cmd(const char *name, const char *value);

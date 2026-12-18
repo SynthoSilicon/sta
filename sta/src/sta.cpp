@@ -1,6 +1,7 @@
 // sta's register function: what Layout Engine calls at startup.
 
 #include "engine/engine.hpp"
+#include "model/analysis.hpp"
 
 // Fails the build if Layout Engine's extension API moves on: the changelog in
 // docs/EXTENSION_SDK.md says what to change.
@@ -23,4 +24,6 @@ namespace
 void le_ext_sta_register(le::ext::Registry &registry)
 {
     registry.add_mutation_listener(&on_mutation);
+    // Every edit of STA's classes, from C++ or Tcl, is checked (§3.5.1).
+    sta::model::register_checks(registry);
 }

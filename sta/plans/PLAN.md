@@ -51,8 +51,9 @@ information or tools we don't have are research issues (§9), as the request ask
     informs. Where no public source settles a detail, make the parser tolerant, choose a
     behaviour, document it, and confirm it later against samples users may share.
 - Performance decisions are backed by a benchmark (§4.8), as LE requires.
-- **Database classes.** Every STA object users can see is a session-only database class
-  in `schema_ext.py` (§3.5). Read the "Database classes" part of `AGENTS.md` and LE's
+- **Database classes.** Every STA object users can see is a database class in
+  `schema_ext.py` (§3.5): inputs are saved, libraries and results are session-only
+  (§4.4). Read the "Database classes" part of `AGENTS.md` and LE's
   `docs/EXTENSION_SDK.md` before adding one; every create field needs an `example`.
   Use the generated `create_`/`update_`/`delete_` members and `get_` lookups: never keep
   a second copy of an object's fields in the engine except as a compiled cache (§3.3).
@@ -76,7 +77,7 @@ an issue in §9.
 | R7 | Multi-threaded, honouring LE's `max_concurrency` | §4.3, §6 | LE-1, STA-004, every propagation issue | |
 | R8 | Net RC, including coupling capacitance, from a separate extraction extension | §5.6 | LE-9 (RC classes in the database), STA-041 (reading them), STA-042 (SPEF), STA-043 (estimates) | |
 | R9 | Readable, well-formatted text reports | §5.13 | STA-070, STA-071 | |
-| R10 | Timing data never persists with the database | §4.4 | STA-001 (rule and test), STA-006 (every class `persistent=False`), STA-142 | |
+| R10 | Timing data never persists with the database; (follow-up decision) the user's inputs (options, corners, modes, scenarios, constraints, power intent) do | §4.4 | STA-001 (rule and test), STA-006 (class kinds checked at build time; save and reload test), STA-142 | |
 | R11 | Crosstalk: glitch (bumps over a threshold) and delay deltas in timing reports | §5.10 | STA-120…124 | RES-02, RES-10, RES-11 |
 | R12 | Incremental updates when objects or SDC change | §5.12 | STA-090…092, STA-036 | |
 | R13 | SPICE correlation as a user-run feature (per-path decks measuring delay, setup, hold, recovery, removal, …) | §5.16 | STA-080…085, STA-124 | RES-07, RES-08, RES-09 |
@@ -99,7 +100,8 @@ and checks.
 
 ## 2. What Layout Engine gives us (facts this plan relies on)
 
-Checked against Layout Engine 0.3.1's SDK (`.le/sdk`) and the source checkout.
+Checked against Layout Engine 0.3.1's SDK (`.le/sdk`) and the source checkout, then
+updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE-10.
 
 1. **Netlist model.** `Library → Design → {Schematic, Abstract, Layout}`
    (`root.get_design_schematic/abstract/layout`). A Schematic has `Instance`s
@@ -121,20 +123,24 @@ Checked against Layout Engine 0.3.1's SDK (`.le/sdk`) and the source checkout.
    UPDATE doesn't say which field changed, so STA compares against its own cached copy
    (§5.12).
 6. **Concurrency.** `ReadView::max_concurrency()`. LE applies it as a process-wide
-   oneTBB `global_control` (clamped to ≥ 2, default 8). The SDK ships `libtbb.so.12` but
-   **no TBB headers**, so an extension can't use TBB yet (LE-1).
+   oneTBB `global_control` (clamped to ≥ 2, default 8). Extensions use the same oneTBB
+   through `le::tbb` (LE-1), so its cap covers their loops.
 7. **Tests.** `sta_tests` links the extension cores (`le_extensions`) but **not Tcl**.
    Everything except script evaluation (parsers, SDC argument handling) must live in the
    core so GoogleTest can exercise it. Tcl test scripts run through `le_shell`.
-8. **Cross-extension C++.** An `ExtensionContext` has no session-handle getter, and a
-   dependent extension isn't linked to its dependency's core library. Another extension
-   therefore can't reach STA's `data<T>()` or headers in a supported way yet (LE-2, LE-3).
+8. **Cross-extension C++.** `ctx.other("sta")` gives another extension a context on
+   the same session, reaching STA's `data<T>()` (LE-2), and a `[dependencies]` entry
+   links STA's core library and include directories into it (LE-3).
 9. **Report tables** (`ReportTable`) are session-only; `write_db` doesn't save them.
 10. **Schema.** STA has a `schema_ext.py` (§3.5). With any extension schema, `le` builds
     Layout Engine from source instead of using the prebuilt SDK
     (`tools/le/le/install.py`); that cost is accepted. A class with `persistent=False` is
     never written by `write_db` and needs no schema version bump or migration; a
-    persistent class can't reference one.
+    persistent class can't reference one (the build fails), though it may have such
+    children. A saved class's schema has a history: once a version's snapshot is
+    committed or released, a change means a `VERSION` bump and a migration. A `.led`
+    file names STA only if it holds STA objects, and then opens only where STA is built
+    in.
 11. **Test data.** LE's `test_data/` (ISPD22 designs with Nangate45 CCS Liberty, SDC,
     Verilog and DEF; `aes_*` DEFs up to 5M; a hierarchical `hier/` design) is
     git-ignored. It can be used for local benchmarks only (§7).
@@ -145,23 +151,35 @@ Checked against Layout Engine 0.3.1's SDK (`.le/sdk`) and the source checkout.
     `get_properties`, which follows chained paths (`.wires.layer`) and returns tokens for
     references and child lists. So a path's child list `points` reads as
     `get_properties $path .points`.
-14. **Hierarchical tokens name definitions, not occurrences.** A module instantiated
-    twice has one Schematic, and "its objects take the first, shortest path":
-    `get_instances u_mid2/u_leaf` returns `instance:u_mid/u_leaf`
-    (`src/tcl/tests/hier_token_test.tcl`). Timing is per occurrence (LE-4).
+14. **Hierarchical tokens name occurrences** (LE-4). A module instantiated twice has
+    one Schematic, but a token keeps the path it was reached by
+    (`get_instances u_mid2/u_leaf` returns `instance:u_mid2/u_leaf`, and
+    `get_instances **` lists every occurrence); `view.resolve_occurrence_token` gives the
+    `le::Occurrence`, and netlist objects have a filterable `full_name`. Pin names are
+    unique within their instance (`pin:u1/u2/A`).
 15. **Ids carry a generation**, so a reference to a deleted object resolves to null.
-    Deletes cascade to children, and batch deletes exist; there is no batch create
-    (LE-6).
-16. **Field types.** Integers, `float`, `double`, `bool`, `str`, `dbu`, single references
-    to pool classes, and lists of scalars or embedded structs. There are no lists of
-    references to pool objects (LE-4) and no physical units other than `dbu` (LE-10).
-17. **Name tokens.** A `unique_per_parent` name gives a name token (`terminal:A`) only
-    under a parent with a "current" object (Abstract, Layout, Schematic); under any
-    other parent the token is numeric (LE-8).
-18. **Edit validation.** A class's `create_check`/`update_check` must be functions in
-    LE's `le::edit` namespace, so an extension can't supply its own (LE-6).
-    `WriteView::unrecorded_root()` edits are neither validated nor undoable, and reach
-    listeners only after `note_<type>_changed()`.
+    Deletes cascade to children. Batch deletes exist, and `create_<type>_batch` makes
+    many objects as one edit with one `ChangeOp::BULK` change-log entry (LE-6).
+16. **Field types.** Integers, `float`, `double`, `bool`, `str`, `dbu`, enums, references
+    to pool classes, and lists of scalars or embedded structs. `occurrence=True` stores a
+    netlist reference with its occurrence (`le::OccurrenceOf<XId>`) and `is_list=True`
+    gives reference lists (LE-4); both are saved in `.led` files (LE-11, layout_engine #438).
+    `time`, `capacitance`, `resistance`, `voltage`, `current`, `power` and `frequency` are
+    SI doubles shown in the session's user units, also as lists (LE-10), and
+    `shared_array=True` stores an immutable shared list (LE-7).
+17. **Name tokens.** A `unique_per_parent` name gives `type:PARENT/NAME` under any named
+    parent, and `has_current_access=True` adds `current_<type>` and lets `type:NAME`
+    resolve within the current parent (LE-8).
+18. **Edit validation and control** (LE-6). An extension registers create, update and
+    delete checks for its classes at run time (`registry.add_create_check` and the
+    like). `undoable=False` keeps a class out of undo history (still validated and
+    reported to listeners); `tcl_create`/`tcl_update`/`tcl_delete=False` drop a
+    generated command and `read_only=True` a field's update flag.
+19. **Computed properties** (LE-5): `registry.add_property<IdT>` adds a property
+    evaluated on each read, shown by `get_properties` and usable in `-filter`.
+20. **Parasitics** (LE-9): the core `RcCorner` and `NetParasitics` classes
+    (Layout Engine's `docs/PARASITICS.md`), session-only, built with
+    `le::ext::ParasiticsBuilder`.
 
 ---
 
@@ -174,7 +192,7 @@ Checked against Layout Engine 0.3.1's SDK (`.le/sdk`) and the source checkout.
       get_properties, report_properties, update_sta_*, delete_sta_*s
    |  create / update / delete
    v
- LE database (session-only STA classes, §3.5) ------------------------------------------+
+ LE database (STA classes, §3.5: inputs saved, results session-only) ------------------+
    core:  Design, Schematic, Instance, Pin, Net, Port, Layout, Placement,              |
           RcCorner, NetParasitics (LE-9; written by the extraction extension or SPEF)  |
    input: StaLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
@@ -195,7 +213,8 @@ Checked against Layout Engine 0.3.1's SDK (`.le/sdk`) and the source checkout.
 ```
 sta/
   le_extension.toml  le_extension.cmake  AGENTS.md  CLAUDE.md
-  schema_ext.py         the session-only database classes of §3.5
+  schema_ext.py         the database classes of §3.5, made by kind (§4.4)
+   schema_history/       the saved classes' schema snapshots (one per VERSION)
   include/sta/          public C++ API for other extensions (§5.14); only these are stable
   src/
     sta.cpp             le_ext_sta_register: mutation listener, computed properties, settings
@@ -302,10 +321,10 @@ Noise (glitch) analysis runs on demand (`sta_report_noise`) or when
 ### 3.5 Database object model
 
 Everything a user may want to find, inspect, filter, edit or script is an object of a
-session-only class in `schema_ext.py`, so Layout Engine's generic commands work on it:
+class in `schema_ext.py`, so Layout Engine's generic commands work on it:
 `get_sta_<type>s` (patterns, `-of`, `-filter`), `get_properties` (with chained paths
 such as `.points.pin.name`), `report_properties`, `update_sta_<type>`,
-`delete_sta_<type>s`, the Properties panel and selection. Two things stay outside the
+`delete_sta_<type>`, the Properties panel and selection. Two things stay outside the
 database:
 
 - **Values that change on every timing update** (a pin's arrival, slack or slew; a
@@ -318,17 +337,26 @@ database:
 
 #### 3.5.1 Kinds of class
 
-| Kind | Classes | Created by | Undo | Users may |
-|---|---|---|---|---|
-| Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | read; update; delete |
-| Constraint inputs | SDC constraints, power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`sta_read_upf` file | read; update and delete (validated by STA's update checks, LE-6) |
-| Options | `StaAnalysis` (one object) | made by STA; `sta_set_option` | yes | read; update |
-| Imported data | libraries and everything in them | `sta_read_liberty` | no (session-managed, LE-6) | read; delete a whole library |
-| Results | snapshots and their summaries, timing paths and points, violations, noise results and delay-calculation details; correlation runs; messages | `sta_update_timing`; `sta_run_spice_correlation`, `sta_read_spice_correlation`; the message log | no (session-managed) | read; delete; keep a snapshot |
+| Kind | Classes | Created by | Undo | Saved in `.led` | Users may |
+|---|---|---|---|---|---|
+| Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | yes | read; update; delete |
+| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`sta_read_upf` file | yes | read; update and delete (validated by STA's update checks, LE-6) |
+| Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
+| Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
+| Imported data | libraries and everything in them | `sta_read_liberty` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
+| Results | snapshots and their summaries, timing paths and points, violations, noise results and delay-calculation details; correlation runs; messages | `sta_update_timing`; `sta_run_spice_correlation`, `sta_read_spice_correlation`; the message log | no (session-managed) | no: recomputed each session | read; delete; keep a snapshot |
 
 Rules:
 
-- Every class is `persistent=False` (§4.4).
+- Inputs, options and voltage models are saved; imported data and results are
+   session-only (§4.4). `schema_ext.py` makes each class through a helper named for its
+   kind (`input_class`, `imported_class`, `result_class`), which sets `persistent` and
+   `undoable`; the build fails on a class made any other way.
+- A saved class can't reference a session-only one (§2 fact 10). Saved inputs
+   therefore name libraries and library objects by name (`library_names`,
+   `lib_cell_names`: patterns where SDC takes them), matched when STA compiles its
+   inputs after `sta_read_liberty`; a name that matches nothing is a warning then, not
+   an error when the input is made. Saved inputs don't reference results either.
 - Generated `create_sta_<type>` is the way to make simple inputs: their objects need
   nothing but their fields, and STA's create check (LE-6) validates them, so STA has no
   `sta_create_*` commands. It is turned off (LE-6) for constraint and power-intent
@@ -337,11 +365,16 @@ Rules:
   is kept for input fields that make sense to edit (`update_sta_clock $c -period 2.0`
   is the same change as re-running `create_clock`), with STA's update check (LE-6)
   refusing what the SDC command would refuse. Result and imported fields are read-only
-  (LE-6). Generated `delete_` is kept: `delete_sta_clocks` is `old_undo_clock`.
+  (LE-6). Generated `delete_` is kept: `delete_sta_clock` is `old_undo_clock`.
 - Session-managed classes (LE-6) are never children of undoable classes or of core
   classes, because a recorded delete of the parent would cascade into them and undo
   would restore them. They **reference** core objects instead. A reference to a deleted
   object reads as empty (ids carry a generation).
+- Saved occurrence references and reference lists come from LE-11 (layout_engine
+  #438). A reference whose object, or an Instance on its path, was deleted is saved
+  unset. Constraint classes therefore also keep each point's token as text (`source`
+  holds the command), and compiling them warns about a point that no longer resolves
+  instead of dropping it silently (STA-030, STA-034).
 - References to netlist objects are **occurrence references** (LE-4): a pin is its
   instance path from the top plus the pin, so two placements of one module are two
   objects to STA, with tokens like `pin:u_mid2/u_leaf/a`.
@@ -370,8 +403,8 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaAnalysis` | root (one object, `sta`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
-| `StaCorner` | root | `name`; `libraries`, `early_libraries`, `late_libraries` (StaLibrary lists); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (RcCorner, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
+| `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
+| `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of StaLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
 | `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `si`, `noise`, `active` (bools); child lists: annotation classes |
 
@@ -388,8 +421,8 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `StaLibSequential` | StaLibCell | `kind` (ff, latch, ff_bank, latch_bank, statetable), variables, `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `bits`, statetable rows |
 | `StaLibOcvDerate` | StaLibrary | `name`; child list `tables` (StaLibTable with depth and distance axes) |
 | `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `slope`, `fanout_length` arrays |
-| `StaAocvTable` | root | made by `sta_set_aocv_table` (§5.9.2): `corner` (StaCorner, null = all), `lib_cells` (StaLibCell list, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
-| `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cells` (empty = every cell), `rf`, `early_late`, `coefficient` |
+| `StaAocvTable` | root | made by `sta_set_aocv_table` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
+| `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cell_names` (patterns, empty = every cell), `rf`, `early_late`, `coefficient` |
 
 **Constraints (inputs, children of StaMode, STA-030…036)**
 
@@ -429,7 +462,7 @@ netlists, command, options, step, criteria) with child lists `models`
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
 | `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
 | `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
-| `StaVoltageModel` | root | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `libraries`, `rail`, `voltage_min`/`voltage_max`, `source`, `correlation_run`, `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
+| `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_update_timing` brings timing up to date and writes one
@@ -437,7 +470,7 @@ netlists, command, options, step, criteria) with child lists `models`
 snapshot is kept (`result_retention 1`), so `get_sta_timing_paths` returns the paths of
 the last update. A larger `result_retention`, or `update_sta_snapshot $s -keep true`,
 keeps earlier snapshots for comparison (`get_sta_timing_paths -of $s`), and
-`delete_sta_snapshots` frees them. Commands that need current timing (reports, computed
+`delete_sta_snapshot` frees them. Commands that need current timing (reports, computed
 properties) bring the engine up to date themselves but never write objects (they may run
 inside a read view, where writing is impossible). After such an update the newest
 snapshot reads `.stale` true until the next `sta_update_timing`; a stale snapshot is
@@ -534,22 +567,40 @@ Computing is `sta_update_timing`; reading is LE's generated `get_sta_<type>s` an
   (per-chunk partials combined in index order), so **results are identical for any thread
   count** (tested in STA-141).
 
-### 4.4 Timing data never persists
+### 4.4 What is saved: inputs, never timing data
 
-- Every class in `schema_ext.py` is `persistent=False`, so `write_db` never saves STA
-  objects and STA's schema needs no version bumps or migrations. The engine's caches
-  live in `data<T>()`. Everything dies with the session.
-- A unit test (STA-006) walks the schema descriptor and fails if any `Sta*` class is
-  persistent, so a later change can't make one persistent by accident.
-- Report tables STA creates (STA-072) are session-only by LE's design. `NetParasitics`
-  (LE-9) is extraction data owned by LE; whether it persists is LE's and the extraction
-  extension's decision. STA's own estimates are marked `source = "sta_estimate"` and are
-  never persisted.
+- **Saved** in `.led` files by `write_db`: what the user set up, so a design reopens with
+  its constraints. Options (`StaAnalysis`), corners, modes, scenarios, every SDC
+  constraint (exceptions included), power intent, annotations, SI exclusions, SPICE
+  setups, AOCV tables and POCV coefficients made in Tcl, and voltage models (§3.5.1).
+- **Never saved:** Liberty libraries (read again with `sta_read_liberty`), every result
+  (snapshots, paths, points, violations, noise results, correlation runs; recomputed by
+  the next `sta_update_timing`), messages, and the engine's caches in `data<T>()`.
+- **Enforced at build time.** `schema_ext.py` makes every class through `input_class`,
+  `imported_class` or `result_class`, which set `persistent` and `undoable` for its
+  kind; `extend()` refuses a class made otherwise or with its kind's flags changed.
+  LE's own rule that a saved class can't reference a session-only one does the rest
+  (saved inputs name libraries by name, §3.5.1).
+- **A design without STA objects doesn't need STA.** A `.led` file names STA only if it
+  holds STA objects (§2 fact 10). STA therefore makes no object until the user does:
+  `StaAnalysis` comes from the first `sta_set_option`, and until then the engine uses
+  the options' defaults.
+- **Schema versions.** Saved classes have a history (`schema_history/<VERSION>.json`)
+  and a golden `.led` file per version (`tests/data/led/<VERSION>/`), loaded by a test so
+  old files keep opening. Until STA's first release (its first `v*` tag), the 0.1.0
+  snapshot and golden file are re-recorded when a pull request changes a saved class,
+  instead of bumping `VERSION`: no saved file from before a release needs to open.
+  From the first release on, a change to a saved class bumps `VERSION`, adds a migration
+  (`le makemigration sta`) and a golden file, as `AGENTS.md` says.
+- `NetParasitics` and `RcCorner` (LE-9) are extraction data owned by LE; whether they
+  persist is LE's and the extraction extension's decision. STA's own estimates are marked
+  `source = "sta_estimate"`. Report tables (STA-072) are session-only by LE's design.
 - User preferences (report precision and the like) may go in LE's `settings.json` via
   `Registry::add_settings`. That is not the database.
-- Test (STA-001, extended in STA-142): after a full timing run with every class
-  populated, `write_db` then `read_db` in a new session gives a database with no `Sta*`
-  objects, and `le check` passes.
+- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file; STA-142
+  extends it to a full timing run with every class populated: after `write_db`, a new
+  session's `read_db` has every input and no library or result object, `le check`
+  passes, and `sta_read_liberty` plus `sta_update_timing` give the same report as before.
 
 ### 4.5 Messages
 
@@ -622,7 +673,7 @@ Measured so far (Release build, x86_64 under WSL2):
   `sta_lib_pin:slow/INV_X1/A`, `sta_scenario:func_ss`, `sta_timing_path:42`; §3.5).
   Plain names and patterns are accepted where SDC accepts them.
 - **STA command names never echo a generated one.** LE generates `get_sta_<type>s`,
-  `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>s` and
+  `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>` and
   `current_sta_<type>` (LE-8) for STA's classes. STA's own commands:
   - never start with `sta_get_` or `sta_create_`: reading is always LE's generated
     commands and `get_properties`, and simple inputs are made with `create_sta_<type>`;
@@ -635,6 +686,11 @@ Measured so far (Release build, x86_64 under WSL2):
 
   A test (STA-006, run over all commands in STA-142) compares every registered `sta_*`
   command with the generated names and fails on either kind of near match.
+- **STA's own files are Tcl.** A file STA writes for itself (voltage models, SPICE
+  manifests and results, `sta_write_sdc`) is a script of STA commands, read back with
+  `source` or the command that sources it, so users can read, edit, generate and reuse
+  it like any other script. Never JSON or a private format. Industry formats (Liberty,
+  SDF, SPEF, SPICE decks) and LE's CSV export of report tables are kept as they are.
 - Commands that make objects return their tokens (`sta_read_liberty` its libraries,
   `sta_update_timing` its snapshot). A new way to read a value is a property or a class,
   never a new command.
@@ -1308,7 +1364,7 @@ DRV checks (§5.8.9).
   ?-min|-max? ?-incremental? -value v` (and `create_sta_annotated_transition`,
   `create_sta_annotated_check -check setup|hold|recovery|removal|nochange`). STA's
   create check resolves the arc and refuses one that doesn't exist.
-  `delete_sta_annotated_delays [get_sta_annotated_delays -of $s]` removes them.
+  `delete_sta_annotated_delay [get_sta_annotated_delays -of $s]` removes them.
 - An absolute annotation replaces the calculated value. `-incremental` adds to it (after
   derates are applied to the base value, before SI). Annotated points are marked `*` in
   reports.
@@ -1807,14 +1863,17 @@ See §5.16.6.
 #### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)
 
 A `StaVoltageModel` records how accurately a set of libraries interpolates in voltage.
-It is made only by analysis, never by hand (`tcl_create` off), and an update check lets
-users raise its margins but never lower them or widen its range.
+It is made by analysis, or by `sta_set_voltage_model`, the command that a model file
+written by analysis holds (below). Generated `create_sta_voltage_model` is off, and an
+update check lets users raise its margins but never lower them or widen its range.
 
 | Field | Meaning |
 |---|---|
-| `libraries` | the StaLibrary list, sorted by voltage, that differ only in that rail's voltage (same cells, process and temperature; checked) |
+| `library_names` | the libraries, sorted by voltage, that differ only in that rail's voltage (same cells, process and temperature; checked); by name, because libraries aren't saved (§3.5.1) |
+| `library_files`, `library_hashes` | each library's file name and the SHA-256 of its contents when the model was made |
 | `rail`, `voltage_min`, `voltage_max` | the rail and the validated range |
-| `source` | `leave_one_out` or `spice`; `correlation_run` (StaCorrelationRun) for SPICE |
+| `source` | `leave_one_out` or `spice`; for SPICE, the run directory (correlation runs are results and aren't saved) |
+| `made_by` | the command that made it (kept when the model is written and set again) |
 | `method` | `log` or `linear` (the smaller p95 delay error) |
 | `max_gap` | the widest bracket the analysis measured |
 | `delay_*`, `slew_*`, `constraint_*`, `capacitance_*` | median, p95, max error and the share of points interpolated too slow |
@@ -1836,6 +1895,31 @@ Two ways to make one:
 
 Each run replaces any earlier model for the same libraries. `sta_report_voltage_models`
 prints them.
+
+**Checking the libraries.** `sta_read_liberty` records each library's SHA-256. A model
+applies only while every library it names is loaded with the hash it was made with; when
+one differs, interpolation through that model is refused with `STA-UPF-022` (the library,
+the hash the model expects, and the command to run the analysis again). This holds for
+models saved in a `.led` file and for models set by `sta_set_voltage_model`.
+
+**Using a model in other designs.** A model describes libraries, not a design, so it can
+be kept beside them. Like every file STA writes for itself (§4.9), a model file is Tcl:
+
+- **`sta_write_voltage_models file ?-libraries libs?`** writes the models (all, or those
+  covering the given libraries) as one `sta_set_voltage_model` command each, after a
+  comment naming the STA version and the date.
+- **`sta_set_voltage_model -libraries libs -library_hashes hashes -rail r -range {min max}
+  -method log|linear -max_gap v -statistics {quantity {median p95 max optimistic} ...}
+  -early_margin m -late_margin m -cells n -points n -source leave_one_out|spice
+  ?-run_directory d? -made_by command`** makes the model, replacing any for the same
+  libraries; it is one undo step and all or nothing. Read a file with `source`.
+  Arguments are checked (`STA-UPF-023`: missing or out-of-range values, statistics
+  inconsistent with the margins). A library that is loaded must have the hash given
+  (`STA-UPF-022`); one that isn't loaded yet is checked when it is.
+
+The command is open to anyone, so a model typed in or edited by hand is possible. That is
+a deliberate act by the owner of the file, not a default, and `sta_report_voltage_models`
+shows each model's `source` and `made_by`, so its origin is visible.
 
 ### 5.12 Incremental timing (STA-090…092)
 
@@ -2099,7 +2183,7 @@ generated commands make simple inputs and read everything.
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
 | SPICE | `sta_write_spice_decks`, `sta_run_spice_correlation`, `sta_read_spice_correlation`, `sta_report_spice_correlation`, `sta_run_spice_library_check` |
-| Voltage models | `sta_analyze_voltage_scaling`, `sta_report_voltage_models` |
+| Voltage models | `sta_analyze_voltage_scaling`, `sta_report_voltage_models`, `sta_write_voltage_models`, `sta_set_voltage_model` |
 | Messages | `sta_suppress_message`, `sta_unsuppress_message`, `sta_set_message_limit`, `sta_report_messages` |
 
 **Generated by LE for STA's classes, and how STA uses them**
@@ -2110,7 +2194,7 @@ generated commands make simple inputs and read everything.
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
 | `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_sta_lib_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
-| `delete_sta_<type>s` | Removing inputs (`delete_sta_clocks` is `old_undo_clock`) and results |
+| `delete_sta_<type>` | Removing inputs (`delete_sta_clock` is `old_undo_clock`) and results |
 | `delete_net_parasitics` (LE-9) | Removing RC |
 
 `sta_set_option` keys and defaults (fields of `StaAnalysis`, so also readable as
@@ -2190,7 +2274,7 @@ delay-calc error is separated from upstream slew error.
 
 #### 5.16.3 Deck contents (STA-082)
 
-- Header comments: path id, scenario, STA values expected (also in `manifest.json`).
+- Header comments: path id, scenario, STA values expected (also in `manifest.tcl`).
 - Models (`.lib`/`.include`), `.temp` from the corner, `.param` for each supply voltage
   from the scenario (§5.11), voltage sources per supply net, cell netlist includes.
 - Each path cell as an `X` instance with ports in subckt order. Side inputs are tied to
@@ -2250,15 +2334,19 @@ delay-calc error is separated from upstream slew error.
 - `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
   ?-si?` writes decks for path objects (typically
   `[get_sta_timing_paths -filter {.slack < 0}]` after `sta_update_timing`),
-  `manifest.json` (deck → path, quantity, STA values) and `run_all.sh`. Stale paths are
+  `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
+  startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
   refused: decks must match current timing.
 - `sta_run_spice_correlation -dir d ?-jobs n?` runs the simulator (at most
   `max_concurrency` processes at once, with a timeout each), parses measurements, does
-  bisections, and writes `results.json`. It also makes a `StaCorrelationRun` with one
+  bisections, and writes `results.tcl` (one `sta_spice_result` command per measured
+  quantity: the deck, the quantity, the SPICE and STA values, the status and message). It also makes a `StaCorrelationRun` with one
   `StaCorrelationResult` per measured quantity (§3.5.2), so results can be filtered
   (`get_sta_correlation_results -filter {.relative_error > 0.05}`) and followed to their
   paths (`.path.points`). `sta_read_spice_correlation -dir d` re-creates the objects
-  from a directory's `results.json` in a new session.
+  by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
+  each deck to the current timing paths by scenario, startpoint, endpoint and edges.
+  `sta_spice_deck` and `sta_spice_result` only do anything inside it.
 - `sta_report_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
   standard deviation, max error (absolute and %), and the 10 worst outliers with their
   decks. It flags results outside `-tolerance` (defaults in RES-09).
@@ -2311,6 +2399,12 @@ sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
 These go in `SynthoSilicon/layout_engine` as issues, each with an LE PR and a release
 (0.3.2) that STA then pins in `le_project.toml`/`le_project.lock`.
 
+**Status (December 2026):** LE-1…LE-10 are merged on Layout Engine's `main`
+(layout_engine #416–#425). They aren't released yet, so STA-006 pins that commit
+(`rev` with `allow_unsigned`, §8), and the interims below are not needed: each STA issue
+uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fields
+(#451) are merged too; STA-006 pins 90161d0.
+
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
 a workaround that each class and test would later have to undo. The other five have
@@ -2328,6 +2422,7 @@ small, local interims, listed below.
 | LE-8 | **Parent-scoped name tokens for any class.** A `unique_per_parent` name gives `type:PARENT/NAME` (like `design:LIB/NAME`) under any named parent, and an extension class can declare `has_current_access`, which generates `current_<type>` and makes `type:NAME` resolve within the current parent | `sta_clock:func/CLK`, `sta_lib_cell:slow/NAND2_X1` instead of numeric tokens (§2 fact 17); `current_sta_scenario` and `current_sta_mode` | None: STA-006 waits for it (§10.2) |
 | LE-9 | **Core parasitic classes** `RcCorner` and `NetParasitics` (§5.6.1), session-only for now, with `docs/PARASITICS.md` describing the contract | One neutral place for extraction results that STA, the extraction extension and later IR/EM tools share, with no dependency between them (R8) | STA defines `StaRcCorner`/`StaNetParasitics` with the same fields, and the extractor depends on `sta` |
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
+| LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
@@ -2419,10 +2514,11 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   zlib1g-dev, python3, ccache), install `le`, then `le install` and `le test sta`.
   Because STA has a schema, this builds Layout Engine from source: cache `.le/` and
   ccache's directory, keyed on `le_project.lock`.
-- **Layout Engine version.** Until LE-4…LE-10 are released, `le_project.toml` points
-  `[layout_engine]` at the LE branch or commit that has them (`github` + a ref, recorded
-  in `le_project.lock`); each LE feature PR merged there is followed by an STA PR that
-  bumps the lock. Once LE 0.4 (or 0.3.x) ships them, pin the release.
+- **Layout Engine version.** Until LE-1…LE-11 are released, `le_project.toml` pins
+  `[layout_engine]` to a commit of LE's `main` (`rev = "<sha>"`, `allow_unsigned = true`,
+  recorded in `le_project.lock`); an STA PR that needs a later LE feature moves the pin.
+  Once LE 0.3.2 (or 0.4) ships them, pin the release again
+  (`version = ">=0.3, <0.4"`).
 - **tsan** (nightly): `-DCMAKE_BUILD_TYPE=Debug -fsanitize=thread`, with
   `max_concurrency 8` tests.
 - **spice** (nightly and on demand): ngspice from apt, cached SKY130 (§5.16.8, §7.3a),
@@ -2562,7 +2658,8 @@ an IR-drop data source and SPICE validation.
 ### 10.2 Order and dependencies
 
 ```
-LE: LE-6, LE-4, LE-7, LE-10, LE-8 (all before STA-006); then LE-1, LE-9 (needs LE-4, LE-7), LE-5, LE-2, LE-3
+LE: LE-6, LE-4, LE-7, LE-10, LE-8 (all before STA-006); then LE-1, LE-9 (needs LE-4, LE-7), LE-5, LE-2, LE-3 (all merged);
+   LE-11 (merged)
 M0: STA-001 → {STA-002, STA-003, STA-005}; STA-003 → STA-004;
     STA-006 (needs 001 and LE-4, LE-6, LE-7, LE-8, LE-10)
 M1: STA-010 → STA-011 (needs 006) → {STA-012, STA-013, STA-014, STA-015, STA-016} → STA-017
@@ -2584,10 +2681,10 @@ M14: STA-140, STA-141, STA-142 (continuous; close at the end)
 M11–M13 are independent of each other once M10 is done, and can be worked in any order.
 STA-006 waits for LE-4, LE-6, LE-7, LE-8 and LE-10 (§6): every issue that adds or
 uses a database class depends on it, so those five come first. Until they land, work on
-what doesn't touch the schema: STA-001…STA-005 and the Liberty parser, STA-010. No other
-STA issue waits for an LE feature: LE-1, LE-2, LE-3, LE-5 and LE-9 have interims (§6),
-and the STA issue that first uses one switches from its interim once the feature is in
-the pinned Layout Engine.
+what doesn't touch the schema: STA-001…STA-005 and the Liberty parser, STA-010. All ten
+are merged (§6), so no interim is built. The saved constraint classes (STA-032 to
+STA-035, and STA-040, STA-053, STA-111, STA-112 and STA-130 where they keep occurrence
+references or reference lists) needed LE-11, now merged too.
 
 ### 10.3 Issues
 
@@ -2684,7 +2781,8 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   section of `AGENTS.md` (pointing at this plan, listing §4 conventions);
   `docs/COMMANDS.md`, `docs/MESSAGES.md` skeletons.
 - Acceptance: `le test sta` passes; `write_db` after creating an engine writes a `.led`
-  with no STA data that opens in a new session (§4.4).
+  with no STA data that opens in a new session (§4.4: no STA object exists until the
+  user makes one).
 
 **STA-002 · CI workflow** · M0 · area:infra · depends STA-001
 - Scope: §8 jobs build-test (required) and the skeletons of tsan/spice/consumer
@@ -2717,23 +2815,24 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 
 **STA-006 · Database schema foundation** · M0 · area:infra, area:api · depends STA-001, LE-4, LE-6, LE-7, LE-8, LE-10
 - Scope: `schema_ext.py` (`VERSION = "0.1.0"`, `schema = "schema_ext.py"` in the
-  manifest) with `StaAnalysis` and the first option fields; `src/model/` helpers
-  (occurrence references (LE-4), batch creation of session-managed objects (LE-6),
-  shared arrays (LE-7), parent-scoped tokens and `current_sta_<type>` (LE-8), unit-typed
-  fields and the session's user units (LE-10), snapshot retention,
-  create/update/delete-check registration); the listener feeding the change
-  tracker with STA's own classes; `docs/OBJECTS.md`; the persistence guard test of §4.4
-  (every `Sta*` class `persistent=False`); the command-name test of §4.9; the
-  "Database classes" conventions in `AGENTS.md` ("This extension"): naming (§4.9),
-  kinds of class (§3.5.1), how to add a class with its checks and invalidation
-  function.
+manifest) with the kind helpers of §4.4 and `StaAnalysis` holding every option of
+§5.15; `src/model/`: reading options (defaults when no `StaAnalysis` exists),
+`sta_set_option` with its parsing and checks, and the registration of STA's create and
+update checks; the listener telling the change tracker that options changed;
+`docs/OBJECTS.md`; the save-and-reload test of §4.4 and the golden `.led` file of
+0.1.0; the command-name test of §4.9; the "Database classes" conventions in
+`AGENTS.md` ("This extension"): naming (§4.9), kinds of class (§3.5.1), how to add a
+class with its checks and invalidation. Helpers for occurrence references, batch
+creation, shared arrays, scoped tokens and snapshot retention come with the first
+class that needs each (STA-011, STA-032, STA-067), not before.
 - Before starting: `le_project.lock` pins a Layout Engine with LE-4, LE-6, LE-7, LE-8
   and LE-10 merged (§8). Build none of their interims.
 - Acceptance: `le test sta` builds LE from source with the schema and passes, including
   LE's generated tests for `StaAnalysis`; `sta_set_option`/`get_properties
-  sta_analysis:sta .<option>` round-trip; `undo` reverts a `sta_set_option`; the
-  persistence test passes; the command-name test fails on a deliberately bad name
-  (`sta_get_x` or `sta_update_analysis`) in a unit test of the checker itself.
+  sta_analysis:sta .<option>` round-trip; `undo` reverts a `sta_set_option`; options
+  survive `write_db`/`read_db`, and the golden file loads; a design saved before any
+  `sta_set_option` holds no STA object; the command-name test fails on a deliberately
+  bad name (`sta_get_x` or `sta_update_analysis`) in a unit test of the checker itself.
 
 #### M1 Liberty
 
@@ -2839,7 +2938,7 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   checks; timing behaviour in STA-060/062/065).
 - Acceptance: each command's options map to object fields (unit tests); errors for
   inconsistent options (e.g. `-divide_by` with `-edges`), from the command and from
-  `update_sta_clock`; waveform validation; `get_sta_clocks`, `delete_sta_clocks` and undo
+  `update_sta_clock`; waveform validation; `get_sta_clocks`, `delete_sta_clock` and undo
   behave as their SDC equivalents.
 
 **STA-033 · SDC I/O delay and environment commands** · M3 · area:sdc · depends STA-031
@@ -2865,7 +2964,7 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   per-mode `CompiledSdc` built from the objects and patched from listener changes; each
   input class's invalidation function (consumed by STA-090).
 - Acceptance: round trip on the fixtures and ISPD22 SDCs (bench), including after
-  `update_sta_*` edits; `old_undo_clock` and `delete_sta_clocks` give identical compiled
+  `update_sta_*` edits; `old_undo_clock` and `delete_sta_clock` give identical compiled
   constraints; every input class has an invalidation function (test).
 
 #### M4 Scenarios and parasitics
@@ -2927,7 +3026,7 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 - Scope: §5.7.8: `StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`
   with generated create commands and STA's create checks (arc resolution).
 - Acceptance: absolute vs `-incremental` precedence; the `*` marker data; an annotation
-  on a missing arc is refused; removal by `delete_sta_annotated_delays` and by undo give
+  on a missing arc is refused; removal by `delete_sta_annotated_delay` and by undo give
   the same timing.
 
 #### M6 Search and checks
@@ -3038,7 +3137,7 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   evaluating the function); an unsensitizable case is reported.
 
 **STA-082 · Stage, path and arc decks for delays and slews** · M8 · area:spice · depends STA-081
-- Scope: §5.16.2–5.16.3 (stage, path, arc); correlation view; `manifest.json`.
+- Scope: §5.16.2–5.16.3 (stage, path, arc); correlation view; `manifest.tcl`.
 - Acceptance: golden decks for fixtures; with ngspice present, the decks run and measure
   every quantity.
 
@@ -3053,7 +3152,7 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   `sta_read_spice_correlation`.
 - Acceptance: the report from canned results (statistics, outliers, tolerance flags);
   failures per deck don't stop the run; result objects link to their paths and
-  re-load from `results.json` in a new session.
+  re-load from `results.tcl` in a new session.
 
 **STA-085 · CI correlation with ngspice and SKY130** · M8 · area:spice, area:infra · depends STA-084, STA-002
 - Scope: §5.16.8; record the first measured errors in RES-09.
@@ -3188,11 +3287,15 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 **STA-134 · Voltage models** · M13 · area:upf · depends STA-017, STA-086
 - Scope: §5.11.6; `StaVoltageModel` (made only by analysis; its update check only
   raises margins); `sta_analyze_voltage_scaling` (leave-one-out, ≥ 3 libraries); the
-  model from a `sta_run_spice_library_check` run; `sta_report_voltage_models`.
+  model from a `sta_run_spice_library_check` run; `sta_report_voltage_models`; library
+  hashes; `sta_write_voltage_models` and `sta_set_voltage_model`.
 - Acceptance: leave-one-out on SKY130 ss −40 °C reproduces §9.2's statistics (from the
   research script) within 0.1 %; two libraries fail with a pointer to the SPICE check;
   libraries that differ in more than voltage are refused; margins can be raised but not
-  lowered.
+  lowered; a model written and sourced into a new session (and a new design) is equal
+  field for field; a changed library refuses its model with `STA-UPF-022`, both from a
+  `.led` file and from a model file; a bad `sta_set_voltage_model` fails with
+  `STA-UPF-023` and changes nothing.
 
 #### M14 Hardening
 

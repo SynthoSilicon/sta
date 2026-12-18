@@ -114,8 +114,9 @@ TEST(ChangeTracker, ReplaysAreRecordedToo)
     EXPECT_EQ(tracker.size(), 1u);
 }
 
-// Plan §4.4: timing data never persists. A session with an engine writes a
-// .led that opens in a new session, which starts with no STA state.
+// Plan §4.4: timing data never persists, and STA makes no object until the
+// user does. A session with an engine writes a .led that opens in a new
+// session, which starts with no STA state.
 TEST(Persistence, WriteDbAfterCreatingAnEngineHasNoStaData)
 {
     le::ext::register_all();
@@ -137,5 +138,8 @@ TEST(Persistence, WriteDbAfterCreatingAnEngineHasNoStaData)
     le::ext::ExtensionContext ctx = context(reopened);
     EXPECT_EQ(sta::existing_engine(ctx), nullptr);
     EXPECT_FALSE(reopened.read().database_is_empty());
+    // No option was set, so no STA object exists to save (§4.4): the file
+    // opens in a build without STA.
+    EXPECT_TRUE(reopened.read().root().get_sta_analysis_ids().empty());
     std::filesystem::remove(path);
 }
