@@ -1,4 +1,4 @@
-# Liberty libraries from Tcl (STA-011…STA-015): sta_read_liberty, the StaLib*
+# Liberty libraries from Tcl (STA-011…STA-016): sta_read_liberty, the StaLib*
 # objects through LE's generated commands and property paths, and deleting a
 # library. Any error fails it.
 
@@ -192,3 +192,24 @@ expect "tied off" [get_properties [get_sta_lib_arcs -of [get_sta_lib_cells -of $
 expect "hyperbolic noise" [llength [get_properties $noise_a .hyperbolic_noise_low]] 3
 delete_sta_library $noise
 expect "stages deleted with it" [get_sta_lib_ccsn_stages] ""
+
+# Multi-voltage attributes (STA-016): voltage_map, pg_pin types and voltages,
+# level shifter and isolation cells, and each pin's rails.
+set mv [sta_read_liberty [file join $data liberty sta_tt_0p9v_mv.lib]]
+expect "voltage map" [lsort [get_properties $mv .voltages.name]] {VDD VDDB VDDL VNW VPW VSS}
+expect "VDDL" [get_properties [get_sta_lib_voltages -of $mv VDDL] .voltage] 0.7
+set ls [get_sta_lib_cells -of $mv LSLH_MV_X1]
+expect "level shifter" [list [get_properties $ls .is_level_shifter] [get_properties $ls .level_shifter_type]] {1 LH}
+expect "voltage range" [get_properties $ls .input_voltage_range] {0.6 0.8}
+expect "pg types" [lsort [get_properties [get_sta_lib_pg_pins -of $ls] .pg_type]] {PRIMARY_GROUND PRIMARY_POWER PRIMARY_POWER}
+set ls_a [get_sta_lib_pins -of $ls A]
+expect "input rail" [get_properties $ls_a .power_pin.name] VDDL
+expect "its voltage" [get_properties $ls_a .power_pin.voltage] 0.7
+expect "output rail" [get_properties [get_sta_lib_pins -of $ls Z] .power_pin.voltage] 0.9
+expect "level shifters" [lsort [get_properties [get_sta_lib_cells -of $mv -filter {.is_level_shifter == 1}] .name]] \
+    {LSHL_MV_X1 LSLHEN_MV_X1 LSLH_MV_X1 LSLH_X1}
+expect "isolation enable" [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv ISO_MV_X1] -filter {.isolation_cell_enable_pin == 1}] .name] ISO
+expect "retention pins" [lsort [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv RDFF_MV_X1] -filter {.retention_pin_class != NONE}] .name]] {RESTORE SAVE}
+expect "bias pins" [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv INVBB_MV_X1] A] .related_bias_pins] {VNW VPW}
+delete_sta_library $mv
+expect "voltages deleted with it" [get_sta_lib_voltages -filter {.name == VDDL}] ""
