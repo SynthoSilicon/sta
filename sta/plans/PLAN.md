@@ -412,15 +412,18 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaLibrary` | root | `name`, `file`, units as read, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load), `design_libraries`; child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections`, `voltages` (`StaLibVoltage`), `ocv_derates` (`StaLibOcvDerate`) |
-| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `footprint`, flags (sequential kind, ICG, level shifter, isolation, always-on, switch, retention, macro, pad), `design` (the LE Design of that name, if any), `ocv_derate_group`; child lists `pins`, `pg_pins`, `arcs`, `sequentials`, `statetables`, `modes` |
-| `StaLibPin` | StaLibCell | `name`, `direction`, `bus`, `bit`, capacitances (rise, fall, min, max), limits, `fanout_load`, `function`, `three_state`, `is_clock`, clock-gate role, `related_power_pin`, `related_ground_pin`, signal levels, `min_pulse_width_high/low`, `min_period`; child list `tables` (receiver capacitance, noise immunity, CCSN stages) |
-| `StaLibPgPin` | StaLibCell | `name`, `pg_type`, `voltage_name`, `voltage` |
-| `StaLibArc` | StaLibCell | `from_pin`, `to_pin` (StaLibPin), `timing_type`, `timing_sense`, `when`, `sdf_cond`, `mode`; child list `tables` |
-| `StaLibTable` | StaLibArc or StaLibPin (owner) | `kind` (cell_rise … ocv_sigma_cell_rise … output_current_rise … noise kinds), `sigma_type`, `variables`, `index_1`/`index_2`/`index_3`, `values` (float arrays, LE-7); CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` |
+| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`); later `voltages` (`StaLibVoltage`, STA-016), `ocv_derates` (`StaLibOcvDerate`, STA-014) |
+| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. Later: flags (sequential kind, ICG, level shifter, isolation, always-on, switch, retention; STA-012, STA-016), `ocv_derate_group` (STA-014), child lists `sequentials`, `statetables`, `modes` (STA-012). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
+| `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`. Later: clock-gate role (STA-012), signal levels (STA-016), child list `tables` (receiver capacitance, noise immunity, CCSN stages; STA-013, STA-015) |
+| `StaLibPinGroup` | StaLibCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
+| `StaLibPgPin` | StaLibCell | `name`, `pg_type`, `voltage_name`; `voltage` comes with STA-016 |
+| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense`, `when`, `sdf_cond`, `mode_name`, `mode_value`; child list `tables` |
+| `StaLibTable` | StaLibArc (STA-013 and STA-015 add StaLibPin as a second parent) | `kind` (cell_rise … retain_fall_slew; ocv_sigma_cell_rise …, output_current_rise … and noise kinds come with STA-013…015), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7); later `sigma_type` (STA-014) and CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013) |
 | `StaLibSequential` | StaLibCell | `kind` (ff, latch, ff_bank, latch_bank, statetable), variables, `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `bits`, statetable rows |
 | `StaLibOcvDerate` | StaLibrary | `name`; child list `tables` (StaLibTable with depth and distance axes) |
-| `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `slope`, `fanout_length` arrays |
+| `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
+| `StaWireLoadSelection` | StaLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
+| `StaLibOperatingConditions` | StaLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
 | `StaAocvTable` | root | made by `sta_set_aocv_table` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
 | `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cell_names` (patterns, empty = every cell), `rf`, `early_late`, `coefficient` |
 
@@ -785,6 +788,28 @@ Table     axes (variable enum + values, shared), values (float), 0–3 dimension
 - `operating_conditions` and k-factors are stored. k-factor scaling is applied only when
   `liberty_k_factor_scaling` is on (off by default; warn once if a corner's PVT differs
   from the library's nominal and no matching library exists).
+- How STA-011 builds it:
+  - The builder (`liberty/builder.hpp`) is a visitor that fills plain build lists of LE
+    data structs, touching no session, so STA-017 can build files in parallel. It then
+    creates the `StaLibrary` and one batch per class beneath it (`create_<type>_batch`),
+    in file order. Library classes aren't undoable, so a failed view leaves them: the
+    builder deletes a half-made library itself.
+  - Templates aren't objects: each table stores its variables and indexes (a table's
+    own `index_*` replacing its template's). Values and indexes are SI doubles, so
+    they round-trip exactly (library value × unit); equal arrays are interned.
+  - A bus makes one `StaLibPin` per bit (`D[3]`) and a `StaLibPinGroup`; a pin group
+    inside it overrides its bits. A bundle's members are pins of their own names.
+    Timing on a bus applies to every bit, related to every bit of a related bus.
+  - A pin without `capacitance` takes the library's default for its direction; rise
+    and fall take `capacitance` unless given.
+  - Any error in a file (`STA-LIB-007`…`013`) makes nothing.
+  - `CompiledLibraries` (`liberty/compiled.hpp`) is immutable and shares the tables'
+    arrays. The engine recompiles it when the listener reports a library class
+    changed, reusing each library that still exists unchanged (same id and
+    generation); an in-place update of a library object recompiles all.
+  - STA-011 adds a minimal `sta_read_liberty files…` (serial; a library already
+    loaded is refused) so libraries can be read from Tcl; STA-017 adds the rest of
+    §5.1.8.
 
 #### 5.1.3 Functions and sequentials (STA-012)
 
@@ -2403,7 +2428,8 @@ These go in `SynthoSilicon/layout_engine` as issues, each with an LE PR and a re
 (layout_engine #416–#425). They aren't released yet, so STA-006 pins that commit
 (`rev` with `allow_unsigned`, §8), and the interims below are not needed: each STA issue
 uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fields
-(#451) are merged too; STA-006 pins 90161d0.
+(#451) are merged too; STA-006 pins 90161d0. LE-12 (#454) is merged as well; STA-011
+pins 72a6d86.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
@@ -2423,6 +2449,7 @@ small, local interims, listed below.
 | LE-9 | **Core parasitic classes** `RcCorner` and `NetParasitics` (§5.6.1), session-only for now, with `docs/PARASITICS.md` describing the contract | One neutral place for extraction results that STA, the extraction extension and later IR/EM tools share, with no dependency between them (R8) | STA defines `StaRcCorner`/`StaNetParasitics` with the same fields, and the extractor depends on `sta` |
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
+| LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
@@ -2514,7 +2541,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   zlib1g-dev, python3, ccache), install `le`, then `le install` and `le test sta`.
   Because STA has a schema, this builds Layout Engine from source: cache `.le/` and
   ccache's directory, keyed on `le_project.lock`.
-- **Layout Engine version.** Until LE-1…LE-11 are released, `le_project.toml` pins
+- **Layout Engine version.** Until LE-1…LE-12 are released, `le_project.toml` pins
   `[layout_engine]` to a commit of LE's `main` (`rev = "<sha>"`, `allow_unsigned = true`,
   recorded in `le_project.lock`); an STA PR that needs a later LE feature moves the pin.
   Once LE 0.3.2 (or 0.4) ships them, pin the release again

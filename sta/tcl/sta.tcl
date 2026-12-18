@@ -137,3 +137,21 @@ register_command_help sta_set_option \
         {<value> {type str required 1 description {Its value: true/false, a number, a choice in lower case, or a time in user units}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
+
+proc sta_read_liberty {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_read_liberty \[-help\] files... - Reads Liberty libraries"
+    }
+    if {[llength $args] == 0} {
+        error "sta_read_liberty: expected one or more Liberty files"
+    }
+    sta::_check sta_read_liberty [sta_read_liberty_cmd $args]
+    return [sta_last_result_cmd]
+}
+register_command_help sta_read_liberty \
+    "sta_read_liberty \[-help\] files..." \
+    "Reads Liberty libraries (.lib, or .lib.gz) into StaLibrary objects and their cells, pins, arcs and tables, and returns their sta_library tokens. Libraries are read again each session: they aren't saved with the design or undoable; delete_sta_library removes one. Every file is read before anything is made, so an error in one reads none. Browse them with get_sta_lib_cells, get_sta_lib_pins and get_properties. Docs: OBJECTS.md." \
+    {
+        {<files> {type str required 1 description {Liberty files}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }

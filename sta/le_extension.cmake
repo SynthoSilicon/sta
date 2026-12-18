@@ -6,6 +6,8 @@ le_add_extension(sta
         src/sta.cpp
         src/engine/engine.cpp
         src/incremental/change_tracker.cpp
+        src/liberty/builder.cpp
+        src/liberty/compiled.cpp
         src/liberty/parser.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
@@ -22,6 +24,7 @@ le_add_extension(sta
         tests/unit/engine_test.cpp
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp
+        tests/unit/liberty_builder_test.cpp
         tests/unit/liberty_parser_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
@@ -32,6 +35,7 @@ le_add_extension(sta
     TCL_SWIG      tcl/sta.i
     TCL_SOURCES
         tcl/sta_tcl_engine.cpp
+        tcl/sta_tcl_liberty.cpp
         tcl/sta_tcl_messages.cpp
         tcl/sta_tcl_model.cpp
 )

@@ -17,8 +17,14 @@ namespace sta::incremental
         bool everything = false;
         /// @brief StaAnalysis changed (or everything did): re-read the options.
         bool options_changed = false;
+        /// @brief A library was read, deleted or changed (or everything
+        /// did): what was bound to library cells must be bound again.
+        bool libraries_changed = false;
         std::vector<le::ChangeLogEntry> entries;
     };
+
+    /// @brief Whether a change of this class is a change of a library.
+    bool is_library_class(le::ChangeKlass klass);
 
     /// @brief Collects database changes between updates. Thread-safe: the
     /// listener runs on whichever thread made the change.

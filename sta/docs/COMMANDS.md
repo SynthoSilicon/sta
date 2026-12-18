@@ -21,6 +21,23 @@ Discards the session's timing engine (compiled inputs, timing results and caches
 and starts an empty one. Database objects are not changed, so the next query
 compiles everything from them again. Returns nothing.
 
+### sta_read_liberty
+
+```
+sta_read_liberty [-help] files...
+```
+
+Reads Liberty libraries (`.lib`, or `.lib.gz` when built with zlib) into
+`StaLibrary` objects with their cells, pins, arcs and tables (`OBJECTS.md`), and
+returns their `sta_library:` tokens. Every file is read before anything is made,
+so an error anywhere (`STA-LIB-001`…`013`, each with `file:line`) makes nothing.
+A library whose name is already loaded is refused (`STA-LIB-011`); delete it first
+with `delete_sta_library`. Libraries aren't saved with the design or undoable:
+read them again in each session.
+
+STA-017 adds parallel reading, `-corner`, `-min`/`-max`, `-skip`, replacing a
+loaded library and `sta_report_lib`.
+
 ## Options
 
 ### sta_set_option

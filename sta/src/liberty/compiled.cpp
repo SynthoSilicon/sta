@@ -1,0 +1,157 @@
+#include "liberty/compiled.hpp"
+
+#include "util/interpolate.hpp"
+
+#include <span>
+
+namespace sta::liberty
+{
+    CompiledTable::CompiledTable(const le::StaLibTableData &data)
+        : kind_(data.kind), variables_{data.variable_1, data.variable_2, data.variable_3},
+          index_{data.index_1, data.index_2, data.index_3}, values_(data.values)
+    {
+        while (dims_ < 3 && variables_[dims_] != le::StaTableVariable::NONE)
+            ++dims_;
+    }
+
+    double CompiledTable::lookup(const TableArgs &args) const
+    {
+        auto arg = [&](le::StaTableVariable variable)
+        {
+            using V = le::StaTableVariable;
+            switch (variable)
+            {
+            case V::INPUT_NET_TRANSITION:
+            case V::INPUT_TRANSITION_TIME:
+                return args.input_transition;
+            case V::TOTAL_OUTPUT_NET_CAPACITANCE:
+                return args.output_load;
+            case V::RELATED_PIN_TRANSITION:
+                return args.related_transition;
+            case V::CONSTRAINED_PIN_TRANSITION:
+                return args.constrained_transition;
+            case V::RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE:
+                return args.related_output_load;
+            default:
+                return 0.0;
+            }
+        };
+        const std::span<const double> values(values_.begin(), values_.end());
+        auto axis = [&](std::size_t i) { return std::span<const double>(index_[i].begin(), index_[i].end()); };
+        switch (dims_)
+        {
+        case 0:
+            return values.empty() ? 0.0 : values[0];
+        case 1:
+            return util::interpolate(axis(0), values, arg(variables_[0]));
+        case 2:
+            return util::interpolate(axis(0), axis(1), values, arg(variables_[0]), arg(variables_[1]));
+        default:
+            return util::interpolate(axis(0), axis(1), axis(2), values, arg(variables_[0]), arg(variables_[1]),
+                                     arg(variables_[2]));
+        }
+    }
+
+    const CompiledTable *CompiledArc::table(le::StaTableKind kind) const
+    {
+        for (const CompiledTable &t : tables)
+            if (t.kind() == kind)
+                return &t;
+        return nullptr;
+    }
+
+    int CompiledCell::pin(std::string_view name) const
+    {
+        auto it = pin_index_.find(std::string(name));
+        return it == pin_index_.end() ? -1 : it->second;
+    }
+
+    std::shared_ptr<const CompiledLibrary> CompiledLibrary::compile(const le::Root &root, le::StaLibraryId id)
+    {
+        const le::StaLibraryData *data = root.get_sta_library(id);
+        if (!data)
+            return nullptr;
+        auto library = std::make_shared<CompiledLibrary>();
+        library->id_ = id;
+        library->name_ = data->name;
+        library->data_ = *data;
+        const auto &cell_ids = root.get_sta_library_cells(id);
+        library->cells_.reserve(cell_ids.size());
+        for (le::StaLibCellId cell_id : cell_ids)
+        {
+            const le::StaLibCellData *cell_data = root.get_sta_lib_cell(cell_id);
+            if (!cell_data)
+                continue;
+            CompiledCell cell;
+            cell.id = cell_id;
+            cell.name = cell_data->name;
+            cell.area = cell_data->area;
+            cell.dont_use = cell_data->dont_use;
+            std::unordered_map<std::uint64_t, int> by_id;
+            auto key = [](le::StaLibPinId pin) { return (std::uint64_t(pin.index) << 32) | pin.generation; };
+            for (le::StaLibPinId pin_id : root.get_sta_lib_cell_pins(cell_id))
+            {
+                const le::StaLibPinData *pin = root.get_sta_lib_pin(pin_id);
+                if (!pin)
+                    continue;
+                const int index = static_cast<int>(cell.pins.size());
+                cell.pins.push_back(CompiledPin{pin_id, pin->name, pin->direction, pin->rise_capacitance, pin->fall_capacitance,
+                                                pin->max_capacitance, pin->max_transition, pin->max_fanout, pin->is_clock});
+                cell.pin_index_[pin->name] = index;
+                by_id[key(pin_id)] = index;
+            }
+            auto pin_of = [&](le::StaLibPinId pin)
+            {
+                auto it = by_id.find(key(pin));
+                return it == by_id.end() ? -1 : it->second;
+            };
+            for (le::StaLibArcId arc_id : root.get_sta_lib_cell_arcs(cell_id))
+            {
+                const le::StaLibArcData *arc = root.get_sta_lib_arc(arc_id);
+                if (!arc)
+                    continue;
+                CompiledArc compiled{arc_id, pin_of(arc->from_pin), pin_of(arc->to_pin), arc->timing_type, arc->timing_sense, {}};
+                for (le::StaLibTableId table_id : root.get_sta_lib_arc_tables(arc_id))
+                    if (const le::StaLibTableData *table = root.get_sta_lib_table(table_id))
+                        compiled.tables.emplace_back(*table);
+                cell.arcs.push_back(std::move(compiled));
+            }
+            library->cell_index_[cell.name] = static_cast<int>(library->cells_.size());
+            library->cells_.push_back(std::move(cell));
+        }
+        return library;
+    }
+
+    const CompiledCell *CompiledLibrary::cell(std::string_view name) const
+    {
+        auto it = cell_index_.find(std::string(name));
+        return it == cell_index_.end() ? nullptr : &cells_[it->second];
+    }
+
+    std::shared_ptr<const CompiledLibraries> CompiledLibraries::compile(const le::Root &root, const CompiledLibraries *previous,
+                                                                         bool everything)
+    {
+        auto compiled = std::make_shared<CompiledLibraries>();
+        for (le::StaLibraryId id : root.get_sta_library_ids())
+        {
+            std::shared_ptr<const CompiledLibrary> library;
+            if (previous && !everything)
+                for (const auto &old : previous->libraries_)
+                    if (old->id().index == id.index && old->id().generation == id.generation)
+                        library = old;
+            if (!library)
+                library = CompiledLibrary::compile(root, id);
+            if (library)
+                compiled->libraries_.push_back(std::move(library));
+        }
+        return compiled;
+    }
+
+    const CompiledLibrary *CompiledLibraries::library(std::string_view name) const
+    {
+        for (const auto &library : libraries_)
+            if (library->name() == name)
+                return library.get();
+        return nullptr;
+    }
+}

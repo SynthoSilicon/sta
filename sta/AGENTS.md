@@ -481,6 +481,20 @@ use `parse_numbers` for `values`/`index_*` lists. The Nangate45 benchmark
 runs with `STA_BENCH_DATA=<layout_engine>/test_data/ISPD22__final_benchmarks`
 (not in CI); record new measurements in plan §4.8.
 
+Libraries (STA-011, plan §5.1.2): `liberty::build_file`/`build_text`
+(`src/liberty/builder.hpp`) turn a file into `LibraryBuild` lists of LE data
+structs without touching a session (safe to run in parallel);
+`liberty::create_library(view, build)` creates the `StaLibrary` and one batch per
+class. Library classes are `imported_class`: not undoable, so `view.fail()`
+doesn't remove them; delete a half-made library yourself. Values are SI doubles
+(library value × unit, so tests can compare exactly); equal arrays are shared.
+To support a new Liberty group or attribute, handle it in the builder (else it
+is counted in `unsupported_attributes`), add its field in `schema_ext.py`
+(session-only: no schema version bump) and its row in `docs/OBJECTS.md`. The
+engine's `libraries(root)` gives the immutable `CompiledLibraries`, recompiled
+only after the listener reports a library class changed; read tables through
+`CompiledTable::lookup(TableArgs)`, which follows the template's index order.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:
