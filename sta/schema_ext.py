@@ -43,10 +43,14 @@ def _make(kind, name, description, fields, **options):
     for decided in ("persistent", "undoable"):
         if decided in options:
             raise ValueError(f"{name}: {decided} is decided by its kind ({kind}); don't pass it")
-    if kind == RESULT:
-        # Results are only made by sta_update_timing and friends.
+    if kind in (RESULT, IMPORTED):
+        # Results are only made by sta_update_timing and friends, imported
+        # data only by the command that reads its file; neither is edited.
         options.setdefault("tcl_create", False)
         options.setdefault("tcl_update", False)
+    if kind == IMPORTED:
+        # Deleted only whole (a library, never one of its cells).
+        options.setdefault("tcl_delete", False)
     klass = Klass(
         name=name,
         description=description,
@@ -231,8 +235,319 @@ def _analysis():
     )
 
 
+# ---------------------------------------------------------------------------
+# Liberty libraries (STA-011, plan §5.1.2): imported, so session-only and
+# never in undo history; sta_read_liberty makes them, users read them and may
+# delete a whole library. Values are SI. Classes for functions and
+# sequentials, CCS, LVF, noise and multi-voltage data come with STA-012…016.
+# ---------------------------------------------------------------------------
+
+def _f(name, type, example, description, **extra):
+    return Field(name=name, description=description, type=type, example=example, read_only=True, **extra)
+
+
+def _children(name, type, description):
+    return Field(name=name, description=description, type=type, is_list=True, is_child=True)
+
+
+def _library_enums():
+    timing_types = [
+        ("COMBINATIONAL", "Combinational, both output edges"),
+        ("COMBINATIONAL_RISE", "Combinational, rising output only"),
+        ("COMBINATIONAL_FALL", "Combinational, falling output only"),
+        ("THREE_STATE_ENABLE", "Output enabled from high impedance"),
+        ("THREE_STATE_DISABLE", "Output disabled to high impedance"),
+        ("THREE_STATE_ENABLE_RISE", "Output enabled, rising"),
+        ("THREE_STATE_ENABLE_FALL", "Output enabled, falling"),
+        ("THREE_STATE_DISABLE_RISE", "Output disabled from high"),
+        ("THREE_STATE_DISABLE_FALL", "Output disabled from low"),
+        ("RISING_EDGE", "Clock-to-output on the rising clock edge"),
+        ("FALLING_EDGE", "Clock-to-output on the falling clock edge"),
+        ("PRESET", "Asynchronous preset to output"),
+        ("CLEAR", "Asynchronous clear to output"),
+        ("SETUP_RISING", "Setup check against the rising clock edge"),
+        ("SETUP_FALLING", "Setup check against the falling clock edge"),
+        ("HOLD_RISING", "Hold check against the rising clock edge"),
+        ("HOLD_FALLING", "Hold check against the falling clock edge"),
+        ("RECOVERY_RISING", "Recovery check against the rising clock edge"),
+        ("RECOVERY_FALLING", "Recovery check against the falling clock edge"),
+        ("REMOVAL_RISING", "Removal check against the rising clock edge"),
+        ("REMOVAL_FALLING", "Removal check against the falling clock edge"),
+        ("SKEW_RISING", "Skew check, rising"),
+        ("SKEW_FALLING", "Skew check, falling"),
+        ("NON_SEQ_SETUP_RISING", "Non-sequential setup, rising"),
+        ("NON_SEQ_SETUP_FALLING", "Non-sequential setup, falling"),
+        ("NON_SEQ_HOLD_RISING", "Non-sequential hold, rising"),
+        ("NON_SEQ_HOLD_FALLING", "Non-sequential hold, falling"),
+        ("NOCHANGE_HIGH_HIGH", "No-change check, high pulse, high level"),
+        ("NOCHANGE_HIGH_LOW", "No-change check, high pulse, low level"),
+        ("NOCHANGE_LOW_HIGH", "No-change check, low pulse, high level"),
+        ("NOCHANGE_LOW_LOW", "No-change check, low pulse, low level"),
+        ("MIN_PULSE_WIDTH", "Minimum pulse width"),
+        ("MINIMUM_PERIOD", "Minimum clock period"),
+        ("MAX_CLOCK_TREE_PATH", "Longest clock path inside the cell"),
+        ("MIN_CLOCK_TREE_PATH", "Shortest clock path inside the cell"),
+        ("RETAINING_RISE", "Output retention, rising (stored, not used)"),
+        ("RETAINING_FALL", "Output retention, falling (stored, not used)"),
+    ]
+    variables = [
+        ("NONE", "No axis"),
+        ("INPUT_NET_TRANSITION", "Input transition (time)"),
+        ("TOTAL_OUTPUT_NET_CAPACITANCE", "Output load (capacitance)"),
+        ("RELATED_PIN_TRANSITION", "Transition at the related pin (time)"),
+        ("CONSTRAINED_PIN_TRANSITION", "Transition at the constrained pin (time)"),
+        ("RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE", "Load on a multi-output cell's related output (capacitance)"),
+        ("OUTPUT_NET_LENGTH", "Output net length (m)"),
+        ("OUTPUT_NET_WIRE_CAP", "Output wire capacitance"),
+        ("OUTPUT_NET_PIN_CAP", "Output pin capacitance"),
+        ("INPUT_TRANSITION_TIME", "Input transition of a CCS table (time)"),
+        ("TIME", "Time"),
+        ("INPUT_NOISE_WIDTH", "Noise pulse width (time)"),
+        ("INPUT_NOISE_HEIGHT", "Noise pulse height (voltage)"),
+        ("INPUT_VOLTAGE", "Input voltage"),
+        ("OUTPUT_VOLTAGE", "Output voltage"),
+        ("NORMALIZED_VOLTAGE", "Voltage as a fraction of the supply"),
+        ("PATH_DEPTH", "AOCV path depth (cells)"),
+        ("PATH_DISTANCE", "AOCV path distance (m)"),
+    ]
+    p = dict(persistent=False)
+    return [
+        enum("StaPinDirection", "A library pin's direction", [
+            ("INPUT", "Input"),
+            ("OUTPUT", "Output"),
+            ("INOUT", "Bidirectional"),
+            ("INTERNAL", "Internal node"),
+        ], **p),
+        enum("StaTimingType", "A timing arc's Liberty timing_type", timing_types, **p),
+        enum("StaTimingSense", "A timing arc's unateness", [
+            ("NONE", "Not given in the library"),
+            ("POSITIVE_UNATE", "Output follows input"),
+            ("NEGATIVE_UNATE", "Output inverts input"),
+            ("NON_UNATE", "Either"),
+        ], **p),
+        enum("StaTableKind", "What a library table holds", [
+            ("CELL_RISE", "Delay to a rising output"),
+            ("CELL_FALL", "Delay to a falling output"),
+            ("RISE_TRANSITION", "Rising output transition"),
+            ("FALL_TRANSITION", "Falling output transition"),
+            ("RISE_CONSTRAINT", "Check value, rising constrained pin"),
+            ("FALL_CONSTRAINT", "Check value, falling constrained pin"),
+            ("RISE_PROPAGATION", "Propagation delay to a rising output (with transition tables)"),
+            ("FALL_PROPAGATION", "Propagation delay to a falling output (with transition tables)"),
+            ("RETAINING_RISE", "Retention time, rising"),
+            ("RETAINING_FALL", "Retention time, falling"),
+            ("RETAIN_RISE_SLEW", "Transition during retention, rising"),
+            ("RETAIN_FALL_SLEW", "Transition during retention, falling"),
+        ], **p),
+        enum("StaTableVariable", "A table axis's Liberty variable", variables, **p),
+        enum("StaPinGroupKind", "A group of a cell's pins", [
+            ("BUS", "A bus: its bits are pins named NAME[i]"),
+            ("BUNDLE", "A bundle: its members are pins of their own names"),
+        ], **p),
+    ]
+
+
+def _library_classes():
+    library = imported_class(
+        "StaLibrary",
+        "A Liberty library read by sta_read_liberty; deleting it deletes its cells",
+        [
+            Field(name="name", description="The library's name", type="str", example="slow", index=True, read_only=True),
+            _f("file", "str", "slow.lib", "The file it was read from"),
+            _f("delay_model", "str", "table_lookup", "Liberty delay_model"),
+            _f("time_unit", "time", 1e-12, "The library's time unit"),
+            _f("capacitance_unit", "capacitance", 1e-15, "The library's capacitance unit"),
+            _f("voltage_unit", "voltage", 0.001, "The library's voltage unit"),
+            _f("current_unit", "current", 1e-06, "The library's current unit"),
+            _f("resistance_unit", "resistance", 1.0, "The library's pulling resistance unit"),
+            _f("power_unit", "power", 1e-06, "The library's leakage power unit"),
+            _f("distance_unit", "double", 1e-3, "The library's distance unit, in metres"),
+            _f("nom_process", "double", 1.5, "Nominal process"),
+            _f("nom_voltage", "voltage", 0.9, "Nominal voltage"),
+            _f("nom_temperature", "double", 125.0, "Nominal temperature (degrees C)"),
+            _f("input_threshold_pct_rise", "double", 40.0, "Rising input delay threshold (%)"),
+            _f("input_threshold_pct_fall", "double", 40.0, "Falling input delay threshold (%)"),
+            _f("output_threshold_pct_rise", "double", 40.0, "Rising output delay threshold (%)"),
+            _f("output_threshold_pct_fall", "double", 40.0, "Falling output delay threshold (%)"),
+            _f("slew_lower_threshold_pct_rise", "double", 10.0, "Lower rising slew threshold (%)"),
+            _f("slew_lower_threshold_pct_fall", "double", 10.0, "Lower falling slew threshold (%)"),
+            _f("slew_upper_threshold_pct_rise", "double", 90.0, "Upper rising slew threshold (%)"),
+            _f("slew_upper_threshold_pct_fall", "double", 90.0, "Upper falling slew threshold (%)"),
+            _f("slew_derate_from_library", "double", 0.5, "Scales library transitions to the slew thresholds"),
+            _f("default_max_transition", "time", 1e-9, "Default max_transition", is_optional=True),
+            _f("default_max_capacitance", "capacitance", 1e-13, "Default max_capacitance", is_optional=True),
+            _f("default_max_fanout", "double", 8.0, "Default max_fanout", is_optional=True),
+            _f("default_fanout_load", "double", 2.0, "Default fanout_load", is_optional=True),
+            _f("default_input_pin_cap", "capacitance", 1e-15, "Default input pin capacitance", is_optional=True),
+            _f("default_output_pin_cap", "capacitance", 1e-15, "Default output pin capacitance", is_optional=True),
+            _f("default_inout_pin_cap", "capacitance", 1e-15, "Default inout pin capacitance", is_optional=True),
+            _f("default_wire_load", "str", "5K", "Default wire load"),
+            _f("default_wire_load_mode", "str", "top", "Default wire load mode"),
+            _f("default_wire_load_selection", "str", "sel", "Default wire load selection"),
+            _f("default_operating_conditions", "str", "typical", "Default operating conditions"),
+            _f("k_factor_names", "str", "k_volt_cell_rise", "k-factor attributes, in file order", is_list=True),
+            _f("k_factor_values", "double", 0.1, "Their values, in the same order", is_list=True),
+            _f("unsupported_attributes", "str", "pin/internal_power", "Groups and attributes STA doesn't model, as parent/name", is_list=True),
+            _f("unsupported_counts", "int", 2, "How often each was seen, in the same order", is_list=True),
+            _children("cells", "StaLibCell", "The library's cells"),
+            _children("operating_conditions", "StaLibOperatingConditions", "Its operating_conditions groups"),
+            _children("wire_loads", "StaWireLoad", "Its wire_load groups"),
+            _children("wire_load_selections", "StaWireLoadSelection", "Its wire_load_selection groups"),
+        ],
+        tcl_delete=True,
+        tcl_plural="sta_libraries",
+    )
+    operating_conditions = imported_class(
+        "StaLibOperatingConditions",
+        "A library's operating_conditions group",
+        [
+            Field(name="library", description="Its library", type="StaLibrary", parent="operating_conditions"),
+            Field(name="name", description="Its name", type="str", example="worst", index=True, unique_per_parent=True, read_only=True),
+            _f("process", "double", 1.2, "Process"),
+            _f("voltage", "voltage", 0.81, "Voltage"),
+            _f("temperature", "double", 125.0, "Temperature (degrees C)"),
+            _f("tree_type", "str", "balanced_tree", "Wire tree type"),
+        ],
+        tcl_plural="sta_lib_operating_conditions",
+    )
+    wire_load = imported_class(
+        "StaWireLoad",
+        "A library's wire_load group",
+        [
+            Field(name="library", description="Its library", type="StaLibrary", parent="wire_loads"),
+            Field(name="name", description="Its name", type="str", example="5K", index=True, unique_per_parent=True, read_only=True),
+            _f("resistance", "double", 1e3, "Resistance per unit length, in the library's units"),
+            _f("capacitance", "double", 1e-15, "Capacitance per unit length, in the library's units"),
+            _f("area", "double", 0.5, "Area per unit length"),
+            _f("slope", "double", 2.0, "Length per fanout beyond the table"),
+            _f("fanouts", "int", 3, "fanout_length fanouts", is_list=True),
+            _f("lengths", "double", 4.5, "fanout_length lengths (library distance units)", is_list=True),
+        ],
+    )
+    wire_load_selection = imported_class(
+        "StaWireLoadSelection",
+        "A library's wire_load_selection group: wire loads by design area",
+        [
+            Field(name="library", description="Its library", type="StaLibrary", parent="wire_load_selections"),
+            Field(name="name", description="Its name", type="str", example="sel", index=True, unique_per_parent=True, read_only=True),
+            _f("min_areas", "double", 10.0, "Each row's smallest area", is_list=True),
+            _f("max_areas", "double", 100.0, "Each row's largest area", is_list=True),
+            _f("wire_loads", "str", "5K", "Each row's wire load", is_list=True),
+        ],
+    )
+    cell = imported_class(
+        "StaLibCell",
+        "A library cell",
+        [
+            Field(name="library", description="Its library", type="StaLibrary", parent="cells"),
+            Field(name="name", description="Its name", type="str", example="INV_X1", index=True, unique_per_parent=True, read_only=True),
+            _f("area", "double", 1.5, "Area"),
+            _f("dont_use", "bool", True, "dont_use"),
+            _f("dont_touch", "bool", True, "dont_touch"),
+            _f("is_macro", "bool", True, "is_macro_cell"),
+            _f("is_pad", "bool", True, "pad_cell"),
+            _f("footprint", "str", "inv", "cell_footprint"),
+            _children("pins", "StaLibPin", "Its pins; a bus's bits are pins named NAME[i]"),
+            _children("pin_groups", "StaLibPinGroup", "Its buses and bundles"),
+            _children("pg_pins", "StaLibPgPin", "Its power and ground pins"),
+            _children("arcs", "StaLibArc", "Its timing arcs"),
+        ],
+    )
+    pin = imported_class(
+        "StaLibPin",
+        "A library cell's pin, or one bit of a bus",
+        [
+            Field(name="cell", description="Its cell", type="StaLibCell", parent="pins"),
+            Field(name="name", description="Its name (NAME[i] for a bus bit)", type="str", example="A", index=True, unique_per_parent=True, read_only=True),
+            _f("direction", "StaPinDirection", "OUTPUT", "Direction"),
+            _f("bus", "str", "D", "The bus or bundle it belongs to, if any"),
+            _f("bit", "int", 3, "Its bit in the bus (-1 when not a bus bit)", default=-1),
+            _f("capacitance", "capacitance", 2e-15, "capacitance"),
+            _f("rise_capacitance", "capacitance", 2e-15, "rise_capacitance (capacitance when not given)"),
+            _f("fall_capacitance", "capacitance", 2e-15, "fall_capacitance (capacitance when not given)"),
+            _f("rise_capacitance_min", "capacitance", 1e-15, "rise_capacitance_range low end", is_optional=True),
+            _f("rise_capacitance_max", "capacitance", 3e-15, "rise_capacitance_range high end", is_optional=True),
+            _f("fall_capacitance_min", "capacitance", 1e-15, "fall_capacitance_range low end", is_optional=True),
+            _f("fall_capacitance_max", "capacitance", 3e-15, "fall_capacitance_range high end", is_optional=True),
+            _f("max_capacitance", "capacitance", 1e-13, "max_capacitance", is_optional=True),
+            _f("min_capacitance", "capacitance", 1e-16, "min_capacitance", is_optional=True),
+            _f("max_transition", "time", 1e-9, "max_transition", is_optional=True),
+            _f("min_transition", "time", 1e-12, "min_transition", is_optional=True),
+            _f("max_fanout", "double", 8.0, "max_fanout", is_optional=True),
+            _f("min_fanout", "double", 1.0, "min_fanout", is_optional=True),
+            _f("fanout_load", "double", 2.0, "fanout_load", is_optional=True),
+            _f("function", "str", "!A", "function"),
+            _f("three_state", "str", "!EN", "three_state"),
+            _f("is_clock", "bool", True, "clock : true"),
+            _f("related_power_pin", "str", "VDD", "related_power_pin"),
+            _f("related_ground_pin", "str", "VSS", "related_ground_pin"),
+            _f("min_pulse_width_high", "time", 1e-10, "min_pulse_width_high", is_optional=True),
+            _f("min_pulse_width_low", "time", 1e-10, "min_pulse_width_low", is_optional=True),
+            _f("min_period", "time", 1e-9, "min_period", is_optional=True),
+        ],
+    )
+    pin_group = imported_class(
+        "StaLibPinGroup",
+        "A cell's bus or bundle; its bits or members are pins of the cell",
+        [
+            Field(name="cell", description="Its cell", type="StaLibCell", parent="pin_groups"),
+            Field(name="name", description="Its name", type="str", example="D", index=True, unique_per_parent=True, read_only=True),
+            _f("kind", "StaPinGroupKind", "BUNDLE", "Bus or bundle"),
+            _f("bus_type", "str", "bus4", "A bus's bus_type"),
+            _f("bit_from", "int", 3, "A bus's first bit"),
+            _f("bit_to", "int", 3, "A bus's last bit"),
+            _f("direction", "StaPinDirection", "OUTPUT", "Direction"),
+            _f("members", "str", "D[0]", "Its pins' names, in order", is_list=True),
+        ],
+    )
+    pg_pin = imported_class(
+        "StaLibPgPin",
+        "A cell's power or ground pin",
+        [
+            Field(name="cell", description="Its cell", type="StaLibCell", parent="pg_pins"),
+            Field(name="name", description="Its name", type="str", example="VDD", index=True, unique_per_parent=True, read_only=True),
+            _f("pg_type", "str", "primary_power", "pg_type"),
+            _f("voltage_name", "str", "VDD", "voltage_name"),
+        ],
+    )
+    arc = imported_class(
+        "StaLibArc",
+        "A timing arc: one related pin to one pin of a timing group",
+        [
+            Field(name="cell", description="Its cell", type="StaLibCell", parent="arcs"),
+            _f("from_pin", "StaLibPin", None, "The related pin", is_optional=True),
+            _f("to_pin", "StaLibPin", None, "The pin the timing group is in"),
+            _f("related_output_pin", "StaLibPin", None, "related_output_pin, for multi-output cells", is_optional=True),
+            _f("timing_type", "StaTimingType", "RISING_EDGE", "timing_type"),
+            _f("timing_sense", "StaTimingSense", "NEGATIVE_UNATE", "timing_sense"),
+            _f("when", "str", "!B", "when"),
+            _f("sdf_cond", "str", "B == 1'b0", "sdf_cond"),
+            _f("mode_name", "str", "test", "mode: its mode group"),
+            _f("mode_value", "str", "scan", "mode: its value"),
+            _children("tables", "StaLibTable", "Its tables"),
+        ],
+    )
+    table = imported_class(
+        "StaLibTable",
+        "A lookup table of an arc; values are SI, row-major over index_1, index_2, index_3",
+        [
+            Field(name="arc", description="Its arc", type="StaLibArc", parent="tables"),
+            _f("kind", "StaTableKind", "CELL_FALL", "What it holds"),
+            _f("template_name", "str", "delay_5x5", "Its lu_table_template (empty for a scalar)"),
+            _f("variable_1", "StaTableVariable", "INPUT_NET_TRANSITION", "index_1's variable"),
+            _f("variable_2", "StaTableVariable", "TOTAL_OUTPUT_NET_CAPACITANCE", "index_2's variable"),
+            _f("variable_3", "StaTableVariable", "TIME", "index_3's variable"),
+            _f("index_1", "double", 1e-11, "index_1 (SI)", is_list=True, shared_array=True),
+            _f("index_2", "double", 1e-15, "index_2 (SI)", is_list=True, shared_array=True),
+            _f("index_3", "double", 1e-9, "index_3 (SI)", is_list=True, shared_array=True),
+            _f("values", "double", 1e-11, "values (SI)", is_list=True, shared_array=True),
+        ],
+    )
+    return [library, operating_conditions, wire_load, wire_load_selection, cell, pin, pin_group, pg_pin, arc, table]
+
+
 def extend(schema):
-    classes = _analysis_enums() + [_analysis()]
+    classes = _analysis_enums() + [_analysis()] + _library_enums() + _library_classes()
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

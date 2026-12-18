@@ -4,6 +4,27 @@
 
 namespace sta::incremental
 {
+    bool is_library_class(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        switch (klass)
+        {
+        case K::StaLibrary:
+        case K::StaLibOperatingConditions:
+        case K::StaWireLoad:
+        case K::StaWireLoadSelection:
+        case K::StaLibCell:
+        case K::StaLibPin:
+        case K::StaLibPinGroup:
+        case K::StaLibPgPin:
+        case K::StaLibArc:
+        case K::StaLibTable:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     void ChangeTracker::note(const le::ext::MutationEvent &event)
     {
         std::lock_guard lock(mutex_);
@@ -12,12 +33,17 @@ namespace sta::incremental
         // STA's own classes are classified as they arrive, so the flag survives
         // the entries being dropped below.
         for (const le::ChangeLogEntry &change : event.changes)
+        {
             if (change.klass == le::ChangeKlass::StaAnalysis)
                 pending_.options_changed = true;
+            else if (is_library_class(change.klass))
+                pending_.libraries_changed = true;
+        }
         if (event.everything || pending_.entries.size() + event.changes.size() > max_entries)
         {
             pending_.everything = true;
             pending_.options_changed = true;
+            pending_.libraries_changed = true;
             pending_.entries = {};
             return;
         }

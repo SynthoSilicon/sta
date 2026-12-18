@@ -4,6 +4,36 @@
 
 namespace sta
 {
+    void Engine::note_changes(const le::ext::MutationEvent &event)
+    {
+        changes_.note(event);
+        bool library = event.everything, updated = event.everything;
+        for (const le::ChangeLogEntry &change : event.changes)
+            if (incremental::is_library_class(change.klass))
+            {
+                library = true;
+                if (change.op == le::ChangeOp::UPDATE || change.op == le::ChangeOp::NOTE)
+                    updated = true;
+            }
+        if (!library)
+            return;
+        std::lock_guard lock(libraries_mutex_);
+        libraries_dirty_ = true;
+        libraries_updated_ = libraries_updated_ || updated;
+    }
+
+    std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root)
+    {
+        std::lock_guard lock(libraries_mutex_);
+        if (libraries_dirty_ || !libraries_)
+        {
+            libraries_ = liberty::CompiledLibraries::compile(root, libraries_.get(), libraries_updated_);
+            libraries_dirty_ = false;
+            libraries_updated_ = false;
+        }
+        return libraries_;
+    }
+
     std::shared_ptr<Engine> engine(le::ext::ExtensionContext &ctx)
     {
         return ctx.with_data<SessionHolder>(

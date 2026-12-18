@@ -1,0 +1,1485 @@
+#include "liberty/builder.hpp"
+
+#include "util/units.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cctype>
+#include <charconv>
+#include <cstdint>
+#include <format>
+#include <map>
+#include <optional>
+#include <set>
+#include <unordered_map>
+#include <utility>
+
+namespace sta::liberty
+{
+    namespace
+    {
+        using util::Quantity;
+
+        constexpr std::string_view unknown_template_id = "STA-LIB-007";
+        constexpr std::string_view bad_table_id = "STA-LIB-008";
+        constexpr std::string_view bad_unit_id = "STA-LIB-009";
+        constexpr std::string_view unknown_pin_id = "STA-LIB-010";
+        constexpr std::string_view duplicate_library_id = "STA-LIB-011";
+        constexpr std::string_view bad_value_id = "STA-LIB-012";
+        constexpr std::string_view refused_id = "STA-LIB-013";
+
+        std::string upper(std::string_view text)
+        {
+            std::string out(text);
+            for (char &c : out)
+                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            return out;
+        }
+
+        std::string trim(std::string_view text)
+        {
+            while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+                text.remove_prefix(1);
+            while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+                text.remove_suffix(1);
+            return std::string(text);
+        }
+
+        /// Names in a related_pin-style list: spaces and/or commas.
+        std::vector<std::string> split_names(std::string_view text)
+        {
+            std::vector<std::string> out;
+            std::string current;
+            for (char c : text)
+            {
+                if (std::isspace(static_cast<unsigned char>(c)) || c == ',')
+                {
+                    if (!current.empty())
+                        out.push_back(std::move(current)), current.clear();
+                }
+                else
+                    current += c;
+            }
+            if (!current.empty())
+                out.push_back(std::move(current));
+            return out;
+        }
+
+        // What a table axis's values are measured in.
+        enum class AxisUnit
+        {
+            none,
+            time,
+            capacitance,
+            voltage,
+            distance,
+        };
+
+        AxisUnit axis_unit(le::StaTableVariable variable)
+        {
+            using V = le::StaTableVariable;
+            switch (variable)
+            {
+            case V::INPUT_NET_TRANSITION:
+            case V::RELATED_PIN_TRANSITION:
+            case V::CONSTRAINED_PIN_TRANSITION:
+            case V::INPUT_TRANSITION_TIME:
+            case V::TIME:
+            case V::INPUT_NOISE_WIDTH:
+                return AxisUnit::time;
+            case V::TOTAL_OUTPUT_NET_CAPACITANCE:
+            case V::RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE:
+            case V::OUTPUT_NET_WIRE_CAP:
+            case V::OUTPUT_NET_PIN_CAP:
+                return AxisUnit::capacitance;
+            case V::INPUT_NOISE_HEIGHT:
+            case V::INPUT_VOLTAGE:
+            case V::OUTPUT_VOLTAGE:
+                return AxisUnit::voltage;
+            case V::OUTPUT_NET_LENGTH:
+            case V::PATH_DISTANCE:
+                return AxisUnit::distance;
+            case V::NONE:
+            case V::NORMALIZED_VOLTAGE:
+            case V::PATH_DEPTH:
+                return AxisUnit::none;
+            }
+            return AxisUnit::none;
+        }
+
+        // The table groups of a timing group that STA-011 builds; every one
+        // holds times.
+        const std::map<std::string, le::StaTableKind, std::less<>> &table_kinds()
+        {
+            using K = le::StaTableKind;
+            static const std::map<std::string, K, std::less<>> kinds{
+                {"cell_rise", K::CELL_RISE},
+                {"cell_fall", K::CELL_FALL},
+                {"rise_transition", K::RISE_TRANSITION},
+                {"fall_transition", K::FALL_TRANSITION},
+                {"rise_constraint", K::RISE_CONSTRAINT},
+                {"fall_constraint", K::FALL_CONSTRAINT},
+                {"rise_propagation", K::RISE_PROPAGATION},
+                {"fall_propagation", K::FALL_PROPAGATION},
+                {"retaining_rise", K::RETAINING_RISE},
+                {"retaining_fall", K::RETAINING_FALL},
+                {"retain_rise_slew", K::RETAIN_RISE_SLEW},
+                {"retain_fall_slew", K::RETAIN_FALL_SLEW},
+            };
+            return kinds;
+        }
+
+        struct Template
+        {
+            std::array<le::StaTableVariable, 3> variables{le::StaTableVariable::NONE, le::StaTableVariable::NONE,
+                                                         le::StaTableVariable::NONE};
+            // In the library's units, as written.
+            std::array<std::vector<double>, 3> index;
+            // A variable STA doesn't model (power, routing, DFM), if any.
+            std::string unsupported_variable;
+        };
+
+        // An attribute as written, applied once the cell is complete.
+        struct Attribute
+        {
+            std::string name;
+            std::vector<std::string> values;
+            int line = 0;
+        };
+
+        struct TableSpec
+        {
+            le::StaTableKind kind{};
+            std::string template_name;
+            std::array<std::optional<std::string>, 3> index;
+            std::vector<std::string> values;
+            int line = 0;
+        };
+
+        struct TimingSpec
+        {
+            std::vector<Attribute> attributes;
+            std::vector<TableSpec> tables;
+            int line = 0;
+        };
+
+        // A pin group (or the pin attributes of a bus or bundle): which pins
+        // it names, its attributes and its timing groups.
+        struct PinSpec
+        {
+            std::vector<std::string> names;
+            std::vector<Attribute> attributes;
+            std::vector<TimingSpec> timings;
+            int line = 0;
+        };
+
+        struct BusSpec
+        {
+            le::StaPinGroupKind kind = le::StaPinGroupKind::BUS;
+            std::string name;
+            std::string bus_type;
+            std::vector<std::string> members;
+            PinSpec own;               // the bus's or bundle's own attributes and timings
+            std::vector<PinSpec> pins; // pin groups inside it
+            int line = 0;
+        };
+
+        struct BusType
+        {
+            int from = 0;
+            int to = 0;
+        };
+
+        struct CellSpec
+        {
+            CellBuild build;
+            std::vector<PinSpec> pins;
+            std::vector<BusSpec> buses;
+            std::map<std::string, BusType, std::less<>> types;
+            int line = 0;
+        };
+
+        // Shares equal arrays: one SharedArray per distinct content.
+        class ArrayPool
+        {
+        public:
+            le::SharedArray<double> get(std::vector<double> values)
+            {
+                std::uint64_t hash = 1469598103934665603ULL;
+                for (double v : values)
+                    hash = (hash ^ std::bit_cast<std::uint64_t>(v)) * 1099511628211ULL;
+                auto &bucket = arrays_[hash];
+                for (const le::SharedArray<double> &array : bucket)
+                    if (std::equal(array.begin(), array.end(), values.begin(), values.end()))
+                        return array;
+                bucket.emplace_back(values);
+                return bucket.back();
+            }
+
+        private:
+            std::unordered_map<std::uint64_t, std::vector<le::SharedArray<double>>> arrays_;
+        };
+
+        enum class Ctx
+        {
+            top,
+            library,
+            templ,
+            operating_conditions,
+            wire_load,
+            wire_load_selection,
+            type,
+            cell,
+            pin,
+            bus,
+            timing,
+            table,
+            pg_pin,
+            skip,
+        };
+
+        class Builder : public Visitor
+        {
+        public:
+            explicit Builder(BuildResult &result) : result_(result) {}
+
+            void begin_group(std::string_view name, std::span<const Value> args, const Location &loc) override
+            {
+                const Ctx parent = stack_.empty() ? Ctx::top : stack_.back();
+                if (parent == Ctx::skip)
+                    return stack_.push_back(Ctx::skip);
+                Ctx ctx = Ctx::skip;
+                const std::string arg0 = args.empty() ? std::string() : std::string(args[0].text);
+                switch (parent)
+                {
+                case Ctx::top:
+                    if (name == "library")
+                    {
+                        start_library(arg0, loc);
+                        ctx = Ctx::library;
+                    }
+                    else
+                        unsupported("", name);
+                    break;
+                case Ctx::library:
+                    ctx = library_group(name, arg0, loc);
+                    break;
+                case Ctx::cell:
+                    ctx = cell_group(name, args, loc);
+                    break;
+                case Ctx::bus:
+                    if (name == "pin")
+                    {
+                        bus().pins.push_back(PinSpec{names(args), {}, {}, loc.line});
+                        pin_ = &bus().pins.back();
+                        ctx = Ctx::pin;
+                    }
+                    else if (name == "timing")
+                        ctx = start_timing(bus().own, loc);
+                    else
+                        ctx = skip_group(bus_kind_name(), name);
+                    break;
+                case Ctx::pin:
+                    if (name == "timing")
+                        ctx = start_timing(*pin_, loc);
+                    else
+                        ctx = skip_group("pin", name);
+                    break;
+                case Ctx::timing:
+                    if (auto kind = table_kinds().find(name); kind != table_kinds().end())
+                    {
+                        timing_->tables.push_back(TableSpec{kind->second, arg0, {}, {}, loc.line});
+                        ctx = Ctx::table;
+                    }
+                    else
+                        ctx = skip_group("timing", name);
+                    break;
+                default:
+                    ctx = skip_group(context_name(parent), name);
+                    break;
+                }
+                stack_.push_back(ctx);
+            }
+
+            void end_group(const Location &) override
+            {
+                if (stack_.empty())
+                    return;
+                const Ctx ctx = stack_.back();
+                stack_.pop_back();
+                switch (ctx)
+                {
+                case Ctx::library:
+                    finish_library(*library_);
+                    library_ = nullptr;
+                    break;
+                case Ctx::type:
+                    in_cell_type_ = false;
+                    break;
+                case Ctx::cell:
+                    finish_cell();
+                    break;
+                case Ctx::pin:
+                    pin_ = stack_.back() == Ctx::bus ? &bus().own : nullptr;
+                    break;
+                case Ctx::timing:
+                    timing_ = nullptr;
+                    break;
+                default:
+                    break;
+                }
+            }
+
+            void simple(std::string_view name, const Value &value, const Location &loc) override
+            {
+                attribute(name, std::vector<std::string>{std::string(value.text)}, loc);
+            }
+
+            void complex(std::string_view name, std::span<const Value> values, const Location &loc) override
+            {
+                std::vector<std::string> texts;
+                for (const Value &value : values)
+                    texts.emplace_back(value.text);
+                attribute(name, std::move(texts), loc);
+            }
+
+            void set_file(std::string_view file) { file_ = file; }
+
+        private:
+            // ---- errors and unsupported attributes ----
+
+            void error(std::string_view id, int line, std::string text)
+            {
+                result_.errors.push_back(Error{std::string(id), std::format("{}:{}: {}", file_, line, text)});
+            }
+
+            void unsupported(std::string_view parent, std::string_view name)
+            {
+                if (!library_)
+                    return;
+                std::string key = parent.empty() ? std::string(name) : std::format("{}/{}", parent, name);
+                ++unsupported_[std::move(key)];
+            }
+
+            Ctx skip_group(std::string_view parent, std::string_view name)
+            {
+                // Power groups are parsed and dropped; everything else STA
+                // doesn't model is counted.
+                if (name != "internal_power" && name != "leakage_power")
+                    unsupported(parent, name);
+                return Ctx::skip;
+            }
+
+            static std::string_view context_name(Ctx ctx)
+            {
+                switch (ctx)
+                {
+                case Ctx::library: return "library";
+                case Ctx::templ: return "lu_table_template";
+                case Ctx::operating_conditions: return "operating_conditions";
+                case Ctx::wire_load: return "wire_load";
+                case Ctx::wire_load_selection: return "wire_load_selection";
+                case Ctx::type: return "type";
+                case Ctx::cell: return "cell";
+                case Ctx::pin: return "pin";
+                case Ctx::bus: return "bus";
+                case Ctx::timing: return "timing";
+                case Ctx::table: return "table";
+                case Ctx::pg_pin: return "pg_pin";
+                default: return "";
+                }
+            }
+
+            std::string_view bus_kind_name() { return bus().kind == le::StaPinGroupKind::BUS ? "bus" : "bundle"; }
+
+            std::optional<double> number(std::string_view text, int line, std::string_view what)
+            {
+                const Value value{text, false};
+                if (auto n = value.number())
+                    return n;
+                error(bad_value_id, line, std::format("{} must be a number, not '{}'", what, text));
+                return std::nullopt;
+            }
+
+            std::optional<bool> boolean(std::string_view text, int line, std::string_view what)
+            {
+                const std::string word = upper(trim(text));
+                if (word == "TRUE")
+                    return true;
+                if (word == "FALSE")
+                    return false;
+                error(bad_value_id, line, std::format("{} must be true or false, not '{}'", what, text));
+                return std::nullopt;
+            }
+
+            std::optional<std::vector<double>> numbers(std::string_view text, int line, std::string_view what)
+            {
+                std::vector<double> out;
+                if (parse_numbers(text, out))
+                    return out;
+                error(bad_value_id, line, std::format("{} must be a list of numbers, not '{}'", what, text));
+                return std::nullopt;
+            }
+
+            // ---- the library ----
+
+            void start_library(const std::string &name, const Location &)
+            {
+                result_.libraries.emplace_back();
+                library_ = &result_.libraries.back();
+                le::StaLibraryData &data = library_->data;
+                data.name = name;
+                data.file = std::string(file_);
+                // Liberty's defaults for a library that doesn't state them.
+                data.time_unit = 1e-9;
+                data.capacitance_unit = 1e-12;
+                data.voltage_unit = 1.0;
+                data.current_unit = 1e-3;
+                data.resistance_unit = 1e3;
+                data.power_unit = 1e-9;
+                data.distance_unit = 1e-6;
+                data.input_threshold_pct_rise = data.input_threshold_pct_fall = 50;
+                data.output_threshold_pct_rise = data.output_threshold_pct_fall = 50;
+                data.slew_lower_threshold_pct_rise = data.slew_lower_threshold_pct_fall = 20;
+                data.slew_upper_threshold_pct_rise = data.slew_upper_threshold_pct_fall = 80;
+                data.slew_derate_from_library = 1.0;
+                templates_.clear();
+                bus_types_.clear();
+                unsupported_.clear();
+                pending_.clear();
+            }
+
+            Ctx library_group(std::string_view name, const std::string &arg0, const Location &loc)
+            {
+                if (name == "cell")
+                {
+                    cell_ = CellSpec{};
+                    cell_.build.data.name = arg0;
+                    cell_.line = loc.line;
+                    cell_.types = bus_types_;
+                    return Ctx::cell;
+                }
+                if (name.ends_with("_template") && name != "power_lut_template")
+                {
+                    template_name_ = arg0;
+                    templates_[arg0] = Template{};
+                    return Ctx::templ;
+                }
+                if (name == "operating_conditions")
+                {
+                    le::StaLibOperatingConditionsData data{};
+                    data.name = arg0;
+                    library_->operating_conditions.push_back(std::move(data));
+                    return Ctx::operating_conditions;
+                }
+                if (name == "wire_load")
+                {
+                    le::StaWireLoadData data{};
+                    data.name = arg0;
+                    library_->wire_loads.push_back(std::move(data));
+                    return Ctx::wire_load;
+                }
+                if (name == "wire_load_selection")
+                {
+                    le::StaWireLoadSelectionData data{};
+                    data.name = arg0;
+                    library_->wire_load_selections.push_back(std::move(data));
+                    return Ctx::wire_load_selection;
+                }
+                if (name == "type")
+                {
+                    type_name_ = arg0;
+                    bus_types_[arg0] = BusType{};
+                    return Ctx::type;
+                }
+                return skip_group("library", name);
+            }
+
+            // ---- cells, pins, buses ----
+
+            static std::vector<std::string> names(std::span<const Value> args)
+            {
+                std::vector<std::string> out;
+                for (const Value &arg : args)
+                    for (std::string &name : split_names(arg.text))
+                        out.push_back(std::move(name));
+                return out;
+            }
+
+            BusSpec &bus() { return cell_.buses.back(); }
+
+            Ctx cell_group(std::string_view name, std::span<const Value> args, const Location &loc)
+            {
+                const std::string arg0 = args.empty() ? std::string() : std::string(args[0].text);
+                if (name == "pin")
+                {
+                    cell_.pins.push_back(PinSpec{names(args), {}, {}, loc.line});
+                    pin_ = &cell_.pins.back();
+                    return Ctx::pin;
+                }
+                if (name == "bus" || name == "bundle")
+                {
+                    BusSpec spec;
+                    spec.kind = name == "bus" ? le::StaPinGroupKind::BUS : le::StaPinGroupKind::BUNDLE;
+                    spec.name = arg0;
+                    spec.line = loc.line;
+                    spec.own.line = loc.line;
+                    cell_.buses.push_back(std::move(spec));
+                    pin_ = &bus().own;
+                    return Ctx::bus;
+                }
+                if (name == "pg_pin")
+                {
+                    le::StaLibPgPinData data{};
+                    data.name = arg0;
+                    cell_.build.pg_pins.push_back(std::move(data));
+                    return Ctx::pg_pin;
+                }
+                if (name == "type")
+                {
+                    type_name_ = arg0;
+                    cell_.types[arg0] = BusType{};
+                    in_cell_type_ = true;
+                    return Ctx::type;
+                }
+                return skip_group("cell", name);
+            }
+
+            Ctx start_timing(PinSpec &pin, const Location &loc)
+            {
+                pin.timings.push_back(TimingSpec{{}, {}, loc.line});
+                timing_ = &pin.timings.back();
+                return Ctx::timing;
+            }
+
+            // ---- attributes ----
+
+            void attribute(std::string_view name, std::vector<std::string> values, const Location &loc)
+            {
+                if (stack_.empty() || values.empty())
+                    return;
+                const int line = loc.line;
+                switch (stack_.back())
+                {
+                case Ctx::library: library_attribute(name, values, line); break;
+                case Ctx::templ: template_attribute(name, values, line); break;
+                case Ctx::operating_conditions: operating_conditions_attribute(name, values, line); break;
+                case Ctx::wire_load: wire_load_attribute(name, values, line); break;
+                case Ctx::wire_load_selection: wire_load_selection_attribute(name, values, line); break;
+                case Ctx::type: type_attribute(name, values, line); break;
+                case Ctx::cell: cell_attribute(name, values, line); break;
+                case Ctx::pin: pin_->attributes.push_back(Attribute{std::string(name), std::move(values), line}); break;
+                case Ctx::bus:
+                    if (name == "bus_type")
+                        bus().bus_type = trim(values[0]);
+                    else if (name == "members")
+                        for (const std::string &value : values)
+                            for (std::string &member : split_names(value))
+                                bus().members.push_back(std::move(member));
+                    else
+                        bus().own.attributes.push_back(Attribute{std::string(name), std::move(values), line});
+                    break;
+                case Ctx::timing: timing_->attributes.push_back(Attribute{std::string(name), std::move(values), line}); break;
+                case Ctx::table: table_attribute(name, values, line); break;
+                case Ctx::pg_pin: pg_pin_attribute(name, values, line); break;
+                default: break;
+                }
+            }
+
+            void unit(std::string_view name, const std::string &text, Quantity quantity, double &out, int line)
+            {
+                if (auto scale = util::parse_unit(trim(text), quantity))
+                    out = *scale;
+                else
+                    error(bad_unit_id, line, std::format("{} '{}': {}", name, text, scale.error().text));
+            }
+
+            void library_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                le::StaLibraryData &data = library_->data;
+                const std::string &v = values[0];
+                auto set_number = [&](double &field)
+                {
+                    if (auto n = number(v, line, name))
+                        field = *n;
+                };
+                auto set_optional = [&](std::optional<double> &field, double scale)
+                {
+                    if (auto n = number(v, line, name))
+                        field = *n * scale;
+                };
+                static const std::map<std::string, double le::StaLibraryData::*, std::less<>> thresholds{
+                    {"input_threshold_pct_rise", &le::StaLibraryData::input_threshold_pct_rise},
+                    {"input_threshold_pct_fall", &le::StaLibraryData::input_threshold_pct_fall},
+                    {"output_threshold_pct_rise", &le::StaLibraryData::output_threshold_pct_rise},
+                    {"output_threshold_pct_fall", &le::StaLibraryData::output_threshold_pct_fall},
+                    {"slew_lower_threshold_pct_rise", &le::StaLibraryData::slew_lower_threshold_pct_rise},
+                    {"slew_lower_threshold_pct_fall", &le::StaLibraryData::slew_lower_threshold_pct_fall},
+                    {"slew_upper_threshold_pct_rise", &le::StaLibraryData::slew_upper_threshold_pct_rise},
+                    {"slew_upper_threshold_pct_fall", &le::StaLibraryData::slew_upper_threshold_pct_fall},
+                    {"slew_derate_from_library", &le::StaLibraryData::slew_derate_from_library},
+                    {"nom_process", &le::StaLibraryData::nom_process},
+                    {"nom_temperature", &le::StaLibraryData::nom_temperature},
+                };
+                if (auto it = thresholds.find(name); it != thresholds.end())
+                    return set_number(data.*(it->second));
+                if (name == "delay_model")
+                    data.delay_model = trim(v);
+                else if (name == "time_unit")
+                    unit(name, v, Quantity::time, data.time_unit, line);
+                else if (name == "voltage_unit")
+                    unit(name, v, Quantity::voltage, data.voltage_unit, line);
+                else if (name == "current_unit")
+                    unit(name, v, Quantity::current, data.current_unit, line);
+                else if (name == "pulling_resistance_unit")
+                    unit(name, v, Quantity::resistance, data.resistance_unit, line);
+                else if (name == "leakage_power_unit")
+                    unit(name, v, Quantity::power, data.power_unit, line);
+                else if (name == "capacitive_load_unit")
+                {
+                    // capacitive_load_unit (number, unit)
+                    std::optional<double> n = values.size() == 2 ? number(values[0], line, name) : std::nullopt;
+                    if (values.size() != 2)
+                        error(bad_unit_id, line, "capacitive_load_unit takes a number and a unit");
+                    double scale = 0;
+                    if (n && values.size() == 2)
+                    {
+                        unit(name, values[1], Quantity::capacitance, scale, line);
+                        if (scale > 0)
+                            data.capacitance_unit = *n * scale;
+                    }
+                }
+                else if (name == "distance_unit")
+                {
+                    // Lengths are only scaled, so parse them by hand: um, mm, m.
+                    const std::string text = trim(v);
+                    std::size_t end = 0;
+                    while (end < text.size() && (std::isdigit(static_cast<unsigned char>(text[end])) || text[end] == '.'))
+                        ++end;
+                    double count = 1;
+                    if (end > 0)
+                        std::from_chars(text.data(), text.data() + end, count);
+                    const std::string suffix = text.substr(end);
+                    static const std::map<std::string, double, std::less<>> lengths{
+                        {"m", 1.0}, {"mm", 1e-3}, {"um", 1e-6}, {"nm", 1e-9}};
+                    if (auto it = lengths.find(suffix); it != lengths.end())
+                        data.distance_unit = count * it->second;
+                    else
+                        error(bad_unit_id, line, std::format("distance_unit '{}' isn't a length", v));
+                }
+                else if (name == "nom_voltage")
+                {
+                    if (auto n = number(v, line, name))
+                        data.nom_voltage = *n; // scaled when the library ends
+                }
+                else if (name == "default_max_transition")
+                    set_optional(pending_.max_transition, 1);
+                else if (name == "default_max_capacitance")
+                    set_optional(pending_.max_capacitance, 1);
+                else if (name == "default_input_pin_cap")
+                    set_optional(pending_.input_pin_cap, 1);
+                else if (name == "default_output_pin_cap")
+                    set_optional(pending_.output_pin_cap, 1);
+                else if (name == "default_inout_pin_cap")
+                    set_optional(pending_.inout_pin_cap, 1);
+                else if (name == "default_max_fanout")
+                    set_optional(data.default_max_fanout, 1);
+                else if (name == "default_fanout_load")
+                    set_optional(data.default_fanout_load, 1);
+                else if (name == "default_wire_load")
+                    data.default_wire_load = trim(v);
+                else if (name == "default_wire_load_mode")
+                    data.default_wire_load_mode = trim(v);
+                else if (name == "default_wire_load_selection")
+                    data.default_wire_load_selection = trim(v);
+                else if (name == "default_operating_conditions")
+                    data.default_operating_conditions = trim(v);
+                else if (name.starts_with("k_"))
+                {
+                    if (auto n = number(v, line, name))
+                    {
+                        data.k_factor_names.emplace_back(name);
+                        data.k_factor_values.push_back(*n);
+                    }
+                }
+                else
+                    unsupported("library", name);
+            }
+
+            void template_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                Template &t = templates_[template_name_];
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (name == std::format("variable_{}", i + 1))
+                    {
+                        const std::string variable = trim(values[0]);
+                        if (auto v = le::sta_table_variable_from_string(upper(variable)); v && *v != le::StaTableVariable::NONE)
+                            t.variables[i] = *v;
+                        else
+                        {
+                            t.unsupported_variable = variable;
+                            unsupported("lu_table_template", variable);
+                        }
+                        return;
+                    }
+                    if (name == std::format("index_{}", i + 1))
+                    {
+                        if (auto n = numbers(values[0], line, name))
+                            t.index[i] = std::move(*n);
+                        return;
+                    }
+                }
+                unsupported("lu_table_template", name);
+            }
+
+            void operating_conditions_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                le::StaLibOperatingConditionsData &data = library_->operating_conditions.back();
+                if (name == "tree_type")
+                    data.tree_type = trim(values[0]);
+                else if (name == "process" || name == "voltage" || name == "temperature")
+                {
+                    if (auto n = number(values[0], line, name))
+                        (name == "process" ? data.process : name == "voltage" ? data.voltage : data.temperature) = *n;
+                }
+                else
+                    unsupported("operating_conditions", name);
+            }
+
+            void wire_load_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                le::StaWireLoadData &data = library_->wire_loads.back();
+                if (name == "fanout_length")
+                {
+                    if (values.size() < 2)
+                        return error(bad_value_id, line, "fanout_length takes a fanout and a length");
+                    auto fanout = number(values[0], line, name);
+                    auto length = number(values[1], line, name);
+                    if (fanout && length)
+                    {
+                        data.fanouts.push_back(static_cast<int>(*fanout));
+                        data.lengths.push_back(*length);
+                    }
+                    return;
+                }
+                double *field = name == "resistance"    ? &data.resistance
+                                : name == "capacitance" ? &data.capacitance
+                                : name == "area"        ? &data.area
+                                : name == "slope"       ? &data.slope
+                                                        : nullptr;
+                if (!field)
+                    return unsupported("wire_load", name);
+                if (auto n = number(values[0], line, name))
+                    *field = *n;
+            }
+
+            void wire_load_selection_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                le::StaWireLoadSelectionData &data = library_->wire_load_selections.back();
+                if (name != "wire_load_from_area")
+                    return unsupported("wire_load_selection", name);
+                if (values.size() != 3)
+                    return error(bad_value_id, line, "wire_load_from_area takes a minimum area, a maximum area and a wire load");
+                auto lo = number(values[0], line, name);
+                auto hi = number(values[1], line, name);
+                if (lo && hi)
+                {
+                    data.min_areas.push_back(*lo);
+                    data.max_areas.push_back(*hi);
+                    data.wire_loads.push_back(trim(values[2]));
+                }
+            }
+
+            void type_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                auto &types = in_cell_type_ ? cell_.types : bus_types_;
+                BusType &type = types[type_name_];
+                if (name == "bit_from" || name == "bit_to")
+                {
+                    if (auto n = number(values[0], line, name))
+                        (name == "bit_from" ? type.from : type.to) = static_cast<int>(*n);
+                }
+                // base_type, data_type, bit_width and downto follow from bit_from and bit_to.
+            }
+
+            void cell_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                le::StaLibCellData &data = cell_.build.data;
+                const std::string &v = values[0];
+                if (name == "area")
+                {
+                    if (auto n = number(v, line, name))
+                        data.area = *n;
+                }
+                else if (name == "dont_use" || name == "dont_touch" || name == "is_macro_cell" || name == "pad_cell")
+                {
+                    if (auto b = boolean(v, line, name))
+                        (name == "dont_use"     ? data.dont_use
+                         : name == "dont_touch" ? data.dont_touch
+                         : name == "pad_cell"   ? data.is_pad
+                                                : data.is_macro) = *b;
+                }
+                else if (name == "cell_footprint")
+                    data.footprint = trim(v);
+                else
+                    unsupported("cell", name);
+            }
+
+            void table_attribute(std::string_view name, const std::vector<std::string> &values, int line)
+            {
+                TableSpec &table = timing_->tables.back();
+                if (name == "values")
+                    table.values = values;
+                else if (name == "index_1" || name == "index_2" || name == "index_3")
+                    table.index[name.back() - '1'] = values[0];
+                else
+                    unsupported("table", name);
+                (void)line;
+            }
+
+            void pg_pin_attribute(std::string_view name, const std::vector<std::string> &values, int)
+            {
+                le::StaLibPgPinData &data = cell_.build.pg_pins.back();
+                if (name == "pg_type")
+                    data.pg_type = trim(values[0]);
+                else if (name == "voltage_name")
+                    data.voltage_name = trim(values[0]);
+                else
+                    unsupported("pg_pin", name);
+            }
+
+            // ---- finishing a cell ----
+
+            int pin_index(const std::string &name) const
+            {
+                auto it = pin_names_.find(name);
+                return it == pin_names_.end() ? -1 : it->second;
+            }
+
+            int add_pin(const std::string &name, int line)
+            {
+                if (int i = pin_index(name); i >= 0)
+                    return i;
+                le::StaLibPinData data{};
+                data.name = name;
+                data.bit = -1;
+                data.direction = le::StaPinDirection::INPUT;
+                cell_.build.pins.push_back(std::move(data));
+                (void)line;
+                const int index = static_cast<int>(cell_.build.pins.size()) - 1;
+                pin_names_[name] = index;
+                return index;
+            }
+
+            // The pins a name refers to: a pin, a bus or bundle (every bit
+            // or member), a bus bit D[3] or a range D[0:3].
+            std::vector<int> resolve(const std::string &name) const
+            {
+                if (int i = pin_index(name); i >= 0)
+                    return {i};
+                if (auto it = groups_.find(name); it != groups_.end())
+                    return it->second;
+                const std::size_t open = name.find('[');
+                if (open != std::string::npos && name.back() == ']')
+                {
+                    const std::string base = name.substr(0, open);
+                    const std::string range = name.substr(open + 1, name.size() - open - 2);
+                    const std::size_t colon = range.find(':');
+                    int a = 0, b = 0;
+                    const auto parse = [](std::string_view s, int &out)
+                    { return std::from_chars(s.data(), s.data() + s.size(), out).ec == std::errc{}; };
+                    if (colon == std::string::npos ? parse(range, a) && parse(range, b)
+                                                   : parse(std::string_view(range).substr(0, colon), a) &&
+                                                         parse(std::string_view(range).substr(colon + 1), b))
+                    {
+                        std::vector<int> out;
+                        const int step = a <= b ? 1 : -1;
+                        for (int bit = a;; bit += step)
+                        {
+                            const int i = pin_index(std::format("{}[{}]", base, bit));
+                            if (i < 0)
+                                return {};
+                            out.push_back(i);
+                            if (bit == b)
+                                break;
+                        }
+                        return out;
+                    }
+                }
+                return {};
+            }
+
+            void apply_pin_attribute(le::StaLibPinData &pin, const Attribute &a)
+            {
+                const std::string &v = a.values[0];
+                const double cap = library_->data.capacitance_unit;
+                const double time = library_->data.time_unit;
+                auto optional = [&](std::optional<double> &field, double scale)
+                {
+                    if (auto n = number(v, a.line, a.name))
+                        field = *n * scale;
+                };
+                auto range = [&](std::optional<double> &lo, std::optional<double> &hi)
+                {
+                    if (a.values.size() != 2)
+                        return error(bad_value_id, a.line, std::format("{} takes two numbers", a.name));
+                    auto x = number(a.values[0], a.line, a.name), y = number(a.values[1], a.line, a.name);
+                    if (x && y)
+                        lo = *x * cap, hi = *y * cap;
+                };
+                const std::string_view n = a.name;
+                if (n == "direction")
+                {
+                    if (auto d = le::sta_pin_direction_from_string(upper(trim(v))))
+                        pin.direction = *d;
+                    else
+                        error(bad_value_id, a.line, std::format("direction '{}' isn't input, output, inout or internal", v));
+                }
+                else if (n == "capacitance" || n == "rise_capacitance" || n == "fall_capacitance")
+                {
+                    if (auto x = number(v, a.line, n))
+                    {
+                        double &field = n == "capacitance" ? pin.capacitance : n == "rise_capacitance" ? pin.rise_capacitance : pin.fall_capacitance;
+                        field = *x * cap;
+                        if (n != "capacitance")
+                            (n == "rise_capacitance" ? rise_set_ : fall_set_) = true;
+                    }
+                }
+                else if (n == "rise_capacitance_range")
+                    range(pin.rise_capacitance_min, pin.rise_capacitance_max);
+                else if (n == "fall_capacitance_range")
+                    range(pin.fall_capacitance_min, pin.fall_capacitance_max);
+                else if (n == "max_capacitance")
+                    optional(pin.max_capacitance, cap);
+                else if (n == "min_capacitance")
+                    optional(pin.min_capacitance, cap);
+                else if (n == "max_transition")
+                    optional(pin.max_transition, time);
+                else if (n == "min_transition")
+                    optional(pin.min_transition, time);
+                else if (n == "max_fanout")
+                    optional(pin.max_fanout, 1);
+                else if (n == "min_fanout")
+                    optional(pin.min_fanout, 1);
+                else if (n == "fanout_load")
+                    optional(pin.fanout_load, 1);
+                else if (n == "min_pulse_width_high")
+                    optional(pin.min_pulse_width_high, time);
+                else if (n == "min_pulse_width_low")
+                    optional(pin.min_pulse_width_low, time);
+                else if (n == "min_period")
+                    optional(pin.min_period, time);
+                else if (n == "function")
+                    pin.function = trim(v);
+                else if (n == "three_state")
+                    pin.three_state = trim(v);
+                else if (n == "clock")
+                {
+                    if (auto b = boolean(v, a.line, n))
+                        pin.is_clock = *b;
+                }
+                else if (n == "related_power_pin")
+                    pin.related_power_pin = trim(v);
+                else if (n == "related_ground_pin")
+                    pin.related_ground_pin = trim(v);
+                else
+                    unsupported("pin", n);
+            }
+
+            // Applies a pin group's attributes to each pin it names, with
+            // the library's default capacitance where none is given.
+            void apply_pins(const std::vector<int> &pins, const std::vector<Attribute> &attributes)
+            {
+                for (int i : pins)
+                {
+                    le::StaLibPinData &pin = cell_.build.pins[i];
+                    rise_set_ = fall_set_ = false;
+                    for (const Attribute &a : attributes)
+                        apply_pin_attribute(pin, a);
+                    if (rise_set_ || fall_set_)
+                        explicit_rise_fall_.insert(i);
+                }
+            }
+
+            void finish_cell()
+            {
+                pin_names_.clear();
+                groups_.clear();
+                explicit_rise_fall_.clear();
+                CellBuild &build = cell_.build;
+
+                // Buses and bundles: their bits or members, then their own
+                // attributes, then those of the pin groups inside them.
+                for (BusSpec &bus : cell_.buses)
+                {
+                    le::StaLibPinGroupData group{};
+                    group.name = bus.name;
+                    group.kind = bus.kind;
+                    group.bus_type = bus.bus_type;
+                    std::vector<int> bits;
+                    if (bus.kind == le::StaPinGroupKind::BUS)
+                    {
+                        auto type = cell_.types.find(bus.bus_type);
+                        if (type == cell_.types.end())
+                        {
+                            error(bad_value_id, bus.line, std::format("bus {} has unknown bus_type '{}'", bus.name, bus.bus_type));
+                            continue;
+                        }
+                        group.bit_from = type->second.from;
+                        group.bit_to = type->second.to;
+                        const int step = group.bit_from <= group.bit_to ? 1 : -1;
+                        for (int bit = group.bit_from;; bit += step)
+                        {
+                            const int i = add_pin(std::format("{}[{}]", bus.name, bit), bus.line);
+                            build.pins[i].bus = bus.name;
+                            build.pins[i].bit = bit;
+                            bits.push_back(i);
+                            if (bit == group.bit_to)
+                                break;
+                        }
+                    }
+                    else
+                        for (const std::string &member : bus.members)
+                        {
+                            const int i = add_pin(member, bus.line);
+                            build.pins[i].bus = bus.name;
+                            bits.push_back(i);
+                        }
+                    for (int i : bits)
+                        group.members.push_back(build.pins[i].name);
+                    groups_[bus.name] = bits;
+                    apply_pins(bits, bus.own.attributes);
+                    for (const Attribute &a : bus.own.attributes)
+                        if (a.name == "direction")
+                            if (auto d = le::sta_pin_direction_from_string(upper(trim(a.values[0]))))
+                                group.direction = *d;
+                    for (PinSpec &pin : bus.pins)
+                        for (const std::string &name : pin.names)
+                        {
+                            std::vector<int> pins = resolve(name);
+                            if (pins.empty() && bus.kind == le::StaPinGroupKind::BUNDLE)
+                                pins = {add_pin(name, pin.line)};
+                            if (pins.empty())
+                                error(unknown_pin_id, pin.line, std::format("pin {} isn't a bit of bus {}", name, bus.name));
+                            apply_pins(pins, pin.attributes);
+                        }
+                    build.pin_groups.push_back(std::move(group));
+                }
+                for (PinSpec &pin : cell_.pins)
+                    for (const std::string &name : pin.names)
+                    {
+                        std::vector<int> pins = resolve(name);
+                        if (pins.empty())
+                            pins = {add_pin(name, pin.line)};
+                        apply_pins(pins, pin.attributes);
+                    }
+
+                // Capacitance defaults: the library's per direction, and
+                // rise and fall from capacitance when not given.
+                const le::StaLibraryData &lib = library_->data;
+                for (std::size_t i = 0; i < build.pins.size(); ++i)
+                {
+                    le::StaLibPinData &pin = build.pins[i];
+                    const bool given = has_attribute(static_cast<int>(i), "capacitance");
+                    if (!given)
+                    {
+                        const std::optional<double> &fallback = pin.direction == le::StaPinDirection::INPUT ? pending_.input_pin_cap
+                                                                : pin.direction == le::StaPinDirection::OUTPUT ? pending_.output_pin_cap
+                                                                                                               : pending_.inout_pin_cap;
+                        if (fallback)
+                            pin.capacitance = *fallback * lib.capacitance_unit;
+                    }
+                    if (!explicit_rise_fall_.contains(static_cast<int>(i)))
+                        pin.rise_capacitance = pin.fall_capacitance = pin.capacitance;
+                    else
+                    {
+                        if (!has_attribute(static_cast<int>(i), "rise_capacitance"))
+                            pin.rise_capacitance = pin.capacitance;
+                        if (!has_attribute(static_cast<int>(i), "fall_capacitance"))
+                            pin.fall_capacitance = pin.capacitance;
+                    }
+                }
+
+                // Timing groups: one arc per related pin and pin.
+                auto add_timings = [&](const std::vector<int> &to_pins, const std::vector<TimingSpec> &timings)
+                {
+                    for (const TimingSpec &timing : timings)
+                        for (int to : to_pins)
+                            add_arcs(to, timing);
+                };
+                for (BusSpec &bus : cell_.buses)
+                {
+                    if (auto it = groups_.find(bus.name); it != groups_.end())
+                        add_timings(it->second, bus.own.timings);
+                    for (PinSpec &pin : bus.pins)
+                        for (const std::string &name : pin.names)
+                            add_timings(resolve(name), pin.timings);
+                }
+                for (PinSpec &pin : cell_.pins)
+                    for (const std::string &name : pin.names)
+                        add_timings(resolve(name), pin.timings);
+
+                library_->cells.push_back(std::move(cell_.build));
+            }
+
+            bool has_attribute(int pin, std::string_view name) const
+            {
+                auto names_pin = [&](const PinSpec &spec)
+                {
+                    for (const Attribute &a : spec.attributes)
+                        if (a.name == name)
+                            for (const std::string &n : spec.names)
+                                for (int i : resolve(n))
+                                    if (i == pin)
+                                        return true;
+                    return false;
+                };
+                for (const PinSpec &spec : cell_.pins)
+                    if (names_pin(spec))
+                        return true;
+                for (const BusSpec &bus : cell_.buses)
+                {
+                    if (cell_.build.pins[pin].bus == bus.name)
+                        for (const Attribute &a : bus.own.attributes)
+                            if (a.name == name)
+                                return true;
+                    for (const PinSpec &spec : bus.pins)
+                        if (names_pin(spec))
+                            return true;
+                }
+                return false;
+            }
+
+            void add_arcs(int to, const TimingSpec &timing)
+            {
+                ArcBuild base;
+                base.to_pin = to;
+                base.data.timing_type = le::StaTimingType::COMBINATIONAL;
+                base.data.timing_sense = le::StaTimingSense::NONE;
+                std::vector<int> related;
+                bool has_related = false;
+                for (const Attribute &a : timing.attributes)
+                {
+                    const std::string &v = a.values[0];
+                    if (a.name == "related_pin" || a.name == "related_bus_pins")
+                    {
+                        has_related = true;
+                        for (const std::string &name : split_names(v))
+                        {
+                            std::vector<int> pins = resolve(name);
+                            if (pins.empty())
+                                error(unknown_pin_id, a.line, std::format("related pin {} isn't a pin of cell {}", name, cell_.build.data.name));
+                            related.insert(related.end(), pins.begin(), pins.end());
+                        }
+                    }
+                    else if (a.name == "related_output_pin")
+                    {
+                        std::vector<int> pins = resolve(trim(v));
+                        if (pins.size() != 1)
+                            error(unknown_pin_id, a.line, std::format("related_output_pin {} isn't a pin of cell {}", v, cell_.build.data.name));
+                        else
+                            base.related_output_pin = pins[0];
+                    }
+                    else if (a.name == "timing_type")
+                    {
+                        if (auto t = le::sta_timing_type_from_string(upper(trim(v))))
+                            base.data.timing_type = *t;
+                        else
+                            error(bad_value_id, a.line, std::format("timing_type '{}' isn't one STA knows", v));
+                    }
+                    else if (a.name == "timing_sense")
+                    {
+                        if (auto s = le::sta_timing_sense_from_string(upper(trim(v))); s && *s != le::StaTimingSense::NONE)
+                            base.data.timing_sense = *s;
+                        else
+                            error(bad_value_id, a.line, std::format("timing_sense '{}' isn't positive_unate, negative_unate or non_unate", v));
+                    }
+                    else if (a.name == "when")
+                        base.data.when = trim(v);
+                    else if (a.name == "sdf_cond")
+                        base.data.sdf_cond = trim(v);
+                    else if (a.name == "mode")
+                    {
+                        base.data.mode_name = trim(a.values[0]);
+                        if (a.values.size() > 1)
+                            base.data.mode_value = trim(a.values[1]);
+                    }
+                    else
+                        unsupported("timing", a.name);
+                }
+                for (const TableSpec &spec : timing.tables)
+                    if (auto table = make_table(spec))
+                        base.tables.push_back(std::move(*table));
+                if (!has_related)
+                {
+                    // No related pin: min_pulse_width, minimum_period.
+                    cell_.build.arcs.push_back(std::move(base));
+                    return;
+                }
+                for (int from : related)
+                {
+                    ArcBuild arc = base;
+                    arc.from_pin = from;
+                    cell_.build.arcs.push_back(std::move(arc));
+                }
+            }
+
+            std::optional<le::StaLibTableData> make_table(const TableSpec &spec)
+            {
+                le::StaLibTableData table{};
+                table.kind = spec.kind;
+                table.template_name = spec.template_name;
+                const le::StaLibraryData &lib = library_->data;
+                std::array<std::vector<double>, 3> index;
+                std::size_t dims = 0;
+                if (spec.template_name != "scalar")
+                {
+                    auto it = templates_.find(spec.template_name);
+                    if (it == templates_.end())
+                    {
+                        error(unknown_template_id, spec.line, std::format("table template {} isn't defined", spec.template_name));
+                        return std::nullopt;
+                    }
+                    const Template &t = it->second;
+                    if (!t.unsupported_variable.empty())
+                    {
+                        error(unknown_template_id, spec.line,
+                              std::format("table template {} has variable {}, which STA doesn't support", spec.template_name, t.unsupported_variable));
+                        return std::nullopt;
+                    }
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        if (t.variables[i] == le::StaTableVariable::NONE)
+                            break;
+                        dims = i + 1;
+                        index[i] = t.index[i];
+                        if (spec.index[i])
+                        {
+                            auto n = numbers(*spec.index[i], spec.line, std::format("index_{}", i + 1));
+                            if (!n)
+                                return std::nullopt;
+                            index[i] = std::move(*n);
+                        }
+                    }
+                    table.variable_1 = t.variables[0];
+                    table.variable_2 = t.variables[1];
+                    table.variable_3 = t.variables[2];
+                }
+                std::vector<double> values;
+                for (const std::string &row : spec.values)
+                {
+                    std::vector<double> numbers_in_row;
+                    if (!parse_numbers(row, numbers_in_row))
+                    {
+                        error(bad_table_id, spec.line, std::format("values: '{}' isn't a list of numbers", row));
+                        return std::nullopt;
+                    }
+                    values.insert(values.end(), numbers_in_row.begin(), numbers_in_row.end());
+                }
+                std::size_t expected = 1;
+                const std::array<le::StaTableVariable, 3> variables{table.variable_1, table.variable_2, table.variable_3};
+                for (std::size_t i = 0; i < dims; ++i)
+                {
+                    if (index[i].empty())
+                    {
+                        error(bad_table_id, spec.line, std::format("index_{} is missing", i + 1));
+                        return std::nullopt;
+                    }
+                    for (std::size_t j = 1; j < index[i].size(); ++j)
+                        if (!(index[i][j] > index[i][j - 1]))
+                        {
+                            error(bad_table_id, spec.line, std::format("index_{} isn't strictly increasing", i + 1));
+                            return std::nullopt;
+                        }
+                    expected *= index[i].size();
+                    const AxisUnit unit = axis_unit(variables[i]);
+                    const double scale = unit == AxisUnit::time          ? lib.time_unit
+                                         : unit == AxisUnit::capacitance ? lib.capacitance_unit
+                                         : unit == AxisUnit::voltage     ? lib.voltage_unit
+                                         : unit == AxisUnit::distance    ? lib.distance_unit
+                                                                         : 1.0;
+                    for (double &x : index[i])
+                        x *= scale;
+                }
+                if (values.size() != expected)
+                {
+                    error(bad_table_id, spec.line,
+                          std::format("{} has {} values; its indexes need {}", spec.template_name, values.size(), expected));
+                    return std::nullopt;
+                }
+                for (double &v : values)
+                    v *= lib.time_unit;
+                table.index_1 = arrays_.get(std::move(index[0]));
+                table.index_2 = arrays_.get(std::move(index[1]));
+                table.index_3 = arrays_.get(std::move(index[2]));
+                table.values = arrays_.get(std::move(values));
+                return table;
+            }
+
+            // At a library's end: scales what waited for the units and
+            // records what wasn't modelled.
+            void finish_library(LibraryBuild &library)
+            {
+                le::StaLibraryData &data = library.data;
+                data.nom_voltage *= data.voltage_unit;
+                if (pending_.max_transition)
+                    data.default_max_transition = *pending_.max_transition * data.time_unit;
+                if (pending_.max_capacitance)
+                    data.default_max_capacitance = *pending_.max_capacitance * data.capacitance_unit;
+                if (pending_.input_pin_cap)
+                    data.default_input_pin_cap = *pending_.input_pin_cap * data.capacitance_unit;
+                if (pending_.output_pin_cap)
+                    data.default_output_pin_cap = *pending_.output_pin_cap * data.capacitance_unit;
+                if (pending_.inout_pin_cap)
+                    data.default_inout_pin_cap = *pending_.inout_pin_cap * data.capacitance_unit;
+                for (le::StaLibOperatingConditionsData &oc : library.operating_conditions)
+                    oc.voltage *= data.voltage_unit;
+                for (auto &[name, count] : unsupported_)
+                {
+                    data.unsupported_attributes.push_back(name);
+                    data.unsupported_counts.push_back(count);
+                }
+            }
+
+        private:
+            struct PendingDefaults
+            {
+                std::optional<double> max_transition, max_capacitance, input_pin_cap, output_pin_cap, inout_pin_cap;
+                void clear() { *this = PendingDefaults{}; }
+            };
+
+            BuildResult &result_;
+            std::string_view file_;
+            std::vector<Ctx> stack_;
+            LibraryBuild *library_ = nullptr;
+            std::map<std::string, Template, std::less<>> templates_;
+            std::string template_name_;
+            std::map<std::string, BusType, std::less<>> bus_types_;
+            std::string type_name_;
+            bool in_cell_type_ = false;
+            std::map<std::string, int> unsupported_;
+            PendingDefaults pending_;
+            CellSpec cell_;
+            PinSpec *pin_ = nullptr;
+            TimingSpec *timing_ = nullptr;
+            ArrayPool arrays_;
+            // While finishing a cell:
+            std::unordered_map<std::string, int> pin_names_;
+            std::unordered_map<std::string, std::vector<int>> groups_;
+            std::set<int> explicit_rise_fall_;
+            bool rise_set_ = false, fall_set_ = false;
+        };
+    }
+
+    BuildResult build_text(std::string_view text, std::string_view file, const ParseOptions &options)
+    {
+        BuildResult result;
+        Builder builder(result);
+        builder.set_file(file);
+        ParseResult parsed = parse_text(text, file, builder, options);
+        result.errors.insert(result.errors.begin(), parsed.errors.begin(), parsed.errors.end());
+        return result;
+    }
+
+    Result<BuildResult> build_file(const std::string &path, const ParseOptions &options)
+    {
+        BuildResult result;
+        Builder builder(result);
+        builder.set_file(path);
+        Result<ParseResult> parsed = parse_file(path, builder, options);
+        if (!parsed)
+            return std::unexpected(parsed.error());
+        result.errors.insert(result.errors.begin(), parsed->errors.begin(), parsed->errors.end());
+        return result;
+    }
+
+    Result<le::StaLibraryId> create_library(le::ext::WriteView &view, LibraryBuild build)
+    {
+        const le::Root &root = view.root();
+        if (root.get_sta_library(root.get_sta_library_by_name(build.data.name)))
+            return fail(std::string(duplicate_library_id), std::format("library {} is already loaded", build.data.name));
+        auto library = view.create_sta_library(std::move(build.data));
+        if (!library)
+            return fail(std::string(refused_id), library.error());
+        const le::StaLibraryId lib = *library;
+        // Imported classes aren't undoable, so a failed view leaves them:
+        // delete the half-made library by hand.
+        auto undo = [&](std::string text) -> Result<le::StaLibraryId>
+        {
+            (void)view.delete_sta_library(lib);
+            return fail(std::string(refused_id), std::move(text));
+        };
+        for (auto &item : build.operating_conditions)
+            item.library = lib;
+        for (auto &item : build.wire_loads)
+            item.library = lib;
+        for (auto &item : build.wire_load_selections)
+            item.library = lib;
+        if (auto r = view.create_sta_lib_operating_conditions_batch(std::move(build.operating_conditions)); !r)
+            return undo(r.error());
+        if (auto r = view.create_sta_wire_load_batch(std::move(build.wire_loads)); !r)
+            return undo(r.error());
+        if (auto r = view.create_sta_wire_load_selection_batch(std::move(build.wire_load_selections)); !r)
+            return undo(r.error());
+
+        std::vector<le::StaLibCellData> cells;
+        cells.reserve(build.cells.size());
+        for (CellBuild &cell : build.cells)
+        {
+            cell.data.library = lib;
+            cells.push_back(std::move(cell.data));
+        }
+        auto cell_ids = view.create_sta_lib_cell_batch(std::move(cells));
+        if (!cell_ids)
+            return undo(cell_ids.error());
+
+        std::vector<le::StaLibPinData> pins;
+        std::vector<le::StaLibPinGroupData> groups;
+        std::vector<le::StaLibPgPinData> pg_pins;
+        std::vector<std::size_t> first_pin(build.cells.size());
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+        {
+            const le::StaLibCellId cell = (*cell_ids)[c];
+            first_pin[c] = pins.size();
+            for (auto &pin : build.cells[c].pins)
+                pin.cell = cell, pins.push_back(std::move(pin));
+            for (auto &group : build.cells[c].pin_groups)
+                group.cell = cell, groups.push_back(std::move(group));
+            for (auto &pg : build.cells[c].pg_pins)
+                pg.cell = cell, pg_pins.push_back(std::move(pg));
+        }
+        auto pin_ids = view.create_sta_lib_pin_batch(std::move(pins));
+        if (!pin_ids)
+            return undo(pin_ids.error());
+        if (auto r = view.create_sta_lib_pin_group_batch(std::move(groups)); !r)
+            return undo(r.error());
+        if (auto r = view.create_sta_lib_pg_pin_batch(std::move(pg_pins)); !r)
+            return undo(r.error());
+
+        std::vector<le::StaLibArcData> arcs;
+        std::vector<std::vector<le::StaLibTableData>> arc_tables;
+        for (std::size_t c = 0; c < build.cells.size(); ++c)
+            for (ArcBuild &arc : build.cells[c].arcs)
+            {
+                auto pin = [&](int i) { return i < 0 ? le::StaLibPinId{} : (*pin_ids)[first_pin[c] + i]; };
+                arc.data.cell = (*cell_ids)[c];
+                arc.data.from_pin = pin(arc.from_pin);
+                arc.data.to_pin = pin(arc.to_pin);
+                arc.data.related_output_pin = pin(arc.related_output_pin);
+                arcs.push_back(std::move(arc.data));
+                arc_tables.push_back(std::move(arc.tables));
+            }
+        auto arc_ids = view.create_sta_lib_arc_batch(std::move(arcs));
+        if (!arc_ids)
+            return undo(arc_ids.error());
+        std::vector<le::StaLibTableData> tables;
+        for (std::size_t a = 0; a < arc_tables.size(); ++a)
+            for (auto &table : arc_tables[a])
+                table.arc = (*arc_ids)[a], tables.push_back(std::move(table));
+        if (auto r = view.create_sta_lib_table_batch(std::move(tables)); !r)
+            return undo(r.error());
+        return lib;
+    }
+}
