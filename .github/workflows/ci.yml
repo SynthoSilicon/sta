@@ -17,6 +17,11 @@ env:
   # Engine itself.
   LE_WHEEL: https://github.com/SynthoSilicon/layout_engine/releases/download/v0.3.1/layout_engine_le-0.3.1-py3-none-any.whl
   CCACHE_DIR: ${{ github.workspace }}/.ccache
+  # Parallel compile jobs for `le install` and `le test`. Layout Engine's
+  # generated database code grows with every schema class: with STA-014's
+  # classes, src/api/api.cpp alone peaks at 5.7 GB, so 4 jobs (the runner's
+  # CPUs) exceed its 16 GB and systemd-oomd stops the build.
+  LE_BUILD_JOBS: 2
 
 jobs:
   build-test:

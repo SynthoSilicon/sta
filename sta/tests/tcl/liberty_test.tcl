@@ -1,4 +1,4 @@
-# Liberty libraries from Tcl (STA-011, STA-012, STA-013): sta_read_liberty, the StaLib*
+# Liberty libraries from Tcl (STA-011…STA-014): sta_read_liberty, the StaLib*
 # objects through LE's generated commands and property paths, and deleting a
 # library. Any error fails it.
 
@@ -142,3 +142,25 @@ expect "driver waveform" [get_properties [get_sta_lib_pins -of [get_sta_lib_cell
 delete_sta_library $ccs
 expect "only the NLDM library's tables left" \
     [llength [get_sta_lib_tables]] [llength [get_sta_lib_tables -of [get_sta_lib_arcs -of [get_sta_lib_cells -of sta_library:sta_tt_0p9v]]]]
+
+# LVF and AOCV data (STA-014): sigma tables keep their base kind, with a
+# statistic and sigma_type; ocv_derate groups of the library and of a cell.
+set ocv [sta_read_liberty [file join $data liberty sta_tt_0p9v_ocv.lib]]
+expect "ocv library" $ocv "sta_library:sta_tt_0p9v_ocv"
+expect "library groups" [get_properties $ocv .ocv_derates.name] {aocv_default aocv_slow lvf_distance}
+expect "defaults" [list [get_properties $ocv .default_ocv_derate_group] [get_properties $ocv .default_ocv_derate_distance_group]] \
+    {aocv_default lvf_distance}
+expect "four groups in all" [llength [get_sta_lib_ocv_derates]] 4
+set ocv_inv2 [get_sta_lib_cells -of $ocv INV_X2]
+expect "a cell's own group" [get_properties $ocv_inv2 .ocv_derates.name] aocv_local
+expect "which it names" [get_properties $ocv_inv2 .ocv_derate_group] aocv_local
+expect "factor types" [lsort [get_properties [get_sta_lib_ocv_derates -of $ocv_inv2] .tables.derate_type]] {EARLY LATE}
+set ocv_arc [lindex [get_sta_lib_arcs -of [get_sta_lib_cells -of $ocv INV_X1]] 0]
+set sigma_fall [get_sta_lib_tables -of $ocv_arc -filter {.statistic == SIGMA && .kind == CELL_FALL}]
+expect "early and late sigma" [lsort [get_properties $sigma_fall .sigma_type]] {EARLY LATE}
+expect "nominal tables unchanged" [llength [get_sta_lib_tables -of $ocv_arc -filter {.statistic == NOMINAL}]] 4
+set mux_s [get_sta_lib_arcs -of [get_sta_lib_cells -of $ocv MUX2_X1] -filter {.from_pin.name == S}]
+expect "arc depth" [get_properties $mux_s .ocv_arc_depth] 0.5
+expect "cell depth" [get_properties [get_sta_lib_cells -of $ocv AOI21_X1] .ocv_arc_depth] 2
+delete_sta_library $ocv
+expect "groups deleted with it" [get_sta_lib_ocv_derates] ""
