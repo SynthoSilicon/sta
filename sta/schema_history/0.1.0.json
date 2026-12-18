@@ -1,0 +1,333 @@
+{
+  "version": "0.1.0",
+  "fingerprint": "fa7ba4d40b0cf279",
+  "descriptor": {
+    "format": 1,
+    "name": "sta",
+    "namespace": "le",
+    "version": "0.1.0",
+    "classes": [
+      {
+        "name": "StaDelayCalcModel",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "NLDM",
+            "value": 0
+          },
+          {
+            "name": "CCS",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaWireDelayModel",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "TWO_POLE",
+            "value": 0
+          },
+          {
+            "name": "ELMORE",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaCrprMode",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "SAME_TRANSITION",
+            "value": 0
+          },
+          {
+            "name": "ANY",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaPbaMode",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "NONE",
+            "value": 0
+          },
+          {
+            "name": "PATH",
+            "value": 1
+          },
+          {
+            "name": "EXHAUSTIVE",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "name": "StaPathDelayType",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "MIN_MAX",
+            "value": 0
+          },
+          {
+            "name": "MIN",
+            "value": 1
+          },
+          {
+            "name": "MAX",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "name": "StaVoltageScaling",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "EXACT",
+            "value": 0
+          },
+          {
+            "name": "INTERPOLATE",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaAnalysis",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true
+          },
+          {
+            "name": "top",
+            "kind": "ref",
+            "type": "Design",
+            "optional": true
+          },
+          {
+            "name": "delay_calc_model",
+            "kind": "enum",
+            "type": "StaDelayCalcModel",
+            "default": "NLDM"
+          },
+          {
+            "name": "wire_delay_model",
+            "kind": "enum",
+            "type": "StaWireDelayModel",
+            "default": "TWO_POLE"
+          },
+          {
+            "name": "table_extrapolation_warn",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.25
+          },
+          {
+            "name": "coupling_cap_factor",
+            "kind": "scalar",
+            "type": "double",
+            "default": 1.0
+          },
+          {
+            "name": "timing_disable_tristate_arcs",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "liberty_k_factor_scaling",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "clock_lcm_limit",
+            "kind": "scalar",
+            "type": "int",
+            "default": 1000
+          },
+          {
+            "name": "latch_max_iterations",
+            "kind": "scalar",
+            "type": "int",
+            "default": 10
+          },
+          {
+            "name": "timing_report_unconstrained",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "crpr_enabled",
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
+          },
+          {
+            "name": "crpr_mode",
+            "kind": "enum",
+            "type": "StaCrprMode",
+            "default": "SAME_TRANSITION"
+          },
+          {
+            "name": "crpr_refine_threshold",
+            "kind": "scalar",
+            "type": "time",
+            "default": 0.0
+          },
+          {
+            "name": "aocv_enabled",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "aocv_default_distance",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.0
+          },
+          {
+            "name": "pocv_enabled",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "pocv_sigma",
+            "kind": "scalar",
+            "type": "double",
+            "default": 3.0
+          },
+          {
+            "name": "pocv_slew_variation",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "lvf_moments",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "pba_mode",
+            "kind": "enum",
+            "type": "StaPbaMode",
+            "default": "NONE"
+          },
+          {
+            "name": "pba_max_paths_per_endpoint",
+            "kind": "scalar",
+            "type": "int",
+            "default": 10000
+          },
+          {
+            "name": "si_enabled",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "si_max_iterations",
+            "kind": "scalar",
+            "type": "int",
+            "default": 2
+          },
+          {
+            "name": "si_min_coupling_ratio",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.03
+          },
+          {
+            "name": "si_max_aggressors",
+            "kind": "scalar",
+            "type": "int",
+            "default": 10
+          },
+          {
+            "name": "si_infinite_windows",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "si_noise_enabled",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "si_noise_threshold",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.3
+          },
+          {
+            "name": "voltage_scaling",
+            "kind": "enum",
+            "type": "StaVoltageScaling",
+            "default": "EXACT"
+          },
+          {
+            "name": "inc_full_threshold",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.3
+          },
+          {
+            "name": "report_significant_digits",
+            "kind": "scalar",
+            "type": "int",
+            "default": 3
+          },
+          {
+            "name": "result_retention",
+            "kind": "scalar",
+            "type": "int",
+            "default": 1
+          },
+          {
+            "name": "path_max_paths",
+            "kind": "scalar",
+            "type": "int",
+            "default": 10
+          },
+          {
+            "name": "path_nworst",
+            "kind": "scalar",
+            "type": "int",
+            "default": 1
+          },
+          {
+            "name": "path_delay_type",
+            "kind": "enum",
+            "type": "StaPathDelayType",
+            "default": "MIN_MAX"
+          },
+          {
+            "name": "max_violations",
+            "kind": "scalar",
+            "type": "int",
+            "default": 10000
+          }
+        ]
+      }
+    ]
+  },
+  "core_version": "0.57.0"
+}

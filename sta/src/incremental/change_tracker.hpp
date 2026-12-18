@@ -15,6 +15,8 @@ namespace sta::incremental
     {
         /// @brief Treat everything as changed (a file read, `link`, an overflow).
         bool everything = false;
+        /// @brief StaAnalysis changed (or everything did): re-read the options.
+        bool options_changed = false;
         std::vector<le::ChangeLogEntry> entries;
     };
 

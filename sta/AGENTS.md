@@ -62,7 +62,7 @@ started from. Add what the task needs.
   writes an extension with one of everything, each part explained in
   comments: a database class drawn in the layout, undoable edits, Tcl
   commands, a GUI window, menu item, toolbar button, shortcut, settings,
-  an overlay, a mutation listener, a resource, and C++ and Tcl tests. Copy
+  a mode with its own icon, an overlay, a mutation listener, a resource, and C++ and Tcl tests. Copy
   its patterns, renamed to `sta`/`Sta`; never add the scratch copy
   to the project.
 - **Tcl commands:** `help` and `man <command>` in `le_shell`, and
@@ -116,10 +116,22 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
 - **Units.** The database stores lengths in dbu. Convert with
   `view.units()` (`to_dbu`, `to_um`; an error until a Technology is read),
   and build shapes in microns with `view.build_shape(owner)`. Tcl commands
-  take lengths in microns.
+  take lengths in microns. Fields of type `time`, `capacitance`,
+  `resistance`, `voltage`, `current`, `power` and `frequency` are SI
+  doubles in C++ (and in a field's `example`), but Tcl, `-filter` and
+  `get_properties` use the session's user units (ns, pF, kohm, V, mA, mW,
+  MHz by default; `view.set_user_units`, Tcl `set_user_units`,
+  `report_units`). They must be on a pooled class; a list of one (also a
+  `shared_array`) converts every element.
 - **Core classes are read-only to an extension.** To attach data to a
   Layer, Net, Placement and so on, make a class of your own with `parent=`
   on theirs.
+  Parasitics live in the core `RcCorner` and `NetParasitics` classes
+  (Layout Engine's `docs/PARASITICS.md`), which extractors write and
+  timers read: don't define your own. Build one with `<le/parasitics.hpp>`'s
+  `le::ext::ParasiticsBuilder` (`add_node`, `add_pin`/`add_port`,
+  `add_resistor`, `add_capacitor`, `add_coupling`, then `create(view, ...)`
+  or `data(...)` for a batch).
 - **Compile options.** Every target compiles with `-Werror=return-type`.
   The core library (`CORE_SOURCES`) must not depend on Tcl or the GUI.
 - **Tests** are written with the code they cover, not after, and
@@ -143,17 +155,47 @@ with the `static_assert` above, and registers overlays, settings and
 mutation listeners. Third-party libraries go in `LINK`. Public headers go under
 `include/sta/`.
 
+**Parallelism.** Use oneTBB (`#include <oneapi/tbb/parallel_for.h>`)
+through `LINK le::tbb`, not your own threads: it is the TBB Layout Engine
+runs on, so `set_max_concurrency` caps your loops too.
+
 **Database classes.** `schema_ext.py` (`schema = "schema_ext.py"` in
 `[contents]`) defines `VERSION = "0.1.0"` and `extend(schema)`, appending
 `codegen.schema.Klass`es with `Field`s. Every field `create_<type>` takes
 needs an `example` that differs from its default (the build fails
 without). `index=True` on a `str` field makes it a name, unique in the
 database and the object's Tcl id; with `unique_per_parent=True` too, it's
-unique among its parent's children instead. Each class gets `<Type>Id`/`<Type>Data`/
+unique among its parent's children instead, and the id is `sta_item:NAME`
+in the current Layout/Abstract/Schematic, else `sta_item:PARENT/NAME`
+under any named parent (nesting: `sta_item:LIB/GROUP/NAME`).
+`has_current_access=True` on a class gives it `current_<type>` and lets
+its children's `sta_item:NAME` resolve within the current one. Each class gets `<Type>Id`/`<Type>Data`/
 `<Type>Changes`, parent/child navigation, delete cascades, undo, `.led`
 storage, the Properties panel, generated Tcl `get_`/`create_`/`update_`/
 `delete_<type>` commands, and generated tests. `persistent=False` keeps a
-class out of `.led` files (session only, no version bump). After adding,
+class out of `.led` files (session only, no version bump). For imported
+or computed data, `undoable=False` keeps a class out of undo history
+(validated and reported to listeners, unlike `unrecorded_root()`; its
+parents and children must match), `tcl_create`/`tcl_update`/`tcl_delete
+= False` drop a generated Tcl command, `read_only=True` drops a field's
+update flag, `registry.add_create_check<Data>`/`add_update_check`/
+`add_delete_check` add your own validation, and
+`view.create_<type>_batch(items)` makes many objects as one edit (one
+`ChangeOp::BULK` change-log entry).
+`shared_array=True` on a list of float/double/unsigned int/dbu (or a
+physical quantity type) stores an
+immutable, reference-counted `le::SharedArray<T>`: copies share it, a copy
+kept after the view closes is safe to read without the lock and never
+changes (an update stores a new array). Use it when many objects hold the
+same values (a lookup table used by every cell), when code keeps the array
+after its view closes, or for write-once, read-many data. Sharing, not
+length, gives the gain: it isn't automatic, so build one
+`le::SharedArray<T>` and pass that same value to every `create_<type>`
+(each `std::vector` or Tcl list makes its own copy). Each object holding
+its own array saves only ~8 bytes over a plain list and builds ~5% slower;
+1M objects sharing 1000 tables of 32 doubles take 8 bytes each instead of
+280 and copy 20x faster. Changing one element copies the whole array, so
+keep plain lists for data edited element by element. After adding,
 changing or removing a persistent class or field:
 - before the version's snapshot is committed or released: delete
   `schema_history/<VERSION>.json` and rebuild to re-record it;
@@ -188,7 +230,21 @@ on it. `render=` needs no schema version bump.
    fails.
 
 Take objects as core-style tokens (`layer:M1`, `net:VDD`, `sta_marker:a`)
-and resolve them with `view.resolve_token<le::NetId>(token)`. A command
+and resolve them with `view.resolve_token<le::NetId>(token)`. A netlist
+token below the current Schematic names one placement (`pin:u2/u1/A`):
+when that matters (timing, per-placement results), resolve it with
+`view.resolve_occurrence_token(token)`, which also gives the
+`le::Occurrence` (the Instances walked), and pass that occurrence to
+`view.properties`/`view.property`/`view.format_token` so what it
+references is named in the same placement. Netlist objects have a
+`full_name` (`u2/u1/A`), filterable per placement
+(`get_instances ** -filter {.full_name =~ */ICG*}`). To store a
+per-placement reference, give the field `occurrence=True` (a netlist
+class; stored as `le::OccurrenceOf<le::PinId>`, read back as the token it
+was set with); `is_list=True` on a reference field stores a list of them
+(Tcl takes a list of tokens). Both are `-filter`/property-path hops and
+`-of` axes (`get_sta_probes -of pin:u2/u1/A`), and need a
+`persistent=False` class for now. A command
 SWIG can't express goes in `le_ext_sta_init_tcl(Tcl_Interp *)` with
 `TCL_INIT`. A script extension writes only the proc layer, calling
 existing Tcl commands.
@@ -202,6 +258,35 @@ sta), `add_toolbar_button` (per interaction mode, with a `le::Icon`),
 never waits (an invalid view while an edit runs, so draw from
 `data<T>()`), and changes go through `ctx.run_tcl_command("sta_...")`, so
 they're in the console history and one undo step.
+
+**Computed properties.** A value that changes too often to store is
+computed when read: `registry.add_property<le::InstanceId>({.name =
+"sta_...", .unit, .description}, [](const le::ext::ReadView &view,
+le::InstanceId id) -> le::ext::ComputedValue {...})` in the register
+function. `get_properties`, `report_properties`, the Properties panel and
+`-filter {.sta_... > 2}` show it (on the object itself, not after a hop).
+Return `std::monostate{}` for no value. The name starts with `sta_` on a
+class you don't own (refused otherwise). The getter runs on every read,
+on the reading thread under its lock: only read, keep it cheap, and cache
+expensive results in `data<T>()` (updated by a mutation listener).
+
+**Modes.** An interactive tool (drag a region, click to place) is a mode:
+`Registry::add_mode({.name = "sta_...", .description})` in the core sources
+names it for `set_mode`/`get_mode`, and `GuiRegistry::add_mode` with the
+same name adds its button in the mode column and `on_press`/`on_drag`/
+`on_release`/`on_cancel`/`on_hover` handlers, each given a `ModeEvent`
+(dbu and micron points, the press's start, `is_click`, modifiers), and a
+`.cursor` (`ImGuiMouseCursor`; a handler changes it with
+`context.set_cursor`/`reset_cursor`). While
+it's current the core leaves the view's left button to you; edit through
+`run_tcl_command`, preview through an overlay over `with_data<T>()`, and
+land a Placement where core Move would with
+`read().snap_placement(id, wanted)`.
+Toolbar buttons and key bindings take `.mode = "sta_..."` to appear only
+in it. Your own icons: `GUI_ICONS gui/icons.svg` in `le_extension.cmake`
+(`<symbol id="cad-name">` paths, like the core sheet) generates
+`sta/icons.hpp`; `sta::icons::icon(Icon::Name)` goes wherever an
+icon is taken.
 
 **Overlays.** `registry.add_overlay(draw)` from the core sources, with
 `<le/extension_overlay.hpp>`: Blend2D drawing on the design view through
@@ -232,7 +317,13 @@ Reports panel and CSV, session only) for a check's results.
 `ext/sta/` in a bundle, at the same relative paths.
 
 **Dependencies.** Another extension goes in `[dependencies]` with a
-version constraint; it loads first and must be in the same project.
+version constraint; it loads first and must be in the same project. Its
+core library is linked into yours for you (no `LINK`): include its public
+headers (`#include <dep_ext/...>`, from its `CORE_INCLUDE`) and call its
+C++ API. Reach its per-session state with `ctx.other("dep_ext")` (an
+`std::expected` context on the same session: `->with_data<T>(...)`),
+preferably through that API; its thread rules for that state still apply.
+Two extensions can't depend on each other.
 
 ### Tests
 
@@ -282,8 +373,10 @@ Conventions (plan §4), in short:
 - **Units** (§4.2): SI internally, user units in Tcl.
 - **Parallelism** (§4.3): only through `src/util/parallel.hpp`, deterministic
   for any thread count.
-- **Persistence** (§4.4): every STA database class is `persistent=False`;
-  nothing STA computes is saved by `write_db`.
+- **Persistence** (§4.4): the user's inputs (options, corners, modes,
+  scenarios, constraints, power intent) are saved by `write_db`; libraries and
+  everything STA computes are not. Each class's kind decides it (see Database
+  classes below).
 - **Messages** (§4.5): ids `STA-<AREA>-<nnn>`, each listed in
   `docs/MESSAGES.md`.
 - **Tcl** (§4.9): STA's commands never start with `sta_get_` or
@@ -310,10 +403,46 @@ Parallel work (STA-004) goes through the engine's `util::Executor`
 Chunks depend only on `n` and `grain`, so keep any floating-point
 accumulation per chunk and combine with `reduce`. The backend is chosen by
 the `STA_PARALLEL` CMake cache variable (`auto`, `tbb`, `threads`, `serial`);
-`auto` is `threads` until Layout Engine provides `le::tbb` (LE-1). After
+`auto` is `tbb` when Layout Engine provides `le::tbb` (LE-1, which the pinned
+Layout Engine does), else `threads`. After
 changing parallel code, run the parallel tests under each backend:
 `cmake -DSTA_PARALLEL=<backend> .le/build`, then build `sta_tests` and run
 `ctest -R sta.Parallel --repeat until-fail:10`, and set it back to `auto`.
+
+Database classes (STA-006, plan §3.5, §4.4): `schema_ext.py` makes every class
+through its kind's helper, which decides whether it is saved and undoable:
+`input_class` (saved, undoable: options, corners, modes, scenarios, SDC and UPF
+constraints), `imported_class` (Liberty: session-only, not undoable) and
+`result_class` (session-only, not undoable, no Tcl create/update). The build
+fails on a class made otherwise. To add a class:
+- Name it so no generated command reads like an STA command (§4.9; the
+  `model_test.tcl` check runs over every command). Generated deletes are
+  singular (`delete_sta_clock`); set `tcl_plural` when `get_<plural>` would
+  be wrong (`sta_analyses`).
+- A saved class can't reference a session-only one: name libraries and
+  library objects by name and match them when inputs are compiled. Saved
+  occurrence references and reference lists wait for layout_engine #438.
+- Give every field an `example` that differs from its default. The generated
+  `<Type>Data` has no default member values: build defaults in C++ (as
+  `model::default_options()` does) and test them against `schema_ext.py`.
+- Register create/update checks in `model::register_checks` (they guard Tcl
+  and C++ alike) and tell the change tracker which kind of input changed
+  (`ChangeTracker::note`, like `options_changed`).
+- Document it in `docs/OBJECTS.md`.
+- A change to a saved class: until sta's first release, delete
+  `schema_history/0.1.0.json`, rebuild to re-record it, and rewrite the golden
+  files (`sta_tests --gtest_also_run_disabled_tests
+  --gtest_filter='*WriteGolden*'`, into `tests/data/led/0.1.0/`). After the
+  first release: bump `VERSION`, `le makemigration sta`, and add a golden file
+  for the new version.
+
+Options (STA-006): `model::options(root)` gives the session's options (the
+defaults when no `StaAnalysis` exists; STA makes no object until the user
+does, so saved designs only need STA when they hold STA inputs).
+`model::set_option(view, name, text)` parses and checks one, making the
+object on first use. Add an option as a field in `schema_ext.py`'s
+`_analysis()` and a row in `analysis.cpp`'s `make_table()`, then document it in
+`COMMANDS.md`.
 
 Tcl layer: SWIG functions returning `int` return 0 or 1 and record the
 reason with `sta::tcl::error()` (`tcl/sta_tcl_common.hpp`); the proc calls
@@ -335,8 +464,8 @@ as new `Variant`s, never by changing an existing library's values. The
 designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 `tests/data/sdc/`; read one with
 `read_verilog -netlist -library <lib> cells.v <design>.v` (cells.v must be in
-the same call). `get_instances **` lists only the first occurrence of a
-module instantiated twice until LE-4; walk designs to count occurrences.
+the same call). `get_instances **` lists every occurrence of a module
+instantiated twice (LE-4), each with its own path.
 
 Liberty parsing (STA-010) is `liberty::parse_file`/`parse_text` with a
 `liberty::Visitor` (`src/liberty/parser.hpp`): streaming, no syntax tree;
