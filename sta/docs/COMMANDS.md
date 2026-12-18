@@ -3,7 +3,7 @@
 Every `sta_*` Tcl command, grouped as in plan §5.15. Each pull request that adds or
 changes a command updates its entry here (a test in STA-142 compares this file with
 `help`). Objects are read and edited with Layout Engine's generated commands
-(`get_sta_<type>s`, `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>s`,
+(`get_sta_<type>s`, `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>`,
 `get_properties`, `report_properties`); those are documented in `OBJECTS.md`.
 
 Times, capacitances and other physical values are in the user units (plan §4.2);
@@ -20,6 +20,67 @@ sta_reset [-help]
 Discards the session's timing engine (compiled inputs, timing results and caches)
 and starts an empty one. Database objects are not changed, so the next query
 compiles everything from them again. Returns nothing.
+
+## Options
+
+### sta_set_option
+
+```
+sta_set_option [-help] option value
+```
+
+Sets one analysis option, a field of the one `StaAnalysis` object
+(`sta_analysis:sta`). The first call makes that object; until then every option
+has its default and the design holds no STA object. Options are saved with the
+design by `write_db`, and `undo` reverts a change (the first one deletes the
+object, putting every option back to its default). Returns nothing.
+
+Read options with `report_properties sta_analysis:sta` or
+`get_properties sta_analysis:sta .<option>`. `update_sta_analysis` changes them
+too, with the same checks; `delete_sta_analysis` restores every default.
+
+Values: `true`/`false` (or `1`/`0`, `yes`/`no`, `on`/`off`) for a switch; an
+integer or number in the range given; a choice in lower case (any case is
+accepted); a time in the user units (`report_units`). An unknown option is
+error `STA-API-004`, a bad value `STA-API-005`.
+
+| Option | Default | Values | Meaning |
+|---|---|---|---|
+| `delay_calc_model` | `nldm` | `nldm`, `ccs` | Cell delay model |
+| `wire_delay_model` | `two_pole` | `two_pole`, `elmore` | Wire delay model |
+| `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
+| `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off |
+| `timing_disable_tristate_arcs` | `false` | switch | Ignore three-state enable and disable arcs |
+| `liberty_k_factor_scaling` | `false` | switch | Scale library values by their k-factors when a corner's conditions differ from the library's |
+| `clock_lcm_limit` | `1000` | ≥ 1 | Most edges expanded to find a common period of two clocks |
+| `latch_max_iterations` | `10` | ≥ 1 | Most passes of time borrowing through latch loops |
+| `timing_report_unconstrained` | `false` | switch | Report unconstrained paths |
+| `crpr_enabled` | `true` | switch | Remove clock reconvergence pessimism |
+| `crpr_mode` | `same_transition` | `same_transition`, `any` | Which transitions CRPR credits |
+| `crpr_refine_threshold` | `0` | time | Refine CRPR exactly for endpoints with slack below this |
+| `aocv_enabled` | `false` | switch | Apply AOCV derates |
+| `aocv_default_distance` | `0` | ≥ 0 (microns) | AOCV distance when there is no placement (0: the table's first distance) |
+| `pocv_enabled` | `false` | switch | Statistical (POCV/LVF) timing |
+| `pocv_sigma` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
+| `pocv_slew_variation` | `false` | switch | Use the variation of transitions as well as of delays |
+| `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
+| `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
+| `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
+| `si_enabled` | `false` | switch | Crosstalk delta delay and slew |
+| `si_max_iterations` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
+| `si_min_coupling_ratio` | `0.03` | 0 to 1 | Ignore an aggressor whose coupling is less than this fraction of the victim's total capacitance |
+| `si_max_aggressors` | `10` | ≥ 1 | Most aggressors kept per victim net |
+| `si_infinite_windows` | `false` | switch | Treat every aggressor as switching at any time |
+| `si_noise_enabled` | `false` | switch | Glitch analysis |
+| `si_noise_threshold` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
+| `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
+| `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
+| `report_significant_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |
+| `result_retention` | `1` | ≥ 0 | How many snapshots are kept, apart from those marked keep |
+| `path_max_paths` | `10` | ≥ 1 | Paths `sta_update_timing` keeps per path group |
+| `path_nworst` | `1` | ≥ 1 | Paths `sta_update_timing` keeps per endpoint |
+| `path_delay_type` | `min_max` | `min_max`, `min`, `max` | Checks `sta_update_timing` reports |
+| `max_violations` | `10000` | ≥ 0 | Most violations `sta_update_timing` keeps per kind |
 
 ## Messages
 
