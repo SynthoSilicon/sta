@@ -456,9 +456,10 @@ reason with `sta::tcl::error()` (`tcl/sta_tcl_common.hpp`); the proc calls
 Returned strings go through `sta::tcl::result()`. Positional arguments are
 documented in `register_command_help` as `{<name> {type ...}}`.
 
-Not yet wired: printing `MessageLog` lines to the console. Lines are kept
-(`take_output()`) until the first command that reports messages
-(`sta_read_liberty`, STA-017) prints them after it runs.
+Messages: with no sink, `MessageLog` keeps printed lines; a command that
+reports messages calls `sta::_print_messages` (which prints
+`sta_take_output_cmd`) after its SWIG call and before `sta::_check`, so warnings
+appear even when it fails. `sta_read_liberty` is the first.
 
 Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
 `tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS, OCV and noise variants `sta_tt_0p9v_ccs.lib`, `sta_tt_0p9v_ocv.lib`, `sta_tt_0p9v_noise.lib` and `sta_tt_0p9v_mv.lib`, each with its coefficients as `.json`,
@@ -555,6 +556,14 @@ are checked once the cell (or, for voltages, the library) ends. Compiled:
 `CompiledLibrary::voltage(name)`. The variant `sta_tt_0p9v_mv.lib` adds the
 cells of `mv_cells()` (level shifters, isolation, header switch, retention,
 always-on, back-bias) on two supplies.
+
+Library store (STA-017, plan §5.1.8): `liberty::build_files(executor, paths,
+options)` (`src/liberty/store.hpp`) builds files in parallel, one task each,
+results in file order; `load_libraries(view, builds, paths)` checks every build
+(all errors together, a name twice is STA-LIB-011), deletes loaded libraries of
+the same names and creates the new ones in file order. `sta_read_liberty` uses
+both and reports STA-LIB-017/018. `liberty::report_library` is
+`sta_report_lib`'s text. `BuildOptions::skip_lvf` drops LVF tables.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing

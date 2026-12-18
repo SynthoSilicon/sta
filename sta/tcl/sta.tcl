@@ -138,20 +138,85 @@ register_command_help sta_set_option \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+# Prints the message lines STA kept while a command ran (MessageLog).
+proc sta::_print_messages {} {
+    puts -nonewline [sta_take_output_cmd]
+}
+
 proc sta_read_liberty {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_read_liberty \[-help\] files... - Reads Liberty libraries"
+        return "sta_read_liberty \[-help\] \[-skip kinds\] files... - Reads Liberty libraries"
     }
-    if {[llength $args] == 0} {
+    set skip {}
+    set files {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        if {$arg eq "-skip"} {
+            if {$i + 1 >= [llength $args]} {
+                error "sta_read_liberty: -skip needs a list of kinds (ccs, noise, lvf)"
+            }
+            set skip [lindex $args [incr i]]
+        } elseif {[string match -* $arg] && ![file exists $arg]} {
+            error "sta_read_liberty: unknown option $arg"
+        } else {
+            lappend files $arg
+        }
+    }
+    if {[llength $files] == 0} {
         error "sta_read_liberty: expected one or more Liberty files"
     }
-    sta::_check sta_read_liberty [sta_read_liberty_cmd $args]
+    set status [sta_read_liberty_cmd $files $skip]
+    sta::_print_messages
+    sta::_check sta_read_liberty $status
     return [sta_last_result_cmd]
 }
 register_command_help sta_read_liberty \
-    "sta_read_liberty \[-help\] files..." \
-    "Reads Liberty libraries (.lib, or .lib.gz) into StaLibrary objects and their cells, pins, arcs and tables, and returns their sta_library tokens. Libraries are read again each session: they aren't saved with the design or undoable; delete_sta_library removes one. Every file is read before anything is made, so an error in one reads none. Browse them with get_sta_lib_cells, get_sta_lib_pins and get_properties. Docs: OBJECTS.md." \
+    "sta_read_liberty \[-help\] \[-skip kinds\] files..." \
+    "Reads Liberty libraries (.lib, or .lib.gz) into StaLibrary objects and their cells, pins, arcs and tables, and returns their sta_library tokens in file order. Files are parsed in parallel (max_concurrency threads), one per thread; the result doesn't depend on the thread count. Every file is read before anything is made, so an error in one reads none. A library whose name is already loaded replaces the loaded one (warning STA-LIB-017). Libraries are read again each session: they aren't saved with the design or undoable; delete_sta_library removes one. Browse them with get_sta_lib_cells, get_sta_lib_pins and get_properties, or sta_report_lib. Docs: OBJECTS.md." \
     {
         {<files> {type str required 1 description {Liberty files}}}
+        {-skip {type str required 0 description {Data to leave out, to save memory: a list of ccs (output current, receiver capacitance, driver waveforms), noise (CCS noise and legacy noise data) and lvf (LVF statistical tables); StaLibrary.skipped lists them}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_report_lib {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_report_lib \[-help\] \[-cells pattern\] \[-unsupported\] library - Prints a summary of a library"
+    }
+    set cells ""
+    set unsupported 0
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        switch -- $arg {
+            -cells {
+                if {$i + 1 >= [llength $args]} {
+                    error "sta_report_lib: -cells needs a pattern"
+                }
+                set cells [lindex $args [incr i]]
+            }
+            -unsupported { set unsupported 1 }
+            default {
+                if {[string match -* $arg]} {
+                    error "sta_report_lib: unknown option $arg"
+                }
+                lappend rest $arg
+            }
+        }
+    }
+    if {[llength $rest] != 1} {
+        error "sta_report_lib: expected one library"
+    }
+    sta::_check sta_report_lib [sta_report_lib_cmd [lindex $rest 0] $cells $unsupported]
+    puts -nonewline [sta_last_result_cmd]
+    return
+}
+register_command_help sta_report_lib \
+    "sta_report_lib \[-help\] \[-cells pattern\] \[-unsupported\] library" \
+    "Prints a summary of a loaded library: its file, units, nominal conditions, thresholds and supplies; how many cells, pins, arcs and tables it has and its CCS, LVF, AOCV and noise data; what was skipped when it was read; and how many attributes STA doesn't model. Values are in SI units, named as printed. Docs: COMMANDS.md." \
+    {
+        {<library> {type str required 1 description {The library, as sta_library:NAME}}}
+        {-cells {type str required 0 description {Also list the cells whose names match this pattern (a glob), one row each: area, pins, arcs and kind}}}
+        {-unsupported {type flag required 0 description {Also list each attribute STA doesn't model and how often it occurs}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }

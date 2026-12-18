@@ -608,7 +608,8 @@ namespace sta::liberty
                 case Ctx::timing:
                     if (auto kind = timing_table(name))
                     {
-                        if ((is_receiver_capacitance(kind->first) && skip_ccs()) || (is_noise(kind->first) && skip_noise()))
+                        if ((is_receiver_capacitance(kind->first) && skip_ccs()) || (is_noise(kind->first) && skip_noise()) ||
+                            (kind->second != le::StaTableStatistic::NOMINAL && skip_lvf()))
                             ctx = Ctx::skip;
                         else
                         {
@@ -814,6 +815,7 @@ namespace sta::liberty
                 voltage_uses_.clear();
                 skipped_ccs_ = false;
                 skipped_noise_ = false;
+                skipped_lvf_ = false;
                 derate_lines_.clear();
                 default_derate_line_ = default_distance_line_ = 0;
                 data.ocv_arc_depth = 1.0;
@@ -993,6 +995,14 @@ namespace sta::liberty
                 if (name == "propagated_noise_low")
                     return K::PROPAGATED_NOISE_LOW;
                 return std::nullopt;
+            }
+
+            // Whether LVF tables are left out; notes that some were.
+            bool skip_lvf()
+            {
+                if (options_.skip_lvf)
+                    skipped_lvf_ = true;
+                return options_.skip_lvf;
             }
 
             // Whether noise data is left out; notes that some was.
@@ -3142,6 +3152,8 @@ namespace sta::liberty
                     library.data.skipped.push_back("ccs");
                 if (skipped_noise_)
                     library.data.skipped.push_back("noise");
+                if (skipped_lvf_)
+                    library.data.skipped.push_back("lvf");
                 le::StaLibraryData &data = library.data;
                 data.nom_voltage *= data.voltage_unit;
                 for (le::StaLibVoltageData &v : library.voltages)
@@ -3221,6 +3233,7 @@ namespace sta::liberty
             StageSpec *stage_ = nullptr;
             HyperbolicSpec *hyperbolic_ = nullptr;
             bool skipped_noise_ = false;
+            bool skipped_lvf_ = false;
             std::set<std::string, std::less<>> ccb_names_; // while finishing a cell
             OcvDerateSpec derate_;
             std::vector<std::map<std::string, int>> derate_lines_; // by cell

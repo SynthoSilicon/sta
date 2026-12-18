@@ -24,19 +24,45 @@ compiles everything from them again. Returns nothing.
 ### sta_read_liberty
 
 ```
-sta_read_liberty [-help] files...
+sta_read_liberty [-help] [-skip kinds] files...
 ```
 
 Reads Liberty libraries (`.lib`, or `.lib.gz` when built with zlib) into
 `StaLibrary` objects with their cells, pins, arcs and tables (`OBJECTS.md`), and
-returns their `sta_library:` tokens. Every file is read before anything is made,
-so an error anywhere (`STA-LIB-001`…`013`, each with `file:line`) makes nothing.
-A library whose name is already loaded is refused (`STA-LIB-011`); delete it first
-with `delete_sta_library`. Libraries aren't saved with the design or undoable:
-read them again in each session.
+returns their `sta_library:` tokens in file order. Files are parsed in parallel,
+one per thread (up to `max_concurrency`); the objects, their order and their
+tokens are the same for any thread count. Every file is read before anything is
+made, so an error anywhere (`STA-LIB-001`…`016`, each with `file:line`) makes
+nothing, and every file's errors are reported together.
 
-STA-017 adds parallel reading, `-corner`, `-min`/`-max`, `-skip`, replacing a
-loaded library and `sta_report_lib`.
+A library whose name is already loaded replaces the loaded one (warning
+`STA-LIB-017`); the same library name twice in one call is an error
+(`STA-LIB-011`). A library with attributes STA doesn't model gets an info message
+(`STA-LIB-018`) pointing at `sta_report_lib -unsupported`. Libraries aren't saved
+with the design or undoable: read them again in each session.
+
+| Option | |
+|---|---|
+| `-skip kinds` | Leave data out to save memory, a list of: `ccs` (output current, receiver capacitance, driver waveforms), `noise` (CCS noise stages and the legacy noise data), `lvf` (LVF statistical tables; AOCV `ocv_derate` groups are kept). `StaLibrary.skipped` lists what was left out. |
+
+`-corner`, `-min` and `-max` come with corners (STA-040).
+
+### sta_report_lib
+
+```
+sta_report_lib [-help] [-cells pattern] [-unsupported] library
+```
+
+Prints a summary of a loaded library (`sta_library:NAME`): its file, units,
+nominal conditions, thresholds and supplies (`voltage_map`); how many cells,
+pins, arcs and tables it has, and its CCS, LVF, AOCV and noise data; what was
+skipped when it was read; and how many attributes STA doesn't model. Values are
+in SI units, named as printed.
+
+| Option | |
+|---|---|
+| `-cells pattern` | Also list the cells whose names match the glob, one row each: area, pins, arcs and kind (register class, clock gate, level shifter, isolation, switch, retention, always on, dont_use). |
+| `-unsupported` | Also list each attribute STA doesn't model (`parent/name`) and how often it occurs. |
 
 ## Options
 

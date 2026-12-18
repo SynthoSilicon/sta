@@ -1,4 +1,4 @@
-# Liberty libraries from Tcl (STA-011…STA-016): sta_read_liberty, the StaLib*
+# Liberty libraries from Tcl (STA-011…STA-017): sta_read_liberty, sta_report_lib, the StaLib*
 # objects through LE's generated commands and property paths, and deleting a
 # library. Any error fails it.
 
@@ -84,8 +84,14 @@ foreach command {create_sta_library create_sta_lib_cell update_sta_lib_cell dele
     expect "no $command" [info commands $command] ""
 }
 
-# A library loads once; a bad file reads nothing.
-expect_error "again" {*STA-LIB-011*sta_tt_0p9v*} { sta_read_liberty $lib_file }
+# Reading a loaded library again replaces it (warning STA-LIB-017); the same
+# library twice in one call is an error. A bad file reads nothing.
+expect "again" [sta_read_liberty $lib_file] "sta_library:sta_tt_0p9v"
+expect "still 20 cells" [llength [get_sta_lib_cells -of sta_library:sta_tt_0p9v]] 20
+expect "replaced, not added" [llength [get_sta_lib_cells INV_X1]] 1
+expect_error "twice in one call" {*STA-LIB-011*sta_tt_0p9v is read twice*} { sta_read_liberty $lib_file $lib_file }
+expect_error "bad -skip" {*-skip takes ccs, noise and lvf, not 'power'*} { sta_read_liberty -skip power $lib_file }
+expect_error "unknown option" {*unknown option -fast*} { sta_read_liberty -fast $lib_file }
 set bad [file join [file dirname $lib_file] no_such.lib]
 expect_error "missing file" {*STA-LIB-003*} { sta_read_liberty $bad }
 expect_error "no files" {*expected one or more*} { sta_read_liberty }
@@ -107,6 +113,22 @@ catch {undo}
 expect "undo skips libraries" [get_sta_libraries] ""
 
 expect "read again" [sta_read_liberty $lib_file] "sta_library:sta_tt_0p9v"
+
+# Several files at once, in file order; -skip leaves data out.
+set both [sta_read_liberty -skip {ccs lvf} [file join $data liberty sta_tt_0p9v_ccs.lib] [file join $data liberty sta_tt_0p9v_ocv.lib]]
+expect "file order" $both {sta_library:sta_tt_0p9v_ccs sta_library:sta_tt_0p9v_ocv}
+expect "ccs skipped" [get_properties sta_library:sta_tt_0p9v_ccs .skipped] ccs
+expect "lvf skipped" [get_properties sta_library:sta_tt_0p9v_ocv .skipped] lvf
+expect "no output current" [get_sta_lib_tables -filter {.kind == OUTPUT_CURRENT_RISE}] ""
+expect "no sigma tables" [get_sta_lib_tables -filter {.statistic == SIGMA}] ""
+expect "AOCV kept" [llength [get_sta_lib_ocv_derates]] 4
+expect "generic access" [lsort [get_properties [get_sta_lib_cells -of sta_library:sta_tt_0p9v -filter {.area > 4}] .name]] \
+    {DFFR_X1 DFF_X1 ICG_X1}
+sta_report_lib -cells INV* -unsupported sta_library:sta_tt_0p9v_ocv
+expect_error "report a missing library" {*'sta_library:nope' isn't a loaded library*} { sta_report_lib sta_library:nope }
+expect_error "report needs one library" {*expected one library*} { sta_report_lib }
+delete_sta_library sta_library:sta_tt_0p9v_ccs
+delete_sta_library sta_library:sta_tt_0p9v_ocv
 
 # CCS data (STA-013): output current vectors, receiver capacitance and driver
 # waveforms, in the session's user units (ns, mA, pF).
