@@ -95,6 +95,9 @@ namespace sta::liberty
         /// propagated noise, steady-state current and resistance,
         /// hyperbolic noise); StaLibrary.skipped lists "noise".
         bool skip_noise = false;
+        /// @brief Leave out LVF tables (every statistic but NOMINAL);
+        /// StaLibrary.skipped lists "lvf". AOCV ocv_derate groups are kept.
+        bool skip_lvf = false;
     };
 
     struct BuildResult
