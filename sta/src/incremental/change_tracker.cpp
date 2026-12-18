@@ -23,6 +23,7 @@ namespace sta::incremental
         case K::StaLibMode:
         case K::StaLibOcvDerate:
         case K::StaLibCcsnStage:
+        case K::StaLibVoltage:
             return true;
         default:
             return false;

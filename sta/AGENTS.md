@@ -461,7 +461,7 @@ Not yet wired: printing `MessageLog` lines to the console. Lines are kept
 (`sta_read_liberty`, STA-017) prints them after it runs.
 
 Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
-`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS, OCV and noise variants `sta_tt_0p9v_ccs.lib`, `sta_tt_0p9v_ocv.lib` and `sta_tt_0p9v_noise.lib`, each with its coefficients as `.json`,
+`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS, OCV and noise variants `sta_tt_0p9v_ccs.lib`, `sta_tt_0p9v_ocv.lib`, `sta_tt_0p9v_noise.lib` and `sta_tt_0p9v_mv.lib`, each with its coefficients as `.json`,
 and `cells.v`, Verilog stubs of every cell). Every table is
 `a + b*index_1 + c*index_2` (ns, pF), so tests compute expected values from
 the `.json`, within 1e-9. Never edit the output: change the generator, run
@@ -543,6 +543,18 @@ fields. `BuildOptions::skip_noise` leaves all of it out (`noise` in `skipped`).
 Read it compiled through `CompiledPin`/`CompiledArc::ccsn_stages`,
 `CompiledPin::ccb(name)` and `CompiledTable::vector(i, j, k)`. Test data:
 `sta_tt_0p9v_noise.lib`. Nangate45 has no noise data.
+
+Multi-voltage (STA-016, plan §5.1.7): `voltage_map` entries are
+`StaLibVoltage` objects; `pg_type` is an enum and a pg_pin's `voltage` comes
+from its `voltage_name`. Each pin's `power_pin`/`ground_pin` reference its
+pg_pins (`related_power_pin`/`related_ground_pin`, else the cell's only
+primary power/ground pg_pin), so `create_library` makes pg_pins before pins.
+Names a pin or pg_pin gives (rails, bias pins, voltage names, signal levels)
+are checked once the cell (or, for voltages, the library) ends. Compiled:
+`CompiledCell::pg_pins`, `rail_voltage(pin, power)`, the cell flags, and
+`CompiledLibrary::voltage(name)`. The variant `sta_tt_0p9v_mv.lib` adds the
+cells of `mv_cells()` (level shifters, isolation, header switch, retention,
+always-on, back-bias) on two supplies.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing

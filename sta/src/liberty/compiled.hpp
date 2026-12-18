@@ -136,6 +136,18 @@ namespace sta::liberty
         double width = 0;  // s
     };
 
+    /// @brief A power or ground pin and its supply.
+    struct CompiledPgPin
+    {
+        le::StaLibPgPinId id;
+        std::string name;
+        le::StaPgType pg_type{};
+        std::string voltage_name;
+        /// @brief Its voltage from the library's voltage_map; empty when its
+        /// voltage_name isn't given.
+        std::optional<double> voltage;
+    };
+
     struct CompiledPin
     {
         le::StaLibPinId id;
@@ -160,6 +172,18 @@ namespace sta::liberty
         /// driver_waveforms(); -1 for the library's default (or none).
         int driver_waveform_rise = -1;
         int driver_waveform_fall = -1;
+        /// @brief Its power and ground rails, as indices into the cell's
+        /// pg_pins; -1 for none.
+        int power_pin = -1;
+        int ground_pin = -1;
+        std::string input_signal_level;
+        std::string output_signal_level;
+        bool level_shifter_data_pin = false;
+        bool level_shifter_enable_pin = false;
+        bool isolation_cell_data_pin = false;
+        bool isolation_cell_enable_pin = false;
+        bool switch_pin = false;
+        bool always_on = false;
         /// @brief Its CCS noise stages (ccsn_first_stage, ccsn_last_stage,
         /// input_ccb, output_ccb).
         std::vector<CompiledCcsnStage> ccsn_stages;
@@ -231,7 +255,19 @@ namespace sta::liberty
         /// the library's ocv_derates(); -1 for none.
         int ocv_derate = -1;
         int ocv_derate_distance = -1;
+        bool is_level_shifter = false;
+        le::StaLevelShifterType level_shifter_type{};
+        bool is_isolation_cell = false;
+        bool is_clock_isolation_cell = false;
+        bool always_on = false;
+        le::StaSwitchCellType switch_cell_type{};
+        bool is_retention_cell = false;
+        std::vector<CompiledPgPin> pg_pins;
         std::vector<CompiledPin> pins;
+
+        /// @brief A pin's power (or ground) supply voltage: its rail's
+        /// voltage; empty when it has no rail or the rail has no voltage.
+        std::optional<double> rail_voltage(const CompiledPin &pin, bool power) const;
         std::vector<CompiledArc> arcs;
 
         /// @brief Index into pins, or -1.
@@ -267,6 +303,8 @@ namespace sta::liberty
         const CompiledTable *driver_waveform(int index) const;
         /// @brief A cell by name, or null.
         const CompiledCell *cell(std::string_view name) const;
+        /// @brief A voltage_map entry's voltage, or empty.
+        std::optional<double> voltage(std::string_view name) const;
 
     private:
         le::StaLibraryId id_;
@@ -276,6 +314,7 @@ namespace sta::liberty
         std::vector<CompiledTable> driver_waveforms_;
         std::vector<CompiledOcvDerate> ocv_derates_;
         std::unordered_map<std::string, int> cell_index_;
+        std::unordered_map<std::string, double> voltages_;
     };
 
     /// @brief Every loaded library, compiled. Immutable: a change makes a new one.
