@@ -27,6 +27,27 @@ The OCV variant adds, with the same NLDM tables:
                       early = 1 - e_d / depth - e_x * distance_um (AOCV below),
                       scalar tables and a distance-only group for LVF sigma
 
+The noise variant adds, with the same NLDM tables (voltages in V, currents mA):
+  CCSN stages         a ccsn_first_stage on every input pin and a ccsn_last_stage
+                      on every output pin with arcs; XOR2_X1's A arc has two
+                      timing-level first stages (when B, when !B); NAND2_X1 has
+                      input_ccb/output_ccb groups referenced by its arcs
+  dc_current          i = i0 + gi * V_in + go * V_out (NOISE_DC by stage)
+  output_voltage      one vector per (S_in, C_load) of CCS_SLEWS x CCS_LOADS,
+                      from 0.5 * S_in over S_in + 5 * C_load: a ramp V * f
+                      (rising) or V * (1 - f) (falling) at NOISE_FRACTIONS f
+  propagated_noise    one vector per (height, width, load) of NOISE_HEIGHTS x
+                      NOISE_WIDTHS x NOISE_LOADS: a triangle at times
+                      w * NOISE_PULSE_TIMES of peak p = 0.5 * h - 5 * C_load,
+                      p * shape (low) or V - p * shape (high)
+  noise immunity      h = a + b * width + c * C_load on combinational arcs
+  propagated (legacy) v = a + b * width + c * height + d * C_load
+  steady state        I-V: high i = g * (v - V), low i = g * v, tristate
+                      i = g * v; steady_state_resistance_* (kohm) per region;
+                      TIEHI/TIELO have a tied_off timing group
+  hyperbolic noise    INV_X1's A (high, low) and INV_X2's A (above_high,
+                      below_low): height, area and width coefficients
+
 Usage: gen_liberty.py [--out DIR]   (default: ../data/liberty next to this file)
 
 Later issues add variants (CCS, LVF, AOCV, noise, other voltages and
@@ -79,6 +100,31 @@ AOCV_CELL = {"INV_X2": {"aocv_local": [("scalar", "rise_and_fall", "late", "cloc
 OCV_CELL_ATTRS = {"BUF_X1": ["ocv_derate_group : aocv_slow"], "INV_X2": ["ocv_derate_group : aocv_local"],
                   "AOI21_X1": ["ocv_arc_depth : 2"]}
 OCV_ARC_ATTRS = {("MUX2_X1", "S"): ["ocv_arc_depth : 0.5"]}
+
+# Noise (CCSN and legacy).
+NOISE_DC_VOLTAGES = [0, 0.3, 0.6, 0.9]       # V, input and output
+NOISE_DC = {"first": (0.05, -0.2, -0.4), "last": (0.5, -0.6, -1.0)}   # (i0, gi, go): mA, mA/V
+NOISE_FRACTIONS = [0, 0.25, 0.5, 0.75, 1]
+NOISE_HEIGHTS = [0.2, 0.4]                   # V
+NOISE_WIDTHS = [0.05, 0.2]                   # ns
+NOISE_LOADS = [0.001, 0.01]                  # pF
+NOISE_PULSE_TIMES = [0, 0.5, 1, 1.5, 2]      # of the width
+NOISE_PULSE_SHAPE = [0, 0.5, 1, 0.5, 0]
+NOISE_MILLER = (0.1, 0.12)                   # miller_cap_rise/fall per pin capacitance
+IMMUNITY_WIDTHS = [0.05, 0.1, 0.5, 1]        # ns
+IMMUNITY = {"high": (0.5, -0.1, 1.0), "low": (0.45, -0.1, 1.0),
+            "above_high": (0.3, -0.05, 0.5), "below_low": (0.28, -0.05, 0.5)}
+PROPAGATION_WIDTHS = [0.05, 0.5]             # ns
+PROPAGATION_HEIGHTS = [0.1, 0.5]             # V
+PROPAGATION_LOADS = [0.001, 0.1]             # pF
+PROPAGATION = {"height_high": (0.0, 0.1, 0.5, -1.0), "height_low": (0.0, 0.1, 0.45, -1.0),
+               "width_high": (0.01, 1.2, 0.05, 0.5), "width_low": (0.01, 1.1, 0.05, 0.5)}
+IV_VOLTAGES = [-0.1, 0, 0.45, 0.9, 1.0]      # V
+IV = {"high": -2.0, "low": 2.0, "tristate": 0.001}   # mA/V
+RESISTANCE = {"high": 1.2, "low": 1.0, "above_high": 0.5, "below_low": 0.5}   # kohm
+HYPERBOLIC = {("INV_X1", "A"): {"high": (0.3, 0.09, 0.02), "low": (0.28, 0.08, 0.02)},
+              ("INV_X2", "A"): {"above_high": (0.2, 0.05, 0.01), "below_low": (0.2, 0.05, 0.01)}}
+NOISE_CCB_CELL = "NAND2_X1"
 
 
 def num(x):
@@ -301,6 +347,89 @@ def aocv_group(name, tables, indent):
     return text + f"{indent}}}\n"
 
 
+def dc_current(stage, indent):
+    i0, gi, go = NOISE_DC[stage]
+    rows = ", ".join('"' + ", ".join(num(i0 + gi * vi + go * vo) for vo in NOISE_DC_VOLTAGES) + '"' for vi in NOISE_DC_VOLTAGES)
+    return (f"{indent}/* dc_current = {num(i0)} + {num(gi)} * index_1 + {num(go)} * index_2 */\n"
+            f"{indent}dc_current (ccsn_dc) {{\n{indent}  values ({rows});\n{indent}}}\n")
+
+
+def output_voltage_vector(s, c, voltage, rising):
+    start, width = 0.5 * s, s + 5 * c
+    times = [start + f * width for f in NOISE_FRACTIONS]
+    volts = [voltage * (f if rising else 1 - f) for f in NOISE_FRACTIONS]
+    return times, volts
+
+
+def propagated_noise_vector(h, w, c, voltage, high):
+    p = 0.5 * h - 5 * c
+    times = [w * t for t in NOISE_PULSE_TIMES]
+    volts = [voltage - p * k if high else p * k for k in NOISE_PULSE_SHAPE]
+    return times, volts
+
+
+def vector_text(template, indexes, times, values, indent):
+    text = f"{indent}  vector ({template}) {{\n"
+    for i, x in enumerate(indexes):
+        text += f'{indent}    index_{i + 1} ("{num(x)}");\n'
+    text += (f'{indent}    index_{len(indexes) + 1} ("{", ".join(num(t) for t in times)}");\n'
+             f'{indent}    values ("{", ".join(num(v) for v in values)}");\n{indent}  }}\n')
+    return text
+
+
+def ccsn_stage(group, stage, attrs, voltage, propagated, indent):
+    text = f"{indent}{group} {{\n"
+    for a in attrs:
+        text += f"{indent}  {a};\n"
+    text += dc_current(stage, indent + "  ")
+    for name, rising in (("output_voltage_rise", True), ("output_voltage_fall", False)):
+        text += f"{indent}  {name} () {{\n"
+        for s in CCS_SLEWS:
+            for c in CCS_LOADS:
+                times, volts = output_voltage_vector(s, c, voltage, rising)
+                text += vector_text("ccsn_ov", (s, c), times, volts, indent + "  ")
+        text += f"{indent}  }}\n"
+    if propagated:
+        for name, high in (("propagated_noise_high", True), ("propagated_noise_low", False)):
+            text += f"{indent}  {name} () {{\n"
+            for h in NOISE_HEIGHTS:
+                for w in NOISE_WIDTHS:
+                    for c in NOISE_LOADS:
+                        times, volts = propagated_noise_vector(h, w, c, voltage, high)
+                        text += vector_text("ccsn_pn", (h, w, c), times, volts, indent + "  ")
+            text += f"{indent}  }}\n"
+    return text + f"{indent}}}\n"
+
+
+def table_3d(name, template, coeffs, index1, index2, index3):
+    a, b, c, d = coeffs
+    rows = ", ".join('"' + ", ".join(num(a + b * x + c * y + d * z) for z in index3) + '"' for x in index1 for y in index2)
+    return (f"        /* {name} = {num(a)} + {num(b)} * index_1 + {num(c)} * index_2 + {num(d)} * index_3 */\n"
+            f"        {name} ({template}) {{\n          values ({rows});\n        }}\n")
+
+
+def iv_table(region, voltage, indent="        "):
+    g = IV[region]
+    values = ", ".join(num(g * (v - voltage) if region == "high" else g * v) for v in IV_VOLTAGES)
+    return f'{indent}steady_state_current_{region} (iv_5) {{\n{indent}  values ("{values}");\n{indent}}}\n'
+
+
+def noise_arc_tables(arc, voltage):
+    """The legacy noise data of a timing group."""
+    text = ""
+    if arc.kind == "combinational":
+        for region, coeffs in IMMUNITY.items():
+            text += table(f"noise_immunity_{region}", "noise_4x5", coeffs, IMMUNITY_WIDTHS, LOADS)
+        for name, coeffs in PROPAGATION.items():
+            text += table_3d(f"propagated_noise_{name}", "propagation_2x2x2", coeffs,
+                             PROPAGATION_WIDTHS, PROPAGATION_HEIGHTS, PROPAGATION_LOADS)
+        text += iv_table("high", voltage) + iv_table("low", voltage)
+        text += "".join(f"        steady_state_resistance_{r} : {num(v)};\n" for r, v in RESISTANCE.items())
+    elif arc.kind == "three_state_enable":
+        text += iv_table("tristate", voltage)
+    return text
+
+
 def lvf_tables(arc, cell_name):
     text = ""
     for (name, sigma_type), scale in LVF_SCALE.items():
@@ -327,6 +456,10 @@ def write_arc(arc, variant=None, related_cap=None, cell_name=None):
              f"        timing_sense : {arc.sense};"]
     if arc.kind != "combinational":
         lines.append(f"        timing_type : {arc.kind};")
+    if variant is not None and variant.noise and cell_name == NOISE_CCB_CELL:
+        lines.append(f'        propagating_ccb ("{cell_name}_{arc.related}", "{cell_name}_Z");')
+        if arc.related == "B":
+            lines.append(f'        active_input_ccb ("{cell_name}_A");')
     if variant is not None and variant.ocv:
         lines += [f"        {a};" for a in OCV_ARC_ATTRS.get((cell_name, arc.related), [])]
     text = "\n".join(lines) + "\n"
@@ -348,6 +481,13 @@ def write_arc(arc, variant=None, related_cap=None, cell_name=None):
                 text += table(name, "delay_5x5", (a * related_cap, b, ARC_RECEIVER_C), SLEWS, LOADS)
     if variant is not None and variant.ocv:
         text += lvf_tables(arc, cell_name)
+    if variant is not None and variant.noise:
+        text += noise_arc_tables(arc, variant.voltage)
+        if cell_name == "XOR2_X1" and arc.related == "A":
+            for when, inverting in (("B", "true"), ("!B", "false")):
+                text += ccsn_stage("ccsn_first_stage ()", "first",
+                                   ["is_needed : true", f"is_inverting : {inverting}", "stage_type : both", f'when : "{when}"'],
+                                   variant.voltage, False, "        ")
     return text + "      }\n"
 
 
@@ -360,11 +500,13 @@ class Variant:
     temperature: float = 25.0
     ccs: bool = False
     ocv: bool = False
+    noise: bool = False
 
 
 VARIANTS = [Variant("sta_tt_0p9v_nldm", "sta_tt_0p9v", 0.9),
             Variant("sta_tt_0p9v_ccs", "sta_tt_0p9v_ccs", 0.9, ccs=True),
-            Variant("sta_tt_0p9v_ocv", "sta_tt_0p9v_ocv", 0.9, ocv=True)]
+            Variant("sta_tt_0p9v_ocv", "sta_tt_0p9v_ocv", 0.9, ocv=True),
+            Variant("sta_tt_0p9v_noise", "sta_tt_0p9v_noise", 0.9, noise=True)]
 
 
 def liberty(variant, all_cells):
@@ -463,6 +605,44 @@ library ({variant.name}) {{
 """
         for name, tables in AOCV.items():
             head += aocv_group(name, tables, "  ")
+    if variant.noise:
+        dc = ", ".join(num(x) for x in NOISE_DC_VOLTAGES)
+        head += f"""  dc_current_template (ccsn_dc) {{
+    variable_1 : input_voltage;
+    variable_2 : output_voltage;
+    index_1 ("{dc}");
+    index_2 ("{dc}");
+  }}
+  output_voltage_template (ccsn_ov) {{
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    variable_3 : time;
+  }}
+  propagated_noise_template (ccsn_pn) {{
+    variable_1 : input_noise_height;
+    variable_2 : input_noise_width;
+    variable_3 : total_output_net_capacitance;
+    variable_4 : time;
+  }}
+  noise_lut_template (noise_4x5) {{
+    variable_1 : input_noise_width;
+    variable_2 : total_output_net_capacitance;
+    index_1 ("{', '.join(num(w) for w in IMMUNITY_WIDTHS)}");
+    index_2 ("{', '.join(num(c) for c in LOADS)}");
+  }}
+  propagation_lut_template (propagation_2x2x2) {{
+    variable_1 : input_noise_width;
+    variable_2 : input_noise_height;
+    variable_3 : total_output_net_capacitance;
+    index_1 ("{', '.join(num(w) for w in PROPAGATION_WIDTHS)}");
+    index_2 ("{', '.join(num(h) for h in PROPAGATION_HEIGHTS)}");
+    index_3 ("{', '.join(num(c) for c in PROPAGATION_LOADS)}");
+  }}
+  iv_lut_template (iv_5) {{
+    variable_1 : iv_output_voltage;
+    index_1 ("{', '.join(num(v) for v in IV_VOLTAGES)}");
+  }}
+"""
     body = ""
     for cell in all_cells:
         body += f"  cell ({cell.name}) {{\n    area : {num(cell.area)};\n"
@@ -491,12 +671,41 @@ library ({variant.name}) {{
                 for name, (a, b) in RECEIVER.items():
                     body += receiver_table_1d(name, a * pin.capacitance, b, "        ")
                 body += "      }\n"
+            if variant.noise:
+                body += noise_pin(cell, pin, variant.voltage)
             caps = {p.name: p.capacitance for p in cell.pins}
             for arc in pin.arcs:
                 body += write_arc(arc, variant, caps.get(arc.related), cell.name)
             body += "    }\n"
         body += "  }\n"
     return head + body + "}\n"
+
+
+def noise_pin(cell, pin, voltage):
+    """A pin's CCSN stages, input_ccb/output_ccb, hyperbolic noise and (on a
+    tie cell) its tied_off timing group."""
+    text = ""
+    if pin.direction == "input":
+        rise, fall = (num(k * pin.capacitance) for k in NOISE_MILLER)
+        text += ccsn_stage("ccsn_first_stage ()", "first",
+                           ["is_needed : true", "is_inverting : true", "stage_type : both",
+                            f"miller_cap_rise : {rise}", f"miller_cap_fall : {fall}"], voltage, True, "      ")
+    elif pin.arcs:
+        text += ccsn_stage("ccsn_last_stage ()", "last", ["is_needed : true", "is_inverting : false", "stage_type : both"],
+                           voltage, False, "      ")
+    if cell.name == NOISE_CCB_CELL:
+        group = "input_ccb" if pin.direction == "input" else "output_ccb"
+        text += ccsn_stage(f'{group} ("{cell.name}_{pin.name}")', "first" if pin.direction == "input" else "last",
+                           ["is_needed : true", "is_inverting : true", f'related_ccb_node : "n_{pin.name.lower()}"'],
+                           voltage, False, "      ")
+    for region, (h, a, w) in HYPERBOLIC.get((cell.name, pin.name), {}).items():
+        text += (f"      hyperbolic_noise_{region} () {{\n        height_coefficient : {num(h)};\n"
+                 f"        area_coefficient : {num(a)};\n        width_coefficient : {num(w)};\n      }}\n")
+    if cell.name in ("TIEHI_X1", "TIELO_X1"):
+        region = "high" if cell.name == "TIEHI_X1" else "low"
+        text += ("      timing () {\n        tied_off : true;\n" + iv_table(region, voltage) +
+                 f"        steady_state_resistance_{region} : {num(RESISTANCE[region])};\n      }}\n")
+    return text
 
 
 def coefficients(all_cells, variant):
@@ -538,6 +747,27 @@ def coefficients(all_cells, variant):
                                  for cell, groups in AOCV_CELL.items()},
             "cell_attributes": OCV_CELL_ATTRS,
             "arc_attributes": {f"{c}/{r}": a for (c, r), a in OCV_ARC_ATTRS.items()},
+        }
+    if variant.noise:
+        data["noise"] = {
+            "voltage": variant.voltage, "dc_voltages": NOISE_DC_VOLTAGES,
+            "dc_current": {k: list(v) for k, v in NOISE_DC.items()},
+            "dc_current_formula": "i0 + gi * input_voltage + go * output_voltage (mA)",
+            "output_voltage": {"slews_ns": CCS_SLEWS, "loads_pf": CCS_LOADS, "fractions": NOISE_FRACTIONS,
+                               "formula": "times 0.5 * S + f * (S + 5 * C); rise V * f, fall V * (1 - f)"},
+            "propagated_noise": {"heights_v": NOISE_HEIGHTS, "widths_ns": NOISE_WIDTHS, "loads_pf": NOISE_LOADS,
+                                 "times": NOISE_PULSE_TIMES, "shape": NOISE_PULSE_SHAPE,
+                                 "formula": "p = 0.5 * h - 5 * C; times w * t; low p * shape, high V - p * shape"},
+            "miller_per_capacitance": list(NOISE_MILLER),
+            "immunity": {"widths_ns": IMMUNITY_WIDTHS, "loads_pf": LOADS, "regions": {k: list(v) for k, v in IMMUNITY.items()},
+                         "formula": "a + b * width + c * load (V)"},
+            "propagation": {"widths_ns": PROPAGATION_WIDTHS, "heights_v": PROPAGATION_HEIGHTS, "loads_pf": PROPAGATION_LOADS,
+                            "tables": {k: list(v) for k, v in PROPAGATION.items()},
+                            "formula": "a + b * width + c * height + d * load (height V, width ns)"},
+            "iv": {"voltages": IV_VOLTAGES, "g": IV, "formula": "high g * (v - V); low and tristate g * v (mA)"},
+            "steady_state_resistance_kohm": RESISTANCE,
+            "hyperbolic": {f"{c}/{p}": {r: list(v) for r, v in regions.items()} for (c, p), regions in HYPERBOLIC.items()},
+            "ccb_cell": NOISE_CCB_CELL,
         }
     return data
 

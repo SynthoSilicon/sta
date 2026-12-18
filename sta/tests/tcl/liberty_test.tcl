@@ -1,4 +1,4 @@
-# Liberty libraries from Tcl (STA-011…STA-014): sta_read_liberty, the StaLib*
+# Liberty libraries from Tcl (STA-011…STA-015): sta_read_liberty, the StaLib*
 # objects through LE's generated commands and property paths, and deleting a
 # library. Any error fails it.
 
@@ -164,3 +164,31 @@ expect "arc depth" [get_properties $mux_s .ocv_arc_depth] 0.5
 expect "cell depth" [get_properties [get_sta_lib_cells -of $ocv AOI21_X1] .ocv_arc_depth] 2
 delete_sta_library $ocv
 expect "groups deleted with it" [get_sta_lib_ocv_derates] ""
+
+# Noise data (STA-015): CCS noise stages of pins and arcs, with their tables,
+# referenced CCS noise, and the legacy noise data.
+set noise [sta_read_liberty [file join $data liberty sta_tt_0p9v_noise.lib]]
+set noise_inv [get_sta_lib_cells -of $noise INV_X1]
+set noise_a [get_sta_lib_pins -of $noise_inv A]
+set first [get_sta_lib_ccsn_stages -of $noise_a]
+expect "a first stage per input pin" [get_properties $first .kind] FIRST_STAGE
+expect "stage attributes" [list [get_properties $first .is_inverting] [get_properties $first .stage_type]] {1 BOTH}
+expect "stage tables" [lsort [get_properties $first .tables.kind]] \
+    {DC_CURRENT OUTPUT_VOLTAGE_FALL OUTPUT_VOLTAGE_RISE PROPAGATED_NOISE_HIGH PROPAGATED_NOISE_LOW}
+set dc [get_sta_lib_tables -of $first -filter {.kind == DC_CURRENT}]
+expect "dc_current axes" [list [get_properties $dc .variable_1] [get_properties $dc .variable_2]] {INPUT_VOLTAGE OUTPUT_VOLTAGE}
+set pn [get_sta_lib_tables -of $first -filter {.kind == PROPAGATED_NOISE_LOW}]
+expect "propagated noise grid" [llength [get_properties $pn .vector_offsets]] 9
+expect "every stage of the library" [llength [get_sta_lib_ccsn_stages -filter {.kind == LAST_STAGE}]] 18
+set xor_a [get_sta_lib_arcs -of [get_sta_lib_cells -of $noise XOR2_X1] -filter {.from_pin.name == A}]
+expect "timing-level stages" [lsort [get_properties $xor_a .ccsn_stages.when]] {!B B}
+set nand_b [get_sta_lib_arcs -of [get_sta_lib_cells -of $noise NAND2_X1] -filter {.from_pin.name == B}]
+expect "propagating CCBs" [get_properties $nand_b .propagating_ccbs] {NAND2_X1_B NAND2_X1_Z}
+expect "input CCB" [get_properties [get_sta_lib_ccsn_stages -filter {.kind == INPUT_CCB && .name == NAND2_X1_B}] .related_ccb_node] n_b
+set noise_arc [get_sta_lib_arcs -of $noise_inv]
+expect "noise immunity" [llength [get_sta_lib_tables -of $noise_arc -filter {.kind =~ NOISE_IMMUNITY_*}]] 4
+expect "steady-state resistance (kohm)" [get_properties $noise_arc .steady_state_resistance_high] 1.2
+expect "tied off" [get_properties [get_sta_lib_arcs -of [get_sta_lib_cells -of $noise TIELO_X1]] .tied_off] 1
+expect "hyperbolic noise" [llength [get_properties $noise_a .hyperbolic_noise_low]] 3
+delete_sta_library $noise
+expect "stages deleted with it" [get_sta_lib_ccsn_stages] ""
