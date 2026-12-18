@@ -57,11 +57,12 @@ SI. Fields of type time and capacitance read in user units; plain numbers
 |---|---|---|---|
 | `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections`, `driver_waveforms`, `ocv_derates` |
 | `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs`, `sequentials`, `modes`, `ocv_derates` |
-| `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | `tables` |
+| `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | `tables`, `ccsn_stages` |
 | `StaLibPinGroup` | `sta_lib_pin_group:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibPgPin` | `sta_lib_pg_pin:LIB/CELL/NAME` | StaLibCell | |
-| `StaLibArc` | `sta_lib_arc:<N>` | StaLibCell | `tables` |
-| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc, StaLibPin, StaLibrary or StaLibOcvDerate (one of them) | |
+| `StaLibArc` | `sta_lib_arc:<N>` | StaLibCell | `tables`, `ccsn_stages` |
+| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc, StaLibPin, StaLibrary, StaLibOcvDerate or StaLibCcsnStage (one of them) | |
+| `StaLibCcsnStage` | `sta_lib_ccsn_stage:<N>` | StaLibPin or StaLibArc (one of them) | `tables` |
 | `StaLibOcvDerate` | `sta_lib_ocv_derate:<N>` | StaLibrary or StaLibCell (one of them) | `tables` |
 | `StaLibSequential` | `sta_lib_sequential:LIB/CELL/NAME` | StaLibCell | |
 | `StaLibMode` | `sta_lib_mode:LIB/CELL/NAME` | StaLibCell | |
@@ -99,7 +100,7 @@ get_properties sta_lib_cell:slow/DFFR_X1 .sequentials.next_state
 | `unsupported_attributes`, `unsupported_counts` | lists | Each group or attribute STA doesn't model, as `parent/name` (`cell/test_cell`, `pin/driver_type`), and how often it was seen. Power groups (`internal_power`, `leakage_power`) are dropped, not counted |
 | `default_ocv_derate_group`, `default_ocv_derate_distance_group` | string | The `ocv_derate` groups of cells that name none (AOCV, and the distance derate of LVF sigma) |
 | `ocv_arc_depth` | number | Each arc's AOCV depth unless its cell or timing group gives one; 1 when not given |
-| `skipped` | list | Kinds of data left out when it was read: `ccs` when read with CCS skipped (no output current, receiver capacitance or driver waveforms) |
+| `skipped` | list | Kinds of data left out when it was read: `ccs` when read with CCS skipped (no output current, receiver capacitance or driver waveforms), `noise` when read with noise skipped (no CCS noise stages, noise immunity, propagated noise, steady-state current or resistance, hyperbolic noise or CCB references) |
 
 Templates (`lu_table_template` and the like) aren't objects: each table holds
 its own variables and indexes.
@@ -140,8 +141,12 @@ A pin, or one bit of a bus (named `D[3]`).
 | `related_power_pin`, `related_ground_pin` | string | |
 | `driver_waveform`, `driver_waveform_rise`, `driver_waveform_fall` | string | The `driver_waveform_name` of the library's `normalized_driver_waveform` used for this pin (both edges, rising, falling); empty for the library's default |
 
+| `hyperbolic_noise_high`, `hyperbolic_noise_low`, `hyperbolic_noise_above_high`, `hyperbolic_noise_below_low` | lists of numbers | A `hyperbolic_noise_*` group's `height_coefficient` (V), `area_coefficient` (V·s) and `width_coefficient` (s), SI; empty when not given |
+
 Its `tables` are the receiver capacitance tables of its `receiver_capacitance`
-groups (CCS), each with that group's `when`.
+groups (CCS), each with that group's `when`. Its `ccsn_stages` are its
+`ccsn_first_stage` (input and inout pins), `ccsn_last_stage` (output and inout
+pins), `input_ccb` and `output_ccb` groups.
 
 ### StaLibPinGroup
 
@@ -177,23 +182,34 @@ in a bus of four bits makes eight arcs.
 | `when`, `sdf_cond` | string | As written |
 | `mode_name`, `mode_value` | string | `mode (name, value)` |
 | `ocv_arc_depth` | number | The timing group's `ocv_arc_depth`; empty when not given (the cell's, else the library's applies) |
+| `steady_state_resistance_high`, `_low`, `_above_high`, `_below_low` | resistance | Empty when not given |
+| `tied_off` | bool | `tied_off : true`: the timing group only holds a tied-off output's I-V curves and steady-state resistance (no related pin) |
+| `active_input_ccbs`, `active_output_ccbs`, `propagating_ccbs` | lists of strings | `active_input_ccb`, `active_output_ccb` and `propagating_ccb`: names of the cell's `input_ccb` and `output_ccb` groups (`propagating_ccbs` is the related pin's input CCB, then the output CCB) |
+
+Its `ccsn_stages` are its timing group's `ccsn_first_stage` and
+`ccsn_last_stage` groups. Its noise tables are among its `tables`: noise
+immunity (by `INPUT_NOISE_WIDTH` and `TOTAL_OUTPUT_NET_CAPACITANCE`, in volts),
+legacy propagated noise height (volts) and width (seconds) (by
+`INPUT_NOISE_WIDTH`, `INPUT_NOISE_HEIGHT` and `TOTAL_OUTPUT_NET_CAPACITANCE`),
+and steady-state current (by `IV_OUTPUT_VOLTAGE`, in amperes). Polynomial
+forms (`orders`, `coefs`) are counted as unsupported and left out.
 
 ### StaLibTable
 
 | Field | Type | |
 |---|---|---|
-| `arc`, `pin`, `library`, `ocv_derate` | references | Its parent: an arc's timing table, a pin's receiver capacitance, a library's driver waveform, or an `ocv_derate` group's factors; the others are empty |
-| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW`, `OUTPUT_CURRENT_RISE`, `OUTPUT_CURRENT_FALL`, `RECEIVER_CAPACITANCE1_RISE`, `RECEIVER_CAPACITANCE1_FALL`, `RECEIVER_CAPACITANCE2_RISE`, `RECEIVER_CAPACITANCE2_FALL`, `NORMALIZED_DRIVER_WAVEFORM`, `OCV_DERATE_FACTORS` | The table group; an LVF group has its base kind (`ocv_sigma_cell_rise` is `CELL_RISE`) |
+| `arc`, `pin`, `library`, `ocv_derate`, `ccsn_stage` | references | Its parent: an arc's timing or noise table, a pin's receiver capacitance, a library's driver waveform, an `ocv_derate` group's factors, or a CCS noise stage's table; the others are empty |
+| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW`, `OUTPUT_CURRENT_RISE`, `OUTPUT_CURRENT_FALL`, `RECEIVER_CAPACITANCE1_RISE`, `RECEIVER_CAPACITANCE1_FALL`, `RECEIVER_CAPACITANCE2_RISE`, `RECEIVER_CAPACITANCE2_FALL`, `NORMALIZED_DRIVER_WAVEFORM`, `OCV_DERATE_FACTORS`, `DC_CURRENT`, `OUTPUT_VOLTAGE_RISE`/`_FALL`, `PROPAGATED_NOISE_HIGH`/`_LOW`, `NOISE_IMMUNITY_HIGH`/`_LOW`/`_ABOVE_HIGH`/`_BELOW_LOW`, `PROPAGATED_NOISE_HEIGHT_*` and `PROPAGATED_NOISE_WIDTH_*` (same four regions), `STEADY_STATE_CURRENT_HIGH`/`_LOW`/`_TRISTATE` | The table group; an LVF group has its base kind (`ocv_sigma_cell_rise` is `CELL_RISE`) |
 | `statistic` | `NOMINAL`, `SIGMA`, `MEAN_SHIFT`, `STD_DEV`, `SKEWNESS` | `NOMINAL`, or the LVF group (`ocv_sigma_*`, `ocv_mean_shift_*`, `ocv_std_dev_*`, `ocv_skewness_*`); all are in seconds, skewness being the cube root of the third central moment |
 | `sigma_type` | `EARLY_AND_LATE`, `EARLY`, `LATE` | An LVF table's `sigma_type` (`EARLY_AND_LATE` when not given; ignored on constraint tables) |
 | `rf_type`, `derate_type`, `path_type` | `RISE_AND_FALL`/`RISE`/`FALL`, `EARLY`/`LATE`, `CLOCK_AND_DATA`/`CLOCK`/`DATA` | An `ocv_derate_factors` table's attributes |
 | `template_name` | string | Its template; `scalar` for a single value |
 | `variable_1`, `variable_2`, `variable_3` | `INPUT_NET_TRANSITION`, `TOTAL_OUTPUT_NET_CAPACITANCE`, … | Each index's variable, in the template's order; `NONE` past the last |
 | `index_1`, `index_2`, `index_3` | lists of numbers | SI (seconds, farads, volts, metres); a table's own `index_*` replaces its template's |
-| `values` | list of numbers | SI, row-major: `values[(i * n2 + j) * n3 + k]` is at `index_1[i]`, `index_2[j]`, `index_3[k]`; seconds, except farads for receiver capacitance |
+| `values` | list of numbers | SI, row-major: `values[(i * n2 + j) * n3 + k]` is at `index_1[i]`, `index_2[j]`, `index_3[k]`; seconds, except farads for receiver capacitance, amperes for `DC_CURRENT` and steady-state current, volts for noise immunity and propagated noise height, and no unit for AOCV factors |
 | `name` | string | A driver waveform's `driver_waveform_name`; empty for the library's default |
 | `when` | string | A pin receiver capacitance table's group's `when` |
-| `reference_times`, `vector_offsets`, `times`, `currents` | lists | CCS output current only; see below |
+| `reference_times`, `vector_offsets`, `times`, `currents`, `voltages` | lists | Vector tables only; see below |
 
 Equal arrays are stored once and shared between tables.
 
@@ -207,6 +223,33 @@ at `reference_times[p]`, and its times and currents at
 `currents`. A point no vector gives has an empty range. Times are absolute, in
 the session's time unit in Tcl (seconds in C++), currents in its current unit
 (amperes), positive into the output for a rising one.
+
+**CCS noise vectors** (`OUTPUT_VOLTAGE_RISE`/`_FALL`, `PROPAGATED_NOISE_HIGH`/
+`_LOW`) are packed the same way into `voltages` (volts) instead of `currents`.
+An output voltage table's grid is input transition by load (`variable_3`
+`TIME`); a propagated noise table's is noise height by noise width by load
+(`index_1` to `index_3`; its times are the vectors' `index_4`), with grid point
+`p = (i * n2 + j) * n3 + k`. `reference_times` is empty unless a vector gives
+one.
+
+### StaLibCcsnStage
+
+A CCS noise stage: a `ccsn_first_stage` or `ccsn_last_stage` group of a pin or
+a timing group, or a pin's named `input_ccb` or `output_ccb` group. Its
+`tables` are its `dc_current` (`DC_CURRENT`, by `INPUT_VOLTAGE` and
+`OUTPUT_VOLTAGE`, in amperes), `output_voltage_rise`/`_fall` and
+`propagated_noise_high`/`_low` groups.
+
+| Field | Type | |
+|---|---|---|
+| `pin`, `arc` | references | Its parent; the other is empty |
+| `kind` | `FIRST_STAGE`, `LAST_STAGE`, `INPUT_CCB`, `OUTPUT_CCB` | The group |
+| `name` | string | An `input_ccb`'s or `output_ccb`'s name; empty for the others |
+| `is_needed`, `is_inverting`, `is_pass_gate` | bool | `is_needed` is true when not given; `is_inverting` is required when it is |
+| `stage_type` | `NONE`, `PULL_UP`, `PULL_DOWN`, `BOTH` | `NONE` when not given |
+| `miller_cap_rise`, `miller_cap_fall` | capacitance | Empty when not given |
+| `related_ccb_node`, `when`, `signal_level` | string | As written (`signal_level` is `input_signal_level` or `output_signal_level`) |
+| `mode_name`, `mode_value` | string | `mode (name, value)` |
 
 ### StaLibOcvDerate
 
