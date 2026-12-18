@@ -1,0 +1,131 @@
+#pragma once
+// The engine's compiled view of the loaded libraries (plan §5.1.2): what
+// delay calculation reads, built from the StaLib* objects and sharing their
+// arrays, so it can be read without the session lock.
+
+#include <le/extension.hpp>
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace sta::liberty
+{
+    /// @brief The values a table can be looked up by; each table picks
+    /// those its variables name, in its own index order.
+    struct TableArgs
+    {
+        double input_transition = 0;      // input_net_transition, input_transition_time
+        double output_load = 0;           // total_output_net_capacitance
+        double related_transition = 0;    // related_pin_transition
+        double constrained_transition = 0; // constrained_pin_transition
+        double related_output_load = 0;   // related_out_total_output_net_capacitance
+    };
+
+    class CompiledTable
+    {
+    public:
+        CompiledTable() = default;
+        explicit CompiledTable(const le::StaLibTableData &data);
+
+        le::StaTableKind kind() const { return kind_; }
+        std::size_t dimensions() const { return dims_; }
+        /// @brief The table's value (SI) at `args`, interpolated linearly and
+        /// extrapolated past its ends.
+        double lookup(const TableArgs &args) const;
+
+    private:
+        le::StaTableKind kind_{};
+        std::size_t dims_ = 0;
+        std::array<le::StaTableVariable, 3> variables_{};
+        std::array<le::SharedArray<double>, 3> index_;
+        le::SharedArray<double> values_;
+    };
+
+    struct CompiledPin
+    {
+        le::StaLibPinId id;
+        std::string name;
+        le::StaPinDirection direction{};
+        double rise_capacitance = 0;
+        double fall_capacitance = 0;
+        std::optional<double> max_capacitance;
+        std::optional<double> max_transition;
+        std::optional<double> max_fanout;
+        bool is_clock = false;
+    };
+
+    struct CompiledArc
+    {
+        le::StaLibArcId id;
+        int from_pin = -1; // index into the cell's pins; -1 for none
+        int to_pin = -1;
+        le::StaTimingType timing_type{};
+        le::StaTimingSense timing_sense{};
+        std::vector<CompiledTable> tables;
+
+        /// @brief The arc's table of `kind`, or null.
+        const CompiledTable *table(le::StaTableKind kind) const;
+    };
+
+    struct CompiledCell
+    {
+        le::StaLibCellId id;
+        std::string name;
+        double area = 0;
+        bool dont_use = false;
+        std::vector<CompiledPin> pins;
+        std::vector<CompiledArc> arcs;
+
+        /// @brief Index into pins, or -1.
+        int pin(std::string_view name) const;
+
+    private:
+        friend class CompiledLibrary;
+        std::unordered_map<std::string, int> pin_index_;
+    };
+
+    class CompiledLibrary
+    {
+    public:
+        /// @brief Compiles one library from its objects.
+        static std::shared_ptr<const CompiledLibrary> compile(const le::Root &root, le::StaLibraryId id);
+
+        le::StaLibraryId id() const { return id_; }
+        const std::string &name() const { return name_; }
+        /// @brief The library's StaLibraryData as compiled (thresholds, units, defaults).
+        const le::StaLibraryData &data() const { return data_; }
+        const std::vector<CompiledCell> &cells() const { return cells_; }
+        /// @brief A cell by name, or null.
+        const CompiledCell *cell(std::string_view name) const;
+
+    private:
+        le::StaLibraryId id_;
+        std::string name_;
+        le::StaLibraryData data_{};
+        std::vector<CompiledCell> cells_;
+        std::unordered_map<std::string, int> cell_index_;
+    };
+
+    /// @brief Every loaded library, compiled. Immutable: a change makes a new one.
+    class CompiledLibraries
+    {
+    public:
+        /// @brief Compiles the libraries in `root`, reusing those of
+        /// `previous` that still exist unchanged (same id and generation),
+        /// unless `everything` says any may have changed.
+        static std::shared_ptr<const CompiledLibraries> compile(const le::Root &root, const CompiledLibraries *previous,
+                                                                bool everything);
+
+        const std::vector<std::shared_ptr<const CompiledLibrary>> &libraries() const { return libraries_; }
+        /// @brief A library by name, or null.
+        const CompiledLibrary *library(std::string_view name) const;
+
+    private:
+        std::vector<std::shared_ptr<const CompiledLibrary>> libraries_;
+    };
+}

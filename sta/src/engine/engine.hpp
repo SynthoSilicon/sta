@@ -3,12 +3,14 @@
 // SessionHolder in the extension's data<T>(); internally synchronized.
 
 #include "incremental/change_tracker.hpp"
+#include "liberty/compiled.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
 #include <le/extension.hpp>
 
 #include <memory>
+#include <mutex>
 #include <shared_mutex>
 
 namespace sta
@@ -22,7 +24,7 @@ namespace sta
 
         /// @brief Called by the mutation listener: records the change, never
         /// updates timing.
-        void note_changes(const le::ext::MutationEvent &event) { changes_.note(event); }
+        void note_changes(const le::ext::MutationEvent &event);
         incremental::ChangeTracker &changes() { return changes_; }
         /// @brief The session's diagnostics (plan §4.5); thread-safe.
         util::MessageLog &messages() { return messages_; }
@@ -31,6 +33,10 @@ namespace sta
         /// @brief Sizes the executor from Layout Engine's `max_concurrency`;
         /// called at the start of each update, with the update's view.
         void sync_concurrency(const le::ReadView &view) { executor_.set_concurrency(view.max_concurrency()); }
+        /// @brief The loaded libraries, compiled (plan §5.1.2): recompiled
+        /// from `root` only when a library changed since the last call.
+        /// Call it with a view open; the result stays valid after it closes.
+        std::shared_ptr<const liberty::CompiledLibraries> libraries(const le::Root &root);
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -39,6 +45,13 @@ namespace sta
         incremental::ChangeTracker changes_;
         util::MessageLog messages_;
         util::Executor executor_;
+        // The compiled libraries and whether a library changed since.
+        std::mutex libraries_mutex_;
+        std::shared_ptr<const liberty::CompiledLibraries> libraries_;
+        bool libraries_dirty_ = true;
+        // A library object was updated in place (not created or deleted):
+        // no compiled library can be reused.
+        bool libraries_updated_ = false;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used

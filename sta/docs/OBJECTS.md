@@ -15,7 +15,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis` |
-| Imported data | no: read again with `sta_read_liberty` | no | (none yet) |
+| Imported data | no: read again with `sta_read_liberty` | no | the library classes below |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
 STA makes no object until you do, so a design saved without setting anything up
@@ -43,3 +43,151 @@ There is no `create_sta_analysis`.
 | `name` | string | Always `sta` |
 | `top` | Design | The design being timed (set by `sta_link`); empty until then |
 | every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `SAME_TRANSITION`); `sta_set_option` takes any case. `crpr_refine_threshold` is a time. |
+
+## Libraries
+
+Made by `sta_read_liberty` (`COMMANDS.md`). Session-only and not undoable: they
+are read again in each session, and `undo` skips them. There are no
+`create_`, `update_` or `delete_` commands for them, except
+`delete_sta_library`, which deletes a library and everything in it. Values are
+SI. Fields of type time and capacitance read in user units; plain numbers
+(table indexes and values, units) read in SI.
+
+| Class | Token | Parent | Children |
+|---|---|---|---|
+| `StaLibrary` | `sta_library:NAME` | | `cells`, `operating_conditions`, `wire_loads`, `wire_load_selections` |
+| `StaLibCell` | `sta_lib_cell:LIB/CELL` | StaLibrary | `pins`, `pin_groups`, `pg_pins`, `arcs` |
+| `StaLibPin` | `sta_lib_pin:LIB/CELL/PIN` | StaLibCell | |
+| `StaLibPinGroup` | `sta_lib_pin_group:LIB/CELL/NAME` | StaLibCell | |
+| `StaLibPgPin` | `sta_lib_pg_pin:LIB/CELL/NAME` | StaLibCell | |
+| `StaLibArc` | `sta_lib_arc:<N>` | StaLibCell | `tables` |
+| `StaLibTable` | `sta_lib_table:<N>` | StaLibArc | |
+| `StaLibOperatingConditions` | `sta_lib_operating_conditions:LIB/NAME` | StaLibrary | |
+| `StaWireLoad` | `sta_wire_load:LIB/NAME` | StaLibrary | |
+| `StaWireLoadSelection` | `sta_wire_load_selection:LIB/NAME` | StaLibrary | |
+
+For example:
+
+```tcl
+sta_read_liberty slow.lib
+get_sta_lib_cells -of sta_library:slow -filter {.area > 2}
+get_properties [get_sta_lib_cells sta_library:slow INV_X1] .arcs.tables.values
+get_sta_lib_pins -of sta_lib_cell:slow/INV_X1 -filter {.direction == INPUT}
+```
+
+### StaLibrary
+
+| Field | Type | |
+|---|---|---|
+| `name`, `file`, `delay_model` | string | The library group's name, the file read, `delay_model` |
+| `time_unit`, `capacitance_unit`, `voltage_unit`, `current_unit`, `resistance_unit`, `power_unit` | time, capacitance, … | The library's units, read in user units (`1` for a `1ns` library when user time is ns); Liberty's defaults (ns, pF, V, mA, kohm, nW) when not given |
+| `distance_unit` | number | The library's distance unit in metres (`1e-6` for `1um`, the default) |
+| `nom_process`, `nom_temperature` | number | Nominal process and temperature (°C) |
+| `nom_voltage` | voltage | Nominal voltage |
+| `input_threshold_pct_rise` … `slew_upper_threshold_pct_fall` | number | The eight delay and slew thresholds (%); 50 and 20/80 when not given |
+| `slew_derate_from_library` | number | 1 when not given |
+| `default_max_transition` | time | Empty when not given |
+| `default_max_capacitance`, `default_input_pin_cap`, `default_output_pin_cap`, `default_inout_pin_cap` | capacitance | Empty when not given |
+| `default_max_fanout`, `default_fanout_load` | number | Empty when not given |
+| `default_wire_load`, `default_wire_load_mode`, `default_wire_load_selection`, `default_operating_conditions` | string | |
+| `k_factor_names`, `k_factor_values` | lists | Every `k_*` attribute, in file order, and its value (stored, applied only with `liberty_k_factor_scaling`) |
+| `unsupported_attributes`, `unsupported_counts` | lists | Each group or attribute STA doesn't model, as `parent/name` (`cell/ff`, `pin/driver_type`), and how often it was seen. Power groups (`internal_power`, `leakage_power`) are dropped, not counted |
+
+Templates (`lu_table_template` and the like) aren't objects: each table holds
+its own variables and indexes.
+
+### StaLibCell
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
+| `area` | number | |
+| `dont_use`, `dont_touch`, `is_macro`, `is_pad` | bool | `dont_use`, `dont_touch`, `is_macro_cell`, `pad_cell` |
+| `footprint` | string | `cell_footprint` |
+
+### StaLibPin
+
+A pin, or one bit of a bus (named `D[3]`).
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
+| `direction` | `INPUT`, `OUTPUT`, `INOUT`, `INTERNAL` | `INPUT` when not given |
+| `bus`, `bit` | string, integer | The bus or bundle it belongs to, and its bit (`-1` when not a bus bit) |
+| `capacitance`, `rise_capacitance`, `fall_capacitance` | capacitance | `capacitance` defaults to the library's default for its direction; rise and fall default to it |
+| `rise_capacitance_min`/`_max`, `fall_capacitance_min`/`_max` | capacitance | `rise_capacitance_range`, `fall_capacitance_range`; empty when not given |
+| `max_capacitance`, `min_capacitance` | capacitance | Empty when not given |
+| `max_transition`, `min_transition`, `min_pulse_width_high`, `min_pulse_width_low`, `min_period` | time | Empty when not given |
+| `max_fanout`, `min_fanout`, `fanout_load` | number | Empty when not given |
+| `function`, `three_state` | string | As written |
+| `is_clock` | bool | `clock : true` |
+| `related_power_pin`, `related_ground_pin` | string | |
+
+### StaLibPinGroup
+
+A bus or bundle. Its bits or members are `StaLibPin`s of the same cell.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
+| `kind` | `BUS`, `BUNDLE` | |
+| `bus_type`, `bit_from`, `bit_to` | string, integers | A bus's type and the bit range it gives |
+| `direction` | as StaLibPin | |
+| `members` | list of strings | Its pins' names, in order (`D[3] D[2] D[1] D[0]` for `bit_from : 3; bit_to : 0`) |
+
+### StaLibPgPin
+
+| Field | Type | |
+|---|---|---|
+| `name`, `pg_type`, `voltage_name` | string | As written |
+
+### StaLibArc
+
+One related pin to one pin of a timing group: a group with `related_pin : "A B"`
+in a bus of four bits makes eight arcs.
+
+| Field | Type | |
+|---|---|---|
+| `from_pin` | StaLibPin | The related pin; empty for `min_pulse_width` and `minimum_period` arcs without one |
+| `to_pin` | StaLibPin | The pin the timing group is in |
+| `related_output_pin` | StaLibPin | For multi-output cells; empty when not given |
+| `timing_type` | `COMBINATIONAL` … `RETAINING_FALL` | Every Liberty `timing_type`; `COMBINATIONAL` when not given |
+| `timing_sense` | `NONE`, `POSITIVE_UNATE`, `NEGATIVE_UNATE`, `NON_UNATE` | `NONE` when not given (STA-012 derives it from the function) |
+| `when`, `sdf_cond` | string | As written |
+| `mode_name`, `mode_value` | string | `mode (name, value)` |
+
+### StaLibTable
+
+| Field | Type | |
+|---|---|---|
+| `kind` | `CELL_RISE`, `CELL_FALL`, `RISE_TRANSITION`, `FALL_TRANSITION`, `RISE_CONSTRAINT`, `FALL_CONSTRAINT`, `RISE_PROPAGATION`, `FALL_PROPAGATION`, `RETAINING_RISE`, `RETAINING_FALL`, `RETAIN_RISE_SLEW`, `RETAIN_FALL_SLEW` | The table group |
+| `template_name` | string | Its template; `scalar` for a single value |
+| `variable_1`, `variable_2`, `variable_3` | `INPUT_NET_TRANSITION`, `TOTAL_OUTPUT_NET_CAPACITANCE`, … | Each index's variable, in the template's order; `NONE` past the last |
+| `index_1`, `index_2`, `index_3` | lists of numbers | SI (seconds, farads, volts, metres); a table's own `index_*` replaces its template's |
+| `values` | list of numbers | SI seconds, row-major: `values[(i * n2 + j) * n3 + k]` is at `index_1[i]`, `index_2[j]`, `index_3[k]` |
+
+Equal arrays are stored once and shared between tables.
+
+### StaLibOperatingConditions
+
+| Field | Type | |
+|---|---|---|
+| `name`, `tree_type` | string | |
+| `process`, `temperature` | number | |
+| `voltage` | voltage | |
+
+### StaWireLoad
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
+| `resistance`, `capacitance`, `area`, `slope` | number | Per unit length, in the library's units |
+| `fanouts`, `lengths` | lists | `fanout_length (fanout, length)` pairs, in order |
+
+### StaWireLoadSelection
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | |
+| `min_areas`, `max_areas`, `wire_loads` | lists | `wire_load_from_area (min, max, wire_load)` rows, in order |
+

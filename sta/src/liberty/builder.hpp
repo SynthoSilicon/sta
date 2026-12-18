@@ -1,0 +1,68 @@
+#pragma once
+// The Liberty library builder (plan §5.1.2): a parser visitor that turns a
+// file into build lists of LE database data (StaLibrary, StaLibCell, ...),
+// then creates them in one batch per class. Building touches no session, so
+// files can be built in parallel and created afterwards in file order.
+
+#include "liberty/parser.hpp"
+#include "util/error.hpp"
+
+#include <le/extension.hpp>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace sta::liberty
+{
+    /// @brief An arc and its tables; pins are indices into its cell's pins.
+    struct ArcBuild
+    {
+        le::StaLibArcData data{};
+        int from_pin = -1;
+        int to_pin = -1;
+        int related_output_pin = -1;
+        std::vector<le::StaLibTableData> tables;
+    };
+
+    struct CellBuild
+    {
+        le::StaLibCellData data{};
+        std::vector<le::StaLibPinData> pins;
+        std::vector<le::StaLibPinGroupData> pin_groups;
+        std::vector<le::StaLibPgPinData> pg_pins;
+        std::vector<ArcBuild> arcs;
+    };
+
+    /// @brief One library group, ready to create. Ids of parents are set
+    /// when it is created.
+    struct LibraryBuild
+    {
+        le::StaLibraryData data{};
+        std::vector<le::StaLibOperatingConditionsData> operating_conditions;
+        std::vector<le::StaWireLoadData> wire_loads;
+        std::vector<le::StaWireLoadSelectionData> wire_load_selections;
+        std::vector<CellBuild> cells;
+    };
+
+    struct BuildResult
+    {
+        /// @brief Every library group of the file, in order.
+        std::vector<LibraryBuild> libraries;
+        /// @brief Syntax errors (STA-LIB-001…006) and library errors
+        /// (STA-LIB-007…012), each starting with `file:line: `.
+        std::vector<Error> errors;
+        bool ok() const { return errors.empty(); }
+    };
+
+    /// @brief Builds a Liberty file. Fails only when it can't be read.
+    Result<BuildResult> build_file(const std::string &path, const ParseOptions &options = {});
+
+    /// @brief Builds Liberty text; `file` names it in errors and in StaLibrary.file.
+    BuildResult build_text(std::string_view text, std::string_view file, const ParseOptions &options = {});
+
+    /// @brief Creates a built library: the StaLibrary, then one batch per
+    /// class. Fails, creating nothing, if a library of that name exists
+    /// (STA-LIB-011) or LE refuses an object.
+    Result<le::StaLibraryId> create_library(le::ext::WriteView &view, LibraryBuild build);
+}
