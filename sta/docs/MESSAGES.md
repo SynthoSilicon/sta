@@ -44,3 +44,10 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-LIB-004` | error | Parsing stopped after too many errors (100). | Fix the first errors; later ones are often caused by them. |
 | `STA-LIB-005` | error | An `include_file` can't be followed: wrong argument count, a file that can't be read (paths are relative to the including file), or nesting deeper than 16. | Fix the path or the nesting. |
 | `STA-LIB-006` | error | `define` doesn't have 3 arguments, or `define_group` doesn't have 2. | Fix the definition. |
+| `STA-LIB-007` | error | A table names a template that isn't defined before it, or one with a variable STA doesn't support (power, routing or DFM variables). | Define the template before the cells, or remove the table. |
+| `STA-LIB-008` | error | A table's values don't match its indexes: the wrong number of values, an index missing, or an index that isn't strictly increasing. | Fix the table's `index_*` or `values`. |
+| `STA-LIB-009` | error | A unit attribute (`time_unit`, `capacitive_load_unit`, `voltage_unit`, `current_unit`, `pulling_resistance_unit`, `leakage_power_unit`, `distance_unit`) isn't a unit of its quantity. | Use a unit such as `1ns`, `(1, pf)`, `1V`, `1mA`, `1kohm`, `1nW` or `1um`. |
+| `STA-LIB-010` | error | A `related_pin`, `related_bus_pins` or `related_output_pin` names no pin, bus or bundle of the cell, or a pin group in a bus names no bit of it. | Fix the pin name. |
+| `STA-LIB-011` | error | A library of that name is already loaded. | Delete it first (`delete_sta_library`). |
+| `STA-LIB-012` | error | A value is of the wrong kind: not a number, not `true`/`false`, an unknown `direction`, `timing_type` or `timing_sense`, a bus with an unknown `bus_type`, or a file with no `library` group. | Fix the value at the line given. |
+| `STA-LIB-013` | error | Layout Engine refused one of a library's objects while it was being made (an internal error). Nothing is made. | Report it with the library file. |
