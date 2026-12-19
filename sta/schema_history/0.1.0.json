@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "c9404a3ed25c81f5",
+  "fingerprint": "44e242be8979b7b0",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -330,6 +330,96 @@
             "kind": "scalar",
             "type": "int",
             "default": 10000
+          }
+        ]
+      },
+      {
+        "name": "StaMode",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true
+          },
+          {
+            "name": "power_state",
+            "kind": "scalar",
+            "type": "str",
+            "default": ""
+          },
+          {
+            "name": "sdc_files",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "sdc_version",
+            "kind": "scalar",
+            "type": "str",
+            "default": "2.2"
+          },
+          {
+            "name": "time_unit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 1e-09
+          },
+          {
+            "name": "capacitance_unit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 1e-12
+          },
+          {
+            "name": "resistance_unit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 1000.0
+          },
+          {
+            "name": "voltage_unit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 1.0
+          },
+          {
+            "name": "current_unit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.001
+          },
+          {
+            "name": "power_unit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.001
+          },
+          {
+            "name": "hierarchy_separator",
+            "kind": "scalar",
+            "type": "str",
+            "default": "/"
+          },
+          {
+            "name": "current_design",
+            "kind": "ref",
+            "type": "Design",
+            "optional": true
+          },
+          {
+            "name": "current_instance",
+            "kind": "scalar",
+            "type": "str",
+            "default": ""
+          },
+          {
+            "name": "last_sequence",
+            "kind": "scalar",
+            "type": "int",
+            "default": 0
           }
         ]
       }

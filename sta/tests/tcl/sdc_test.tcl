@@ -1,0 +1,111 @@
+# SDC framework (STA-030): sta_read_sdc and sta_sdc_eval in a mode's own
+# interpreter, one undo step, all or nothing, file:line errors,
+# -continue_on_error, option prefixes, .gz files, and LE's own commands left
+# alone. Any error fails it.
+
+proc expect {what actual expected} {
+    if {$actual ne $expected} {
+        error "$what: expected \"$expected\", got \"$actual\""
+    }
+}
+
+proc expect_error {what pattern script} {
+    if {![catch {uplevel 1 $script} message]} {
+        error "$what: no error"
+    }
+    if {![string match $pattern $message]} {
+        error "$what: expected an error matching \"$pattern\", got \"$message\""
+    }
+}
+
+proc message_count {id} {
+    if {[regexp "$id\\s+\\S+\\s+(\\d+)" [sta_report_messages_cmd] -> n]} {
+        return $n
+    }
+    return 0
+}
+
+proc write_file {name text} {
+    set path [file join [pwd] "sta_sdc_test_[pid]_$name"]
+    set f [open $path w]
+    puts -nonewline $f $text
+    close $f
+    return $path
+}
+
+set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
+sta_read_liberty [file join $data liberty sta_tt_0p9v_nldm.lib]
+read_verilog -netlist -library d_hier [file join $data liberty cells.v] [file join $data verilog hier.v]
+link
+current_schematic [get_schematics -of design:hier]
+
+# Variables, loops, procs and synthesis-only commands.
+set good [write_file good.sdc {set sdc_version 2.1
+set unit ps
+set_units -time $unit -cap fF
+proc go_to {name} { current_instance $name }
+foreach i {1 2} {
+    go_to /u_mid$i
+}
+current_instance
+old_set_dont_touch [list u_out]
+current_design hier
+}]
+expect "no modes yet" [get_sta_modes] ""
+sta_read_sdc $good
+expect "default mode made" [get_sta_modes] "sta_mode:default"
+expect "units" [get_properties sta_mode:default .time_unit] 1e-12
+expect "capacitance prefix" [get_properties sta_mode:default .capacitance_unit] 1e-15
+expect "version" [get_properties sta_mode:default .sdc_version] 2.1
+expect "files" [get_properties sta_mode:default .sdc_files] [file normalize $good]
+expect "design" [get_properties sta_mode:default .current_design] "design:hier"
+expect "instance back to the top" [get_properties sta_mode:default .current_instance] ""
+expect "synthesis-only noted" [message_count STA-SDC-020] 1
+
+# One undo step removes everything it made.
+undo
+expect "undo removes the mode" [get_sta_modes] ""
+
+# An error names file and line and keeps nothing.
+set bad [write_file bad.sdc "set_units -time ps\n\nset_widget 3\n"]
+expect_error "bad command" "*STA-SDC-016*sta_sdc_test_*bad.sdc:3:*STA-SDC-001*set_widget*" { sta_read_sdc $bad }
+expect "nothing kept" [get_sta_modes] ""
+set tclbad [write_file tclbad.sdc "set_units -time ps\nset x \[expr {1 +}\]\n"]
+expect_error "Tcl error" "*STA-SDC-016*tclbad.sdc:2:*" { sta_read_sdc $tclbad }
+expect "nothing kept after a Tcl error" [get_sta_modes] ""
+
+# -continue_on_error keeps the rest.
+sta_read_sdc -continue_on_error -mode func $bad
+expect "func made" [get_sta_modes] "sta_mode:func"
+expect "rest kept" [get_properties sta_mode:func .time_unit] 1e-12
+expect "skipped warned" [message_count STA-SDC-017] 1
+
+# Option prefixes: unique ones are accepted, ambiguous ones refused.
+sta_sdc_eval -mode func {set_units -res ohm}
+expect "prefix" [get_properties sta_mode:func .resistance_unit] 1
+expect_error "ambiguous" {*STA-SDC-003*-c is ambiguous*} { sta_sdc_eval -mode func {set_units -c pF} }
+expect_error "unknown option" {*STA-SDC-002*} { sta_sdc_eval -mode func {set_units -speed 3} }
+
+# sta_sdc_eval returns results, and the interpreter keeps its variables.
+expect "result" [sta_sdc_eval -mode func {current_design}] "hier"
+sta_sdc_eval -mode func {set period 5}
+expect "variables persist" [sta_sdc_eval -mode func {set period}] 5
+expect "modes are apart" [catch {sta_sdc_eval {set period}}] 1
+
+# A .gz file.
+set gz [file join [pwd] "sta_sdc_test_[pid]_z.sdc.gz"]
+set f [open $gz wb]
+zlib push gzip $f
+puts $f "set_units -time ns -power mW"
+close $f
+sta_read_sdc -mode zipped $gz
+expect "gz read" [get_properties sta_mode:zipped .power_unit] 0.001
+
+# LE's own commands in this interpreter are untouched; SDC's aren't here.
+expect "get_nets is LE's" [llength [get_nets -of [get_schematics -of design:hier]]] 5
+expect "no set_units here" [info commands set_units] ""
+expect_error "bad file" {*STA-SDC-019*} { sta_read_sdc nope.sdc }
+
+foreach path [list $good $bad $tclbad $gz] {
+    file delete $path
+}

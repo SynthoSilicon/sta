@@ -606,6 +606,21 @@ user's break wins. Tests share
 `tests/unit/design_fixture.hpp` (a session with the NLDM library, extra Liberty
 texts and a design).
 
+SDC framework (STA-030, plan §5.4.1): `sdc::CommandTable` (`src/sdc/`) maps
+each name to an `ArgSpec` and a handler run in an `SdcContext` (the mode, a
+`WriteView` joining the command's undo step, the linked netlist, messages,
+`file:line`); `sdc::exec(table, context, cmdline)` runs one command with no Tcl,
+as the tests do. `sdc_commands()` is the table every group registers into (add
+`register_<group>(table)` there). `sdc::parse` takes flags by unique prefix and
+converts unit values to SI with the mode's units. Tcl: each mode has an
+interpreter `sta_sdc_<mode>` whose commands are aliases of
+`::sta::_sdc_dispatch`, which records `file:line` from the child's frames and
+calls `sta_sdc_exec_cmd`; `sta_read_sdc` is registered, so it is one undo step
+and rolls back on error. A constraint class is made with `constraint_class()` in
+`schema_ext.py` (`mode` parent, `source`, `sequence`, no Tcl create), joins
+`incremental::is_constraint_class`, takes `context.next_sequence()` and gets an
+update check.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

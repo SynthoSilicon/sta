@@ -16,6 +16,10 @@ int sta_read_liberty_cmd(const char *files, const char *skip, int verbose);
 int sta_report_lib_cmd(const char *library, const char *cells, int unsupported);
 const char *sta_take_output_cmd();
 int sta_link_cmd(const char *top, int allow_black_boxes);
+int sta_sdc_begin_cmd(const char *mode);
+const char *sta_sdc_command_names_cmd();
+int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
+int sta_sdc_end_cmd(const char *mode, const char *file, const char *version);
 const char *sta_last_result_cmd();
 %}
 
@@ -32,4 +36,8 @@ int sta_read_liberty_cmd(const char *files, const char *skip, int verbose);
 int sta_report_lib_cmd(const char *library, const char *cells, int unsupported);
 const char *sta_take_output_cmd();
 int sta_link_cmd(const char *top, int allow_black_boxes);
+int sta_sdc_begin_cmd(const char *mode);
+const char *sta_sdc_command_names_cmd();
+int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
+int sta_sdc_end_cmd(const char *mode, const char *file, const char *version);
 const char *sta_last_result_cmd();

@@ -113,6 +113,63 @@ linking with neither makes no `StaAnalysis`. Timing commands link by themselves,
 and link again when the netlist, Placements, libraries or these settings change;
 `sta_link` links now and reports.
 
+## SDC
+
+Each mode's SDC runs in its own Tcl interpreter (`sta_sdc_<mode>`), where every SDC
+command STA knows is defined. Tcl itself (`set`, `expr`, `foreach`, `proc`,
+`source`, …) works as usual, and LE's own commands in the main interpreter
+(`get_nets`, `get_pins`, …) are untouched: SDC's `get_*` commands exist only inside
+the mode's interpreter (STA-031). An option may be shortened to any unique prefix
+(`-cap` for `-capacitance`); an ambiguous one is error `STA-SDC-003`. Numbers are in
+the mode's units (`set_units`).
+
+### sta_read_sdc
+
+```
+sta_read_sdc [-help] [-mode mode] [-echo] [-continue_on_error] file
+```
+
+Reads an SDC file (a `.gz` file is decompressed first) into a mode, making the mode
+(default `default`) if it doesn't exist, and links the design first (`sta_link`). The
+whole file is one undo step, and all or nothing: on an error, reported as
+`STA-SDC-016` with the file and line, nothing it did is kept. The file's
+`sdc_version` variable (1.1 to 2.2; absent means 2.2) is kept in the mode, and an
+option newer than it warns (`STA-SDC-010`). Each constraint keeps its `file:line`.
+
+| Option | |
+|---|---|
+| `-mode mode` | The mode to read into |
+| `-echo` | Print each SDC command as it runs |
+| `-continue_on_error` | Report a failing command (`STA-SDC-017`) and go on; the rest is kept |
+
+### sta_sdc_eval
+
+```
+sta_sdc_eval [-help] [-mode mode] script
+```
+
+Runs a script in a mode's interpreter (making the mode if needed) and returns its
+result: one undo step, all or nothing. Variables and procs it defines stay there.
+
+### General SDC commands
+
+| Command | |
+|---|---|
+| `set sdc_version 2.2` | A variable, not a command, checked after the file |
+| `set_units ?-time u? ?-capacitance u? ?-resistance u? ?-voltage u? ?-current u? ?-power u?` | The units of the mode's numbers, such as `ps`, `1ns`, `fF`, `kohm`, `mV`, `uA`, `nW` (default ns, pF, kohm, V, mA, mW). Kept in the mode |
+| `set_hierarchy_separator sep` | `/` (default), `@`, `^`, `#`, `.` or `\|` |
+| `current_design ?name?` | With a name, checks that it is the linked design and records it; returns the current design's name |
+| `current_instance ?path?` | Makes names relative to a hierarchical instance: a path relative to the current one, from the top if it starts with the separator, `..` for the parent; none for the top. Returns the instance's full name |
+
+Synthesis-only commands are accepted with any arguments, reported once each as
+`STA-SDC-020` and ignored: `old_set_dont_touch`, `old_set_dont_touch_network`,
+`old_set_dont_use`, `old_set_ideal_net`, `old_set_fix_hold`, `old_set_fix_multiple_port_nets`,
+`old_set_critical_range`, `old_set_cost_priority`, `old_set_flatten`, `old_set_ungroup`,
+`old_set_structure`, `old_set_boundary_optimization`, `old_set_auto_disable_drc_nets`,
+`old_set_size_only`, `old_set_prefer`, `old_set_dont_retime`, `old_set_compile_directives`,
+`old_set_max_net_length`, `old_set_local_link_library`. Any other unknown command is error
+`STA-SDC-001`.
+
 ## Options
 
 ### sta_set_option

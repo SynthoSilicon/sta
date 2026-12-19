@@ -1201,6 +1201,23 @@ SDC is Tcl, and LE already owns `get_pins`, `get_nets` and `get_ports`. So:
    an LE view while the write is open.
 5. The same mechanism serves UPF (§5.11.1) with its own command table.
 
+How STA-030 builds it:
+- `src/sdc/`: `args` (the parser), `command_table` (`CommandTable`, `SdcContext`,
+  `exec`, `sdc_commands()`), `general` (the general commands and the
+  synthesis-only list). Message ids STA-SDC-001…020 (`MESSAGES.md`).
+- The interpreters are `sta_sdc_<mode>`; an unknown command is routed through the
+  table too (`unknown` is an alias), so `-continue_on_error` skips it like any
+  failing command. The dispatcher passes the file's `sdc_version` with each command,
+  so the option-version warning applies from the line that sets it.
+- `StaMode` keeps the units as SI scales, `hierarchy_separator`, `current_design`
+  (a Design reference), `current_instance` (a full name with `/`), `sdc_version`,
+  `sdc_files` and `last_sequence`, the counter `SdcContext::next_sequence` takes
+  constraint sequence numbers from. `constraint_class()` in `schema_ext.py` is the
+  pattern for STA-032…035: `mode` parent, `source`, `sequence`, no generated create
+  command, and a line in `incremental::is_constraint_class`.
+- `sta_read_sdc` links the design before the file runs (when there is one), so a
+  design-free SDC (units only) also reads.
+
 #### 5.4.2 Argument parsing
 
 - An `ArgSpec` lists flags (`-name` + value type: string, float, int, list, object list,
