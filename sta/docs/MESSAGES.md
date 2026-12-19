@@ -96,6 +96,14 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-018` | error | No such mode, or a mode that can't be made or updated. | Check the mode's name. |
 | `STA-SDC-019` | error | `sta_read_sdc` can't read the file. | Check the path. |
 | `STA-SDC-020` | info | A synthesis-only command was accepted and ignored. | None. |
+| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_link`, or `sta_read_liberty`. |
+| `STA-SDC-022` | error | A malformed `-filter` expression, or a value that can't be compared with the attribute (a number with text, a boolean with `<`). | Fix the expression (grammar in `COMMANDS.md`). |
+| `STA-SDC-023` | error | A token that names nothing in the linked design or the loaded libraries. | Check the object; tokens come from the `get_*` commands. |
+| `STA-SDC-024` | warning | A bare name matches objects of two classes; the first in the lookup order (ports, pins, cells, nets, library objects) is used. | Use a `get_*` command to say which. |
+| `STA-SDC-025` | error | A bare name matches no object of the classes the argument takes (a warning, skipped, with `-quiet`). | Check the name and the current instance. |
+| `STA-SDC-026` | error | An attribute the object's class doesn't have. | See the attribute table in `COMMANDS.md`. |
+| `STA-SDC-027` | error | An object of a class the argument doesn't take (`get_ports -of_objects` a cell). | Give objects of the classes listed. |
+| `STA-SDC-028` | warning | A `get_*` pattern matched nothing. | Check the pattern, or add `-quiet`. |
 
 ## GRF: Timing graph
 

@@ -79,6 +79,7 @@ namespace sta::sdc
         {
             CommandTable t;
             register_general(t);
+            register_objects(t);
             return t;
         }();
         return table;

@@ -1260,6 +1260,31 @@ How STA-030 builds it:
   LE property or an STA computed property (§3.5.3), so `get_attribute` and
   `get_properties` always agree.
 
+How STA-031 builds it:
+- `src/sdc/objects`: `ObjectRef` (a leaf or hierarchical cell, a leaf or
+  hierarchical pin, a port, a net segment, a library, library cell or library pin,
+  as indices into the linked netlist and the compiled libraries), `token`/`resolve`
+  to and from LE tokens, `objects()` for constraint arguments (tokens or implicit
+  names), `attribute()`. `src/sdc/filter` is the grammar.
+- A net is returned per segment (its name at each level), so `get_nets -hier n1`
+  finds every level's `n1`; constraints map a segment to its flat net.
+- A glob's `*` stays within one hierarchy level unless `-hierarchical`; `-regexp`
+  may cross levels. `get_ports` always means the top's ports.
+- Moved to STA-032, which makes clocks: `get_clocks`, `all_clocks`, the `period`
+  attribute, `all_inputs -no_clocks` and `all_registers -clock/-rise_clock/
+  -fall_clock`. Not done: `all_registers -slave_clock_pins` and `-no_hierarchy`
+  (no test library has master-slave cells; add with one).
+- The attributes are computed from the netlist and libraries. `full_name` and `name`
+  equal LE's properties; the LE computed properties for STA's own attributes
+  (`sta_lib_cell` and so on) come with STA-073, as §3.5.3 schedules.
+- Collection commands that need no STA data (`sizeof_collection`,
+  `foreach_in_collection`, `add_to_collection`, `remove_from_collection`,
+  `copy_collection`, `index_collection`) are Tcl procs in each mode's interpreter;
+  `get_object_name`, `query_objects`, `get_attribute` and `filter_collection` are
+  table commands.
+- Measured (AES_1, 16.5k instances, Nangate45): an exact `get_cells` or `get_ports`
+  takes about 10 µs, token formatting included.
+
 #### 5.4.4 Per-mode constraint model
 
 Every constraint is an object of a class in §3.5.2, a child of its `StaMode`. The engine
