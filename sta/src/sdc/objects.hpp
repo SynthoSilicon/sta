@@ -28,6 +28,7 @@ namespace sta::sdc
         lib,       // libraries[a]
         lib_cell,  // libraries[a].cells()[b]
         lib_pin,   // libraries[a].cells()[b].pins[c]
+        clock,     // the mode's clocks: root.get_sta_mode_clocks(mode)[a]
     };
 
     /// @brief The SDC class name: cell, pin, port, net, lib, lib_cell, lib_pin.
@@ -78,6 +79,23 @@ namespace sta::sdc
 
     /// @brief Keeps the objects `filter` passes.
     Result<std::vector<ObjectRef>> apply_filter(const SdcContext &context, std::vector<ObjectRef> refs, const Filter &filter);
+
+    /// @brief The objects a constraint applies to, as its saved fields hold
+    /// them (schema_ext.py's _targets): clock names, occurrence references,
+    /// and every object's full name.
+    struct Targets
+    {
+        std::vector<std::string> clocks;
+        std::vector<le::OccurrenceOf<le::PinId>> pins;
+        std::vector<le::PortId> ports;
+        std::vector<le::OccurrenceOf<le::InstanceId>> cells;
+        std::vector<le::OccurrenceOf<le::NetId>> nets;
+        std::vector<std::string> objects;
+    };
+    Targets targets(const SdcContext &context, const std::vector<ObjectRef> &refs);
+
+    /// @brief The mode's clock named `name`, or nullopt.
+    std::optional<le::StaClockId> find_clock(const SdcContext &context, std::string_view name);
 
     /// @brief A Tcl list of the objects' tokens.
     std::string token_list(const SdcContext &context, const std::vector<ObjectRef> &refs);

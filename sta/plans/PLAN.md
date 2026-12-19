@@ -1285,6 +1285,23 @@ How STA-031 builds it:
 - Measured (AES_1, 16.5k instances, Nangate45): an exact `get_cells` or `get_ports`
   takes about 10 µs, token formatting included.
 
+How STA-032 builds the clock group:
+- `src/sdc/clocks.cpp` (commands), `src/model/constraints.cpp` (create and update
+  checks, so `update_sta_clock` refuses what `create_clock` refuses), and the
+  classes in `schema_ext.py`'s `_clock_classes`, with `_targets()` giving each
+  class its target fields (clock names, Pin/Instance/Net occurrence lists, Port
+  lists, and the objects' names).
+- Clocks are referenced by name from other constraints (STA-036 resolves names when
+  compiling; a deleted clock leaves names that are reported then).
+- `StaClockGroups` keeps its groups as one Tcl list of clock names per group (a
+  `groups` string list), not child `StaClockGroup` objects: the generated commands
+  of a child class would collide with the parent's (`get_sta_clock_groups`).
+- A generated clock's period and waveform are derived when it is made if its master
+  is known; STA-060 derives them again when compiling (the master may change).
+- `get_clocks`, `all_clocks`, the `period` attribute and `all_inputs -no_clocks` are
+  here; `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock`
+  need clock propagation and move to STA-060.
+
 #### 5.4.4 Per-mode constraint model
 
 Every constraint is an object of a class in §3.5.2, a child of its `StaMode`. The engine

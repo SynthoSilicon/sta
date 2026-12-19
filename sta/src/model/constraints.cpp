@@ -1,0 +1,187 @@
+#include "model/constraints.hpp"
+
+#include "model/analysis.hpp"
+
+#include <algorithm>
+#include <format>
+
+namespace sta::model
+{
+    namespace
+    {
+        template <typename T, typename C>
+        void set(T &field, const C &change)
+        {
+            if (change)
+                field = *change;
+        }
+
+        bool increasing(const auto &values)
+        {
+            return std::ranges::adjacent_find(values, [](auto a, auto b) { return !(a < b); }) == values.end();
+        }
+    }
+
+    namespace
+    {
+        std::optional<Error> check_waveform(const le::StaClockData &c)
+        {
+            if (!c.waveform.empty())
+            {
+                if (c.waveform.size() % 2 != 0)
+                    return Error{"STA-SDC-030", std::format("clock {}: a waveform has an even number of edges", c.name)};
+                if (!increasing(c.waveform))
+                    return Error{"STA-SDC-030", std::format("clock {}: waveform edges must increase", c.name)};
+                if (c.period > 0 && !(c.waveform.back() - c.waveform.front() < c.period))
+                    return Error{"STA-SDC-030", std::format("clock {}: the waveform must fit in one period", c.name)};
+            }
+            return std::nullopt;
+        }
+    }
+
+    std::optional<Error> check_clock(const le::StaClockData &c)
+    {
+        if (c.name.empty())
+            return Error{"STA-SDC-033", "a clock needs a name"};
+        if (!c.generated)
+        {
+            if (!(c.period > 0))
+                return Error{"STA-SDC-030", std::format("clock {}: the period must be positive", c.name)};
+        }
+        else if (c.period < 0)
+            return Error{"STA-SDC-030", std::format("clock {}: the period can't be negative", c.name)};
+        if (!c.generated)
+            return check_waveform(c);
+
+        const int ways = (c.divide_by != 0) + (c.multiply_by != 0) + !c.edges.empty();
+        if (ways != 1)
+            return Error{"STA-SDC-031", std::format("generated clock {}: give one of -divide_by, -multiply_by and -edges", c.name)};
+        if (c.divide_by < 0 || c.multiply_by < 0)
+            return Error{"STA-SDC-031", std::format("generated clock {}: -divide_by and -multiply_by must be positive", c.name)};
+        if (!c.edges.empty())
+        {
+            if (c.edges.size() < 3 || c.edges.size() % 2 == 0)
+                return Error{"STA-SDC-031", std::format("generated clock {}: -edges takes an odd number (3 or more) of edges", c.name)};
+            if (c.edges.front() < 1 || !increasing(c.edges))
+                return Error{"STA-SDC-031", std::format("generated clock {}: -edges must increase from 1 or more", c.name)};
+        }
+        if (!c.edge_shift.empty() && c.edge_shift.size() != c.edges.size())
+            return Error{"STA-SDC-031", std::format("generated clock {}: -edge_shift needs -edges and one shift per edge", c.name)};
+        if (c.duty_cycle != 0)
+        {
+            if (c.multiply_by == 0)
+                return Error{"STA-SDC-031", std::format("generated clock {}: -duty_cycle needs -multiply_by", c.name)};
+            if (!(c.duty_cycle > 0 && c.duty_cycle < 100))
+                return Error{"STA-SDC-031", std::format("generated clock {}: -duty_cycle is a percentage between 0 and 100", c.name)};
+        }
+        if (!c.master_pin.id.valid() && !c.master_port.valid() && c.master_object.empty())
+            return Error{"STA-SDC-032", std::format("generated clock {}: -source (the master pin) is required", c.name)};
+        return check_waveform(c);
+    }
+
+    namespace
+    {
+        le::StaClockData apply(le::StaClockData c, const le::StaClockChanges &x)
+        {
+            set(c.period, x.period);
+            set(c.waveform, x.waveform);
+            set(c.source_pins, x.source_pins);
+            set(c.source_ports, x.source_ports);
+            set(c.source_objects, x.source_objects);
+            set(c.add, x.add);
+            set(c.comment, x.comment);
+            set(c.generated, x.generated);
+            set(c.master_clock, x.master_clock);
+            set(c.master_pin, x.master_pin);
+            set(c.master_port, x.master_port);
+            set(c.master_object, x.master_object);
+            set(c.divide_by, x.divide_by);
+            set(c.multiply_by, x.multiply_by);
+            set(c.duty_cycle, x.duty_cycle);
+            set(c.invert, x.invert);
+            set(c.preinvert, x.preinvert);
+            set(c.edges, x.edges);
+            set(c.edge_shift, x.edge_shift);
+            set(c.combinational, x.combinational);
+            return c;
+        }
+
+        std::optional<std::string> message(const std::optional<Error> &error)
+        {
+            if (error)
+                return describe(*error);
+            return std::nullopt;
+        }
+
+        std::optional<Error> non_negative(double value, std::string_view what)
+        {
+            if (value < 0)
+                return Error{"STA-SDC-038", std::format("{} can't be negative", what)};
+            return std::nullopt;
+        }
+
+        std::optional<Error> check_groups(const std::vector<std::string> &groups)
+        {
+            if (groups.empty() || std::ranges::any_of(groups, [](const std::string &g) { return g.find_first_not_of(" \t") == std::string::npos; }))
+                return Error{"STA-SDC-037", "set_clock_groups needs at least one non-empty -group"};
+            return std::nullopt;
+        }
+
+        std::optional<Error> check_jitter(const le::StaClockJitterData &j)
+        {
+            if (!j.cycle && !j.duty_cycle)
+                return Error{"STA-SDC-038", "set_clock_jitter needs -cycle or -duty_cycle"};
+            if (j.cycle && *j.cycle < 0)
+                return non_negative(*j.cycle, "clock jitter");
+            if (j.duty_cycle && *j.duty_cycle < 0)
+                return non_negative(*j.duty_cycle, "clock jitter");
+            return std::nullopt;
+        }
+    }
+
+    void register_constraint_checks(le::ext::Registry &registry)
+    {
+        registry.add_create_check<le::StaClockData>([](const le::Root &, const le::StaClockData &c) { return message(check_clock(c)); });
+        registry.add_update_check<le::StaClockData, le::StaClockChanges>(
+            [](const le::Root &, const le::StaClockData &c, const le::StaClockChanges &x) { return message(check_clock(apply(c, x))); });
+
+        registry.add_create_check<le::StaClockTransitionData>(
+            [](const le::Root &, const le::StaClockTransitionData &d) { return message(non_negative(d.value, "a clock transition")); });
+        registry.add_update_check<le::StaClockTransitionData, le::StaClockTransitionChanges>(
+            [](const le::Root &, const le::StaClockTransitionData &d, const le::StaClockTransitionChanges &x) {
+                return message(non_negative(x.value.value_or(d.value), "a clock transition"));
+            });
+        registry.add_create_check<le::StaIdealTransitionData>(
+            [](const le::Root &, const le::StaIdealTransitionData &d) { return message(non_negative(d.value, "an ideal transition")); });
+        registry.add_update_check<le::StaIdealTransitionData, le::StaIdealTransitionChanges>(
+            [](const le::Root &, const le::StaIdealTransitionData &d, const le::StaIdealTransitionChanges &x) {
+                return message(non_negative(x.value.value_or(d.value), "an ideal transition"));
+            });
+        registry.add_create_check<le::StaMinPulseWidthData>(
+            [](const le::Root &, const le::StaMinPulseWidthData &d) { return message(non_negative(d.value, "a minimum pulse width")); });
+        registry.add_update_check<le::StaMinPulseWidthData, le::StaMinPulseWidthChanges>(
+            [](const le::Root &, const le::StaMinPulseWidthData &d, const le::StaMinPulseWidthChanges &x) {
+                return message(non_negative(x.value.value_or(d.value), "a minimum pulse width"));
+            });
+        registry.add_create_check<le::StaMaxTimeBorrowData>(
+            [](const le::Root &, const le::StaMaxTimeBorrowData &d) { return message(non_negative(d.value, "a time borrowing limit")); });
+        registry.add_update_check<le::StaMaxTimeBorrowData, le::StaMaxTimeBorrowChanges>(
+            [](const le::Root &, const le::StaMaxTimeBorrowData &d, const le::StaMaxTimeBorrowChanges &x) {
+                return message(non_negative(x.value.value_or(d.value), "a time borrowing limit"));
+            });
+        registry.add_create_check<le::StaClockGroupsData>(
+            [](const le::Root &, const le::StaClockGroupsData &d) { return message(check_groups(d.groups)); });
+        registry.add_update_check<le::StaClockGroupsData, le::StaClockGroupsChanges>(
+            [](const le::Root &, const le::StaClockGroupsData &d, const le::StaClockGroupsChanges &x) {
+                return message(check_groups(x.groups.value_or(d.groups)));
+            });
+        registry.add_create_check<le::StaClockJitterData>([](const le::Root &, const le::StaClockJitterData &d) { return message(check_jitter(d)); });
+        registry.add_update_check<le::StaClockJitterData, le::StaClockJitterChanges>(
+            [](const le::Root &, const le::StaClockJitterData &d, const le::StaClockJitterChanges &x) {
+                le::StaClockJitterData after = d;
+                set(after.cycle, x.cycle);
+                set(after.duty_cycle, x.duty_cycle);
+                return message(check_jitter(after));
+            });
+    }
+}

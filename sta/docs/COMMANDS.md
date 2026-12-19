@@ -176,7 +176,7 @@ LE's own commands (`get_properties`). Netlist objects come from the linked desig
 | `get_nets ?options? ?patterns?` | Net segments: a net at each level of hierarchy it crosses is a segment with its own name (`u_mid1/n1`) |
 | `get_ports ?options? ?patterns?` | The top design's ports (whatever the current instance) |
 | `get_libs`, `get_lib_cells`, `get_lib_pins` | Loaded libraries, `LIB/CELL` (or `CELL` in any library), `LIB/CELL/PIN` (or `CELL/PIN`) |
-| `all_inputs ?-filter e?`, `all_outputs ?-filter e?` | Input (or output) and inout ports |
+| `all_inputs ?-no_clocks? ?-filter e?`, `all_outputs ?-filter e?` | Input (or output) and inout ports; `-no_clocks` leaves out ports a clock is defined on |
 | `all_registers ?-cells? ?-data_pins? ?-clock_pins? ?-async_pins? ?-output_pins? ?-level_sensitive? ?-edge_triggered? ?-master_slave? ?-filter e?` | Leaf flip-flops and latches (not clock gates), or their pins of a role: clock (a `clock` pin, or the related pin of an edge or check arc), data (constrained by setup or hold), asynchronous (preset, clear, recovery, removal) and outputs |
 
 Options of the `get_*` commands:
@@ -222,6 +222,34 @@ A name of two classes uses the first and warns (`STA-SDC-024`).
 `copy_collection c`, `index_collection c i`, `get_object_name c` and
 `query_objects c` (full names, with the mode's separator), `get_attribute ?-quiet?
 c attr` (one value per object) and `filter_collection c expr`.
+
+### Clocks
+
+Each command makes objects of the clock classes in its mode (`OBJECTS.md`).
+Values are in the mode's units. A command that sets what an earlier one set on the
+same objects with the same qualifiers (`-rise`, `-min`, `-setup`...) replaces it, so
+the mode holds the effective constraints; `get_sta_*`, `update_sta_*` (with the same
+checks) and `delete_sta_*` work on them, with undo. What each means for timing is
+documented with clock propagation (STA-060, STA-062, STA-065).
+
+| Command | Options |
+|---|---|
+| `create_clock` | `-period p` (required), `-name n` (else the first source's name; required for a virtual clock, which has no sources), `-waveform {rise fall ...}` (an even number of increasing edges within one period; default `{0 p/2}`), `-add` (keep other clocks on the same sources; without it they are replaced, `STA-SDC-034`), `-comment`, sources (pins, ports). A clock of the same name is redefined |
+| `create_generated_clock` | `-source pin` (the master pin, required), one of `-divide_by n`, `-multiply_by n` (with `-duty_cycle percent`) or `-edges {e1 e2 e3...}` (odd count, 3 or more, increasing master edge numbers; with `-edge_shift {s1 s2 s3...}`, one per edge), `-invert`, `-preinvert` (2.2: invert the master first), `-master_clock clk`, `-combinational`, `-name`, `-add`, `-comment`, sources. When the master clock is known (`-master_clock`, or the clock on the master pin) the period and waveform are derived and stored: divide by N keeps the master's rising edge and falls N/2 master periods later (the master's waveform for N = 1); multiply by M divides the period and rising edge by M, with the master's duty cycle unless `-duty_cycle`; edges take the master's edge times (edge 1 is its first rising edge) plus the shifts; `-invert` then swaps the edges |
+| `set_clock_latency` | `-source` (source latency; else network), `-early`/`-late` (with `-source`), `-rise`, `-fall`, `-min`, `-max`, `-clock clocks` (for latency on pins), `-dynamic jitter`, delay, objects (clocks, pins, ports) |
+| `set_clock_uncertainty` | uncertainty with clocks or pins, or between clocks with `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` (both needed, not with objects); `-setup`, `-hold`, `-rise`, `-fall` |
+| `set_clock_transition` | `-rise`, `-fall`, `-min`, `-max`, transition (not negative), clocks |
+| `set_propagated_clock` | clocks, pins, ports |
+| `set_clock_groups` | one of `-asynchronous`, `-logically_exclusive`, `-physically_exclusive`; `-group clocks` (repeated); `-allow_paths` (with `-asynchronous`); `-name` (else `clock_groups_<sequence>`; the same name replaces); `-comment` |
+| `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data`; `-clocks clocks`; pins. `set_clock_sense` is the older name |
+| `set_ideal_network` | `-no_propagate`, pins, ports, nets |
+| `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
+| `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
+| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
+| `set_max_time_borrow` | value, objects (clocks, pins, cells) |
+| `set_clock_jitter` | 2.2: `-clock clocks`, `-cycle c` and/or `-duty_cycle d`; later settings for the same clocks merge |
+| `get_clocks` | `-regexp`, `-nocase`, `-exact`, `-quiet`, `-filter` (attributes `period`, in the mode's units, `is_generated`, `is_virtual`), patterns |
+| `all_clocks` | `-filter` |
 
 Synthesis-only commands are accepted with any arguments, reported once each as
 `STA-SDC-020` and ignored: `set_dont_touch`, `set_dont_touch_network`,

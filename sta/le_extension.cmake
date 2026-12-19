@@ -14,10 +14,12 @@ le_add_extension(sta
         src/liberty/store.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
+        src/model/constraints.cpp
         src/model/mode.cpp
         src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
         src/sdc/args.cpp
+        src/sdc/clocks.cpp
         src/sdc/command_table.cpp
         src/sdc/filter.cpp
         src/sdc/general.cpp
@@ -48,6 +50,7 @@ le_add_extension(sta
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
         tests/unit/sdc_objects_test.cpp
+        tests/unit/sdc_clocks_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
