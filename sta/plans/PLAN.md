@@ -1483,6 +1483,33 @@ sets the whole active list at once.
   `sta_report_scenarios`. A mode or corner that a scenario uses can't be deleted (STA's
   delete check refuses it, LE-6).
 
+How STA-040 builds it:
+- `src/model/scenario.{hpp,cpp}`: defaults, lookups, `ensure_scenarios` (the default
+  mode, corner and scenario, made by whatever times first: `sta_set_active_scenarios`
+  now, `sta_update_timing` from STA-060), `set_active_scenarios`, `corner_libraries`
+  and the checks (`STA-SCN-001`…`003`). `sta_report_scenarios` makes nothing: with no
+  scenario it says what timing would make.
+- A corner's libraries are names (libraries aren't saved): an empty list is every
+  loaded library in load order. `sta_read_liberty -corner c` adds what it read, and
+  `-min`/`-max` add to `early_library_names`/`late_library_names` instead.
+- `Engine::corner_binding(view, corner, late)` binds the graph to a corner's early or
+  late libraries (§5.3's `bind_corners`), cached until the graph, the compiled
+  libraries or the corner's library list change.
+- The change tracker flags `scenarios_changed`; corners and supply voltages invalidate
+  as `rebind`, scenarios as `everything` (§5.12).
+- RC corners are named the same way (`rc_corner_early`/`_late`), resolved by STA-041.
+- Layout Engine's generated `create_` commands don't apply a field's `default` (an
+  omitted bool is false, even an optional one; an omitted number is required). So the
+  corner's PVT fields are optional, unset meaning the default (`model::pvt`), the
+  scenario's `setup`/`hold`/`drv`/`active` are optional `StaSwitch` fields (`ON`/`OFF`,
+  unset meaning on; `model::analyses`, `model::is_active`), and `create_sta_mode`
+  stays off (modes come from `sta_read_sdc`/`sta_sdc_eval -mode`) until Layout Engine
+  applies defaults (layout_engine #463).
+- `current_sta_mode`/`current_sta_scenario` wait too: `has_current_access` on a
+  root-level class scopes its own `get_<type>` (no `-of`) to the current object, so
+  `get_sta_modes` returns nothing until one is set. STA-090 needs
+  `current_sta_scenario`; add `has_current_access` back when layout_engine #464 is fixed.
+
 ### 5.6 Parasitics (STA-041…043)
 
 #### 5.6.1 Parasitics in the database (LE-9, STA-041)
