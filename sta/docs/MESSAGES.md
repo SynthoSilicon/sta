@@ -104,6 +104,17 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-026` | error | An attribute the object's class doesn't have. | See the attribute table in `COMMANDS.md`. |
 | `STA-SDC-027` | error | An object of a class the argument doesn't take (`get_ports -of_objects` a cell). | Give objects of the classes listed. |
 | `STA-SDC-028` | warning | A `get_*` pattern matched nothing. | Check the pattern, or add `-quiet`. |
+| `STA-SDC-030` | error | A clock's period isn't positive, or its waveform has an odd number of edges, edges that don't increase, or doesn't fit in one period. | Fix `-period` or `-waveform`. |
+| `STA-SDC-031` | error | A generated clock without exactly one of `-divide_by`, `-multiply_by` and `-edges`, or with `-duty_cycle` without `-multiply_by`, `-edge_shift` without `-edges` or of another length, or bad edges. | Fix the options. |
+| `STA-SDC-032` | error | A generated clock without one master pin (`-source`), or with more than one `-master_clock`. | Give one `-source` pin or port. |
+| `STA-SDC-033` | error | A clock without a name: a virtual clock needs `-name`. | Add `-name`. |
+| `STA-SDC-034` | info or warning | A clock was redefined (same name; info), or replaced another on the same source (warning). | Use `-add` to keep both. |
+| `STA-SDC-035` | error | `set_clock_latency -early` or `-late` without `-source`. | Add `-source`. |
+| `STA-SDC-036` | error | `set_clock_uncertainty` with only one of `-from`/`-to`, with both objects and `-from`/`-to`, or with neither. | Use one form. |
+| `STA-SDC-037` | error | `set_clock_groups` without a kind, without a non-empty group, or with `-allow_paths` not asynchronous. | Fix the options. |
+| `STA-SDC-038` | error | A negative transition, pulse width or borrowing limit, or `set_clock_jitter` without `-cycle` or `-duty_cycle`. | Fix the value. |
+| `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or `set_clock_sense -clock`. | Fix the options. |
+| `STA-SDC-040` | error | The database refused a constraint for another reason (the text says why). | Report it if unexpected. |
 
 ## GRF: Timing graph
 

@@ -80,6 +80,7 @@ namespace sta::sdc
             CommandTable t;
             register_general(t);
             register_objects(t);
+            register_clocks(t);
             return t;
         }();
         return table;

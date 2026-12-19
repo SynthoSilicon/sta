@@ -33,6 +33,7 @@ proc write_file {name text} {
     return $path
 }
 
+set cleanup {}
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
 sta_read_liberty [file join $data liberty sta_tt_0p9v_nldm.lib]
 read_verilog -netlist -library d_hier [file join $data liberty cells.v] [file join $data verilog hier.v]
@@ -128,6 +129,33 @@ expect "old_property" [sta_sdc_eval -mode func {old_property [get_cells u_out] r
 expect "old_filter" [sta_sdc_eval -mode func {old_name [old_filter [all_inputs] {name == clk}]}] clk
 expect_error "bad filter" {*STA-SDC-022*} { sta_sdc_eval -mode func {get_cells -filter {ref_name ==}} }
 
-foreach path [list $good $bad $tclbad $gz] {
+# Clocks (STA-032): the SDC commands make StaClock objects, which LE's
+# generated commands query, update (with STA's checks) and delete, with undo.
+set clocks [write_file clocks.sdc {create_clock -name core -period 2 -waveform {0 1} [get_ports clk]
+create_generated_clock -name half -source [get_ports clk] -divide_by 2 [get_pins u_mid1/u_leaf/u_ff/Q]
+set_clock_uncertainty -setup 0.05 [get_clocks core]
+set_clock_groups -asynchronous -group core -group half
+}]
+sta_read_sdc -mode clk $clocks
+set made [get_sta_clocks -of sta_mode:clk]
+expect "two clocks" [llength $made] 2
+expect "clock names" [lsort [get_properties $made .name]] "core half"
+set half [lindex [get_sta_clocks -of sta_mode:clk -filter {.name == half}] 0]
+expect "derived period" [get_properties $half .period] 4
+expect "generated" [get_properties $half .generated] 1
+expect "uncertainty" [llength [get_sta_clock_uncertainties -of sta_mode:clk]] 1
+expect_error "update checks" {*STA-SDC-031*} { update_sta_clock $half -multiply_by 3 }
+expect "unchanged" [get_properties $half .multiply_by] 0
+delete_sta_clock $half
+expect "deleted" [llength [get_sta_clocks -of sta_mode:clk]] 1
+undo
+expect "undo restores" [llength [get_sta_clocks -of sta_mode:clk]] 2
+expect "get_clocks in SDC" [sta_sdc_eval -mode clk {old_name [get_clocks]}] "core half"
+expect_error "bad clock" {*STA-SDC-016*clocks_bad.sdc:1:*STA-SDC-030*} {
+    sta_read_sdc -mode clk [write_file clocks_bad.sdc "create_clock -name x -period 2 -waveform {1 0}\n"]
+}
+lappend cleanup $clocks [file join [pwd] "sta_sdc_test_[pid]_clocks_bad.sdc"]
+
+foreach path [concat [list $good $bad $tclbad $gz] $cleanup] {
     file delete $path
 }

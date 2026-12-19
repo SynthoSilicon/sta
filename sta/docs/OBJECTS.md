@@ -75,6 +75,37 @@ Every constraint class has `mode` (its StaMode), `source` (`file:line` of the
 command that made it) and `sequence` (its order in the mode), and no generated
 create command: its SDC command makes it.
 
+### Clock constraints
+
+Made by the clock commands (`COMMANDS.md`, Clocks); each is a child of its StaMode,
+with `mode`, `source` and `sequence`. Updated with `update_sta_*` (STA's checks
+apply) and deleted with `delete_sta_*`. Times are SI in C++, the session's units in
+Tcl.
+
+Most classes name what they apply to with these fields (the ones they take):
+`clocks` (clock names), `pins` (Pin occurrences), `ports`, `cells` (Instance
+occurrences), `nets` (Net occurrences), and `objects` (every object's full name as
+the command named it, kept to report one that no longer resolves).
+
+| Class | Generated commands | Fields besides the targets |
+|---|---|---|
+| `StaClock` | `get_sta_clocks`, `update_sta_clock`, `delete_sta_clock` | `name`; `period`; `waveform`; `source_pins`, `source_ports`, `source_objects`; `add`; `comment`; `generated`, `master_clock`, `master_pin`, `master_port`, `master_object`, `divide_by`, `multiply_by`, `duty_cycle`, `invert`, `preinvert`, `edges`, `edge_shift`, `combinational` |
+| `StaClockLatency` | `get_sta_clock_latencies` … | `value`, `rf`, `min_max`, `source_latency`, `early_late`, `dynamic`, `for_clocks` |
+| `StaClockUncertainty` | `get_sta_clock_uncertainties` … | `value`, `setup_hold`, `from_clocks`, `from_rf`, `to_clocks`, `to_rf`, `rf` |
+| `StaClockTransition` | `get_sta_clock_transitions` … | `value`, `rf`, `min_max` (clocks only) |
+| `StaPropagatedClock` | `get_sta_propagated_clocks` … | (targets only) |
+| `StaClockGroups` | `get_sta_clock_groups`, `update_sta_clock_groups`, `delete_sta_clock_groups` | `name`, `kind`, `groups` (one Tcl list of clock names per group), `allow_paths`, `comment` |
+| `StaClockSense` | `get_sta_clock_senses` … | `sense`, `data` |
+| `StaIdealNetwork` | `get_sta_ideal_networks` … | `no_propagate` |
+| `StaIdealLatency`, `StaIdealTransition` | `get_sta_ideal_latencies`, `get_sta_ideal_transitions` … | `value`, `rf`, `min_max` |
+| `StaClockGatingCheck` | `get_sta_clock_gating_checks` … | `setup`, `hold` (optional), `rf`, `active` (`high`, `low` or empty) |
+| `StaMinPulseWidth` | `get_sta_min_pulse_widths` … | `value`, `level` (`high`, `low` or empty) |
+| `StaMaxTimeBorrow` | `get_sta_max_time_borrows` … | `value` |
+| `StaClockJitter` | `get_sta_clock_jitters` … | `cycle`, `duty_cycle` (optional) |
+
+Enums: `StaRiseFall` (BOTH, RISE, FALL), `StaMinMax` (BOTH, MIN, MAX),
+`StaEarlyLate`, `StaSetupHold`, `StaClockGroupsKind`, `StaClockSenseKind`.
+
 ## Libraries
 
 Made by `sta_read_liberty` (`COMMANDS.md`). Session-only and not undoable: they

@@ -630,6 +630,14 @@ tokens, `attribute` reads the filter attributes, `Filter` (`src/sdc/filter.hpp`)
 parses `-filter`. Tests without Tcl substitute nested `[get_*]` themselves
 (`tests/unit/sdc_objects_test.cpp`'s fixture).
 
+SDC clocks (STA-032): constraint commands follow `src/sdc/clocks.cpp`: take
+objects with `take()`/`objects()`, fill the class's target fields with
+`set_targets(data, targets(...))`, `stamp()` it (mode, source, sequence), and
+create it with `STA_PUT(snake, list, data, same)`, which first deletes the mode's
+objects `same` says it supersedes. Checks that `update_sta_*` must share go in
+`src/model/constraints.cpp`; a new constraint class also goes in
+`incremental::is_constraint_class`.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

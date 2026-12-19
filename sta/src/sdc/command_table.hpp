@@ -104,4 +104,6 @@ namespace sta::sdc
     void register_general(CommandTable &table);
     /// @brief The object queries and collection commands (STA-031).
     void register_objects(CommandTable &table);
+    /// @brief The clock commands (STA-032).
+    void register_clocks(CommandTable &table);
 }
