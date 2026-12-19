@@ -4,6 +4,7 @@
 #include "model/analysis.hpp"
 #include "model/constraints.hpp"
 #include "model/mode.hpp"
+#include "model/scenario.hpp"
 
 // Fails the build if Layout Engine's extension API moves on: the changelog in
 // docs/EXTENSION_SDK.md says what to change.
@@ -30,4 +31,5 @@ void le_ext_sta_register(le::ext::Registry &registry)
     sta::model::register_checks(registry);
     sta::model::register_mode_checks(registry);
     sta::model::register_constraint_checks(registry);
+    sta::model::register_scenario_checks(registry);
 }

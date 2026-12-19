@@ -145,8 +145,10 @@ proc sta::_print_messages {} {
 
 proc sta_read_liberty {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_read_liberty \[-help\] \[-skip kinds\] \[-verbose\] files... - Reads Liberty libraries"
+        return "sta_read_liberty \[-help\] \[-corner corner \[-min|-max\]\] \[-skip kinds\] \[-verbose\] files... - Reads Liberty libraries"
     }
+    set corner ""
+    set field library_names
     set skip {}
     set verbose 0
     set files {}
@@ -157,6 +159,16 @@ proc sta_read_liberty {args} {
                 error "sta_read_liberty: -skip needs a list of kinds (ccs, noise, lvf)"
             }
             set skip [lindex $args [incr i]]
+        } elseif {$arg eq "-corner"} {
+            if {$i + 1 >= [llength $args]} {
+                error "sta_read_liberty: -corner needs a corner name"
+            }
+            set corner [lindex $args [incr i]]
+            regsub {^sta_corner:} $corner {} corner
+        } elseif {$arg eq "-min"} {
+            set field early_library_names
+        } elseif {$arg eq "-max"} {
+            set field late_library_names
         } elseif {$arg eq "-verbose"} {
             set verbose 1
         } elseif {[string match -* $arg] && ![file exists $arg]} {
@@ -168,16 +180,35 @@ proc sta_read_liberty {args} {
     if {[llength $files] == 0} {
         error "sta_read_liberty: expected one or more Liberty files"
     }
+    if {$field ne "library_names" && $corner eq ""} {
+        error "sta_read_liberty: -min and -max need -corner"
+    }
+    if {$corner ne "" && [catch {get_properties sta_corner:$corner .$field} names]} {
+        error "sta_read_liberty: \[STA-SCN-007\] there is no corner $corner"
+    }
     set status [sta_read_liberty_cmd $files $skip $verbose]
     sta::_print_messages
     sta::_check sta_read_liberty $status
-    return [sta_last_result_cmd]
+    set libraries [sta_last_result_cmd]
+    if {$corner ne ""} {
+        foreach library $libraries {
+            set name [get_properties $library .name]
+            if {[lsearch -exact $names $name] < 0} {
+                lappend names $name
+            }
+        }
+        update_sta_corner sta_corner:$corner -$field $names
+    }
+    return $libraries
 }
 register_command_help sta_read_liberty \
-    "sta_read_liberty \[-help\] \[-skip kinds\] \[-verbose\] files..." \
+    "sta_read_liberty \[-help\] \[-corner corner \[-min|-max\]\] \[-skip kinds\] \[-verbose\] files..." \
     "Reads Liberty libraries (.lib, or .lib.gz) into StaLibrary objects and their cells, pins, arcs and tables, and returns their sta_library tokens in file order. Files are parsed in parallel (max_concurrency threads), one per thread; the result doesn't depend on the thread count. Every file is read before anything is made, so an error in one reads none. A library whose name is already loaded replaces the loaded one (warning STA-LIB-017). Libraries are read again each session: they aren't saved with the design or undoable; delete_sta_library removes one. Browse them with get_sta_lib_cells, get_sta_lib_pins and get_properties, or sta_report_lib. Docs: OBJECTS.md." \
     {
         {<files> {type str required 1 description {Liberty files}}}
+        {-corner {type str required 0 description {A corner whose library_names the libraries read are added to (STA-SCN-007 if it doesn't exist)}}}
+        {-min {type flag required 0 description {With -corner: add them to its early_library_names instead}}}
+        {-max {type flag required 0 description {With -corner: add them to its late_library_names instead}}}
         {-skip {type str required 0 description {Data to leave out, to save memory: a list of ccs (output current, receiver capacitance, driver waveforms), noise (CCS noise and legacy noise data) and lvf (LVF statistical tables); StaLibrary.skipped lists them}}}
         {-verbose {type flag required 0 description {Report each attribute STA doesn't model, per library, with how often it occurs (info STA-LIB-018)}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -469,6 +500,42 @@ register_command_help sta_write_sdc \
     {
         {<file> {type str required 1 description {The SDC file to write}}}
         {-mode {type str required 0 description {The mode (default: default)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_set_active_scenarios {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_set_active_scenarios \[-help\] scenarios - Sets which scenarios are timed"
+    }
+    if {[llength $args] != 1} {
+        error "sta_set_active_scenarios: expected one list of scenarios"
+    }
+    sta::_check sta_set_active_scenarios [sta_set_active_scenarios_cmd [lindex $args 0]]
+    return ""
+}
+register_command_help sta_set_active_scenarios \
+    "sta_set_active_scenarios \[-help\] scenarios" \
+    "Makes exactly the scenarios listed active (timed by sta_update_timing) and the others inactive, as one undo step. With no scenario defined, makes the default one first. Docs: COMMANDS.md." \
+    {
+        {<scenarios> {type str required 1 description {A list of scenario names or sta_scenario tokens}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_report_scenarios {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_report_scenarios \[-help\] - Prints the scenarios and corners"
+    }
+    if {[llength $args] != 0} {
+        error "sta_report_scenarios: takes no arguments"
+    }
+    sta::_check sta_report_scenarios [sta_report_scenarios_cmd]
+    puts -nonewline [sta_last_result_cmd]
+    return ""
+}
+register_command_help sta_report_scenarios \
+    "sta_report_scenarios \[-help\]" \
+    "Prints each scenario (mode, corner, whether it is active, its analyses), then each corner's libraries and PVT. Docs: COMMANDS.md." \
+    {
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 

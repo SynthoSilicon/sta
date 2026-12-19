@@ -58,6 +58,10 @@ namespace sta
         /// the netlist was linked again. Without a netlist, references stay
         /// unresolved.
         std::shared_ptr<const sdc::CompiledSdc> compiled_sdc(const le::ReadView &view, le::StaModeId mode);
+        /// @brief A corner's cells and arcs for early or late analysis (plan
+        /// §5.5): graph(view) bound to the corner's libraries, bound again
+        /// when the graph, the libraries or the corner's library names change.
+        Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -89,6 +93,17 @@ namespace sta
             std::size_t seen = 0;
         };
         std::map<std::uint32_t, SdcCache> sdc_;
+        // Each (corner, late) binding with what it was bound from.
+        std::mutex binding_mutex_;
+        struct BindingCache
+        {
+            std::uint32_t generation = 0;
+            std::shared_ptr<const graph::TimingGraph> graph;
+            std::vector<const liberty::CompiledLibrary *> libraries;
+            std::shared_ptr<const liberty::CompiledLibraries> libs;
+            std::shared_ptr<const graph::CornerBinding> binding;
+        };
+        std::map<std::pair<std::uint32_t, bool>, BindingCache> bindings_;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used

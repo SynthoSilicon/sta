@@ -128,6 +128,18 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-054` | info | `set_min_porosity`, dropped from SDC 2.2, was ignored. | None. |
 | `STA-SDC-055` | error | `sta_write_sdc` couldn't write its file. | Check the path and permissions. |
 
+## SCN: Scenarios
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-SCN-001` | error | A scenario names a mode or corner that doesn't exist. | Make the mode or corner first. |
+| `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
+| `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
+| `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `sta_read_liberty`, or fix the corner's library names. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
+| `STA-SCN-007` | error | A corner that doesn't exist (`sta_read_liberty -corner`, the engine). | Make it with `create_sta_corner`. |
+
 ## GRF: Timing graph
 
 | Id | Severity | When | What to do |

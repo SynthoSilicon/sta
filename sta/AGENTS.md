@@ -653,6 +653,12 @@ line in `CompiledSdc::compile`'s list and `compile_object`, a scope in
 `src/sdc/remove.cpp`. Get a mode's compiled constraints with
 `engine->compiled_sdc(view, mode)`.
 
+Scenarios (STA-040): `src/model/scenario.hpp`. Code that times calls
+`model::ensure_scenarios(view)` first (it makes the `default` mode, corner and
+scenario when none exist) and loops over `model::active_scenarios(root)`; a corner's
+cells come from `engine->corner_binding(view, corner, late)`. A corner names its
+libraries (`corner_libraries`), since libraries aren't saved.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

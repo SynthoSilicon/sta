@@ -17,6 +17,7 @@ le_add_extension(sta
         src/model/command_names.cpp
         src/model/constraints.cpp
         src/model/mode.cpp
+        src/model/scenario.cpp
         src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
         src/sdc/args.cpp
@@ -62,6 +63,7 @@ le_add_extension(sta
         tests/unit/sdc_exceptions_test.cpp
         tests/unit/sdc_conditions_test.cpp
         tests/unit/sdc_writer_test.cpp
+        tests/unit/scenario_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
@@ -74,6 +76,7 @@ le_add_extension(sta
         tcl/sta_tcl_liberty.cpp
         tcl/sta_tcl_netlist.cpp
         tcl/sta_tcl_sdc.cpp
+        tcl/sta_tcl_scenario.cpp
         tcl/sta_tcl_messages.cpp
         tcl/sta_tcl_model.cpp
 )
