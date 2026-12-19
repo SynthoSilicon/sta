@@ -14,6 +14,7 @@ le_add_extension(sta
         src/liberty/store.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
+        src/netlist/flat_netlist.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -36,6 +37,7 @@ le_add_extension(sta
         tests/unit/liberty_noise_test.cpp
         tests/unit/liberty_mv_test.cpp
         tests/unit/liberty_store_test.cpp
+        tests/unit/netlist_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
@@ -46,6 +48,7 @@ le_add_extension(sta
     TCL_SOURCES
         tcl/sta_tcl_engine.cpp
         tcl/sta_tcl_liberty.cpp
+        tcl/sta_tcl_netlist.cpp
         tcl/sta_tcl_messages.cpp
         tcl/sta_tcl_model.cpp
 )
