@@ -5,6 +5,7 @@
 
 #include "model/analysis.hpp"
 #include "sdc/command_table.hpp"
+#include "sdc/constraint_util.hpp"
 #include "sdc/objects.hpp"
 #include "util/tcl_list.hpp"
 
@@ -17,120 +18,10 @@ namespace sta::sdc
     namespace
     {
         using K = ObjectKind;
-
-        // An error from a create/update/delete: its check's id, if it gave one.
-        std::unexpected<Error> refused(const std::string &message)
-        {
-            if (message.starts_with("[STA-"))
-                if (const std::size_t close = message.find(']'); close != std::string::npos)
-                {
-                    std::string text = message.substr(close + 1);
-                    if (text.starts_with(' '))
-                        text.erase(0, 1);
-                    return std::unexpected(Error{message.substr(1, close - 1), text});
-                }
-            return std::unexpected(Error{"STA-SDC-040", message});
-        }
-
-        le::StaRiseFall rise_fall(const ParsedArgs &args, std::string_view rise = "-rise", std::string_view fall = "-fall")
-        {
-            const bool r = args.has(rise), f = args.has(fall);
-            return r == f ? le::StaRiseFall::BOTH : r ? le::StaRiseFall::RISE : le::StaRiseFall::FALL;
-        }
-
-        le::StaMinMax min_max(const ParsedArgs &args)
-        {
-            const bool mn = args.has("-min"), mx = args.has("-max");
-            return mn == mx ? le::StaMinMax::BOTH : mn ? le::StaMinMax::MIN : le::StaMinMax::MAX;
-        }
-
-        Result<std::vector<ObjectRef>> take(SdcContext &context, const ParsedArgs &args, std::string_view name, KindSet kinds)
-        {
-            if (!args.has(name))
-                return std::vector<ObjectRef>{};
-            return objects(context, args.list(name), kinds);
-        }
-
-        Result<std::vector<std::string>> clock_names(SdcContext &context, const ParsedArgs &args, std::string_view name)
-        {
-            auto refs = take(context, args, name, {K::clock});
-            if (!refs)
-                return std::unexpected(refs.error());
-            return targets(context, *refs).clocks;
-        }
-
-        // Every constraint's mode, source and sequence.
-        template <typename Data>
-        Result<void> stamp(SdcContext &context, Data &data)
-        {
-            auto sequence = context.next_sequence();
-            if (!sequence)
-                return std::unexpected(sequence.error());
-            data.mode = context.mode();
-            data.source = context.source();
-            data.sequence = static_cast<int>(*sequence);
-            return {};
-        }
-
-        template <typename Data>
-        void set_targets(Data &data, const Targets &t)
-        {
-            if constexpr (requires { data.clocks; })
-                data.clocks = t.clocks;
-            if constexpr (requires { data.pins; })
-                data.pins = t.pins;
-            if constexpr (requires { data.ports; })
-                data.ports = t.ports;
-            if constexpr (requires { data.cells; })
-                data.cells = t.cells;
-            if constexpr (requires { data.nets; })
-                data.nets = t.nets;
-            data.objects = t.objects;
-        }
-
-        template <typename Data>
-        bool same_targets(const Data &a, const Data &b)
-        {
-            if constexpr (requires { a.clocks; })
-                if (a.clocks != b.clocks)
-                    return false;
-            return a.objects == b.objects;
-        }
     }
-
-// A constraint replaces any of its mode's objects of the same class that
-// `same(old, data)` says it supersedes (plan §5.4.4: the database holds the
-// effective constraints), then is created.
-#define STA_PUT(snake, list, data, same)                                                                                         \
-    [&]() -> Result<std::string> {                                                                                               \
-        const auto listed = context.root().get_sta_mode_##list(context.mode());                                                  \
-        const std::vector ids(listed.begin(), listed.end());                                                                     \
-        for (auto id : ids)                                                                                                      \
-            if (const auto *old = context.root().get_sta_##snake(id); old && same(*old, data))                                   \
-                if (auto deleted = context.view().delete_sta_##snake(id); !deleted)                                             \
-                    return refused(deleted.error());                                                                             \
-        if (auto made = context.view().create_sta_##snake(data); !made)                                                          \
-            return refused(made.error());                                                                                        \
-        return std::string();                                                                                                    \
-    }()
 
     namespace
     {
-        Result<std::vector<double>> times(const SdcContext &context, const std::vector<std::string> &words, std::string_view what)
-        {
-            const double scale = context.units().scale(util::Quantity::time);
-            std::vector<double> out;
-            for (const std::string &word : words)
-            {
-                double value = 0;
-                auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
-                if (ec != std::errc() || end != word.data() + word.size())
-                    return fail("STA-SDC-005", std::format("{}: '{}' isn't a number", what, word));
-                out.push_back(value * scale);
-            }
-            return out;
-        }
-
         bool shares_source(const le::StaClockData &a, const le::StaClockData &b)
         {
             for (const auto &pin : a.source_pins)
