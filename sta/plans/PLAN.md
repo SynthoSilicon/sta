@@ -668,6 +668,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-14 | STA-010 | Liberty lexing and parsing, Nangate45 typical CCS (47.3 MB), null visitor, 1 thread | ~400 MB/s (0.12 s), 0 errors; `LibertyParser.BenchNangate45Ccs` with `STA_BENCH_DATA` |
 | 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
+| 2026-12-18 | STA-017 | `sta_read_liberty` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 
 ### 4.9 Tcl conventions
 
@@ -1031,6 +1032,21 @@ How STA-016 builds it:
 - Cell lookup per corner follows `link_libraries` order (default: load order). For
   multi-voltage designs, one cell name may resolve to several libraries; the voltage
   decides (§5.11.4).
+
+How STA-017 builds it:
+- `liberty::build_files` builds each file as one executor task (no session), results
+  in file order, so any thread count gives the same objects, order and tokens;
+  `load_libraries` then checks every build (all files' errors together; a library name
+  twice in one call is STA-LIB-011), deletes loaded libraries of the same names
+  (warning STA-LIB-017; the listener dirties whatever used them) and creates the new
+  ones in file order. `-verbose` reports each attribute STA doesn't model as info
+  STA-LIB-018 (one per attribute and library, with its count); without it they are
+  only counted, for `sta_report_lib -unsupported`.
+- `-skip lvf` (`BuildOptions::skip_lvf`) drops the LVF tables and keeps AOCV.
+- Messages are printed by the proc after the command runs (`sta::_print_messages`).
+- `-corner`, `-min` and `-max` need `StaCorner` and come with STA-040; `get_libs`,
+  `get_lib_cells` and `get_lib_pins` are SDC interpreter commands and come with
+  STA-031.
 
 ### 5.2 Netlist adaptor (STA-020)
 
@@ -3035,8 +3051,9 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 
 **STA-017 · Library store and `sta_read_liberty`** · M1 · area:liberty · depends STA-012…016, STA-004
 - Scope: §5.1.8; parallel parsing, batch creation in file order; replacement;
-  `sta_report_lib`; `get_libs`/`get_lib_cells`/`get_lib_pins` for the SDC interpreter
-  (in STA-031).
+  `-skip`; `sta_report_lib`. (`-corner`/`-min`/`-max` move to STA-040, which makes
+  corners; `get_libs`/`get_lib_cells`/`get_lib_pins` to STA-031, inside the SDC
+  interpreter.)
 - Acceptance: loading N files in parallel gives the same objects (same order, same
   tokens) as serially; Tcl tests for the commands, errors, and generic access
   (`get_sta_lib_cells -filter {.area > 1}`); the Nangate45 import benchmark of §4.8.
@@ -3080,8 +3097,8 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 
 **STA-031 · SDC object access, collections and filters** · M3 · area:sdc · depends STA-030, STA-020
 - Scope: §5.4.3 commands, options, filters, attributes (mapped to LE properties and
-  computed properties), collection compatibility; `get_clocks` and `get_lib_*` return
-  STA object tokens.
+  computed properties), collection compatibility; `get_clocks` and `get_lib_*`
+  (`get_libs`, `get_lib_cells`, `get_lib_pins`, from STA-017) return STA object tokens.
 - Acceptance: a table-driven test per command and option on the `hier` fixture; filter
   grammar tests; `-quiet` behaviour; performance of exact-name lookups (hashed) on bench
   data; returned tokens resolve with LE's `get_properties`.
@@ -3126,7 +3143,9 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Scope: §5.5: `StaCorner`, `StaSupplyVoltage`, `StaScenario` with generated create
   commands turned on and STA's create, update and delete checks (a used mode or corner
   can't be deleted); generated `create_sta_mode` for the `StaMode` class of STA-030;
-  `current_sta_scenario`/`current_sta_mode` (LE-8); `sta_set_active_scenarios`; `sta_report_scenarios`.
+  `current_sta_scenario`/`current_sta_mode` (LE-8); `sta_set_active_scenarios`; `sta_report_scenarios`;
+  `sta_read_liberty -corner c ?-min|-max?` (from STA-017: adds the libraries to the
+  corner's library lists; a file already loaded for another corner isn't parsed again).
 - Acceptance: the default scenario is auto-created; `create_sta_corner`,
   `create_sta_scenario` and their checks (a scenario naming a missing mode is refused);
   two corners with different libraries bind different cells; mode interpreters are

@@ -13,6 +13,7 @@ namespace sta::tcl
     {
         std::string result;      // a returned const char * points here
         std::string last_error;  // read with sta_last_error_cmd()
+        std::string output;      // sta_take_output_cmd()'s, apart from result
     };
 
     inline le::ext::ExtensionContext context() { return le::ext::ExtensionContext(le::ext::tcl_session(), "sta"); }

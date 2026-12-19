@@ -513,7 +513,7 @@ def _library_classes():
             _f("k_factor_values", "double", 0.1, "Their values, in the same order", is_list=True),
             _f("unsupported_attributes", "str", "pin/internal_power", "Groups and attributes STA doesn't model, as parent/name", is_list=True),
             _f("unsupported_counts", "int", 2, "How often each was seen, in the same order", is_list=True),
-            _f("skipped", "str", "ccs", "Kinds of data left out when it was read (ccs, noise)", is_list=True),
+            _f("skipped", "str", "ccs", "Kinds of data left out when it was read (ccs, noise, lvf)", is_list=True),
             _children("cells", "StaLibCell", "The library's cells"),
             _children("driver_waveforms", "StaLibTable", "Its normalized_driver_waveform tables"),
             _children("ocv_derates", "StaLibOcvDerate", "Its ocv_derate groups"),
