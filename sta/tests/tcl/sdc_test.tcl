@@ -106,6 +106,28 @@ expect "get_nets is LE's" [llength [get_nets -of [get_schematics -of design:hier
 expect "no set_units here" [info commands set_units] ""
 expect_error "bad file" {*STA-SDC-019*} { sta_read_sdc nope.sdc }
 
+# Objects and collections (STA-031) in a mode's interpreter.
+set ffs [sta_sdc_eval -mode func {get_cells -hierarchical u_ff}]
+expect "two flops" [llength $ffs] 2
+expect "tokens work with LE" [get_properties [lindex $ffs 0] .full_name] "u_mid1/u_leaf/u_ff"
+expect "sizeof" [sta_sdc_eval -mode func {old_size [get_cells u_mid*]}] 2
+expect "old_foreach" [sta_sdc_eval -mode func {
+    set names {}
+    old_foreach c [get_cells -hier * -filter {is_register == true}] {
+        lappend names [old_name $c]
+    }
+    set names
+}] "u_mid1/u_leaf/u_ff u_mid2/u_leaf/u_ff"
+expect "add and remove" [sta_sdc_eval -mode func {
+    set all [old_add -unique [get_ports clk] [get_ports {clk d}]]
+    old_name [old_subtract $all [get_ports d]]
+}] "clk"
+expect "all_registers pins" [sta_sdc_eval -mode func {old_name [all_registers -clock_pins]}] \
+    "u_mid1/u_leaf/u_ff/CK u_mid2/u_leaf/u_ff/CK"
+expect "old_property" [sta_sdc_eval -mode func {old_property [get_cells u_out] ref_name}] INV_X1
+expect "old_filter" [sta_sdc_eval -mode func {old_name [old_filter [all_inputs] {name == clk}]}] clk
+expect_error "bad filter" {*STA-SDC-022*} { sta_sdc_eval -mode func {get_cells -filter {ref_name ==}} }
+
 foreach path [list $good $bad $tclbad $gz] {
     file delete $path
 }

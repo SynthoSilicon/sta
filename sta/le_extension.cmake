@@ -19,7 +19,9 @@ le_add_extension(sta
         src/netlist/flat_netlist.cpp
         src/sdc/args.cpp
         src/sdc/command_table.cpp
+        src/sdc/filter.cpp
         src/sdc/general.cpp
+        src/sdc/objects.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -45,6 +47,7 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
+        tests/unit/sdc_objects_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
