@@ -24,7 +24,7 @@ compiles everything from them again. Returns nothing.
 ### sta_read_liberty
 
 ```
-sta_read_liberty [-help] [-skip kinds] files...
+sta_read_liberty [-help] [-skip kinds] [-verbose] files...
 ```
 
 Reads Liberty libraries (`.lib`, or `.lib.gz` when built with zlib) into
@@ -37,13 +37,15 @@ nothing, and every file's errors are reported together.
 
 A library whose name is already loaded replaces the loaded one (warning
 `STA-LIB-017`); the same library name twice in one call is an error
-(`STA-LIB-011`). A library with attributes STA doesn't model gets an info message
-(`STA-LIB-018`) pointing at `sta_report_lib -unsupported`. Libraries aren't saved
+(`STA-LIB-011`). Attributes STA doesn't model are counted and otherwise ignored;
+`-verbose` reports them, and `sta_report_lib -unsupported` lists them later.
+Libraries aren't saved
 with the design or undoable: read them again in each session.
 
 | Option | |
 |---|---|
 | `-skip kinds` | Leave data out to save memory, a list of: `ccs` (output current, receiver capacitance, driver waveforms), `noise` (CCS noise stages and the legacy noise data), `lvf` (LVF statistical tables; AOCV `ocv_derate` groups are kept). `StaLibrary.skipped` lists what was left out. |
+| `-verbose` | Report each attribute STA doesn't model, per library, with how often it occurs: one info message `STA-LIB-018` each, sorted by name (`parent/name`, e.g. `library/revision`). Raise the print limit with `sta_set_message_limit STA-LIB-018 n` for a library with more than 100. |
 
 `-corner`, `-min` and `-max` come with corners (STA-040).
 
