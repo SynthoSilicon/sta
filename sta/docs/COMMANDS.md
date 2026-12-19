@@ -304,6 +304,26 @@ over max/min delay over multicycle; group paths are separate. Within a kind the 
 specific wins, scored from-pin 16, to-pin 8, through 4, from-clock 2, to-clock 1; then
 the later command.
 
+### Operating conditions, wire load, multi-voltage, power and area
+
+Library object names are checked against the loaded libraries when any are loaded
+(`STA-SDC-052`); they are kept as names, as libraries aren't saved.
+
+| Command | Options and STA's choices |
+|---|---|
+| `set_operating_conditions` | a condition, or `-max`/`-min` conditions (`STA-SDC-053`); `-library`, `-max_library`, `-min_library`, `-object_list cells` (none: the design), `-analysis_type single\|bc_wc\|on_chip_variation` (recorded only: STA always analyses min and max). New conditions on the same objects replace the old |
+| `set_wire_load_model` | `-name model` (required), `-library`, `-min`, `-max`, cells or ports (none or `[current_design]`: the design) |
+| `set_wire_load_selection_group` | group name; `-library`, `-min`, `-max`, objects as above |
+| `set_wire_load_mode` | `top`, `enclosed` or `segmented` |
+| `set_wire_load_min_block_size` | area (library area units) |
+| `set_voltage` | max-case voltage; `-min` voltage, `-object_list` supply nets by name (none: the design's). A voltage for the same supplies replaces the old |
+| `create_voltage_area` | `-name` (required; the same name replaces it), `-coordinate {x1 y1 x2 y2 …}` (microns: a rectangle's corners or a polygon), `-guard_band_x`, `-guard_band_y`, cells |
+| `set_level_shifter_strategy` | `-rule all\|low_to_high\|high_to_low` (default all) |
+| `set_level_shifter_threshold` | `-voltage` and `-percent` (default 0). Both commands set the mode's one `StaLevelShifterRule` |
+| `set_max_dynamic_power`, `set_max_leakage_power` | power, optional unit (`GW` … `aW`; none: the mode's power unit) |
+| `set_max_area` | area (library area units) |
+| `set_min_porosity` | dropped from SDC 2.2: accepted and ignored (`STA-SDC-054`) |
+
 Synthesis-only commands are accepted with any arguments, reported once each as
 `STA-SDC-020` and ignored: `old_set_dont_touch`, `old_set_dont_touch_network`,
 `old_set_dont_use`, `old_set_ideal_net`, `old_set_fix_hold`, `old_set_fix_multiple_port_nets`,

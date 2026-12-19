@@ -110,4 +110,6 @@ namespace sta::sdc
     void register_io(CommandTable &table);
     /// @brief Timing exceptions, group_path and reset_path (STA-034).
     void register_exceptions(CommandTable &table);
+    /// @brief Operating conditions, wire load, multi-voltage, power and area (STA-035).
+    void register_conditions(CommandTable &table);
 }

@@ -327,6 +327,18 @@ def _constraint_enums():
         enum("StaExceptionKind", "What a timing exception does", [
             ("FALSE_PATH", "set_false_path"), ("MULTICYCLE", "set_multicycle_path"), ("MAX_DELAY", "set_max_delay"),
             ("MIN_DELAY", "set_min_delay"), ("GROUP_PATH", "group_path")]),
+        enum("StaAnalysisType", "set_operating_conditions -analysis_type (recorded; STA always analyses min and max)", [
+            ("NONE", "Not given"), ("SINGLE", "single"), ("BC_WC", "bc_wc"), ("ON_CHIP_VARIATION", "on_chip_variation")]),
+        enum("StaWireLoadKind", "Which wire-load setting", [
+            ("MODEL", "set_wire_load_model"), ("MODE", "set_wire_load_mode"), ("MIN_BLOCK_SIZE", "set_wire_load_min_block_size"),
+            ("SELECTION_GROUP", "set_wire_load_selection_group")]),
+        enum("StaWireLoadMode", "set_wire_load_mode's mode", [
+            ("TOP", "top: the top design's model for every net"), ("ENCLOSED", "enclosed: the smallest block enclosing the net"),
+            ("SEGMENTED", "segmented: each block's model for its segment")]),
+        enum("StaLevelShifterRuleKind", "set_level_shifter_strategy -rule", [
+            ("ALL", "all"), ("LOW_TO_HIGH", "low_to_high"), ("HIGH_TO_LOW", "high_to_low")]),
+        enum("StaDesignLimitKind", "Which design limit", [
+            ("MAX_DYNAMIC_POWER", "set_max_dynamic_power"), ("MAX_LEAKAGE_POWER", "set_max_leakage_power"), ("MAX_AREA", "set_max_area")]),
         enum("StaPointRole", "Where an exception point set is on the path", [
             ("FROM", "-from: startpoints"), ("THROUGH", "-through: pins the path passes"), ("TO", "-to: endpoints")]),
     ]
@@ -546,6 +558,56 @@ def _io_classes():
 
 
 EXTRA_INPUTS = []
+
+
+def _condition_classes():
+    """Operating conditions, wire load, multi-voltage, power and area (STA-035,
+    plan §5.4.5). Library names are names: libraries aren't saved."""
+    def min_max():
+        return Field(name="min_max", description="-min / -max", type="StaMinMax", example="MAX")
+
+    constraint_class("StaOperatingConditions", "set_operating_conditions", "operating_conditions",
+                     _targets(pins=False, ports=False, clocks=False, cells=True) + [
+        Field(name="condition", description="The condition for both analyses (the positional argument)", type="str", example="typical"),
+        Field(name="max_condition", description="-max", type="str", example="slow"),
+        Field(name="min_condition", description="-min", type="str", example="fast"),
+        Field(name="library", description="-library", type="str", example="lib"),
+        Field(name="max_library", description="-max_library", type="str", example="lib_ss"),
+        Field(name="min_library", description="-min_library", type="str", example="lib_ff"),
+        Field(name="analysis_type", description="-analysis_type (recorded; STA always analyses min and max)", type="StaAnalysisType",
+              example="BC_WC"),
+    ], tcl_plural="sta_operating_conditions")
+    constraint_class("StaWireLoadSetting", "set_wire_load_model, _mode, _min_block_size or _selection_group", "wire_load_settings",
+                     _targets(pins=False, clocks=False, cells=True) + [
+        Field(name="kind", description="Which command", type="StaWireLoadKind", example="SELECTION_GROUP"),
+        Field(name="name", description="The model's or selection group's name", type="str", example="5K"),
+        Field(name="library", description="-library", type="str", example="lib"),
+        min_max(),
+        Field(name="wire_load_mode", description="set_wire_load_mode's mode", type="StaWireLoadMode", example="ENCLOSED"),
+        Field(name="block_size", description="set_wire_load_min_block_size's area (library area units)", type="double", example=1000.0),
+    ])
+    constraint_class("StaVoltage", "set_voltage: a supply's voltage", "voltages", [
+        Field(name="supplies", description="-object_list: the supply nets, by name (empty: the design's)", type="str", example="VDD",
+              is_list=True),
+        Field(name="value", description="The max-case voltage", type="voltage", example=0.81),
+        Field(name="min_value", description="-min: the min-case voltage", type="voltage", example=0.99, is_optional=True),
+    ])
+    constraint_class("StaVoltageArea", "create_voltage_area", "voltage_areas", _targets(pins=False, ports=False, clocks=False, cells=True) + [
+        Field(name="name", description="-name", type="str", example="va1", index=True, unique_per_parent=True, read_only=True),
+        Field(name="coordinates", description="-coordinate: x1 y1 x2 y2 … in microns", type="double", example=10.0, is_list=True),
+        Field(name="guard_band_x", description="-guard_band_x (microns)", type="double", example=1.0),
+        Field(name="guard_band_y", description="-guard_band_y (microns)", type="double", example=1.0),
+    ])
+    constraint_class("StaLevelShifterRule", "set_level_shifter_strategy and set_level_shifter_threshold (one per mode)",
+                     "level_shifter_rules", [
+        Field(name="rule", description="-rule (default all)", type="StaLevelShifterRuleKind", example="LOW_TO_HIGH"),
+        Field(name="threshold_voltage", description="set_level_shifter_threshold -voltage (default 0)", type="voltage", example=0.1),
+        Field(name="threshold_percent", description="set_level_shifter_threshold -percent (default 0)", type="double", example=10.0),
+    ])
+    constraint_class("StaDesignLimit", "set_max_dynamic_power, set_max_leakage_power or set_max_area", "design_limits", [
+        Field(name="kind", description="Which limit", type="StaDesignLimitKind", example="MAX_AREA"),
+        Field(name="value", description="The limit: watts for power, library area units for area", type="double", example=1e-3),
+    ])
 
 
 def _exception_classes():
@@ -1239,6 +1301,7 @@ def extend(schema):
     _clock_classes()
     _io_classes()
     _exception_classes()
+    _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
                + _library_enums()
                + _library_classes())
