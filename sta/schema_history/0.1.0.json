@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "00bae10a3d31ece6",
+  "fingerprint": "5a53979d7a6aeef5",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -506,6 +506,50 @@
         ]
       },
       {
+        "name": "StaExceptionKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "FALSE_PATH",
+            "value": 0
+          },
+          {
+            "name": "MULTICYCLE",
+            "value": 1
+          },
+          {
+            "name": "MAX_DELAY",
+            "value": 2
+          },
+          {
+            "name": "MIN_DELAY",
+            "value": 3
+          },
+          {
+            "name": "GROUP_PATH",
+            "value": 4
+          }
+        ]
+      },
+      {
+        "name": "StaPointRole",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "FROM",
+            "value": 0
+          },
+          {
+            "name": "THROUGH",
+            "value": 1
+          },
+          {
+            "name": "TO",
+            "value": 2
+          }
+        ]
+      },
+      {
         "name": "StaMode",
         "kind": "pooled",
         "fields": [
@@ -753,6 +797,18 @@
             "name": "derates",
             "kind": "child",
             "type": "StaDerate",
+            "list": true
+          },
+          {
+            "name": "exceptions",
+            "kind": "child",
+            "type": "StaException",
+            "list": true
+          },
+          {
+            "name": "path_groups",
+            "kind": "child",
+            "type": "StaPathGroup",
             "list": true
           }
         ]
@@ -2557,6 +2613,201 @@
             "name": "pocvm_subtract_sigma_factor_from_nominal",
             "kind": "scalar",
             "type": "bool"
+          }
+        ]
+      },
+      {
+        "name": "StaException",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "exceptions"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "kind",
+            "kind": "enum",
+            "type": "StaExceptionKind"
+          },
+          {
+            "name": "setup_hold",
+            "kind": "enum",
+            "type": "StaSetupHold"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "start",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "end",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "multiplier",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
+          },
+          {
+            "name": "ignore_clock_latency",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "probe",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "reset_path",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "comment",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "group",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "default_group",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "points",
+            "kind": "child",
+            "type": "StaExceptionPoint",
+            "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaPathGroup",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "path_groups"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true,
+            "unique_per_parent": true
+          },
+          {
+            "name": "weight",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "critical_range",
+            "kind": "scalar",
+            "type": "time"
+          }
+        ]
+      },
+      {
+        "name": "StaExceptionPoint",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "exception",
+            "kind": "parent",
+            "type": "StaException",
+            "parent_field": "points"
+          },
+          {
+            "name": "role",
+            "kind": "enum",
+            "type": "StaPointRole"
+          },
+          {
+            "name": "through_index",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "clocks",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "nets",
+            "kind": "occurrence",
+            "type": "Net",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
           }
         ]
       }

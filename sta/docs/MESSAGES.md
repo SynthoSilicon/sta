@@ -121,6 +121,8 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-044` | error | `set_data_check` without both a `-from` and a `-to` pin. | Give both. |
 | `STA-SDC-045` | warning | An option STA records (and writes back) but doesn't apply yet. | None, or leave it out. |
 | `STA-SDC-046` | error | `set_case_analysis` with a value other than 0, 1, zero, one, rising, falling. | Fix the value. |
+| `STA-SDC-050` | error | A timing exception or `group_path` without any `-from`, `-through` or `-to`. | Give the paths it applies to. |
+| `STA-SDC-051` | error | `group_path` without `-name` or `-default`, with both, with a name starting `**`, or `-default` with `-weight`/`-critical_range`. | Fix the options. |
 
 ## GRF: Timing graph
 

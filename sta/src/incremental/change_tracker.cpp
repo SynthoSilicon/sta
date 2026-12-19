@@ -60,6 +60,9 @@ namespace sta::incremental
         case K::StaDisableTiming:
         case K::StaDataCheck:
         case K::StaDerate:
+        case K::StaException:
+        case K::StaExceptionPoint:
+        case K::StaPathGroup:
             return true;
         default:
             return false;
