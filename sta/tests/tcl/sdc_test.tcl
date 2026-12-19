@@ -199,6 +199,21 @@ expect "voltage" [get_properties [get_sta_voltages -of sta_mode:clk] .value] 0.9
 expect "area" [get_properties [get_sta_design_limits -of sta_mode:clk] .kind] MAX_AREA
 expect_error "unknown condition" {*STA-SDC-052*} { sta_sdc_eval -mode clk {set_operating_conditions nope} }
 
+# sta_write_sdc (STA-036): what it writes reads back to the same file; old_undo_clock.
+set written [file join [pwd] "sta_sdc_test_[pid]_written.sdc"]
+set again [file join [pwd] "sta_sdc_test_[pid]_again.sdc"]
+lappend cleanup $written $again
+expect "write returns the file" [sta_write_sdc -mode clk $written] $written
+sta_read_sdc -mode clk_again $written
+sta_write_sdc -mode clk_again $again
+set f [open $written]; set first [read $f]; close $f
+set f [open $again]; set second [read $f]; close $f
+expect "round trip" $second $first
+expect "starts with the version" [lindex [split $first \n] 0] "set sdc_version 2.2"
+expect "old_undo_clock" [sta_sdc_eval -mode clk_again {old_undo_clock half}] 1
+expect "removed" [llength [get_sta_clocks -of sta_mode:clk_again]] 1
+expect_error "no mode" {*STA-SDC-018*} { sta_write_sdc -mode nope $written }
+
 foreach path [concat [list $good $bad $tclbad $gz] $cleanup] {
     file delete $path
 }

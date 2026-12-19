@@ -40,6 +40,21 @@ namespace sta::test
                     return inner;
                 cmdline.replace(open, close - open + 1, "{" + *inner + "}");
             }
+            // [concat a b] of substituted lists: one list.
+            for (std::size_t open = cmdline.find("[concat "); open != std::string::npos; open = cmdline.find("[concat ", open))
+            {
+                int depth = 0;
+                std::size_t close = open + 8;
+                for (; close < cmdline.size(); ++close)
+                    if (cmdline[close] == '{')
+                        ++depth;
+                    else if (cmdline[close] == '}')
+                        --depth;
+                    else if (cmdline[close] == ']' && depth == 0)
+                        break;
+                cmdline.replace(close, 1, "}");
+                cmdline.replace(open, 8, "{");
+            }
             le::ext::WriteView view = session.write(cmdline);
             sdc::SdcContext context(view, mode, netlist, &log, "t.sdc:1");
             context.set_libraries(libraries);
