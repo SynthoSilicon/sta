@@ -278,6 +278,32 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
 | `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (recorded, not applied: `STA-SDC-045`). A derate with the same options and objects replaces the old |
 
+### Timing exceptions and path groups
+
+Each command makes a `StaException` with one `StaExceptionPoint` per point set
+(`OBJECTS.md`). Every one takes `-from`/`-rise_from`/`-fall_from` and
+`-to`/`-rise_to`/`-fall_to` (clocks, ports, pins, or cells meaning their pins; one of
+each), and any number of `-through`/`-rise_through`/`-fall_through` (ports, pins,
+cells, nets), kept in the order given. At least one point set is needed
+(`STA-SDC-050`). An exception of the same kind, checks, transition and points
+replaces an earlier one.
+
+| Command | Options and STA's choices |
+|---|---|
+| `set_false_path` | `-setup`, `-hold`, `-rise`, `-fall`, `-comment`, `-reset_path` |
+| `set_multicycle_path` | multiplier (an integer); `-setup`, `-hold`, `-start`, `-end`, `-rise`, `-fall`, `-comment`, `-reset_path` |
+| `set_max_delay`, `set_min_delay` | delay; `-rise`, `-fall`, `-ignore_clock_latency`, `-comment`, `-reset_path`, `-probe` (2.2; recorded, not applied: `STA-SDC-045`). A max delay is a setup check, a min delay a hold check |
+| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-critical_range` (default 0), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` or `-critical_range` changes it. Points put in another group move there. Names starting `**` are STA's own |
+| `reset_path` (extension) | the point options, `-setup`, `-hold`, `-rise`, `-fall`: removes the exceptions (not group paths) whose point sets equal the ones given, role by role; a role not given matches anything. With `-setup` or `-hold`, an exception for both checks keeps the other. Returns how many it changed |
+
+`-reset_path` (an extension) runs `reset_path` with the new exception's points (and
+its check, for max/min delay) before storing it.
+
+**Priority** (STA's rule; SDC has none), applied by path tracing (STA-063): false path
+over max/min delay over multicycle; group paths are separate. Within a kind the more
+specific wins, scored from-pin 16, to-pin 8, through 4, from-clock 2, to-clock 1; then
+the later command.
+
 Synthesis-only commands are accepted with any arguments, reported once each as
 `STA-SDC-020` and ignored: `set_dont_touch`, `set_dont_touch_network`,
 `set_dont_use`, `set_ideal_net`, `set_fix_hold`, `set_fix_multiple_port_nets`,

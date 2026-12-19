@@ -324,6 +324,11 @@ def _constraint_enums():
         enum("StaCaseValue", "A case-analysis value", [
             ("ZERO", "0"), ("ONE", "1"), ("RISING", "rising: only rising transitions"), ("FALLING", "falling: only falling transitions"),
             ("DONT_CARE", "set_logic_dc: unknown, not propagated")]),
+        enum("StaExceptionKind", "What a timing exception does", [
+            ("FALSE_PATH", "set_false_path"), ("MULTICYCLE", "set_multicycle_path"), ("MAX_DELAY", "set_max_delay"),
+            ("MIN_DELAY", "set_min_delay"), ("GROUP_PATH", "group_path")]),
+        enum("StaPointRole", "Where an exception point set is on the path", [
+            ("FROM", "-from: startpoints"), ("THROUGH", "-through: pins the path passes"), ("TO", "-to: endpoints")]),
     ]
 
 
@@ -537,6 +542,43 @@ def _io_classes():
         Field(name="pocvm_coefficient_scale_factor", description="-pocvm_coefficient_scale_factor (SDC 2.2)", type="bool", example=True),
         Field(name="pocvm_subtract_sigma_factor_from_nominal", description="-pocvm_subtract_sigma_factor_from_nominal (SDC 2.2; "
               "recorded, not applied)", type="bool", example=True),
+    ])
+
+
+EXTRA_INPUTS = []
+
+
+def _exception_classes():
+    """Timing exceptions and path groups (STA-034, plan §5.4.6); what they do to
+    paths is STA-063's."""
+    constraint_class("StaException", "set_false_path, set_multicycle_path, set_max_delay, set_min_delay or group_path", "exceptions", [
+        Field(name="kind", description="What it does", type="StaExceptionKind", example="MULTICYCLE"),
+        Field(name="setup_hold", description="-setup / -hold", type="StaSetupHold", example="HOLD"),
+        Field(name="rf", description="-rise / -fall: the path's transition at its endpoint", type="StaRiseFall", example="RISE"),
+        Field(name="start", description="-start: a multicycle counted in launch clock cycles", type="bool", example=True),
+        Field(name="end", description="-end: a multicycle counted in capture clock cycles", type="bool", example=True),
+        Field(name="multiplier", description="set_multicycle_path's path multiplier", type="int", example=2),
+        Field(name="value", description="set_max_delay / set_min_delay's delay", type="time", example=2e-9),
+        Field(name="ignore_clock_latency", description="-ignore_clock_latency", type="bool", example=True),
+        Field(name="probe", description="-probe (SDC 2.2; recorded, not applied)", type="bool", example=True),
+        Field(name="reset_path", description="-reset_path (an extension): it replaced the paths' earlier exceptions", type="bool",
+              example=True),
+        Field(name="comment", description="-comment", type="str", example="async reset"),
+        Field(name="group", description="group_path -name: the StaPathGroup's name", type="str", example="inputs"),
+        Field(name="default_group", description="group_path -default: back to the default group", type="bool", example=True),
+        _children("points", "StaExceptionPoint", "Its -from, -through (in order) and -to point sets"),
+    ])
+    EXTRA_INPUTS.append(input_class("StaExceptionPoint", "One -from, -through or -to set of a timing exception", [
+        Field(name="exception", description="The exception it belongs to", type="StaException", parent="points"),
+        Field(name="role", description="from, through or to", type="StaPointRole", example="THROUGH", read_only=True),
+        Field(name="through_index", description="Its place among the exception's -through sets (0 first; 0 for from and to)",
+              type="int", example=1, read_only=True),
+        Field(name="rf", description="-rise_from, -fall_through, …: the transition at these points", type="StaRiseFall", example="FALL"),
+    ] + _targets(cells=True, nets=True), tcl_create=False))
+    constraint_class("StaPathGroup", "group_path -name: a path group", "path_groups", [
+        Field(name="name", description="Its name", type="str", example="inputs", index=True, unique_per_parent=True, read_only=True),
+        Field(name="weight", description="-weight (default 1)", type="double", example=2.0),
+        Field(name="critical_range", description="-critical_range (default 0)", type="time", example=1e-10),
     ])
 
 
@@ -1196,7 +1238,9 @@ def _library_classes():
 def extend(schema):
     _clock_classes()
     _io_classes()
-    classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + _library_enums()
+    _exception_classes()
+    classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
+               + _library_enums()
                + _library_classes())
     errors = check_kinds(classes)
     if errors:

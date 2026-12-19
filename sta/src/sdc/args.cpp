@@ -28,6 +28,15 @@ namespace sta::sdc
         return out;
     }
 
+    std::vector<std::pair<std::string_view, const ArgValue *>> ParsedArgs::all_of(std::initializer_list<std::string_view> names) const
+    {
+        std::vector<std::pair<std::string_view, const ArgValue *>> out;
+        for (const auto &[key, value] : values_)
+            if (std::ranges::find(names, std::string_view(key)) != names.end())
+                out.emplace_back(key, &value);
+        return out;
+    }
+
     std::string ParsedArgs::text(std::string_view name, std::string fallback) const
     {
         const ArgValue *value = get(name);
