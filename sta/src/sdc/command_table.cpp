@@ -84,6 +84,7 @@ namespace sta::sdc
             register_io(t);
             register_exceptions(t);
             register_conditions(t);
+            register_removes(t);
             return t;
         }();
         return table;

@@ -1432,6 +1432,27 @@ object names, one command per line, values in the mode's units). Objects edited 
 values. It must round-trip: `read → write → read → write` gives an identical file, and
 timing results are identical.
 
+How STA-036 builds it:
+- **Writer** (`src/sdc/writer.cpp`): one writer per class; names come from the
+  occurrence references (`format_token`), `get_*` per kind, `[concat …]` for mixed
+  kinds; a `set_units` line follows the version; values use `{:.12g}`. Round trip is
+  tested on every class (`SdcWriter.RoundTripEveryClass`), after edits, and on three
+  ISPD22 SDCs (`tests/tcl/sdc_bench_test.tcl`, with `STA_BENCH_DATA`). Reading real
+  SDC showed that collections arrive nested (`[list [get_ports a] …]`): object
+  arguments are flattened as Tcl lists.
+- **Removing** (`src/sdc/remove.cpp`): the remove/reset commands take objects out of
+  constraints and keep the rest (and, with `-rise`/`-fall`/`-min`/`-max`, the other
+  cases); `reset_path` is STA-034's.
+- **Compiled constraints** (`src/sdc/compiled.{hpp,cpp}`): `CompiledSdc` holds each
+  constraint object's targets as flat netlist indices (exception and data-check points
+  too) and the clock table. `Engine::compiled_sdc(view, mode)` patches it from the
+  constraint changes the listener saw since (re-compiling only the objects named, a
+  point's exception, or everything for a change to the mode) and compiles again when
+  the netlist is relinked. STA-060 onwards read it.
+- **Invalidation** (`src/incremental/invalidation.{hpp,cpp}`): `invalidation(klass)`
+  gives every STA class's scope (clock network, port fanout, edge enables, exception
+  cones, checks, delays, rebind, everything, none); a test walks every STA ChangeKlass.
+
 ### 5.5 Scenarios (STA-040)
 
 Corners, modes and scenarios are the `StaCorner`, `StaMode` and `StaScenario` objects

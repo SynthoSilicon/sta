@@ -646,6 +646,13 @@ after the exception, `d.exception = id`); `sdc::point_sets` reads the point opti
 order (`ParsedArgs::all_of`), and `sdc::overrides`/`shape` (`src/sdc/exceptions.hpp`)
 are the priority rule path tracing must use.
 
+SDC writer and compiled constraints (STA-036): a new constraint class needs a writer in
+`src/sdc/writer.cpp` (the round-trip test lists one command per class: add yours), a
+line in `CompiledSdc::compile`'s list and `compile_object`, a scope in
+`incremental::invalidation`, and, if SDC has one, its remove command in
+`src/sdc/remove.cpp`. Get a mode's compiled constraints with
+`engine->compiled_sdc(view, mode)`.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:
