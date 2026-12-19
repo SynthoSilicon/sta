@@ -626,6 +626,16 @@ namespace sta::sdc
         std::vector<ObjectRef> out;
         for (const std::string &word : words)
         {
+            // A nested list ([list [get_ports a] [get_ports b]] makes one): its elements.
+            if (word.find_first_of(" \t\n{") != std::string::npos)
+                if (auto inner = util::split_tcl_list(word); inner && (inner->size() != 1 || inner->front() != word))
+                {
+                    auto nested = objects(context, *inner, allowed, quiet);
+                    if (!nested)
+                        return nested;
+                    out.insert(out.end(), nested->begin(), nested->end());
+                    continue;
+                }
             if (looks_like_token(word))
             {
                 auto ref = resolve(context, word);

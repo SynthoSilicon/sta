@@ -151,6 +151,22 @@ sta_sdc_eval [-help] [-mode mode] script
 Runs a script in a mode's interpreter (making the mode if needed) and returns its
 result: one undo step, all or nothing. Variables and procs it defines stay there.
 
+### sta_write_sdc
+
+```
+sta_write_sdc [-help] [-mode mode] file
+```
+
+Writes a mode's constraint objects (default mode: `default`) as canonical SDC 2.2 and
+returns the file name. The file starts with `set sdc_version 2.2` and a `set_units` in
+the mode's units, then has one command per constraint object (two for the level-shifter
+rule), in the order they were made, with their current values (`update_sta_*` edits
+included). Objects are named in full from the top with `get_*` and `/`
+(`[concat …]` when a constraint has several kinds); values are in the mode's units.
+`sta_read_sdc` reads it back to the same constraints, so writing again gives the same
+file. Not written: `set_hierarchy_separator` and `current_instance` (names are full),
+and a path group no `group_path` refers to any more.
+
 ### General SDC commands
 
 | Command | |
@@ -323,6 +339,28 @@ Library object names are checked against the loaded libraries when any are loade
 | `set_max_dynamic_power`, `set_max_leakage_power` | power, optional unit (`GW` … `aW`; none: the mode's power unit) |
 | `set_max_area` | area (library area units) |
 | `set_min_porosity` | dropped from SDC 2.2: accepted and ignored (`STA-SDC-054`) |
+
+### Removing constraints
+
+Each takes the named objects (all, when none are named) out of the mode's matching
+constraints: a constraint on other objects too keeps those; one left with none is
+deleted. `-rise`/`-fall`/`-min`/`-max` remove only those cases. Each returns how many
+constraint objects it changed. The generated `delete_sta_*` commands delete whole
+objects, with the same effect on timing.
+
+| Command | Options and STA's choices |
+|---|---|
+| `remove_clock`, `remove_generated_clock` | clocks or `-all` (`STA-SDC-006` with neither); the second only removes generated clocks. Constraints naming the clock keep the name |
+| `remove_clock_latency` | objects; `-source` (only source latencies; without it, only network latencies), `-clock clocks` |
+| `remove_clock_uncertainty` | objects, or `-from`/`-to` clocks (the inter-clock form, matched exactly); `-setup`, `-hold` |
+| `remove_clock_transition`, `remove_propagated_clock`, `remove_case_analysis`, `remove_ideal_network`, `remove_driving_cell` | objects |
+| `remove_clock_gating_check` | objects (none: all of them) |
+| `remove_clock_groups` | `-name names` or `-all`; `-asynchronous`, `-logically_exclusive`, `-physically_exclusive` |
+| `remove_input_delay`, `remove_output_delay` | ports or pins; `-clock`, `-clock_fall`, `-level_sensitive`, `-rise`, `-fall`, `-min`, `-max` |
+| `remove_disable_timing` | objects; `-from`, `-to` (must equal the setting's) |
+| `remove_data_check` | `-from`/`-to` pins (and `-rise_`/`-fall_` forms), `-setup`, `-hold`, `-clock`: removes the data checks they match |
+| `reset_timing_derate` | every derate of the mode |
+| `reset_path` | see Timing exceptions |
 
 Synthesis-only commands are accepted with any arguments, reported once each as
 `STA-SDC-020` and ignored: `set_dont_touch`, `set_dont_touch_network`,

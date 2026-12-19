@@ -6,6 +6,7 @@ le_add_extension(sta
         src/sta.cpp
         src/engine/engine.cpp
         src/incremental/change_tracker.cpp
+        src/incremental/invalidation.cpp
         src/liberty/builder.cpp
         src/liberty/compiled.cpp
         src/liberty/function.cpp
@@ -26,6 +27,9 @@ le_add_extension(sta
         src/sdc/io.cpp
         src/sdc/exceptions.cpp
         src/sdc/conditions.cpp
+        src/sdc/remove.cpp
+        src/sdc/writer.cpp
+        src/sdc/compiled.cpp
         src/sdc/objects.cpp
         src/util/intern.cpp
         src/util/match.cpp
@@ -57,6 +61,7 @@ le_add_extension(sta
         tests/unit/sdc_io_test.cpp
         tests/unit/sdc_exceptions_test.cpp
         tests/unit/sdc_conditions_test.cpp
+        tests/unit/sdc_writer_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp

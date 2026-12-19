@@ -20,6 +20,7 @@ int sta_sdc_begin_cmd(const char *mode);
 const char *sta_sdc_command_names_cmd();
 int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
 int sta_sdc_end_cmd(const char *mode, const char *file, const char *version);
+int sta_write_sdc_cmd(const char *mode, const char *file);
 const char *sta_last_result_cmd();
 %}
 
@@ -40,4 +41,5 @@ int sta_sdc_begin_cmd(const char *mode);
 const char *sta_sdc_command_names_cmd();
 int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
 int sta_sdc_end_cmd(const char *mode, const char *file, const char *version);
+int sta_write_sdc_cmd(const char *mode, const char *file);
 const char *sta_last_result_cmd();
