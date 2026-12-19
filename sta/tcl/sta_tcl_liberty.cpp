@@ -7,6 +7,7 @@
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
 
+#include <algorithm>
 #include <format>
 #include <string>
 #include <vector>
@@ -16,7 +17,7 @@ namespace
     std::string describe(const sta::Error &error) { return "[" + error.id + "] " + error.text; }
 }
 
-int sta_read_liberty_cmd(const char *files, const char *skip)
+int sta_read_liberty_cmd(const char *files, const char *skip, int verbose)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     const auto paths = sta::util::split_tcl_list(files);
@@ -63,14 +64,18 @@ int sta_read_liberty_cmd(const char *files, const char *skip)
         for (le::StaLibraryId id : loaded->libraries)
         {
             tokens.push_back(view.format_token(le::ObjectId(id)));
+            if (!verbose)
+                continue;
+            // -verbose: one line per attribute STA doesn't model, by name.
             const le::StaLibraryData *lib = root.get_sta_library(id);
-            int unsupported = 0;
-            for (int n : lib->unsupported_counts)
-                unsupported += n;
-            if (unsupported > 0)
+            std::vector<std::pair<std::string, int>> rows;
+            for (std::size_t i = 0; i < lib->unsupported_attributes.size(); ++i)
+                rows.emplace_back(lib->unsupported_attributes[i], i < lib->unsupported_counts.size() ? lib->unsupported_counts[i] : 0);
+            std::ranges::sort(rows);
+            for (const auto &[name, count] : rows)
                 messages.report("STA-LIB-018", sta::util::Severity::info,
-                                std::format("library {}: {} attributes of {} kinds that STA doesn't model (sta_report_lib -unsupported {})",
-                                            lib->name, unsupported, lib->unsupported_attributes.size(), tokens.back()));
+                                std::format("library {}: {} isn't modelled by STA ({} {})", lib->name, name, count,
+                                            count == 1 ? "time" : "times"));
         }
     }
     sta::tcl::result(ctx, sta::util::join_tcl_list(tokens));

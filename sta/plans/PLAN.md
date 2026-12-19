@@ -1039,8 +1039,9 @@ How STA-017 builds it:
   `load_libraries` then checks every build (all files' errors together; a library name
   twice in one call is STA-LIB-011), deletes loaded libraries of the same names
   (warning STA-LIB-017; the listener dirties whatever used them) and creates the new
-  ones in file order. An info message (STA-LIB-018) points at
-  `sta_report_lib -unsupported` when a library has attributes STA doesn't model.
+  ones in file order. `-verbose` reports each attribute STA doesn't model as info
+  STA-LIB-018 (one per attribute and library, with its count); without it they are
+  only counted, for `sta_report_lib -unsupported`.
 - `-skip lvf` (`BuildOptions::skip_lvf`) drops the LVF tables and keeps AOCV.
 - Messages are printed by the proc after the command runs (`sta::_print_messages`).
 - `-corner`, `-min` and `-max` need `StaCorner` and come with STA-040; `get_libs`,

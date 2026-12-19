@@ -145,9 +145,10 @@ proc sta::_print_messages {} {
 
 proc sta_read_liberty {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_read_liberty \[-help\] \[-skip kinds\] files... - Reads Liberty libraries"
+        return "sta_read_liberty \[-help\] \[-skip kinds\] \[-verbose\] files... - Reads Liberty libraries"
     }
     set skip {}
+    set verbose 0
     set files {}
     for {set i 0} {$i < [llength $args]} {incr i} {
         set arg [lindex $args $i]
@@ -156,6 +157,8 @@ proc sta_read_liberty {args} {
                 error "sta_read_liberty: -skip needs a list of kinds (ccs, noise, lvf)"
             }
             set skip [lindex $args [incr i]]
+        } elseif {$arg eq "-verbose"} {
+            set verbose 1
         } elseif {[string match -* $arg] && ![file exists $arg]} {
             error "sta_read_liberty: unknown option $arg"
         } else {
@@ -165,17 +168,18 @@ proc sta_read_liberty {args} {
     if {[llength $files] == 0} {
         error "sta_read_liberty: expected one or more Liberty files"
     }
-    set status [sta_read_liberty_cmd $files $skip]
+    set status [sta_read_liberty_cmd $files $skip $verbose]
     sta::_print_messages
     sta::_check sta_read_liberty $status
     return [sta_last_result_cmd]
 }
 register_command_help sta_read_liberty \
-    "sta_read_liberty \[-help\] \[-skip kinds\] files..." \
+    "sta_read_liberty \[-help\] \[-skip kinds\] \[-verbose\] files..." \
     "Reads Liberty libraries (.lib, or .lib.gz) into StaLibrary objects and their cells, pins, arcs and tables, and returns their sta_library tokens in file order. Files are parsed in parallel (max_concurrency threads), one per thread; the result doesn't depend on the thread count. Every file is read before anything is made, so an error in one reads none. A library whose name is already loaded replaces the loaded one (warning STA-LIB-017). Libraries are read again each session: they aren't saved with the design or undoable; delete_sta_library removes one. Browse them with get_sta_lib_cells, get_sta_lib_pins and get_properties, or sta_report_lib. Docs: OBJECTS.md." \
     {
         {<files> {type str required 1 description {Liberty files}}}
         {-skip {type str required 0 description {Data to leave out, to save memory: a list of ccs (output current, receiver capacitance, driver waveforms), noise (CCS noise and legacy noise data) and lvf (LVF statistical tables); StaLibrary.skipped lists them}}}
+        {-verbose {type flag required 0 description {Report each attribute STA doesn't model, per library, with how often it occurs (info STA-LIB-018)}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 

@@ -562,7 +562,8 @@ options)` (`src/liberty/store.hpp`) builds files in parallel, one task each,
 results in file order; `load_libraries(view, builds, paths)` checks every build
 (all errors together, a name twice is STA-LIB-011), deletes loaded libraries of
 the same names and creates the new ones in file order. `sta_read_liberty` uses
-both and reports STA-LIB-017/018. `liberty::report_library` is
+both and reports STA-LIB-017 (and, with `-verbose`, STA-LIB-018 per unmodelled
+attribute). `liberty::report_library` is
 `sta_report_lib`'s text. `BuildOptions::skip_lvf` drops LVF tables.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until

@@ -114,6 +114,20 @@ expect "undo skips libraries" [get_sta_libraries] ""
 
 expect "read again" [sta_read_liberty $lib_file] "sta_library:sta_tt_0p9v"
 
+# Unmodelled attributes are reported only with -verbose (STA-LIB-018), one
+# message per attribute: the test library has library/revision and
+# library/technology.
+proc lib018_count {} {
+    if {[regexp {STA-LIB-018\s+Info\s+(\d+)} [sta_report_messages_cmd] -> n]} {
+        return $n
+    }
+    return 0
+}
+expect "quiet by default" [lib018_count] 0
+expect "verbose reads too" [sta_read_liberty -verbose $lib_file] "sta_library:sta_tt_0p9v"
+expect "one per attribute" [lib018_count] 2
+expect_error "verbose needs files" {*expected one or more*} { sta_read_liberty -verbose }
+
 # Several files at once, in file order; -skip leaves data out.
 set both [sta_read_liberty -skip {ccs lvf} [file join $data liberty sta_tt_0p9v_ccs.lib] [file join $data liberty sta_tt_0p9v_ocv.lib]]
 expect "file order" $both {sta_library:sta_tt_0p9v_ccs sta_library:sta_tt_0p9v_ocv}
