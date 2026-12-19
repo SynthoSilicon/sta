@@ -1136,6 +1136,21 @@ How STA-020 builds it:
 - **Storage.** CSR adjacency (in and out) plus an overflow list for incremental
   insertions and tombstones for deletions. It is compacted on a full rebuild or when the
   overflow exceeds 5 % of edges.
+How STA-021 builds it:
+- `graph::TimingGraph` (`src/graph/`), built from a linked netlist; the engine
+  rebuilds it when the netlist is relinked (patching it is §5.12's).
+- A bidirectional pin's two vertices are its load side (net edges in, arcs out)
+  and its driver side (arcs in, net edges out); an inout top port the same.
+- Every Liberty timing group with a related pin is one edge (`TBUF`'s
+  three_state_enable and three_state_disable are two). `max_clock_tree_path`,
+  `min_clock_tree_path` and `retaining_*` make neither an edge nor a check. A check
+  with no related pin (`min_pulse_width`, `minimum_period`) has no related vertex.
+- The latch D→Q flag marks combinational arcs of latch cells.
+- Until corners exist (STA-040), `bind_corners` takes each corner's library list;
+  the engine has one corner, the netlist's binding. `STA-GRF-003` (cell missing in a
+  corner) joins `STA-GRF-004`; both are reported once per cell, not per instance.
+- Compaction also counts tombstones toward the 5 %.
+
 - **Levelization** (STA-022) uses Kahn's algorithm over delay edges (not check arcs,
   latch D→Q or loop-breaking edges). Levels are the longest path from sources. Vertex
   lists are bucketed per level for parallel propagation.

@@ -71,3 +71,10 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-LNK-008` | warning | A hierarchical instance has a pin with no port of the same name in its design: that connection is dropped. | Fix the netlist. |
 | `STA-LNK-009` | error | A design is instantiated inside itself. | Fix the netlist. |
 | `STA-LNK-010` | info | `sta_link`'s summary: leaf instances, black boxes, hierarchical instances, pins, ports and nets. | None. |
+
+## GRF: Timing graph
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-GRF-003` | warning | A corner's libraries have no cell of a leaf's name: its arcs are disabled in that corner (once per cell). | Add the library to the corner's link libraries. |
+| `STA-GRF-004` | warning | A corner's cell has no arc matching corner 0's (same from and to pins, `timing_type`, `when` and `timing_sense`): that edge is disabled in that corner (once per cell and arc). | Check that the corners' libraries describe the same cells. |
