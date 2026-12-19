@@ -868,9 +868,13 @@ namespace sta::sdc
                 out.nets.push_back({netlist_of(context).nets()[ref.a].segments[ref.b].second,
                                     netlist_of(context).path(netlist_of(context).nets()[ref.a].segments[ref.b].first)});
                 break;
-            case ObjectKind::lib:
             case ObjectKind::lib_cell:
+                out.lib_cells.push_back(full_name(context, ref));
+                break;
             case ObjectKind::lib_pin:
+                out.lib_pins.push_back(full_name(context, ref));
+                break;
+            case ObjectKind::lib:
                 break;
             }
         }

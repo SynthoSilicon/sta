@@ -90,6 +90,9 @@ namespace sta::sdc
         std::vector<le::PortId> ports;
         std::vector<le::OccurrenceOf<le::InstanceId>> cells;
         std::vector<le::OccurrenceOf<le::NetId>> nets;
+        /// @brief Library cells and pins by full name (LIB/CELL, LIB/CELL/PIN): libraries aren't saved.
+        std::vector<std::string> lib_cells;
+        std::vector<std::string> lib_pins;
         std::vector<std::string> objects;
     };
     Targets targets(const SdcContext &context, const std::vector<ObjectRef> &refs);
