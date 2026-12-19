@@ -83,6 +83,7 @@ namespace sta::sdc
             register_clocks(t);
             register_io(t);
             register_exceptions(t);
+            register_conditions(t);
             return t;
         }();
         return table;

@@ -1416,6 +1416,14 @@ in `COMMANDS.md`, and compared with OpenSTA's results as an external program (§
   touches group paths. `kind_priority`, `specificity`, `overrides` and `shape` are the
   priority rule for STA-063.
 
+How STA-035 builds the conditions group (`src/sdc/conditions.cpp`): the six classes of
+§3.5.2. `StaWireLoadSetting` is one class for the four wire-load commands (`kind`);
+`StaDesignLimit` likewise for power and area. `set_level_shifter_strategy` and
+`_threshold` share the mode's one `StaLevelShifterRule`. Library object names are
+checked against the loaded libraries when any are loaded, else kept unchecked until the
+inputs are compiled. `-analysis_type` is recorded only; `set_min_porosity` is ignored
+with STA-SDC-054.
+
 #### 5.4.7 Writer (STA-036)
 
 `sta_write_sdc ?-mode m? file` writes the mode's constraint objects, in `sequence`

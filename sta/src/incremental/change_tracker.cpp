@@ -63,6 +63,12 @@ namespace sta::incremental
         case K::StaException:
         case K::StaExceptionPoint:
         case K::StaPathGroup:
+        case K::StaOperatingConditions:
+        case K::StaWireLoadSetting:
+        case K::StaVoltage:
+        case K::StaVoltageArea:
+        case K::StaLevelShifterRule:
+        case K::StaDesignLimit:
             return true;
         default:
             return false;
