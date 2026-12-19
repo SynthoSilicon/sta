@@ -1404,6 +1404,17 @@ in `COMMANDS.md`, and compared with OpenSTA's results as an external program (§
   exceptions.
 - Exceptions are compiled per mode into: (a) startpoint-matched states, (b) `through`
   state machines keyed by pin, (c) endpoint matchers.
+- How STA-034 builds it (`src/sdc/exceptions.{hpp,cpp}`): `StaException` uses the
+  shared enums (`setup_hold`, `rf`) rather than four booleans, and holds `multiplier`
+  (multicycle), `value` (max/min delay), `group`/`default_group` (group_path) and
+  `probe`/`reset_path`. Its `points` children keep each set's role, `through_index`
+  and rf. An exception of the same kind, checks, rf and points replaces the earlier one;
+  a group_path on the same points replaces any other (a path is in one group).
+  `group_path -name` makes a `StaPathGroup` (weight 1, critical range 0) on first use.
+  `reset_path` (here, not STA-036) removes exceptions whose given point sets are equal
+  role by role, narrows a both-checks exception with `-setup`/`-hold`, and never
+  touches group paths. `kind_priority`, `specificity`, `overrides` and `shape` are the
+  priority rule for STA-063.
 
 #### 5.4.7 Writer (STA-036)
 

@@ -24,6 +24,7 @@ le_add_extension(sta
         src/sdc/filter.cpp
         src/sdc/general.cpp
         src/sdc/io.cpp
+        src/sdc/exceptions.cpp
         src/sdc/objects.cpp
         src/util/intern.cpp
         src/util/match.cpp
@@ -53,6 +54,7 @@ le_add_extension(sta
         tests/unit/sdc_objects_test.cpp
         tests/unit/sdc_clocks_test.cpp
         tests/unit/sdc_io_test.cpp
+        tests/unit/sdc_exceptions_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp

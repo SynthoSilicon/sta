@@ -108,4 +108,6 @@ namespace sta::sdc
     void register_clocks(CommandTable &table);
     /// @brief The I/O delay and environment commands (STA-033).
     void register_io(CommandTable &table);
+    /// @brief Timing exceptions, group_path and reset_path (STA-034).
+    void register_exceptions(CommandTable &table);
 }

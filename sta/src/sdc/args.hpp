@@ -73,6 +73,8 @@ namespace sta::sdc
         const ArgValue *get(std::string_view name) const;
         /// @brief Every value of a repeatable flag, in order.
         std::vector<const ArgValue *> all(std::string_view name) const;
+        /// @brief Every value of any of `names`, in the order given, with the flag's name.
+        std::vector<std::pair<std::string_view, const ArgValue *>> all_of(std::initializer_list<std::string_view> names) const;
         std::string text(std::string_view name, std::string fallback = {}) const;
         double number(std::string_view name, double fallback = 0) const;
         std::int64_t integer(std::string_view name, std::int64_t fallback = 0) const;

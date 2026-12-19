@@ -124,6 +124,9 @@ Made by the I/O and environment commands (`COMMANDS.md`); targets as above, plus
 | `StaCaseAnalysis` (`get_sta_case_analyses`) | `value` (`StaCaseValue`: ZERO, ONE, RISING, FALLING, DONT_CARE), `logic` (made by `set_logic_*`) |
 | `StaDisableTiming` | `from_pin`, `to_pin` |
 | `StaDataCheck` | `from_pins`, `from_ports`, `from_objects`, `from_rf`, `to_pins`, `to_ports`, `to_objects`, `to_rf`, `setup_hold`, `clock`, `value` |
+| `StaException` | `kind` (`StaExceptionKind`: FALSE_PATH, MULTICYCLE, MAX_DELAY, MIN_DELAY, GROUP_PATH), `setup_hold`, `rf`, `start`, `end`, `multiplier`, `value` (time), `ignore_clock_latency`, `probe`, `reset_path`, `comment`, `group`, `default_group`; child list `points` |
+| `StaExceptionPoint` (child of `StaException`) | `role` (`StaPointRole`: FROM, THROUGH, TO), `through_index` (order among the throughs, from 0), `rf`, `clocks`, `pins`, `ports`, `cells`, `nets`, `objects`. `get_properties $e .points.pins` lists an exception's pins |
+| `StaPathGroup` | `name` (unique in its mode), `weight`, `critical_range` |
 | `StaDerate` | `value`, `early_late`, `rf`, `cell_delay`, `net_delay`, `cell_check`, `clock`, `data`, `static_delay`, `dynamic_delay`, `increment`, `min_period`, `min_pulse_width`, `aocvm_guardband`, `pocvm_guardband`, `pocvm_coefficient_scale_factor`, `pocvm_subtract_sigma_factor_from_nominal` |
 
 ## Libraries

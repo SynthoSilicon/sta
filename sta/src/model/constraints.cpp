@@ -187,6 +187,16 @@ namespace sta::model
         STA_NON_NEGATIVE(StaResistance, "a resistance");
         STA_NON_NEGATIVE(StaDrvLimit, "a design-rule limit");
 #undef STA_NON_NEGATIVE
+        registry.add_create_check<le::StaPathGroupData>([](const le::Root &, const le::StaPathGroupData &d) {
+            return d.weight >= 0 && d.critical_range >= 0 ? std::nullopt
+                                                          : message(Error{"STA-SDC-038", "a path group's weight and critical range can't be negative"});
+        });
+        registry.add_update_check<le::StaPathGroupData, le::StaPathGroupChanges>(
+            [](const le::Root &, const le::StaPathGroupData &d, const le::StaPathGroupChanges &x) {
+                return x.weight.value_or(d.weight) >= 0 && x.critical_range.value_or(d.critical_range) >= 0
+                           ? std::nullopt
+                           : message(Error{"STA-SDC-038", "a path group's weight and critical range can't be negative"});
+            });
         registry.add_create_check<le::StaDerateData>([](const le::Root &, const le::StaDerateData &d) {
             return d.value > 0 ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
         });
