@@ -594,7 +594,15 @@ use overflow lists and tombstones, and `compact()` runs past 5 % of the edges.
 `bind_corners(graph, corners)` binds each corner's cells by name and maps arcs
 by (from, to, timing_type, when, timing_sense) (`CornerBinding::enabled`); an
 empty corner list is the netlist's own binding. `engine->graph(view)` rebuilds
-the graph when the netlist was relinked. Tests share
+the graph when the netlist was relinked, and levelizes it.
+
+Levelization (STA-022): `graph.levelize(disabled, messages)` walks delay edges
+only (`is_delay_edge`: not removed, latch D->Q, loop-break or `disabled[edge]`),
+breaks loops (iterative Tarjan, one edge per component and pass: the lowest-id
+edge entering its lowest-id vertex from inside; `loop_breaks()`, `Edge::loop_break`,
+STA-GRF-005), then levels by longest path (Kahn): `level(v)`, `level_count()`,
+`level_vertices(l)` in id order. Pass SDC's disabled edges as `disabled` so a
+user's break wins. Tests share
 `tests/unit/design_fixture.hpp` (a session with the NLDM library, extra Liberty
 texts and a design).
 

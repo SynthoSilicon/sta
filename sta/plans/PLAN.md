@@ -1151,6 +1151,15 @@ How STA-021 builds it:
   corner) joins `STA-GRF-004`; both are reported once per cell, not per instance.
 - Compaction also counts tombstones toward the 5 %.
 
+How STA-022 builds it:
+- `TimingGraph::levelize(disabled, messages)`. Loops are broken in passes: each
+  pass finds the strongly connected components left and breaks one edge in each,
+  until none is left (two loops through one vertex take two passes). The breaks
+  are `loop_breaks()` and STA-GRF-005, for `check_timing -include loops` (STA-062).
+- The user's disabled edges come in as a per-edge mask, so a `set_disable_timing`
+  that breaks a loop is respected; until STA-033 the tests pass the mask
+  themselves. Relevelizing (after a change of disables) clears the old breaks.
+
 - **Levelization** (STA-022) uses Kahn's algorithm over delay edges (not check arcs,
   latch D→Q or loop-breaking edges). Levels are the longest path from sources. Vertex
   lists are bucketed per level for parallel propagation.
