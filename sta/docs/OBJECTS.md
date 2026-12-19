@@ -127,6 +127,12 @@ Made by the I/O and environment commands (`COMMANDS.md`); targets as above, plus
 | `StaException` | `kind` (`StaExceptionKind`: FALSE_PATH, MULTICYCLE, MAX_DELAY, MIN_DELAY, GROUP_PATH), `setup_hold`, `rf`, `start`, `end`, `multiplier`, `value` (time), `ignore_clock_latency`, `probe`, `reset_path`, `comment`, `group`, `default_group`; child list `points` |
 | `StaExceptionPoint` (child of `StaException`) | `role` (`StaPointRole`: FROM, THROUGH, TO), `through_index` (order among the throughs, from 0), `rf`, `clocks`, `pins`, `ports`, `cells`, `nets`, `objects`. `get_properties $e .points.pins` lists an exception's pins |
 | `StaPathGroup` | `name` (unique in its mode), `weight`, `critical_range` |
+| `StaOperatingConditions` (`get_sta_operating_conditions`) | `condition`, `max_condition`, `min_condition`, `library`, `max_library`, `min_library`, `analysis_type` (`StaAnalysisType`: NONE, SINGLE, BC_WC, ON_CHIP_VARIATION), `cells` |
+| `StaWireLoadSetting` | `kind` (`StaWireLoadKind`: MODEL, MODE, MIN_BLOCK_SIZE, SELECTION_GROUP), `name`, `library`, `min_max`, `wire_load_mode` (`StaWireLoadMode`: TOP, ENCLOSED, SEGMENTED), `block_size`, `cells`, `ports` |
+| `StaVoltage` | `supplies` (names), `value`, `min_value` (optional) |
+| `StaVoltageArea` | `name` (unique in its mode), `coordinates` (microns), `guard_band_x`, `guard_band_y`, `cells` |
+| `StaLevelShifterRule` | `rule` (`StaLevelShifterRuleKind`: ALL, LOW_TO_HIGH, HIGH_TO_LOW), `threshold_voltage`, `threshold_percent`; one per mode |
+| `StaDesignLimit` | `kind` (`StaDesignLimitKind`: MAX_DYNAMIC_POWER, MAX_LEAKAGE_POWER, MAX_AREA), `value` (watts, or library area units) |
 | `StaDerate` | `value`, `early_late`, `rf`, `cell_delay`, `net_delay`, `cell_check`, `clock`, `data`, `static_delay`, `dynamic_delay`, `increment`, `min_period`, `min_pulse_width`, `aocvm_guardband`, `pocvm_guardband`, `pocvm_coefficient_scale_factor`, `pocvm_subtract_sigma_factor_from_nominal` |
 
 ## Libraries

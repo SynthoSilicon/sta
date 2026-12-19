@@ -186,6 +186,7 @@ namespace sta::model
         STA_NON_NEGATIVE(StaPortFanoutNumber, "a fanout number");
         STA_NON_NEGATIVE(StaResistance, "a resistance");
         STA_NON_NEGATIVE(StaDrvLimit, "a design-rule limit");
+        STA_NON_NEGATIVE(StaDesignLimit, "a power or area limit");
 #undef STA_NON_NEGATIVE
         registry.add_create_check<le::StaPathGroupData>([](const le::Root &, const le::StaPathGroupData &d) {
             return d.weight >= 0 && d.critical_range >= 0 ? std::nullopt

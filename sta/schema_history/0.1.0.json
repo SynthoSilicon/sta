@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "5a53979d7a6aeef5",
+  "fingerprint": "2ce86451a037112f",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -532,6 +532,104 @@
         ]
       },
       {
+        "name": "StaAnalysisType",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "NONE",
+            "value": 0
+          },
+          {
+            "name": "SINGLE",
+            "value": 1
+          },
+          {
+            "name": "BC_WC",
+            "value": 2
+          },
+          {
+            "name": "ON_CHIP_VARIATION",
+            "value": 3
+          }
+        ]
+      },
+      {
+        "name": "StaWireLoadKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "MODEL",
+            "value": 0
+          },
+          {
+            "name": "MODE",
+            "value": 1
+          },
+          {
+            "name": "MIN_BLOCK_SIZE",
+            "value": 2
+          },
+          {
+            "name": "SELECTION_GROUP",
+            "value": 3
+          }
+        ]
+      },
+      {
+        "name": "StaWireLoadMode",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "TOP",
+            "value": 0
+          },
+          {
+            "name": "ENCLOSED",
+            "value": 1
+          },
+          {
+            "name": "SEGMENTED",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "name": "StaLevelShifterRuleKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "ALL",
+            "value": 0
+          },
+          {
+            "name": "LOW_TO_HIGH",
+            "value": 1
+          },
+          {
+            "name": "HIGH_TO_LOW",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "name": "StaDesignLimitKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "MAX_DYNAMIC_POWER",
+            "value": 0
+          },
+          {
+            "name": "MAX_LEAKAGE_POWER",
+            "value": 1
+          },
+          {
+            "name": "MAX_AREA",
+            "value": 2
+          }
+        ]
+      },
+      {
         "name": "StaPointRole",
         "kind": "enum",
         "values": [
@@ -809,6 +907,42 @@
             "name": "path_groups",
             "kind": "child",
             "type": "StaPathGroup",
+            "list": true
+          },
+          {
+            "name": "operating_conditions",
+            "kind": "child",
+            "type": "StaOperatingConditions",
+            "list": true
+          },
+          {
+            "name": "wire_load_settings",
+            "kind": "child",
+            "type": "StaWireLoadSetting",
+            "list": true
+          },
+          {
+            "name": "voltages",
+            "kind": "child",
+            "type": "StaVoltage",
+            "list": true
+          },
+          {
+            "name": "voltage_areas",
+            "kind": "child",
+            "type": "StaVoltageArea",
+            "list": true
+          },
+          {
+            "name": "level_shifter_rules",
+            "kind": "child",
+            "type": "StaLevelShifterRule",
+            "list": true
+          },
+          {
+            "name": "design_limits",
+            "kind": "child",
+            "type": "StaDesignLimit",
             "list": true
           }
         ]
@@ -2745,6 +2879,311 @@
             "name": "critical_range",
             "kind": "scalar",
             "type": "time"
+          }
+        ]
+      },
+      {
+        "name": "StaOperatingConditions",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "operating_conditions"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "condition",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "max_condition",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "min_condition",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "library",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "max_library",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "min_library",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "analysis_type",
+            "kind": "enum",
+            "type": "StaAnalysisType"
+          }
+        ]
+      },
+      {
+        "name": "StaWireLoadSetting",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "wire_load_settings"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "kind",
+            "kind": "enum",
+            "type": "StaWireLoadKind"
+          },
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "library",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          },
+          {
+            "name": "wire_load_mode",
+            "kind": "enum",
+            "type": "StaWireLoadMode"
+          },
+          {
+            "name": "block_size",
+            "kind": "scalar",
+            "type": "double"
+          }
+        ]
+      },
+      {
+        "name": "StaVoltage",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "voltages"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "supplies",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "voltage"
+          },
+          {
+            "name": "min_value",
+            "kind": "scalar",
+            "type": "voltage",
+            "optional": true,
+            "presence": true
+          }
+        ]
+      },
+      {
+        "name": "StaVoltageArea",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "voltage_areas"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true,
+            "unique_per_parent": true
+          },
+          {
+            "name": "coordinates",
+            "kind": "scalar",
+            "type": "double",
+            "list": true
+          },
+          {
+            "name": "guard_band_x",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "guard_band_y",
+            "kind": "scalar",
+            "type": "double"
+          }
+        ]
+      },
+      {
+        "name": "StaLevelShifterRule",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "level_shifter_rules"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "rule",
+            "kind": "enum",
+            "type": "StaLevelShifterRuleKind"
+          },
+          {
+            "name": "threshold_voltage",
+            "kind": "scalar",
+            "type": "voltage"
+          },
+          {
+            "name": "threshold_percent",
+            "kind": "scalar",
+            "type": "double"
+          }
+        ]
+      },
+      {
+        "name": "StaDesignLimit",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "design_limits"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "kind",
+            "kind": "enum",
+            "type": "StaDesignLimitKind"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "double"
           }
         ]
       },
