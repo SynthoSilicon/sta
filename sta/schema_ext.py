@@ -273,7 +273,7 @@ def constraint_class(name, description, list_name, fields, **options):
     return klass
 
 
-def _targets(pins=True, ports=True, cells=False, nets=False, clocks=True):
+def _targets(pins=True, ports=True, cells=False, nets=False, clocks=True, lib_cells=False, lib_pins=False):
     """The objects a constraint applies to (plan §5.4.4): occurrence references,
     clock names, and the names as the SDC gave them, kept so one whose
     reference no longer resolves can be reported."""
@@ -288,6 +288,12 @@ def _targets(pins=True, ports=True, cells=False, nets=False, clocks=True):
         fields.append(Field(name="cells", description="Instances it applies to", type="Instance", is_list=True, occurrence=True))
     if nets:
         fields.append(Field(name="nets", description="Nets it applies to", type="Net", is_list=True, occurrence=True))
+    if lib_cells:
+        fields.append(Field(name="lib_cells", description="Library cells it applies to (LIB/CELL)", type="str", example="lib/INV_X1",
+                            is_list=True))
+    if lib_pins:
+        fields.append(Field(name="lib_pins", description="Library pins it applies to (LIB/CELL/PIN)", type="str", example="lib/INV_X1/A",
+                            is_list=True))
     fields.append(Field(name="objects", description="The objects as its SDC command named them (full names)", type="str",
                         example="u1/CK", is_list=True))
     return fields
@@ -312,6 +318,12 @@ def _constraint_enums():
             ("RISE_TRIGGERED_LOW_PULSE", "-pulse rise_triggered_low_pulse"),
             ("FALL_TRIGGERED_HIGH_PULSE", "-pulse fall_triggered_high_pulse"),
             ("FALL_TRIGGERED_LOW_PULSE", "-pulse fall_triggered_low_pulse")]),
+        enum("StaDrvKind", "Which design-rule limit", [
+            ("MAX_TRANSITION", "set_max_transition"), ("MAX_CAPACITANCE", "set_max_capacitance"),
+            ("MIN_CAPACITANCE", "set_min_capacitance"), ("MAX_FANOUT", "set_max_fanout")]),
+        enum("StaCaseValue", "A case-analysis value", [
+            ("ZERO", "0"), ("ONE", "1"), ("RISING", "rising: only rising transitions"), ("FALLING", "falling: only falling transitions"),
+            ("DONT_CARE", "set_logic_dc: unknown, not propagated")]),
     ]
 
 
@@ -417,6 +429,114 @@ def _clock_classes():
     constraint_class("StaClockJitter", "set_clock_jitter (SDC 2.2)", "clock_jitters", _targets(pins=False, ports=False) + [
         Field(name="cycle", description="-cycle: cycle-to-cycle jitter", type="time", example=2e-11, is_optional=True),
         Field(name="duty_cycle", description="-duty_cycle: duty-cycle jitter", type="time", example=1e-11, is_optional=True),
+    ])
+
+
+def _io_classes():
+    """I/O and environment constraints (STA-033, plan §5.4.5); meaning in §5.7 and STA-110."""
+    def rf():
+        return Field(name="rf", description="-rise / -fall", type="StaRiseFall", example="RISE")
+
+    def min_max():
+        return Field(name="min_max", description="-min / -max", type="StaMinMax", example="MAX")
+
+    constraint_class("StaIoDelay", "set_input_delay or set_output_delay", "io_delays", _targets(clocks=False) + [
+        Field(name="output", description="set_output_delay (else set_input_delay)", type="bool", example=True),
+        Field(name="value", description="The delay", type="time", example=1e-10),
+        Field(name="clock", description="-clock (empty: none)", type="str", example="clk"),
+        Field(name="clock_fall", description="-clock_fall: relative to the clock's falling edge", type="bool", example=True),
+        Field(name="level_sensitive", description="-level_sensitive", type="bool", example=True),
+        rf(), min_max(),
+        Field(name="add_delay", description="-add_delay: kept alongside delays relative to other clocks", type="bool", example=True),
+        Field(name="network_latency_included", description="-network_latency_included", type="bool", example=True),
+        Field(name="source_latency_included", description="-source_latency_included", type="bool", example=True),
+        Field(name="reference_pin", description="-reference_pin", type="Pin", occurrence=True, is_optional=True),
+        Field(name="reference_object", description="-reference_pin as the SDC named it", type="str", example="u1/CK"),
+    ])
+    constraint_class("StaPortLoad", "set_load: capacitance on ports or nets", "port_loads", _targets(pins=False, clocks=False, nets=True) + [
+        Field(name="value", description="The capacitance", type="capacitance", example=1e-14),
+        Field(name="pin_load", description="-pin_load: a port's pin capacitance", type="bool", example=True),
+        Field(name="wire_load", description="-wire_load: a port's or net's wire capacitance", type="bool", example=True),
+        Field(name="subtract_pin_load", description="-subtract_pin_load (nets)", type="bool", example=True),
+        rf(), min_max(),
+    ])
+    constraint_class("StaDrivingCell", "set_driving_cell", "driving_cells", _targets(pins=False, clocks=False) + [
+        Field(name="lib_cell", description="-lib_cell", type="str", example="BUF_X1"),
+        Field(name="library", description="-library (empty: the first loaded with the cell)", type="str", example="lib"),
+        Field(name="pin", description="-pin: the driving output (empty: the cell's only output)", type="str", example="Z"),
+        Field(name="from_pin", description="-from_pin: the arc's input (empty: any)", type="str", example="A"),
+        Field(name="input_transition_rise", description="-input_transition_rise", type="time", example=5e-11),
+        Field(name="input_transition_fall", description="-input_transition_fall", type="time", example=5e-11),
+        Field(name="dont_scale", description="-dont_scale", type="bool", example=True),
+        Field(name="no_design_rule", description="-no_design_rule", type="bool", example=True),
+        Field(name="clock", description="-clock (empty: any)", type="str", example="clk"),
+        Field(name="clock_fall", description="-clock_fall", type="bool", example=True),
+        rf(), min_max(),
+    ])
+    constraint_class("StaDrive", "set_drive: a drive resistance on input ports", "drives", _targets(pins=False, clocks=False) + [
+        Field(name="value", description="The resistance", type="resistance", example=100.0), rf(), min_max()])
+    constraint_class("StaInputTransition", "set_input_transition", "input_transitions", _targets(pins=False, clocks=False) + [
+        Field(name="value", description="The transition", type="time", example=5e-11),
+        Field(name="clock", description="-clock (empty: any)", type="str", example="clk"),
+        Field(name="clock_fall", description="-clock_fall", type="bool", example=True),
+        rf(), min_max(),
+    ])
+    constraint_class("StaFanoutLoad", "set_fanout_load", "fanout_loads", _targets(pins=False, clocks=False) + [
+        Field(name="value", description="The fanout load", type="double", example=2.0)])
+    constraint_class("StaPortFanoutNumber", "set_port_fanout_number", "port_fanout_numbers", _targets(pins=False, clocks=False) + [
+        Field(name="value", description="The number of fanouts", type="int", example=4)])
+    constraint_class("StaResistance", "set_resistance: on nets", "resistances", _targets(pins=False, ports=False, clocks=False, nets=True) + [
+        Field(name="value", description="The resistance", type="resistance", example=50.0), min_max()])
+    constraint_class("StaDrvLimit", "set_max_transition, set_max_capacitance, set_min_capacitance, set_max_fanout", "drv_limits",
+                     _targets(cells=True) + [
+        Field(name="kind", description="Which limit", type="StaDrvKind", example="MAX_CAPACITANCE"),
+        Field(name="value", description="The limit, SI (seconds, farads; a count for fanout)", type="double", example=2e-13),
+        Field(name="clock_path", description="-clock_path", type="bool", example=True),
+        Field(name="data_path", description="-data_path", type="bool", example=True),
+        rf(),
+    ])
+    constraint_class("StaCaseAnalysis", "set_case_analysis, set_logic_zero, set_logic_one, set_logic_dc", "case_analyses",
+                     _targets(clocks=False) + [
+        Field(name="value", description="The value", type="StaCaseValue", example="ONE"),
+        Field(name="logic", description="Made by set_logic_*", type="bool", example=True),
+    ], tcl_plural="sta_case_analyses")
+    constraint_class("StaDisableTiming", "set_disable_timing", "disabled_timings",
+                     _targets(clocks=False, cells=True, lib_cells=True, lib_pins=True) + [
+        Field(name="from_pin", description="-from: an input pin name of the cells", type="str", example="A"),
+        Field(name="to_pin", description="-to: an output pin name of the cells", type="str", example="Z"),
+    ])
+    constraint_class("StaDataCheck", "set_data_check", "data_checks", [
+        Field(name="from_pins", description="-from pins (the related pin)", type="Pin", is_list=True, occurrence=True),
+        Field(name="from_ports", description="-from ports", type="Port", is_list=True),
+        Field(name="from_objects", description="-from as the SDC named it", type="str", example="u1/A", is_list=True),
+        Field(name="from_rf", description="-rise_from / -fall_from", type="StaRiseFall", example="RISE"),
+        Field(name="to_pins", description="-to pins (the constrained pin)", type="Pin", is_list=True, occurrence=True),
+        Field(name="to_ports", description="-to ports", type="Port", is_list=True),
+        Field(name="to_objects", description="-to as the SDC named it", type="str", example="u1/B", is_list=True),
+        Field(name="to_rf", description="-rise_to / -fall_to", type="StaRiseFall", example="FALL"),
+        Field(name="setup_hold", description="-setup / -hold", type="StaSetupHold", example="SETUP"),
+        Field(name="clock", description="-clock (empty: any)", type="str", example="clk"),
+        Field(name="value", description="The check value", type="time", example=1e-10),
+    ])
+    constraint_class("StaDerate", "set_timing_derate", "derates", _targets(ports=False, clocks=False, cells=True, nets=True, lib_cells=True) + [
+        Field(name="value", description="The derate factor", type="double", example=1.05),
+        Field(name="early_late", description="-early / -late", type="StaEarlyLate", example="LATE"),
+        rf(),
+        Field(name="cell_delay", description="-cell_delay (none of the three: cell and net delays)", type="bool", example=True),
+        Field(name="net_delay", description="-net_delay", type="bool", example=True),
+        Field(name="cell_check", description="-cell_check", type="bool", example=True),
+        Field(name="clock", description="-clock (neither: clock and data paths)", type="bool", example=True),
+        Field(name="data", description="-data", type="bool", example=True),
+        Field(name="static_delay", description="-static: the delay without crosstalk (neither: both)", type="bool", example=True),
+        Field(name="dynamic_delay", description="-dynamic: crosstalk deltas", type="bool", example=True),
+        Field(name="increment", description="-increment: added to the base derate", type="bool", example=True),
+        Field(name="min_period", description="-min_period (SDC 2.2)", type="bool", example=True),
+        Field(name="min_pulse_width", description="-min_pulse_width (SDC 2.2)", type="bool", example=True),
+        Field(name="aocvm_guardband", description="-aocvm_guardband (SDC 2.2)", type="bool", example=True),
+        Field(name="pocvm_guardband", description="-pocvm_guardband (SDC 2.2)", type="bool", example=True),
+        Field(name="pocvm_coefficient_scale_factor", description="-pocvm_coefficient_scale_factor (SDC 2.2)", type="bool", example=True),
+        Field(name="pocvm_subtract_sigma_factor_from_nominal", description="-pocvm_subtract_sigma_factor_from_nominal (SDC 2.2; "
+              "recorded, not applied)", type="bool", example=True),
     ])
 
 
@@ -1075,6 +1195,7 @@ def _library_classes():
 
 def extend(schema):
     _clock_classes()
+    _io_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + _library_enums()
                + _library_classes())
     errors = check_kinds(classes)

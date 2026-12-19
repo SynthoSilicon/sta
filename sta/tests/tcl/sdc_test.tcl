@@ -156,6 +156,25 @@ expect_error "bad clock" {*STA-SDC-016*clocks_bad.sdc:1:*STA-SDC-030*} {
 }
 lappend cleanup $clocks [file join [pwd] "sta_sdc_test_[pid]_clocks_bad.sdc"]
 
+# I/O and environment (STA-033): split min/max settings, generated queries
+# in user units, and STA's update checks.
+sta_sdc_eval -mode clk {
+    set_input_delay 0.5 -clock core [get_ports d]
+    set_input_delay -max 0.7 -clock core d
+    set_load 0.01 [get_ports q1]
+    set_case_analysis 1 [get_ports d]
+    set_timing_derate -late 1.05
+}
+set delays [get_sta_io_delays -of sta_mode:clk]
+expect "input delays split" [llength $delays] 2
+expect "max delay" [get_properties [lindex $delays 1] .value] 0.7
+expect "min kept" [get_properties [lindex $delays 0] .min_max] MIN
+set load [lindex [get_sta_port_loads -of sta_mode:clk] 0]
+expect "load in pF" [get_properties $load .value] 0.01
+expect_error "load check" {*STA-SDC-038*} { update_sta_port_load $load -value -1 }
+expect "case value" [get_properties [get_sta_case_analyses -of sta_mode:clk] .value] ONE
+expect_error "derate check" {*STA-SDC-038*} { sta_sdc_eval -mode clk {set_timing_derate 0} }
+
 foreach path [concat [list $good $bad $tclbad $gz] $cleanup] {
     file delete $path
 }

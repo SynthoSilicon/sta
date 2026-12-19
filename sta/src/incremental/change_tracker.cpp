@@ -47,6 +47,19 @@ namespace sta::incremental
         case K::StaMinPulseWidth:
         case K::StaMaxTimeBorrow:
         case K::StaClockJitter:
+        case K::StaIoDelay:
+        case K::StaPortLoad:
+        case K::StaDrivingCell:
+        case K::StaDrive:
+        case K::StaInputTransition:
+        case K::StaFanoutLoad:
+        case K::StaPortFanoutNumber:
+        case K::StaResistance:
+        case K::StaDrvLimit:
+        case K::StaCaseAnalysis:
+        case K::StaDisableTiming:
+        case K::StaDataCheck:
+        case K::StaDerate:
             return true;
         default:
             return false;
