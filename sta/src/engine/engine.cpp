@@ -1,5 +1,7 @@
 #include "engine/engine.hpp"
 
+#include "model/scenario.hpp"
+
 #include "model/analysis.hpp"
 #include "sta/sta.hpp"
 
@@ -117,6 +119,30 @@ namespace sta
             graph_->levelize({}, &messages_);
         }
         return std::shared_ptr<const graph::TimingGraph>(graph_);
+    }
+
+    Result<std::shared_ptr<const graph::CornerBinding>> Engine::corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late)
+    {
+        const le::StaCornerData *data = view.root().get_sta_corner(corner);
+        if (!data)
+            return fail("STA-SCN-007", "the corner doesn't exist");
+        auto timing = graph(view);
+        if (!timing)
+            return std::unexpected(timing.error());
+        const auto libs = libraries(view.root());
+        auto chosen = model::corner_libraries(*data, *libs, late);
+        if (!chosen)
+            return std::unexpected(chosen.error());
+        std::lock_guard lock(binding_mutex_);
+        BindingCache &cache = bindings_[{corner.index, late}];
+        // Library pointers are only compared while `libs` holds them.
+        if (!cache.binding || cache.generation != corner.generation || cache.graph != *timing || cache.libraries != *chosen
+            || cache.libs != libs)
+        {
+            auto bound = graph::bind_corners(**timing, {*chosen}, &messages_);
+            cache = {corner.generation, *timing, *chosen, libs, std::make_shared<const graph::CornerBinding>(std::move(bound.front()))};
+        }
+        return cache.binding;
     }
 
     std::shared_ptr<const sdc::CompiledSdc> Engine::compiled_sdc(const le::ReadView &view, le::StaModeId mode)

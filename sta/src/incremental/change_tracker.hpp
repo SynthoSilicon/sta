@@ -23,11 +23,15 @@ namespace sta::incremental
         /// @brief A mode or constraint changed (or everything did): the
         /// modes' compiled constraints must be rebuilt (STA-036).
         bool constraints_changed = false;
+        /// A corner, supply voltage or scenario changed.
+        bool scenarios_changed = false;
         std::vector<le::ChangeLogEntry> entries;
     };
 
     /// @brief Whether a change of this class is a change of a library.
     bool is_library_class(le::ChangeKlass klass);
+    /// @brief StaCorner, StaSupplyVoltage or StaScenario.
+    bool is_scenario_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class is a change of a mode's
     /// constraints: StaMode and every constraint class (plan §5.4.4). Each
     /// constraint class adds itself here.

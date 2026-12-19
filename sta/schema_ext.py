@@ -677,10 +677,56 @@ def _mode():
     return input_class(
         "StaMode",
         "A timing mode: the constraints of one SDC setup (plan §5.4). sta_read_sdc makes 'default' when needed; "
-        "create_sta_mode comes with scenarios (STA-040)",
+        "create_sta_mode and current_sta_mode wait for Layout Engine (plan §5.5)",
         fields,
+        # Generated creates don't apply defaults yet, so create_sta_mode would need every unit.
         tcl_create=False,
     )
+
+
+def _scenario_classes():
+    """Corners and scenarios (STA-040, plan §5.5). Libraries and RC corners are
+    named: neither is saved. Generated creates don't apply `default`: numbers with
+    one are optional (unset meaning the default), and switches on by default are
+    optional StaSwitch fields, unset meaning ON (model/scenario.hpp). An omitted
+    optional bool is false, not unset."""
+    switch = enum("StaSwitch", "On or off", [("ON", "on"), ("OFF", "off")])
+    corner = input_class("StaCorner", "A PVT and extraction corner: the libraries and RC corners a scenario times with", [
+        Field(name="name", description="Its name", type="str", example="slow", index=True, read_only=True),
+        Field(name="library_names", description="Its libraries in link order (empty: every loaded library, in load order)", type="str",
+              example="sta_ss", is_list=True),
+        Field(name="early_library_names", description="Libraries for early (min) analysis, if they differ (empty: library_names)",
+              type="str", example="sta_ff", is_list=True),
+        Field(name="late_library_names", description="Libraries for late (max) analysis, if they differ (empty: library_names)",
+              type="str", example="sta_ss", is_list=True),
+        Field(name="process", description="Process factor (unset: 1)", type="double", example=1.2, is_optional=True),
+        Field(name="voltage", description="Nominal voltage (unset: the libraries' own)", type="voltage", example=0.81, is_optional=True),
+        Field(name="temperature", description="Temperature, Celsius (unset: 25)", type="double", example=125.0, is_optional=True),
+        Field(name="rc_corner_early", description="The RcCorner for early analysis, by name (unset: the only one, if any)", type="str",
+              example="cbest", is_optional=True),
+        Field(name="rc_corner_late", description="The RcCorner for late analysis, by name (unset: rc_corner_early)", type="str",
+              example="cworst", is_optional=True),
+        _children("supply_voltages", "StaSupplyVoltage", "Its supply-net voltage overrides"),
+    ])
+    supply = input_class("StaSupplyVoltage", "A corner's voltage for one supply net", [
+        Field(name="corner", description="The corner", type="StaCorner", parent="supply_voltages"),
+        Field(name="name", description="The supply net, by name", type="str", example="VDDL", index=True, unique_per_parent=True,
+              read_only=True),
+        Field(name="voltage", description="Its voltage", type="voltage", example=0.72),
+    ])
+    scenario = input_class("StaScenario", "A mode timed at a corner, with its analyses",
+                           [
+        Field(name="name", description="Its name", type="str", example="func_slow", index=True, read_only=True),
+        Field(name="mode", description="The mode", type="StaMode"),
+        Field(name="corner", description="The corner", type="StaCorner"),
+        Field(name="setup", description="Setup (max) analysis", type="StaSwitch", example="OFF", is_optional=True),
+        Field(name="hold", description="Hold (min) analysis", type="StaSwitch", example="OFF", is_optional=True),
+        Field(name="drv", description="Design-rule (transition, capacitance, fanout) checks", type="StaSwitch", example="OFF", is_optional=True),
+        Field(name="si", description="Crosstalk delay analysis", type="bool", example=True),
+        Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
+        Field(name="active", description="Timed by sta_update_timing", type="StaSwitch", example="OFF", is_optional=True),
+    ])
+    return [switch, corner, supply, scenario]
 
 
 # ---------------------------------------------------------------------------
@@ -1303,6 +1349,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
+               + _scenario_classes()
                + _library_enums()
                + _library_classes())
     errors = check_kinds(classes)
