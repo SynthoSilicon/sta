@@ -1504,11 +1504,11 @@ How STA-040 builds it:
   scenario's `setup`/`hold`/`drv`/`active` are optional `StaSwitch` fields (`ON`/`OFF`,
   unset meaning on; `model::analyses`, `model::is_active`), and `create_sta_mode`
   stays off (modes come from `sta_read_sdc`/`sta_sdc_eval -mode`) until Layout Engine
-  applies defaults.
+  applies defaults (layout_engine #463).
 - `current_sta_mode`/`current_sta_scenario` wait too: `has_current_access` on a
   root-level class scopes its own `get_<type>` (no `-of`) to the current object, so
   `get_sta_modes` returns nothing until one is set. STA-090 needs
-  `current_sta_scenario`; add `has_current_access` back when Layout Engine is fixed.
+  `current_sta_scenario`; add `has_current_access` back when layout_engine #464 is fixed.
 
 ### 5.6 Parasitics (STA-041…043)
 
