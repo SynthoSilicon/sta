@@ -20,11 +20,18 @@ namespace sta::incremental
         /// @brief A library was read, deleted or changed (or everything
         /// did): what was bound to library cells must be bound again.
         bool libraries_changed = false;
+        /// @brief A mode or constraint changed (or everything did): the
+        /// modes' compiled constraints must be rebuilt (STA-036).
+        bool constraints_changed = false;
         std::vector<le::ChangeLogEntry> entries;
     };
 
     /// @brief Whether a change of this class is a change of a library.
     bool is_library_class(le::ChangeKlass klass);
+    /// @brief Whether a change of this class is a change of a mode's
+    /// constraints: StaMode and every constraint class (plan §5.4.4). Each
+    /// constraint class adds itself here.
+    bool is_constraint_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class can change the linked netlist:
     /// the logical netlist, Placements, or StaAnalysis (the top design and
     /// link options).

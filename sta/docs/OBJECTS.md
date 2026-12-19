@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis` |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` |
 | Imported data | no: read again with `sta_read_liberty` | no | the library classes below |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
@@ -43,6 +43,37 @@ There is no `create_sta_analysis`.
 | `name` | string | Always `sta` |
 | `top` | Design | The design being timed (`sta_link -top`); empty means the current Layout's design, else the current Schematic's |
 | every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `SAME_TRANSITION`); `sta_set_option` takes any case. `crpr_refine_threshold` is a time. |
+
+## Modes and constraints
+
+### StaMode
+
+A timing mode: one SDC setup. `sta_read_sdc` and `sta_sdc_eval` make the mode
+they name (`default` without `-mode`); the general SDC commands set its fields.
+Saved, undoable. `create_sta_mode` comes with scenarios (STA-040). Each
+constraint class (STA-032…035) is a child list of it.
+
+| Commands | |
+|---|---|
+| `get_sta_modes` | Every mode |
+| `update_sta_mode sta_mode:NAME -<field> value` | Changes a field, with STA's checks (`STA-SDC-012`, `-013`) |
+| `delete_sta_mode sta_mode:NAME` | Deletes it and its constraints |
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | Its name |
+| `power_state` | string | The UPF power state it's analysed in (STA-131); empty for none |
+| `sdc_files` | string list | The SDC files read into it, in order |
+| `sdc_version` | string | The last file's `sdc_version` (2.2 when not set) |
+| `time_unit`, `capacitance_unit`, `resistance_unit`, `voltage_unit`, `current_unit`, `power_unit` | double | SI value of one unit of its SDC numbers (`set_units`): 1e-9, 1e-12, 1e3, 1, 1e-3, 1e-3 by default |
+| `hierarchy_separator` | string | `set_hierarchy_separator`; `/` by default |
+| `current_design` | Design | `current_design`; unset until given |
+| `current_instance` | string | `current_instance`, the instance names are relative to; empty for the top |
+| `last_sequence` | int | The sequence number of its newest constraint |
+
+Every constraint class has `mode` (its StaMode), `source` (`file:line` of the
+command that made it) and `sequence` (its order in the mode), and no generated
+create command: its SDC command makes it.
 
 ## Libraries
 
