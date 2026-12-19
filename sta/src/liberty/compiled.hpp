@@ -220,6 +220,8 @@ namespace sta::liberty
         std::vector<std::string> active_input_ccbs;
         std::vector<std::string> active_output_ccbs;
         std::vector<std::string> propagating_ccbs;
+        /// @brief Its when condition, as written (empty for none).
+        std::string when;
 
         /// @brief The arc's nominal table of `kind`, or null.
         const CompiledTable *table(le::StaTableKind kind) const;

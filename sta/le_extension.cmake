@@ -14,6 +14,7 @@ le_add_extension(sta
         src/liberty/store.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
+        src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
         src/util/intern.cpp
         src/util/match.cpp
@@ -38,6 +39,7 @@ le_add_extension(sta
         tests/unit/liberty_mv_test.cpp
         tests/unit/liberty_store_test.cpp
         tests/unit/netlist_test.cpp
+        tests/unit/graph_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
