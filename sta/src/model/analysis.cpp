@@ -91,6 +91,8 @@ namespace sta::model
             using K = OptionKind;
             constexpr double unbounded = std::numeric_limits<double>::infinity();
             return {
+                // Linking (§5.2)
+                boolean(field<STA_FIELD(link_allow_black_boxes)>("link_allow_black_boxes", K::boolean, "False")),
                 // Delay calculation (§5.7)
                 choice(field<STA_FIELD(delay_calc_model)>("delay_calc_model", K::choice, "\"NLDM\""), le::all_sta_delay_calc_model_values),
                 choice(field<STA_FIELD(wire_delay_model)>("wire_delay_model", K::choice, "\"TWO_POLE\""), le::all_sta_wire_delay_model_values),
@@ -341,6 +343,34 @@ namespace sta::model
         option->set(data, *value);
         if (auto error = check_options(data))
             return std::unexpected(*error);
+        if (auto created = view.create_sta_analysis(std::move(data)); !created)
+            return fail(std::string(bad_option_value_id), created.error());
+        return {};
+    }
+
+    Result<void> set_link(le::ext::WriteView &view, le::DesignId top, bool allow_black_boxes)
+    {
+        const le::Root &root = view.root();
+        if (const auto id = analysis_id(root))
+        {
+            const le::StaAnalysisData *data = root.get_sta_analysis(*id);
+            le::StaAnalysisChanges changes;
+            if (data->top != top)
+                changes.top = top;
+            if (data->link_allow_black_boxes != allow_black_boxes)
+                changes.link_allow_black_boxes = allow_black_boxes;
+            if (!changes.top && !changes.link_allow_black_boxes)
+                return {};
+            if (auto updated = view.update_sta_analysis(*id, changes); !updated)
+                return fail(std::string(bad_option_value_id), updated.error());
+            return {};
+        }
+        // Nothing to keep: make no object (plan §4.4).
+        if (!top.valid() && !allow_black_boxes)
+            return {};
+        le::StaAnalysisData data = default_options();
+        data.top = top;
+        data.link_allow_black_boxes = allow_black_boxes;
         if (auto created = view.create_sta_analysis(std::move(data)); !created)
             return fail(std::string(bad_option_value_id), created.error());
         return {};

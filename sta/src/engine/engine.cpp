@@ -1,5 +1,6 @@
 #include "engine/engine.hpp"
 
+#include "model/analysis.hpp"
 #include "sta/sta.hpp"
 
 namespace sta
@@ -7,14 +8,22 @@ namespace sta
     void Engine::note_changes(const le::ext::MutationEvent &event)
     {
         changes_.note(event);
-        bool library = event.everything, updated = event.everything;
+        bool library = event.everything, updated = event.everything, netlist = event.everything;
         for (const le::ChangeLogEntry &change : event.changes)
+        {
             if (incremental::is_library_class(change.klass))
             {
                 library = true;
                 if (change.op == le::ChangeOp::UPDATE || change.op == le::ChangeOp::NOTE)
                     updated = true;
             }
+            netlist = netlist || incremental::is_netlist_class(change.klass);
+        }
+        if (netlist || library)
+        {
+            std::lock_guard lock(netlist_mutex_);
+            netlist_dirty_ = true;
+        }
         if (!library)
             return;
         std::lock_guard lock(libraries_mutex_);
@@ -32,6 +41,48 @@ namespace sta
             libraries_updated_ = false;
         }
         return libraries_;
+    }
+
+    namespace
+    {
+        netlist::LinkOptions link_options(const le::ReadView &view)
+        {
+            const le::Root &root = view.root();
+            const le::StaAnalysisData options = model::options(root);
+            netlist::LinkOptions link{.top = options.top, .allow_black_boxes = options.link_allow_black_boxes};
+            if (!root.get_design(link.top))
+                link.top = netlist::default_top(root, view.current_layout(), view.current_schematic());
+            link.layout = root.get_design_layout(link.top);
+            return link;
+        }
+    }
+
+    Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::netlist(const le::ReadView &view)
+    {
+        {
+            std::lock_guard lock(netlist_mutex_);
+            if (netlist_ && !netlist_dirty_ && netlist_->top() == link_options(view).top)
+                return netlist_;
+        }
+        return link(view);
+    }
+
+    Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::link(const le::ReadView &view)
+    {
+        auto compiled = libraries(view.root());
+        std::lock_guard lock(netlist_mutex_);
+        auto linked = netlist::FlatNetlist::link(view.root(), std::move(compiled), link_options(view), &messages_);
+        if (!linked)
+            return std::unexpected(linked.error());
+        netlist_ = *linked;
+        netlist_dirty_ = false;
+        return netlist_;
+    }
+
+    std::shared_ptr<const netlist::FlatNetlist> Engine::linked_netlist()
+    {
+        std::lock_guard lock(netlist_mutex_);
+        return netlist_;
     }
 
     std::shared_ptr<Engine> engine(le::ext::ExtensionContext &ctx)

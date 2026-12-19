@@ -4,6 +4,29 @@
 
 namespace sta::incremental
 {
+    bool is_netlist_class(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        switch (klass)
+        {
+        case K::Library:
+        case K::Design:
+        case K::Schematic:
+        case K::Instance:
+        case K::Pin:
+        case K::Port:
+        case K::PortBus:
+        case K::Net:
+        case K::NetBus:
+        case K::Layout:
+        case K::Placement:
+        case K::StaAnalysis:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     bool is_library_class(le::ChangeKlass klass)
     {
         using K = le::ChangeKlass;

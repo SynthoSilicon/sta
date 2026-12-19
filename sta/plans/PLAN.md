@@ -1093,6 +1093,30 @@ How STA-017 builds it:
   three-state nets; an error otherwise), nets with no driver, pin-name mismatches
   between Liberty and the DB.
 
+How STA-020 builds it:
+- `netlist::FlatNetlist` (`src/netlist/`), made by `FlatNetlist::link` under a
+  view and immutable afterwards. Until corners exist (STA-040), "corner 0's link
+  libraries" are every loaded library in load order, the first with the cell
+  winning.
+- `sta_link -top` and `-allow_black_boxes` are user inputs, saved with the design:
+  StaAnalysis's `top` and the option `link_allow_black_boxes`. The engine relinks
+  lazily (`Engine::netlist(view)`) when a netlist class, Placement, library or
+  StaAnalysis changed, or the default top (the current Layout's or Schematic's
+  design) changed. Relinking is full; patching the netlist in place is §5.12's.
+- Black boxes are leaves with no cell: their pins come from the database Pins,
+  with the Pin's direction or the design's Port's.
+- A hierarchical instance's Pins are `HierPin`s: each is on a flat net and has a
+  name, for SDC, but no graph vertex.
+- Ids: STA-LNK-001 (nothing to link), 002 (placeholders), 003 (black box), 004
+  (unconnected input), 005 (several drivers; reported as an error, the link still
+  succeeds), 006 (no driver), 007 (pin not in the cell), 008 (hierarchical pin with
+  no port), 009 (recursive design), 010 (summary).
+- Wildcards: `*` and `?` match `/` too (Tcl `string match` over the full name);
+  SDC's `-hierarchical` rules are STA-031's. A glob with no unescaped wildcard
+  is an exact lookup.
+- The Placement test makes its Placements directly (no LEF/DEF fixture with
+  hierarchical names yet); the mapping code is the same for a DEF read.
+
 ### 5.3 Timing graph (STA-021, STA-022)
 
 - **Vertices.** One per `FlatPin`; a bidirectional pin gets two (a load side and a
@@ -2367,6 +2391,7 @@ generated commands make simple inputs and read everything.
 `sta_set_option` keys and defaults (fields of `StaAnalysis`, so also readable as
 `get_properties sta_analysis:sta .si_enabled`; documented in `docs/COMMANDS.md`):
 
+- Linking: `link_allow_black_boxes false` (`sta_link -allow_black_boxes`, STA-020).
 - Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
   `table_extrapolation_warn 0.25`, `coupling_cap_factor 1.0`,
   `timing_disable_tristate_arcs false`, `liberty_k_factor_scaling false`.

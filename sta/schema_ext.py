@@ -165,10 +165,12 @@ def _analysis():
         ),
         Field(
             name="top",
-            description="The design being timed (set by sta_link)",
+            description="The design being timed (set by sta_link -top; unset: the current Layout's Design, else the current Schematic's)",
             type="Design",
             is_optional=True,
         ),
+        o("link_allow_black_boxes", "bool", False, True,
+          "Link placeholder instances (no design) as black boxes instead of failing (sta_link -allow_black_boxes)"),
         # Delay calculation (§5.7)
         o("delay_calc_model", "StaDelayCalcModel", "NLDM", "CCS", "Cell delay model"),
         o("wire_delay_model", "StaWireDelayModel", "TWO_POLE", "ELMORE", "Wire delay model"),
