@@ -85,6 +85,17 @@ namespace sta
         return netlist_;
     }
 
+    Result<std::shared_ptr<const graph::TimingGraph>> Engine::graph(const le::ReadView &view)
+    {
+        auto linked = netlist(view);
+        if (!linked)
+            return std::unexpected(linked.error());
+        std::lock_guard lock(graph_mutex_);
+        if (!graph_ || graph_->netlist_ptr() != *linked)
+            graph_ = graph::TimingGraph::build(*linked);
+        return std::shared_ptr<const graph::TimingGraph>(graph_);
+    }
+
     std::shared_ptr<Engine> engine(le::ext::ExtensionContext &ctx)
     {
         return ctx.with_data<SessionHolder>(

@@ -3,6 +3,7 @@
 // SessionHolder in the extension's data<T>(); internally synchronized.
 
 #include "incremental/change_tracker.hpp"
+#include "graph/timing_graph.hpp"
 #include "liberty/compiled.hpp"
 #include "netlist/flat_netlist.hpp"
 #include "util/messages.hpp"
@@ -47,6 +48,9 @@ namespace sta
         Result<std::shared_ptr<const netlist::FlatNetlist>> link(const le::ReadView &view);
         /// @brief The last netlist linked, if any; never links.
         std::shared_ptr<const netlist::FlatNetlist> linked_netlist();
+        /// @brief The timing graph of netlist(view) (plan §5.3), rebuilt when
+        /// the netlist was linked again.
+        Result<std::shared_ptr<const graph::TimingGraph>> graph(const le::ReadView &view);
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -66,6 +70,8 @@ namespace sta
         std::mutex netlist_mutex_;
         std::shared_ptr<const netlist::FlatNetlist> netlist_;
         bool netlist_dirty_ = true;
+        std::mutex graph_mutex_;
+        std::shared_ptr<graph::TimingGraph> graph_;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used

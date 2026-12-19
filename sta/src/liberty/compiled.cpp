@@ -407,6 +407,7 @@ namespace sta::liberty
                 compiled.active_input_ccbs = arc->active_input_ccbs;
                 compiled.active_output_ccbs = arc->active_output_ccbs;
                 compiled.propagating_ccbs = arc->propagating_ccbs;
+                compiled.when = arc->when;
                 cell.arcs.push_back(std::move(compiled));
             }
             library->cell_index_[cell.name] = static_cast<int>(library->cells_.size());
