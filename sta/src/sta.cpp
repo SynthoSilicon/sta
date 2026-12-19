@@ -2,6 +2,7 @@
 
 #include "engine/engine.hpp"
 #include "model/analysis.hpp"
+#include "model/constraints.hpp"
 #include "model/mode.hpp"
 
 // Fails the build if Layout Engine's extension API moves on: the changelog in
@@ -28,4 +29,5 @@ void le_ext_sta_register(le::ext::Registry &registry)
     // Every edit of STA's classes, from C++ or Tcl, is checked (§3.5.1).
     sta::model::register_checks(registry);
     sta::model::register_mode_checks(registry);
+    sta::model::register_constraint_checks(registry);
 }

@@ -33,6 +33,20 @@ namespace sta::incremental
         switch (klass)
         {
         case K::StaMode:
+        case K::StaClock:
+        case K::StaClockLatency:
+        case K::StaClockUncertainty:
+        case K::StaClockTransition:
+        case K::StaPropagatedClock:
+        case K::StaClockGroups:
+        case K::StaClockSense:
+        case K::StaIdealNetwork:
+        case K::StaIdealLatency:
+        case K::StaIdealTransition:
+        case K::StaClockGatingCheck:
+        case K::StaMinPulseWidth:
+        case K::StaMaxTimeBorrow:
+        case K::StaClockJitter:
             return true;
         default:
             return false;

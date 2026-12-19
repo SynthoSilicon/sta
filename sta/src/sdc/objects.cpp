@@ -36,6 +36,8 @@ namespace sta::sdc
             return "lib_cell";
         case ObjectKind::lib_pin:
             return "lib_pin";
+        case ObjectKind::clock:
+            return "clock";
         }
         return "object";
     }
@@ -55,6 +57,17 @@ namespace sta::sdc
     namespace
     {
         const FlatNetlist &netlist_of(const SdcContext &context) { return *context.netlist(); }
+
+        le::StaClockId clock_id(const SdcContext &context, std::uint32_t index)
+        {
+            const auto clocks = context.root().get_sta_mode_clocks(context.mode());
+            return clocks[index];
+        }
+
+        const le::StaClockData &clock_data(const SdcContext &context, std::uint32_t index)
+        {
+            return *context.root().get_sta_clock(clock_id(context, index));
+        }
 
         Result<const FlatNetlist *> need_netlist(const SdcContext &context, std::string_view command)
         {
@@ -133,11 +146,16 @@ namespace sta::sdc
                 const auto &lib = *context.libraries()->libraries()[ref.a];
                 return lib.name() + "/" + lib.cells()[ref.b].name + "/" + lib.cells()[ref.b].pins[ref.c].name;
             }
+            case ObjectKind::clock:
+                return clock_data(context, ref.a).name;
             }
             return {};
         }
 
-        bool is_netlist(ObjectKind kind) { return kind != ObjectKind::lib && kind != ObjectKind::lib_cell && kind != ObjectKind::lib_pin; }
+        bool is_netlist(ObjectKind kind)
+        {
+            return kind != ObjectKind::lib && kind != ObjectKind::lib_cell && kind != ObjectKind::lib_pin && kind != ObjectKind::clock;
+        }
 
         std::string last_part(const std::string &name)
         {
@@ -326,6 +344,9 @@ namespace sta::sdc
         case ObjectKind::lib_pin:
             add({"direction", "pin_direction", "is_clock", "library", "lib_cell"});
             break;
+        case ObjectKind::clock:
+            add({"period", "is_generated", "is_virtual"});
+            break;
         }
         std::ranges::sort(out);
         return out;
@@ -374,6 +395,8 @@ namespace sta::sdc
             return view.format_token(context.libraries()->libraries()[ref.a]->cells()[ref.b].id);
         case ObjectKind::lib_pin:
             return view.format_token(context.libraries()->libraries()[ref.a]->cells()[ref.b].pins[ref.c].id);
+        case ObjectKind::clock:
+            return view.format_token(clock_id(context, ref.a));
         }
         return {};
     }
@@ -402,6 +425,14 @@ namespace sta::sdc
         const le::Occurrence &occ = resolved->occurrence;
         auto not_found = [&](std::string_view what) { return fail("STA-SDC-023", std::format("{} isn't {}", text, what)); };
 
+        if (const auto *clock = std::get_if<le::StaClockId>(&id))
+        {
+            const auto clocks = context.root().get_sta_mode_clocks(context.mode());
+            for (std::size_t i = 0; i < clocks.size(); ++i)
+                if (clocks[i] == *clock)
+                    return ObjectRef{ObjectKind::clock, static_cast<std::uint32_t>(i)};
+            return not_found(std::format("a clock of mode {}", context.mode_data().name));
+        }
         // Library objects need no design.
         if (const auto *lib_id = std::get_if<le::StaLibraryId>(&id); lib_id && context.libraries())
         {
@@ -509,6 +540,13 @@ namespace sta::sdc
         std::vector<ObjectRef> lookup(const SdcContext &context, std::string_view name, KindSet allowed)
         {
             std::vector<ObjectRef> found;
+            if (allowed.has(ObjectKind::clock))
+            {
+                const auto clocks = context.root().get_sta_mode_clocks(context.mode());
+                for (std::size_t i = 0; i < clocks.size(); ++i)
+                    if (context.root().get_sta_clock(clocks[i])->name == name)
+                        found.push_back({ObjectKind::clock, static_cast<std::uint32_t>(i)});
+            }
             if (const FlatNetlist *n = context.netlist())
             {
                 const std::string full = from_current(context, name, separator(context));
@@ -572,8 +610,8 @@ namespace sta::sdc
         std::string kinds_text(KindSet allowed)
         {
             std::vector<std::string_view> names;
-            for (ObjectKind kind : {ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell,
-                                    ObjectKind::lib_pin})
+            for (ObjectKind kind : {ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib,
+                                    ObjectKind::lib_cell, ObjectKind::lib_pin})
                 if (allowed.has(kind))
                     names.push_back(class_name(kind));
             std::string out;
@@ -741,6 +779,17 @@ namespace sta::sdc
                 return value;
             break;
         }
+        case ObjectKind::clock:
+        {
+            const le::StaClockData &clock = clock_data(context, ref.a);
+            if (name == "period")
+                return Value(clock.period / context.mode_data().time_unit);
+            if (name == "is_generated")
+                return Value(clock.generated);
+            if (name == "is_virtual")
+                return Value(clock.source_pins.empty() && clock.source_ports.empty() && clock.source_objects.empty());
+            break;
+        }
         case ObjectKind::lib_pin:
         {
             const auto &lib = *context.libraries()->libraries()[ref.a];
@@ -770,6 +819,60 @@ namespace sta::sdc
                 return std::unexpected(pass.error());
             if (*pass)
                 out.push_back(ref);
+        }
+        return out;
+    }
+
+    std::optional<le::StaClockId> find_clock(const SdcContext &context, std::string_view name)
+    {
+        for (le::StaClockId id : context.root().get_sta_mode_clocks(context.mode()))
+            if (context.root().get_sta_clock(id)->name == name)
+                return id;
+        return std::nullopt;
+    }
+
+    Targets targets(const SdcContext &context, const std::vector<ObjectRef> &refs)
+    {
+        Targets out;
+        for (const ObjectRef &ref : refs)
+        {
+            out.objects.push_back(full_name(context, ref));
+            switch (ref.kind)
+            {
+            case ObjectKind::clock:
+                out.clocks.push_back(clock_data(context, ref.a).name);
+                break;
+            case ObjectKind::cell:
+                out.cells.push_back(netlist_of(context).occurrence(ref.a));
+                break;
+            case ObjectKind::hier_cell:
+            {
+                const auto &h = netlist_of(context).hier_instances()[ref.a];
+                out.cells.push_back({h.instance, netlist_of(context).path(h.parent)});
+                break;
+            }
+            case ObjectKind::pin:
+                out.pins.push_back(netlist_of(context).pin_occurrence(ref.a));
+                break;
+            case ObjectKind::hier_pin:
+            {
+                const auto &n = netlist_of(context);
+                const auto &hp = n.hier_pins()[ref.a];
+                out.pins.push_back({hp.pin, n.path(n.hier_instances()[hp.hier_instance].parent)});
+                break;
+            }
+            case ObjectKind::port:
+                out.ports.push_back(netlist_of(context).pins()[ref.a].port);
+                break;
+            case ObjectKind::net:
+                out.nets.push_back({netlist_of(context).nets()[ref.a].segments[ref.b].second,
+                                    netlist_of(context).path(netlist_of(context).nets()[ref.a].segments[ref.b].first)});
+                break;
+            case ObjectKind::lib:
+            case ObjectKind::lib_cell:
+            case ObjectKind::lib_pin:
+                break;
+            }
         }
         return out;
     }
@@ -1283,15 +1386,58 @@ namespace sta::sdc
             auto n = need_netlist(context, command);
             if (!n)
                 return std::unexpected(n.error());
+            // -no_clocks: leave out ports a clock is defined on.
+            std::set<le::PortId> clock_ports;
+            if (args.has("-no_clocks"))
+                for (le::StaClockId id : context.root().get_sta_mode_clocks(context.mode()))
+                    for (le::PortId port : context.root().get_sta_clock(id)->source_ports)
+                        clock_ports.insert(port);
             std::vector<ObjectRef> refs;
             for (Index p : (*n)->ports())
             {
                 const auto direction = (*n)->pins()[p].direction;
                 const bool wanted = direction == netlist::PinDirection::inout ||
                                     direction == (inputs ? netlist::PinDirection::input : netlist::PinDirection::output);
-                if (wanted)
+                if (wanted && !clock_ports.contains((*n)->pins()[p].port))
                     refs.push_back({ObjectKind::port, p});
             }
+            return finish(context, args, std::move(refs));
+        }
+
+        Result<std::string> get_clocks(const ParsedArgs &args, SdcContext &context)
+        {
+            const auto clocks = context.root().get_sta_mode_clocks(context.mode());
+            std::vector<ObjectRef> refs;
+            std::set<ObjectRef> seen;
+            if (args.has("-of_objects"))
+                return fail("STA-SDC-002", "get_clocks -of_objects needs clock propagation (STA-060)");
+            Query q = query_options(args, context, "get_clocks");
+            q.hierarchical = false;
+            q.sep = '/';
+            std::vector<std::string> patterns = args.list("patterns");
+            if (patterns.empty())
+                patterns = {"*"};
+            for (const std::string &text : patterns)
+            {
+                auto matcher = Matcher::make(q, text);
+                if (!matcher)
+                    return std::unexpected(matcher.error());
+                const std::size_t before = refs.size();
+                for (std::size_t i = 0; i < clocks.size(); ++i)
+                    if (matcher->matches(context.root().get_sta_clock(clocks[i])->name))
+                        add_unique(refs, seen, {ObjectKind::clock, static_cast<std::uint32_t>(i)});
+                if (refs.size() == before && !q.quiet)
+                    context.report("STA-SDC-028", util::Severity::warning, std::format("get_clocks: nothing matches {}", text));
+            }
+            return finish(context, args, std::move(refs));
+        }
+
+        Result<std::string> all_clocks(const ParsedArgs &args, SdcContext &context)
+        {
+            std::vector<ObjectRef> refs;
+            const auto clocks = context.root().get_sta_mode_clocks(context.mode());
+            for (std::size_t i = 0; i < clocks.size(); ++i)
+                refs.push_back({ObjectKind::clock, static_cast<std::uint32_t>(i)});
             return finish(context, args, std::move(refs));
         }
 
@@ -1342,7 +1488,7 @@ namespace sta::sdc
 
         Result<std::string> get_object_name(const ParsedArgs &args, SdcContext &context)
         {
-            KindSet all{ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
+            KindSet all{ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
             auto refs = objects(context, args.list("objects"), all);
             if (!refs)
                 return std::unexpected(refs.error());
@@ -1354,7 +1500,7 @@ namespace sta::sdc
 
         Result<std::string> get_attribute(const ParsedArgs &args, SdcContext &context)
         {
-            KindSet all{ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
+            KindSet all{ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
             auto refs = objects(context, args.list("objects"), all);
             if (!refs)
                 return std::unexpected(refs.error());
@@ -1381,7 +1527,7 @@ namespace sta::sdc
 
         Result<std::string> filter_collection(const ParsedArgs &args, SdcContext &context)
         {
-            KindSet all{ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
+            KindSet all{ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
             auto refs = objects(context, args.list("objects"), all);
             if (!refs)
                 return std::unexpected(refs.error());
@@ -1407,9 +1553,11 @@ namespace sta::sdc
         table.add({.name = "get_lib_cells", .spec = query_spec(false), .handler = query_handler("get_lib_cells", ObjectKind::lib_cell)});
         table.add({.name = "get_lib_pins", .spec = query_spec(false), .handler = query_handler("get_lib_pins", ObjectKind::lib_pin)});
 
+        table.add({.name = "get_clocks", .spec = query_spec(false), .handler = get_clocks});
+        table.add({.name = "all_clocks", .spec = {.flags = {{.name = "-filter", .type = ArgType::string, .extension = true}}}, .handler = all_clocks});
         const ArgSpec port_spec{.flags = {{.name = "-filter", .type = ArgType::string, .extension = true}}};
         table.add({.name = "all_inputs",
-                   .spec = port_spec,
+                   .spec = {.flags = {{.name = "-no_clocks"}, {.name = "-filter", .type = ArgType::string, .extension = true}}},
                    .handler = [](const ParsedArgs &args, SdcContext &context) { return all_ports(args, context, true, "all_inputs"); }});
         table.add({.name = "all_outputs",
                    .spec = port_spec,

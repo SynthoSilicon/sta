@@ -273,6 +273,153 @@ def constraint_class(name, description, list_name, fields, **options):
     return klass
 
 
+def _targets(pins=True, ports=True, cells=False, nets=False, clocks=True):
+    """The objects a constraint applies to (plan §5.4.4): occurrence references,
+    clock names, and the names as the SDC gave them, kept so one whose
+    reference no longer resolves can be reported."""
+    fields = []
+    if clocks:
+        fields.append(Field(name="clocks", description="Clocks it applies to, by name", type="str", example="clk", is_list=True))
+    if pins:
+        fields.append(Field(name="pins", description="Pins it applies to", type="Pin", is_list=True, occurrence=True))
+    if ports:
+        fields.append(Field(name="ports", description="Top ports it applies to", type="Port", is_list=True))
+    if cells:
+        fields.append(Field(name="cells", description="Instances it applies to", type="Instance", is_list=True, occurrence=True))
+    if nets:
+        fields.append(Field(name="nets", description="Nets it applies to", type="Net", is_list=True, occurrence=True))
+    fields.append(Field(name="objects", description="The objects as its SDC command named them (full names)", type="str",
+                        example="u1/CK", is_list=True))
+    return fields
+
+
+def _constraint_enums():
+    return [
+        enum("StaRiseFall", "Which transitions a constraint applies to", [
+            ("BOTH", "Rising and falling"), ("RISE", "Rising only (-rise)"), ("FALL", "Falling only (-fall)")]),
+        enum("StaMinMax", "Which analysis a value applies to", [
+            ("BOTH", "Both (no -min or -max)"), ("MIN", "Hold / early (-min)"), ("MAX", "Setup / late (-max)")]),
+        enum("StaEarlyLate", "Source latency's arrival bound", [
+            ("BOTH", "Both (no -early or -late)"), ("EARLY", "-early"), ("LATE", "-late")]),
+        enum("StaSetupHold", "Which check a value applies to", [
+            ("BOTH", "Both (no -setup or -hold)"), ("SETUP", "-setup"), ("HOLD", "-hold")]),
+        enum("StaClockGroupsKind", "How set_clock_groups relates its groups", [
+            ("ASYNCHRONOUS", "-asynchronous"), ("LOGICALLY_EXCLUSIVE", "-logically_exclusive"),
+            ("PHYSICALLY_EXCLUSIVE", "-physically_exclusive")]),
+        enum("StaClockSenseKind", "set_sense's sense", [
+            ("POSITIVE", "-positive"), ("NEGATIVE", "-negative"), ("STOP_PROPAGATION", "-stop_propagation"),
+            ("RISE_TRIGGERED_HIGH_PULSE", "-pulse rise_triggered_high_pulse"),
+            ("RISE_TRIGGERED_LOW_PULSE", "-pulse rise_triggered_low_pulse"),
+            ("FALL_TRIGGERED_HIGH_PULSE", "-pulse fall_triggered_high_pulse"),
+            ("FALL_TRIGGERED_LOW_PULSE", "-pulse fall_triggered_low_pulse")]),
+    ]
+
+
+def _clock_classes():
+    """Clock constraints (STA-032, plan §5.4.5); timing meaning in STA-060/062/065."""
+    def rf():
+        return Field(name="rf", description="-rise / -fall", type="StaRiseFall", example="RISE")
+
+    def min_max():
+        return Field(name="min_max", description="-min / -max", type="StaMinMax", example="MAX")
+
+    def time(name, description, **extra):
+        return Field(name=name, description=description, type="time", example=2e-10, **extra)
+
+    constraint_class("StaClock", "A clock: create_clock, or create_generated_clock with generated set", "clocks", [
+        Field(name="name", description="Its name (-name, else its first source's name)", type="str", example="clk", index=True,
+              unique_per_parent=True, read_only=True),
+        time("period", "Its period (a generated clock's is derived when its master's is known)"),
+        Field(name="waveform", description="Its edge times within one period, rising first", type="time", example=5e-10,
+              is_list=True),
+        Field(name="source_pins", description="Pins it is defined on", type="Pin", is_list=True, occurrence=True),
+        Field(name="source_ports", description="Top ports it is defined on", type="Port", is_list=True),
+        Field(name="source_objects", description="Its sources as the SDC named them", type="str", example="clk", is_list=True),
+        Field(name="add", description="-add: kept alongside other clocks on the same sources", type="bool", example=True),
+        Field(name="comment", description="-comment", type="str", example="core clock"),
+        Field(name="generated", description="Made by create_generated_clock", type="bool", example=True),
+        Field(name="master_clock", description="-master_clock (empty: the clock reaching its master pin)", type="str",
+              example="clk"),
+        Field(name="master_pin", description="-source: the master pin", type="Pin", occurrence=True, is_optional=True),
+        Field(name="master_port", description="-source when it is a top port", type="Port", is_optional=True),
+        Field(name="master_object", description="-source as the SDC named it", type="str", example="clk"),
+        Field(name="divide_by", description="-divide_by (0 when not given)", type="int", example=2),
+        Field(name="multiply_by", description="-multiply_by (0 when not given)", type="int", example=2),
+        Field(name="duty_cycle", description="-duty_cycle in percent, with -multiply_by (0 when not given)", type="double",
+              example=40.0),
+        Field(name="invert", description="-invert", type="bool", example=True),
+        Field(name="preinvert", description="-preinvert (SDC 2.2): invert the master before dividing or multiplying", type="bool",
+              example=True),
+        Field(name="edges", description="-edges: master edge numbers (1 is the first rising edge)", type="int", example=3,
+              is_list=True),
+        Field(name="edge_shift", description="-edge_shift: shift of each edge", type="time", example=1e-10, is_list=True),
+        Field(name="combinational", description="-combinational", type="bool", example=True),
+    ])
+    constraint_class("StaClockLatency", "set_clock_latency", "clock_latencies", _targets() + [
+        time("value", "The latency"),
+        rf(), min_max(),
+        Field(name="source_latency", description="-source: source latency (else network latency)", type="bool", example=True),
+        Field(name="early_late", description="-early / -late (source latency)", type="StaEarlyLate", example="LATE"),
+        Field(name="dynamic", description="-dynamic: the jitter part of a source latency", type="time", example=1e-11),
+        Field(name="for_clocks", description="-clock: only for these clocks (latency on pins)", type="str", example="clk",
+              is_list=True),
+    ], tcl_plural="sta_clock_latencies")
+    constraint_class("StaClockUncertainty", "set_clock_uncertainty: on clocks or pins, or between two clocks", "clock_uncertainties",
+                     _targets() + [
+        time("value", "The uncertainty"),
+        Field(name="setup_hold", description="-setup / -hold", type="StaSetupHold", example="SETUP"),
+        Field(name="from_clocks", description="-from / -rise_from / -fall_from clocks (inter-clock form)", type="str",
+              example="clka", is_list=True),
+        Field(name="from_rf", description="-rise_from / -fall_from", type="StaRiseFall", example="RISE"),
+        Field(name="to_clocks", description="-to / -rise_to / -fall_to clocks", type="str", example="clkb", is_list=True),
+        Field(name="to_rf", description="-rise_to / -fall_to", type="StaRiseFall", example="FALL"),
+        rf(),
+    ], tcl_plural="sta_clock_uncertainties")
+    constraint_class("StaClockTransition", "set_clock_transition: ideal transition at clock sinks", "clock_transitions",
+                     _targets(pins=False, ports=False) + [time("value", "The transition"), rf(), min_max()])
+    constraint_class("StaPropagatedClock", "set_propagated_clock: latency computed through the clock network",
+                     "propagated_clocks", _targets())
+    constraint_class("StaClockGroups", "set_clock_groups", "clock_groups", [
+        Field(name="name", description="-name (generated when not given)", type="str", example="async1"),
+        Field(name="kind", description="-asynchronous, -logically_exclusive or -physically_exclusive", type="StaClockGroupsKind",
+              example="LOGICALLY_EXCLUSIVE"),
+        Field(name="groups", description="Each -group: a Tcl list of clock names", type="str", example="clka clkb", is_list=True),
+        Field(name="allow_paths", description="-allow_paths (asynchronous): time paths between the groups for SI", type="bool",
+              example=True),
+        Field(name="comment", description="-comment", type="str", example="test clocks"),
+    ], tcl_plural="sta_clock_groups")
+    constraint_class("StaClockSense", "set_sense (set_clock_sense): clock sense through pins", "clock_senses", _targets(ports=False) + [
+        Field(name="sense", description="The sense", type="StaClockSenseKind", example="NEGATIVE"),
+        Field(name="data", description="-type data: sense of data, not clocks", type="bool", example=True),
+    ])
+    constraint_class("StaIdealNetwork", "set_ideal_network", "ideal_networks", _targets(clocks=False, nets=True) + [
+        Field(name="no_propagate", description="-no_propagate: only the given objects, not through combinational cells", type="bool",
+              example=True),
+    ])
+    constraint_class("StaIdealLatency", "set_ideal_latency", "ideal_latencies", _targets(clocks=False) + [
+        time("value", "The latency"), rf(), min_max()], tcl_plural="sta_ideal_latencies")
+    constraint_class("StaIdealTransition", "set_ideal_transition", "ideal_transitions", _targets(clocks=False) + [
+        time("value", "The transition"), rf(), min_max()])
+    constraint_class("StaClockGatingCheck", "set_clock_gating_check: on the design (no objects), clocks, pins or cells",
+                     "clock_gating_checks", _targets(cells=True) + [
+        Field(name="setup", description="-setup margin", type="time", example=1e-10, is_optional=True),
+        Field(name="hold", description="-hold margin", type="time", example=5e-11, is_optional=True),
+        rf(),
+        Field(name="active", description="-high / -low: the gating cell's enabling level (empty: inferred)", type="str",
+              example="high"),
+    ])
+    constraint_class("StaMinPulseWidth", "set_min_pulse_width", "min_pulse_widths", _targets(cells=True) + [
+        time("value", "The minimum width"),
+        Field(name="level", description="-high / -low (empty: both)", type="str", example="high"),
+    ])
+    constraint_class("StaMaxTimeBorrow", "set_max_time_borrow: on latches, their pins or clocks", "max_time_borrows",
+                     _targets(ports=False, cells=True) + [time("value", "The borrowing limit")])
+    constraint_class("StaClockJitter", "set_clock_jitter (SDC 2.2)", "clock_jitters", _targets(pins=False, ports=False) + [
+        Field(name="cycle", description="-cycle: cycle-to-cycle jitter", type="time", example=2e-11, is_optional=True),
+        Field(name="duty_cycle", description="-duty_cycle: duty-cycle jitter", type="time", example=1e-11, is_optional=True),
+    ])
+
+
 def _mode():
     fields = [
         Field(name="name", description="Its name; sta_read_sdc without -mode uses 'default'", type="str", example="func",
@@ -927,7 +1074,9 @@ def _library_classes():
 
 
 def extend(schema):
-    classes = _analysis_enums() + [_analysis()] + [_mode()] + [klass for klass, _ in CONSTRAINTS] + _library_enums() + _library_classes()
+    _clock_classes()
+    classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + _library_enums()
+               + _library_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))
