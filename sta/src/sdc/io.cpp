@@ -18,39 +18,6 @@ namespace sta::sdc
     {
         using K = ObjectKind;
 
-        // Words naming the current design (`[current_design]`, its name or
-        // its token) apply design-wide: they are dropped, and `design` is set.
-        std::vector<std::string> without_design(const SdcContext &context, const std::vector<std::string> &words, bool &design)
-        {
-            std::string name;
-            if (const le::DesignData *d = context.root().get_design(context.mode_data().current_design))
-                name = d->name;
-            else if (context.netlist())
-                name = context.netlist()->top_name();
-            std::vector<std::string> out;
-            design = false;
-            for (const std::string &word : words)
-            {
-                if (!name.empty() && (word == name || word == "design:" + name || (word.starts_with("design:") && word.ends_with("/" + name))))
-                    design = true;
-                else
-                    out.push_back(word);
-            }
-            return out;
-        }
-
-        Result<std::vector<ObjectRef>> objects_or_design(SdcContext &context, const ParsedArgs &args, std::string_view name, KindSet kinds,
-                                                         bool &design)
-        {
-            if (!args.has(name))
-            {
-                design = true;
-                return std::vector<ObjectRef>{};
-            }
-            const auto words = without_design(context, args.list(name), design);
-            return objects(context, words, kinds);
-        }
-
         Result<void> non_negative(double value, std::string_view command)
         {
             if (value < 0)

@@ -18,7 +18,8 @@ namespace sta::test
         le::StaModeId mode;
         util::MessageLog log;
 
-        explicit SdcFixture(const std::string &design = "hier", const std::string &text = {}) : DesignFixture(design, text)
+        explicit SdcFixture(const std::string &design = "hier", const std::string &text = {}, const std::vector<std::string> &liberty_texts = {})
+            : DesignFixture(design, text, liberty_texts)
         {
             netlist = *link();
             le::ext::WriteView view = session.write("mode");
