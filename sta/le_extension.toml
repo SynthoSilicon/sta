@@ -2,14 +2,17 @@
 name = "sta"
 version = "0.1.0"
 prefix = "Sta"
-description = "Static timing analysis: Liberty, SDC, multi-scenario timing, SI, UPF and SPICE correlation"
+description = "Static timing analysis: SDC, multi-scenario timing, SI, UPF and SPICE correlation"
 
 [compatibility]
 layout_engine = ">=0.3, <0.4"
 extension_api = 1
 
+[dependencies]
+liberty = ">=0.1, <0.2"
+
 [contents]
 cmake = "le_extension.cmake"
 schema = "schema_ext.py"
 tcl_procs = ["tcl/sta.tcl"]
-tcl_tests = ["tests/tcl/engine_test.tcl", "tests/tcl/util_test.tcl", "tests/tcl/designs_test.tcl", "tests/tcl/model_test.tcl", "tests/tcl/liberty_test.tcl", "tests/tcl/netlist_test.tcl", "tests/tcl/sdc_test.tcl", "tests/tcl/sdc_bench_test.tcl", "tests/tcl/scenario_test.tcl"]
+tcl_tests = ["tests/tcl/engine_test.tcl", "tests/tcl/util_test.tcl", "tests/tcl/designs_test.tcl", "tests/tcl/model_test.tcl", "tests/tcl/netlist_test.tcl", "tests/tcl/sdc_test.tcl", "tests/tcl/sdc_bench_test.tcl", "tests/tcl/scenario_test.tcl"]

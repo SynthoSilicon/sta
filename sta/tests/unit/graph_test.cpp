@@ -232,7 +232,7 @@ TEST(Graph, MissingArcDisablesOnlyInThatCorner)
     ASSERT_TRUE(g);
     const auto &libraries = f.libraries->libraries();
     ASSERT_EQ(libraries.size(), 2u);
-    const sta::liberty::CompiledLibrary *nldm = libraries[0].get(), *c2 = libraries[1].get();
+    const liberty::CompiledLibrary *nldm = libraries[0].get(), *c2 = libraries[1].get();
     sta::util::MessageLog messages;
     const auto bindings = sta::graph::bind_corners(*g, {{}, {nldm}, {c2}}, &messages);
     ASSERT_EQ(bindings.size(), 3u);

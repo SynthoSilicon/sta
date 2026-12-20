@@ -62,7 +62,7 @@ TEST(Netlist, HierFlattens)
         EXPECT_EQ(instance.library, 0);
         std::size_t signal = 0;
         for (const auto &pin : instance.cell->pins)
-            signal += pin.direction != le::StaPinDirection::INTERNAL;
+            signal += pin.direction != le::LibertyPinDirection::INTERNAL;
         EXPECT_EQ(instance.pin_count, signal) << instance.name;
     }
 

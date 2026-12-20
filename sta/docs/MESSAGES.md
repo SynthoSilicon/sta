@@ -6,7 +6,6 @@ that adds a message adds its entry.
 
 | Area | Component |
 |---|---|
-| `LIB` | Liberty |
 | `LNK` | Linking the netlist |
 | `GRF` | Timing graph |
 | `SDC` | SDC constraints |
@@ -22,7 +21,9 @@ that adds a message adds its entry.
 | `API` | C++ API |
 
 Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
-`top.sdc:7: [STA-SDC-012] Warning: text`.
+`top.sdc:7: [STA-SDC-012] Warning: text`. Reading Liberty files reports the
+liberty extension's `LIB-<nnn>` messages
+([its `MESSAGES.md`](https://github.com/SynthoSilicon/liberty/blob/main/docs/MESSAGES.md)).
 
 ## API: general
 
@@ -33,29 +34,6 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-API-003` | error | A Tcl list is malformed: an unmatched brace or quote, or text right after a closing brace or quote. | Fix the quoting of the list. |
 | `STA-API-004` | error | `sta_set_option` was given an option it doesn't have. | Use one of the options listed in `COMMANDS.md` (`report_properties sta_analysis:sta` shows them once one is set). |
 | `STA-API-005` | error | An option's value is of the wrong kind or out of its range, from `sta_set_option` or `update_sta_analysis`. | Give a value of the kind and range listed in `COMMANDS.md`. |
-
-## LIB: Liberty
-
-| Id | Severity | Meaning | What to do |
-|---|---|---|---|
-| `STA-LIB-001` | error | A syntax error: a missing value, a missing `:` or `(`, an unexpected token, an unbalanced `}`, or the end of the file inside a group. The parser skips to the next `;` or `}` and goes on. | Fix the file at the line given. |
-| `STA-LIB-002` | error | A string or `/* */` comment isn't closed before the end of the file. | Close it; the line given is where it starts. |
-| `STA-LIB-003` | error | A Liberty file can't be read (missing, not a regular file, or a `.gz` file in a build without zlib). | Check the path. |
-| `STA-LIB-004` | error | Parsing stopped after too many errors (100). | Fix the first errors; later ones are often caused by them. |
-| `STA-LIB-005` | error | An `include_file` can't be followed: wrong argument count, a file that can't be read (paths are relative to the including file), or nesting deeper than 16. | Fix the path or the nesting. |
-| `STA-LIB-006` | error | `define` doesn't have 3 arguments, or `define_group` doesn't have 2. | Fix the definition. |
-| `STA-LIB-007` | error | A table names a template that isn't defined before it, or one with a variable STA doesn't support (power, routing or DFM variables); or a `vector`'s template (CCS output current, CCSN output voltage or propagated noise) has no `time` variable, or not one to three others; or an ordinary table's template has four variables; or an `ocv_derate_factors` template has an axis other than `path_depth` and `path_distance` (or both the same), or a distance group's tables aren't indexed by `path_distance` alone. | Define the template before the cells, or remove the table. |
-| `STA-LIB-008` | error | A table's values don't match its indexes: the wrong number of values, an index missing, or an index that isn't strictly increasing. For vector tables (CCS output current, CCSN output voltage and propagated noise): a table with no vectors, vectors with different templates, an output current vector without `reference_time`, with more than one input transition or load value, with times not strictly increasing or a different number of values, or two vectors at the same grid point. Two `normalized_driver_waveform`s with the same `driver_waveform_name` (or both without one). Two LVF tables of the same kind, statistic and `sigma_type` in a timing group. | Fix the table's `index_*` or `values`. |
-| `STA-LIB-009` | error | A unit attribute (`time_unit`, `capacitive_load_unit`, `voltage_unit`, `current_unit`, `pulling_resistance_unit`, `leakage_power_unit`, `distance_unit`) isn't a unit of its quantity. | Use a unit such as `1ns`, `(1, pf)`, `1V`, `1mA`, `1kohm`, `1nW` or `1um`. |
-| `STA-LIB-010` | error | A `related_pin`, `related_bus_pins` or `related_output_pin` names no pin, bus or bundle of the cell, or a pin group in a bus names no bit of it. | Fix the pin name. |
-| `STA-LIB-011` | error | One `sta_read_liberty` call reads two libraries of the same name (the same file twice, or two files with the same library name). A library already loaded isn't an error: the new one replaces it (`STA-LIB-017`). | Read one of them. |
-| `STA-LIB-012` | error | A value is of the wrong kind: not a number, not `true`/`false`, an unknown `direction`, `timing_type` or `timing_sense`, a bus with an unknown `bus_type`, or a file with no `library` group; an unknown `sigma_type`, `rf_type`, `derate_type` or `path_type`; an `ocv_derate_factors` without all three of those; or an `ocv_derate` with no `ocv_derate_factors`; a CCS noise stage with `is_needed` true and no `is_inverting`, an unknown `stage_type`, an `input_ccb` or `output_ccb` without a name, or a first stage (or input CCB) on an output pin or a last stage (or output CCB) on an input pin; a `hyperbolic_noise_*` group without all three coefficients; or a `tied_off` timing group with the I-V curve of the other level, or with noise immunity or propagation tables; a `voltage_map` without a name and voltage, or given twice; an unknown `pg_type`, `level_shifter_type` or `switch_cell_type`; a voltage range without two numbers; a `retention_pin` with an unknown class or a disable value other than 0 or 1; or a `related_bias_pin` that isn't a well pg_pin. | Fix the value at the line given. |
-| `STA-LIB-013` | error | Layout Engine refused one of a library's objects while it was being made (an internal error). Nothing is made. | Report it with the library file. |
-| `STA-LIB-014` | error | A Boolean expression (`function`, `three_state`, `state_function`, `power_down_function`, `when`, or an ff, latch or bank attribute) doesn't parse. | Fix the expression at the line given; names starting with a digit must be quoted. |
-| `STA-LIB-015` | error | An expression names something that isn't a pin, state variable or internal node of the cell (a pg pin, for `power_down_function`), or names a whole bus where one bit is meant; or a statetable input node isn't one; or a pin's `driver_waveform*` names a `normalized_driver_waveform` the library doesn't define; or `ocv_derate_group`, `ocv_derate_distance_group` or their library defaults name no `ocv_derate` group of the cell or library; or `active_input_ccb`, `active_output_ccb` or `propagating_ccb` names no `input_ccb` or `output_ccb` of the cell; or a `voltage_name` or signal level isn't in the library's `voltage_map`; or `related_power_pin`, `related_ground_pin` or `related_bias_pin` names no pg_pin of the cell. | Fix the name. |
-| `STA-LIB-016` | error | An `ff`, `latch`, `ff_bank`, `latch_bank` or `statetable` group is incomplete or malformed: an ff without `clocked_on` and `next_state`, a latch without `enable`, `clear` or `preset`, a bad bank width or `clear_preset_var`, or a statetable row with the wrong number of values. | Fix the group. |
-| `STA-LIB-017` | warning | A library read by `sta_read_liberty` has the name of one already loaded; the loaded one is deleted and replaced, and everything bound to it is recomputed. | None, if you meant to reread it. |
-| `STA-LIB-018` | info | `sta_read_liberty -verbose`: a library read has an attribute STA doesn't model (named `parent/name`, with its count); it is ignored. | None; `sta_report_lib -unsupported` lists them later. |
 
 ## LNK: Linking
 
@@ -96,7 +74,7 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-018` | error | No such mode, or a mode that can't be made or updated. | Check the mode's name. |
 | `STA-SDC-019` | error | `sta_read_sdc` can't read the file. | Check the path. |
 | `STA-SDC-020` | info | A synthesis-only command was accepted and ignored. | None. |
-| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_link`, or `sta_read_liberty`. |
+| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_link`, or `liberty_read`. |
 | `STA-SDC-022` | error | A malformed `-filter` expression, or a value that can't be compared with the attribute (a number with text, a boolean with `<`). | Fix the expression (grammar in `COMMANDS.md`). |
 | `STA-SDC-023` | error | A token that names nothing in the linked design or the loaded libraries. | Check the object; tokens come from the `get_*` commands. |
 | `STA-SDC-024` | warning | A bare name matches objects of two classes; the first in the lookup order (ports, pins, cells, nets, library objects) is used. | Use a `get_*` command to say which. |
@@ -116,7 +94,7 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or `set_clock_sense -clock`. | Fix the options. |
 | `STA-SDC-040` | error | The database refused a constraint for another reason (the text says why). | Report it if unexpected. |
 | `STA-SDC-041` | error | `set_input_delay`/`set_output_delay` with `-clock_fall` or `-level_sensitive` but no `-clock`, more than one `-clock`, or a `-reference_pin` that isn't a pin. | Fix the options. |
-| `STA-SDC-042` | error | `set_driving_cell` without `-lib_cell`, with a cell no loaded library has, a `-pin` that isn't an output (or none given for a cell with several outputs), or a `-from_pin` with no arc to it. | Check the cell's pins (`sta_report_lib`). |
+| `STA-SDC-042` | error | `set_driving_cell` without `-lib_cell`, with a cell no loaded library has, a `-pin` that isn't an output (or none given for a cell with several outputs), or a `-from_pin` with no arc to it. | Check the cell's pins (`liberty_report`). |
 | `STA-SDC-043` | error | `set_disable_timing -from`/`-to` on an object that isn't a cell or library cell, or naming a pin the cell doesn't have. | Fix the pin names or objects. |
 | `STA-SDC-044` | error | `set_data_check` without both a `-from` and a `-to` pin. | Give both. |
 | `STA-SDC-045` | warning | An option STA records (and writes back) but doesn't apply yet. | None, or leave it out. |
@@ -135,10 +113,10 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SCN-001` | error | A scenario names a mode or corner that doesn't exist. | Make the mode or corner first. |
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
-| `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `sta_read_liberty`, or fix the corner's library names. |
+| `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
 | `STA-SCN-005` | error | `sta_set_active_scenarios` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
-| `STA-SCN-007` | error | A corner that doesn't exist (`sta_read_liberty -corner`, the engine). | Make it with `create_sta_corner`. |
+| `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 
 ## GRF: Timing graph
 

@@ -35,7 +35,7 @@ if {$n < 60} {
 }
 
 # Message commands.
-sta_suppress_message {STA-SDC-001 STA-LIB-002}
+sta_suppress_message {STA-SDC-001 STA-LNK-002}
 sta_unsuppress_message STA-SDC-001
 sta_set_message_limit 50
 sta_set_message_limit -id STA-SDC-001 3

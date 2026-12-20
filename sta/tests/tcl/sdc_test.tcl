@@ -35,8 +35,8 @@ proc write_file {name text} {
 
 set cleanup {}
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-sta_read_liberty [file join $data liberty sta_tt_0p9v_nldm.lib]
-read_verilog -netlist -library d_hier [file join $data liberty cells.v] [file join $data verilog hier.v]
+liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+read_verilog -netlist -library d_hier [file join [liberty::test_data] cells.v] [file join $data verilog hier.v]
 link
 current_schematic [get_schematics -of design:hier]
 

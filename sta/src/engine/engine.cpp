@@ -13,15 +13,10 @@ namespace sta
     void Engine::note_changes(const le::ext::MutationEvent &event)
     {
         changes_.note(event);
-        bool library = event.everything, updated = event.everything, netlist = event.everything;
+        bool library = event.everything, netlist = event.everything;
         for (const le::ChangeLogEntry &change : event.changes)
         {
-            if (incremental::is_library_class(change.klass))
-            {
-                library = true;
-                if (change.op == le::ChangeOp::UPDATE || change.op == le::ChangeOp::NOTE)
-                    updated = true;
-            }
+            library = library || liberty::is_library_class(change.klass);
             netlist = netlist || incremental::is_netlist_class(change.klass);
         }
         {
@@ -46,24 +41,9 @@ namespace sta
             std::lock_guard lock(netlist_mutex_);
             netlist_dirty_ = true;
         }
-        if (!library)
-            return;
-        std::lock_guard lock(libraries_mutex_);
-        libraries_dirty_ = true;
-        libraries_updated_ = libraries_updated_ || updated;
     }
 
-    std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root)
-    {
-        std::lock_guard lock(libraries_mutex_);
-        if (libraries_dirty_ || !libraries_)
-        {
-            libraries_ = liberty::CompiledLibraries::compile(root, libraries_.get(), libraries_updated_);
-            libraries_dirty_ = false;
-            libraries_updated_ = false;
-        }
-        return libraries_;
-    }
+    std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
 
     namespace
     {
@@ -173,15 +153,10 @@ namespace sta
         return cache.compiled;
     }
 
-    std::shared_ptr<Engine> engine(le::ext::ExtensionContext &ctx)
+    namespace
     {
-        return ctx.with_data<SessionHolder>(
-            [](SessionHolder &holder)
-            {
-                if (!holder.engine)
-                    holder.engine = std::make_shared<Engine>();
-                return holder.engine;
-            });
+        // sta depends on liberty, so it is always built in.
+        le::ext::ExtensionContext liberty_context(const le::ext::ExtensionContext &ctx) { return ctx.other("liberty").value(); }
     }
 
     std::shared_ptr<Engine> existing_engine(le::ext::ExtensionContext &ctx)
@@ -189,11 +164,26 @@ namespace sta
         return ctx.with_data<SessionHolder>([](SessionHolder &holder) { return holder.engine; });
     }
 
+    std::shared_ptr<Engine> engine(le::ext::ExtensionContext &ctx)
+    {
+        if (auto existing = existing_engine(ctx))
+            return existing;
+        // Outside with_data: no other extension's state is reached under its lock.
+        le::ext::ExtensionContext liberty = liberty_context(ctx);
+        return ctx.with_data<SessionHolder>(
+            [&](SessionHolder &holder)
+            {
+                if (!holder.engine)
+                    holder.engine = std::make_shared<Engine>(std::move(liberty));
+                return holder.engine;
+            });
+    }
+
     void reset(le::ext::ExtensionContext &ctx)
     {
         // Queries already running keep their shared_ptr to the old engine
         // and finish on it; the next one gets the new engine.
-        auto fresh = std::make_shared<Engine>();
+        auto fresh = std::make_shared<Engine>(liberty_context(ctx));
         ctx.with_data<SessionHolder>([&](SessionHolder &holder) { holder.engine = std::move(fresh); });
     }
 }

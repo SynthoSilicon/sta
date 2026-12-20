@@ -133,14 +133,14 @@ namespace sta::sdc
                 {
                     std::vector<std::string> outputs;
                     for (const auto &p : cell->pins)
-                        if (p.direction == le::StaPinDirection::OUTPUT || p.direction == le::StaPinDirection::INOUT)
+                        if (p.direction == le::LibertyPinDirection::OUTPUT || p.direction == le::LibertyPinDirection::INOUT)
                             outputs.push_back(p.name);
                     if (outputs.size() != 1)
                         return fail("STA-SDC-042", std::format("set_driving_cell: {} has {} outputs; give -pin", cell_name, outputs.size()));
                     pin = outputs.front();
                 }
                 const int to = cell->pin(pin);
-                if (to < 0 || cell->pins[static_cast<std::size_t>(to)].direction == le::StaPinDirection::INPUT)
+                if (to < 0 || cell->pins[static_cast<std::size_t>(to)].direction == le::LibertyPinDirection::INPUT)
                     return fail("STA-SDC-042", std::format("set_driving_cell: {} has no output {}", cell_name, pin));
                 if (!from_pin.empty())
                 {

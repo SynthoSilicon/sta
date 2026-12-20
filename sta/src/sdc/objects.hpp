@@ -2,7 +2,7 @@
 // SDC objects (plan §5.4.3, STA-031): what get_* commands find, as
 // references into the linked netlist and the compiled libraries, converted
 // to and from LE tokens (`instance:u1/u2`, `pin:u1/A`, `port:clk`,
-// `net:n1`, `sta_lib_cell:LIB/CELL`). Constraint commands (STA-032…035)
+// `net:n1`, `liberty_cell:LIB/CELL`). Constraint commands (STA-032…035)
 // resolve their object arguments with objects().
 
 #include "sdc/command_table.hpp"
