@@ -1302,6 +1302,27 @@ How STA-032 builds the clock group:
   here; `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock`
   need clock propagation and move to STA-060.
 
+How STA-033 builds the I/O and environment group (`src/sdc/io.cpp`,
+`src/sdc/constraint_util.hpp`), and the choices SDC leaves to tools (RES-01):
+- Rise/fall and min/max splitting (`STA_PUT_SPLIT`): a setting replaces, in older
+  objects on the same objects, only the (rise|fall) × (min|max) cases it covers; what
+  is left of an older object is kept as the fewest objects, with its own source and
+  sequence.
+- `set_input_delay`/`set_output_delay` without `-add_delay` replace the objects'
+  delays relative to every clock; with it, only those relative to the same clock
+  edge (`-clock`, `-clock_fall`, `-level_sensitive`).
+- `set_load -pin_load` and `-wire_load` are separate settings (neither flag: the
+  port's total external load).
+- `set_driving_cell` checks the cell and pins against the loaded libraries when it
+  runs; `-cell` is accepted as the older name of `-lib_cell`, and `LIB/CELL` as a
+  cell name.
+- Design-rule limits are one class, `StaDrvLimit`, with a `kind`; `[current_design]`
+  (or the design's name) makes a limit design-wide.
+- `set_case_analysis` on objects that already have a case replaces it;
+  `set_logic_*` are cases marked `logic`.
+- `set_timing_derate` with the same options and objects replaces the earlier derate;
+  `-increment` derates are a separate setting (§5.9.1 adds them to the base).
+
 #### 5.4.4 Per-mode constraint model
 
 Every constraint is an object of a class in §3.5.2, a child of its `StaMode`. The engine

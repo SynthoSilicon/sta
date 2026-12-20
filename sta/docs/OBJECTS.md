@@ -106,6 +106,26 @@ the command named it, kept to report one that no longer resolves).
 Enums: `StaRiseFall` (BOTH, RISE, FALL), `StaMinMax` (BOTH, MIN, MAX),
 `StaEarlyLate`, `StaSetupHold`, `StaClockGroupsKind`, `StaClockSenseKind`.
 
+### I/O and environment constraints
+
+Made by the I/O and environment commands (`COMMANDS.md`); targets as above, plus
+`lib_cells` and `lib_pins` (full names; libraries aren't saved).
+
+| Class | Fields besides the targets |
+|---|---|
+| `StaIoDelay` | `output`, `value`, `clock`, `clock_fall`, `level_sensitive`, `rf`, `min_max`, `add_delay`, `network_latency_included`, `source_latency_included`, `reference_pin`, `reference_object` |
+| `StaPortLoad` | `value` (capacitance), `pin_load`, `wire_load`, `subtract_pin_load`, `rf`, `min_max` |
+| `StaDrivingCell` | `lib_cell`, `library`, `pin`, `from_pin`, `input_transition_rise`, `input_transition_fall`, `dont_scale`, `no_design_rule`, `clock`, `clock_fall`, `rf`, `min_max` |
+| `StaDrive` | `value` (resistance), `rf`, `min_max` |
+| `StaInputTransition` | `value`, `clock`, `clock_fall`, `rf`, `min_max` |
+| `StaFanoutLoad`, `StaPortFanoutNumber` | `value` |
+| `StaResistance` | `value`, `min_max` (nets) |
+| `StaDrvLimit` | `kind` (`StaDrvKind`: MAX_TRANSITION, MAX_CAPACITANCE, MIN_CAPACITANCE, MAX_FANOUT), `value` (SI: seconds, farads, or a count), `clock_path`, `data_path`, `rf`; `objects` starts with `[current_design]` for a design-wide limit |
+| `StaCaseAnalysis` (`get_sta_case_analyses`) | `value` (`StaCaseValue`: ZERO, ONE, RISING, FALLING, DONT_CARE), `logic` (made by `set_logic_*`) |
+| `StaDisableTiming` | `from_pin`, `to_pin` |
+| `StaDataCheck` | `from_pins`, `from_ports`, `from_objects`, `from_rf`, `to_pins`, `to_ports`, `to_objects`, `to_rf`, `setup_hold`, `clock`, `value` |
+| `StaDerate` | `value`, `early_late`, `rf`, `cell_delay`, `net_delay`, `cell_check`, `clock`, `data`, `static_delay`, `dynamic_delay`, `increment`, `min_period`, `min_pulse_width`, `aocvm_guardband`, `pocvm_guardband`, `pocvm_coefficient_scale_factor`, `pocvm_subtract_sigma_factor_from_nominal` |
+
 ## Libraries
 
 Made by `sta_read_liberty` (`COMMANDS.md`). Session-only and not undoable: they
