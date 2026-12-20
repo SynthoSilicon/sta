@@ -1,0 +1,181 @@
+#pragma once
+// The timing graph (plan §5.3): one vertex per flat pin (two for a
+// bidirectional one), cell-arc and net-arc edges in CSR adjacency with an
+// overflow list for insertions and tombstones for deletions, and check arcs
+// kept apart on their constrained vertex. Corner bindings map each edge to
+// its arc in every corner's libraries.
+
+#include "netlist/flat_netlist.hpp"
+#include "util/messages.hpp"
+
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace sta::graph
+{
+    using VertexId = std::uint32_t;
+    using EdgeId = std::uint32_t;
+    inline constexpr std::uint32_t none = std::numeric_limits<std::uint32_t>::max();
+
+    struct Vertex
+    {
+        netlist::Index pin = netlist::none;
+        /// @brief The driver side of a bidirectional pin; false for its load
+        /// side and for every other pin.
+        bool driver_side = false;
+        /// @brief Drives a net: a cell output, the driver side of an inout,
+        /// or a top input port (a startpoint).
+        bool drives = false;
+        /// @brief Loads a net: a cell input, the load side of an inout, or a
+        /// top output port (an endpoint).
+        bool loads = false;
+    };
+
+    enum class EdgeKind : std::uint8_t
+    {
+        cell,
+        net,
+    };
+
+    struct Edge
+    {
+        VertexId from = none;
+        VertexId to = none;
+        EdgeKind kind = EdgeKind::net;
+        /// @brief A cell edge's arc: index into its instance's corner-0
+        /// cell's arcs; -1 for a net edge.
+        int arc = -1;
+        /// @brief A latch's data-to-output arc (D to Q): levelization and
+        /// propagation treat it apart (time borrowing).
+        bool latch_d_q = false;
+        /// @brief Deleted: skipped by iteration until compaction.
+        bool removed = false;
+    };
+
+    /// @brief A timing check on its constrained pin (setup, hold, recovery,
+    /// removal, skew, non-sequential, nochange, minimum pulse width and
+    /// period): never walked by propagation.
+    struct CheckArc
+    {
+        VertexId constrained = none;
+        /// @brief The related (clock) pin; none for a pulse width or period
+        /// check with no related pin.
+        VertexId related = none;
+        netlist::Index instance = netlist::none;
+        int arc = -1;
+    };
+
+    struct GraphStats
+    {
+        std::size_t vertices = 0;
+        std::size_t cell_edges = 0;
+        std::size_t net_edges = 0;
+        std::size_t checks = 0;
+        std::size_t latch_edges = 0;
+    };
+
+    class TimingGraph
+    {
+    public:
+        /// @brief Builds the graph of `netlist` (kept alive by the graph).
+        static std::shared_ptr<TimingGraph> build(std::shared_ptr<const netlist::FlatNetlist> netlist);
+
+        const netlist::FlatNetlist &netlist() const { return *netlist_; }
+        const std::shared_ptr<const netlist::FlatNetlist> &netlist_ptr() const { return netlist_; }
+        const std::vector<Vertex> &vertices() const { return vertices_; }
+        const std::vector<Edge> &edges() const { return edges_; }
+        const std::vector<CheckArc> &checks() const { return checks_; }
+        GraphStats stats() const;
+
+        /// @brief A pin's vertex: its only one, or for a bidirectional pin
+        /// its driver side (`driver_side`) or load side.
+        VertexId vertex(netlist::Index pin, bool driver_side = false) const;
+        /// @brief The vertex an arc leaves from its from-pin, or enters at its to-pin.
+        VertexId arc_from_vertex(netlist::Index pin) const { return vertex(pin, false); }
+        VertexId arc_to_vertex(netlist::Index pin) const { return vertex(pin, true); }
+
+        /// @brief Calls fn(EdgeId) for each live edge out of (into) `v`:
+        /// CSR order, then insertions in order.
+        template <typename Fn>
+        void for_each_out(VertexId v, Fn &&fn) const
+        {
+            visit(out_offsets_, out_edges_, out_overflow_, v, fn);
+        }
+        template <typename Fn>
+        void for_each_in(VertexId v, Fn &&fn) const
+        {
+            visit(in_offsets_, in_edges_, in_overflow_, v, fn);
+        }
+        std::vector<EdgeId> out_edges(VertexId v) const;
+        std::vector<EdgeId> in_edges(VertexId v) const;
+        /// @brief The checks constrained at `v`, as indices into checks().
+        std::span<const std::uint32_t> checks_at(VertexId v) const;
+
+        /// @brief Inserts an edge (incremental updates): into the overflow
+        /// lists, compacting when they pass 5 % of the edges.
+        EdgeId add_edge(Edge edge);
+        /// @brief Deletes an edge: a tombstone until compaction.
+        void remove_edge(EdgeId edge);
+        /// @brief Rebuilds the CSR arrays from the live edges, dropping
+        /// tombstones (edge ids are kept: removed edges stay as holes).
+        void compact();
+        /// @brief Edges in the overflow lists, and tombstones not yet compacted.
+        std::size_t overflow_size() const { return overflow_count_; }
+        std::size_t tombstones() const { return tombstones_; }
+
+    private:
+        template <typename Fn>
+        void visit(const std::vector<std::uint32_t> &offsets, const std::vector<EdgeId> &csr,
+                   const std::unordered_map<VertexId, std::vector<EdgeId>> &overflow, VertexId v, Fn &fn) const
+        {
+            for (std::uint32_t i = offsets[v]; i < offsets[v + 1]; ++i)
+                if (!edges_[csr[i]].removed)
+                    fn(csr[i]);
+            if (auto it = overflow.find(v); it != overflow.end())
+                for (EdgeId e : it->second)
+                    if (!edges_[e].removed)
+                        fn(e);
+        }
+
+        std::shared_ptr<const netlist::FlatNetlist> netlist_;
+        std::vector<Vertex> vertices_;
+        // The first vertex of each pin; a bidirectional pin's driver side follows it.
+        std::vector<VertexId> pin_vertex_;
+        std::vector<Edge> edges_;
+        std::vector<CheckArc> checks_;
+        std::vector<std::uint32_t> out_offsets_, in_offsets_, check_offsets_;
+        std::vector<EdgeId> out_edges_, in_edges_;
+        std::vector<std::uint32_t> check_index_;
+        std::unordered_map<VertexId, std::vector<EdgeId>> out_overflow_, in_overflow_;
+        std::size_t overflow_count_ = 0;
+        std::size_t tombstones_ = 0;
+    };
+
+    /// @brief One corner's binding (plan §5.3): each leaf's cell in the
+    /// corner's libraries, and each cell edge's and check's arc in it
+    /// (-1: disabled in this corner).
+    struct CornerBinding
+    {
+        std::vector<const liberty::CompiledCell *> cells;
+        std::vector<int> edge_arcs;
+        std::vector<int> check_arcs;
+
+        bool enabled(EdgeId edge) const { return edge_arcs[edge] >= 0; }
+    };
+
+    /// @brief Binds every corner. `corners[c]` is corner c's link libraries in
+    /// order; an empty list means the netlist's own binding. Arcs match
+    /// corner 0's by (from pin, to pin, timing_type, when, timing_sense); a
+    /// cell missing from a corner (STA-GRF-003) or an arc missing from its
+    /// cell (STA-GRF-004) disables the edges there, reported once per cell.
+    std::vector<CornerBinding> bind_corners(const TimingGraph &graph,
+                                            const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
+                                            util::MessageLog *messages = nullptr);
+
+    /// @brief Whether a timing type is a check (kept in checks(), not edges).
+    bool is_check(le::StaTimingType type);
+}
