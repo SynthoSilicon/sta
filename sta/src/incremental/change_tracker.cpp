@@ -27,6 +27,18 @@ namespace sta::incremental
         }
     }
 
+    bool is_constraint_class(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        switch (klass)
+        {
+        case K::StaMode:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     bool is_library_class(le::ChangeKlass klass)
     {
         using K = le::ChangeKlass;
@@ -66,12 +78,15 @@ namespace sta::incremental
                 pending_.options_changed = true;
             else if (is_library_class(change.klass))
                 pending_.libraries_changed = true;
+            else if (is_constraint_class(change.klass))
+                pending_.constraints_changed = true;
         }
         if (event.everything || pending_.entries.size() + event.changes.size() > max_entries)
         {
             pending_.everything = true;
             pending_.options_changed = true;
             pending_.libraries_changed = true;
+            pending_.constraints_changed = true;
             pending_.entries = {};
             return;
         }
