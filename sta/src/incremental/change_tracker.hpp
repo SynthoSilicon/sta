@@ -25,6 +25,10 @@ namespace sta::incremental
 
     /// @brief Whether a change of this class is a change of a library.
     bool is_library_class(le::ChangeKlass klass);
+    /// @brief Whether a change of this class can change the linked netlist:
+    /// the logical netlist, Placements, or StaAnalysis (the top design and
+    /// link options).
+    bool is_netlist_class(le::ChangeKlass klass);
 
     /// @brief Collects database changes between updates. Thread-safe: the
     /// listener runs on whichever thread made the change.

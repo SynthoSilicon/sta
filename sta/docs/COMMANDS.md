@@ -66,6 +66,53 @@ in SI units, named as printed.
 | `-cells pattern` | Also list the cells whose names match the glob, one row each: area, pins, arcs and kind (register class, clock gate, level shifter, isolation, switch, retention, always on, dont_use). |
 | `-unsupported` | Also list each attribute STA doesn't model (`parent/name`) and how often it occurs. |
 
+## Netlist
+
+### sta_link
+
+```
+sta_link [-help] [-top design] [-allow_black_boxes]
+```
+
+Flattens the design to be timed and returns its `design:` token. The design is
+`-top`, else the current Layout's design, else the current Schematic's. It needs
+a Schematic, so read its Verilog netlist first (`read_verilog -netlist`): a
+DEF-only design has no logical connectivity.
+
+Each instance is linked by its design's name:
+1. a Liberty cell of that name (the first library read wins) makes it a leaf, even
+   if the design also has a stub Schematic (as `cells.v` modules do);
+2. else a design with a Schematic holding instances is descended into;
+3. else it is a black box (warning `STA-LNK-003`): its pins get no timing arcs.
+
+An instance with no design at all (a placeholder) is error `STA-LNK-002`, unless
+`-allow_black_boxes` makes it a black box too.
+
+A leaf gets one pin per Liberty signal pin, connected or not, so unconnected
+outputs keep their arcs. Database pins named like the cell's `pg_pin`s are kept
+for power intent, not timed. Nets are merged across the hierarchy through each
+hierarchical pin and the child port of the same name; a merged net is named
+after its highest-level segment (`m1`, not `u_mid1/q`), and its other names
+still find it. Names are full hierarchical paths (`u_mid1/u_leaf/u_ff/D`).
+Placements in the top design's Layout are matched by their hierarchical name,
+else by their Instance at the top level.
+
+After linking it reports, once: unconnected inputs (`STA-LNK-004`), nets with
+several drivers that aren't all three-state (`STA-LNK-005`), nets with loads and
+no driver (`STA-LNK-006`), database pins the cell doesn't have (`STA-LNK-007`),
+hierarchical pins with no port in their design (`STA-LNK-008`), then a summary
+(`STA-LNK-010`).
+
+| Option | |
+|---|---|
+| `-top design` | The design to time (`design:NAME`). Saved as `StaAnalysis.top`; without it, `top` is cleared and the current design is linked. |
+| `-allow_black_boxes` | Link placeholder instances as black boxes. Saved as the option `link_allow_black_boxes`. |
+
+Both are saved with the design, and only when they differ from what is stored:
+linking with neither makes no `StaAnalysis`. Timing commands link by themselves,
+and link again when the netlist, Placements, libraries or these settings change;
+`sta_link` links now and reports.
+
 ## Options
 
 ### sta_set_option
@@ -91,6 +138,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 
 | Option | Default | Values | Meaning |
 |---|---|---|---|
+| `link_allow_black_boxes` | `false` | switch | Link placeholder instances (no design) as black boxes instead of failing (`sta_link -allow_black_boxes`) |
 | `delay_calc_model` | `nldm` | `nldm`, `ccs` | Cell delay model |
 | `wire_delay_model` | `two_pole` | `two_pole`, `elmore` | Wire delay model |
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |

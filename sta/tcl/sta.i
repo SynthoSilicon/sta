@@ -15,6 +15,7 @@ int sta_set_option_cmd(const char *name, const char *value);
 int sta_read_liberty_cmd(const char *files, const char *skip, int verbose);
 int sta_report_lib_cmd(const char *library, const char *cells, int unsupported);
 const char *sta_take_output_cmd();
+int sta_link_cmd(const char *top, int allow_black_boxes);
 const char *sta_last_result_cmd();
 %}
 
@@ -30,4 +31,5 @@ int sta_set_option_cmd(const char *name, const char *value);
 int sta_read_liberty_cmd(const char *files, const char *skip, int verbose);
 int sta_report_lib_cmd(const char *library, const char *cells, int unsupported);
 const char *sta_take_output_cmd();
+int sta_link_cmd(const char *top, int allow_black_boxes);
 const char *sta_last_result_cmd();

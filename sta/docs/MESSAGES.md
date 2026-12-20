@@ -56,3 +56,18 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-LIB-016` | error | An `ff`, `latch`, `ff_bank`, `latch_bank` or `statetable` group is incomplete or malformed: an ff without `clocked_on` and `next_state`, a latch without `enable`, `clear` or `preset`, a bad bank width or `clear_preset_var`, or a statetable row with the wrong number of values. | Fix the group. |
 | `STA-LIB-017` | warning | A library read by `sta_read_liberty` has the name of one already loaded; the loaded one is deleted and replaced, and everything bound to it is recomputed. | None, if you meant to reread it. |
 | `STA-LIB-018` | info | `sta_read_liberty -verbose`: a library read has an attribute STA doesn't model (named `parent/name`, with its count); it is ignored. | None; `sta_report_lib -unsupported` lists them later. |
+
+## LNK: Linking
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-LNK-001` | error | `sta_link` has no design: no `-top` and no current Layout or Schematic, a `-top` that isn't a design, or a design with no Schematic. | Read the Verilog netlist (`read_verilog -netlist`), make a Layout or Schematic current, or give `-top`. |
+| `STA-LNK-002` | error | Instances with no design (placeholders; up to ten are named). | Read the missing modules or Liberty cells, or link with `-allow_black_boxes`. |
+| `STA-LNK-003` | warning | An instance whose design is neither a Liberty cell nor a netlist with instances: a black box, whose pins get no timing arcs. | Read the library that has the cell, or the module's netlist. |
+| `STA-LNK-004` | warning | A leaf's input pin is unconnected. | Connect it, or set a case constant once SDC is supported. |
+| `STA-LNK-005` | error | A net has several drivers and they aren't all three-state outputs. The link still succeeds. | Fix the netlist. |
+| `STA-LNK-006` | warning | A net has loads and no driver (and no bidirectional or unknown-direction pin). | Drive it, or constrain it as an input. |
+| `STA-LNK-007` | warning | An instance has a database pin its Liberty cell has neither as a signal pin nor as a `pg_pin`. | Check that the netlist and the library match. |
+| `STA-LNK-008` | warning | A hierarchical instance has a pin with no port of the same name in its design: that connection is dropped. | Fix the netlist. |
+| `STA-LNK-009` | error | A design is instantiated inside itself. | Fix the netlist. |
+| `STA-LNK-010` | info | `sta_link`'s summary: leaf instances, black boxes, hierarchical instances, pins, ports and nets. | None. |

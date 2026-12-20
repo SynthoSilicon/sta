@@ -41,7 +41,7 @@ There is no `create_sta_analysis`.
 | Field | Type | |
 |---|---|---|
 | `name` | string | Always `sta` |
-| `top` | Design | The design being timed (set by `sta_link`); empty until then |
+| `top` | Design | The design being timed (`sta_link -top`); empty means the current Layout's design, else the current Schematic's |
 | every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `SAME_TRANSITION`); `sta_set_option` takes any case. `crpr_refine_threshold` is a time. |
 
 ## Libraries

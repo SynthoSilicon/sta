@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "fa7ba4d40b0cf279",
+  "fingerprint": "c9404a3ed25c81f5",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -114,6 +114,12 @@
             "kind": "ref",
             "type": "Design",
             "optional": true
+          },
+          {
+            "name": "link_allow_black_boxes",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
           },
           {
             "name": "delay_calc_model",
