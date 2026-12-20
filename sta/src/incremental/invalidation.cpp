@@ -9,6 +9,7 @@ namespace sta::incremental
         {
         case K::StaAnalysis:
         case K::StaMode:
+        case K::StaScenario:
             return Scope::everything;
         case K::StaClock:
         case K::StaClockLatency:
@@ -53,6 +54,8 @@ namespace sta::incremental
         case K::StaLevelShifterRule:
         case K::StaDesignLimit:
             return Scope::none;
+        case K::StaCorner:
+        case K::StaSupplyVoltage:
         case K::StaLibrary:
         case K::StaLibVoltage:
         case K::StaLibOperatingConditions:

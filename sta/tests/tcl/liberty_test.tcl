@@ -68,7 +68,7 @@ expect "register class" [get_properties $dffr .register_class] FLIP_FLOP
 expect "its ff" [get_properties $dffr .sequentials] "sta_lib_sequential:sta_tt_0p9v/DFFR_X1/IQ"
 expect "next_state through the cell" [get_properties $dffr .sequentials.next_state] D
 expect "clear" [get_properties $dffr .sequentials.clear] !RN
-expect "clock pins" [get_sta_lib_pins -of $dffr -filter {.register_clock == 1}] "sta_lib_pin:sta_tt_0p9v/DFFR_X1/CK"
+expect "clock pins" [get_sta_lib_pins -of $dffr -filter {.register_clock}] "sta_lib_pin:sta_tt_0p9v/DFFR_X1/CK"
 expect "Q shows IQ" [get_properties [get_sta_lib_pins -of $dffr Q] .state_variable] IQ
 expect "flip-flops" [lsort [get_properties [get_sta_lib_cells -of sta_library:sta_tt_0p9v -filter {.register_class == FLIP_FLOP}] .name]] {DFFR_X1 DFF_X1}
 set icg [get_sta_lib_cells -of sta_library:sta_tt_0p9v ICG_X1]
@@ -242,9 +242,9 @@ set ls_a [get_sta_lib_pins -of $ls A]
 expect "input rail" [get_properties $ls_a .power_pin.name] VDDL
 expect "its voltage" [get_properties $ls_a .power_pin.voltage] 0.7
 expect "output rail" [get_properties [get_sta_lib_pins -of $ls Z] .power_pin.voltage] 0.9
-expect "level shifters" [lsort [get_properties [get_sta_lib_cells -of $mv -filter {.is_level_shifter == 1}] .name]] \
+expect "level shifters" [lsort [get_properties [get_sta_lib_cells -of $mv -filter {.is_level_shifter}] .name]] \
     {LSHL_MV_X1 LSLHEN_MV_X1 LSLH_MV_X1 LSLH_X1}
-expect "isolation enable" [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv ISO_MV_X1] -filter {.isolation_cell_enable_pin == 1}] .name] ISO
+expect "isolation enable" [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv ISO_MV_X1] -filter {.isolation_cell_enable_pin}] .name] ISO
 expect "retention pins" [lsort [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv RDFF_MV_X1] -filter {.retention_pin_class != NONE}] .name]] {RESTORE SAVE}
 expect "bias pins" [get_properties [get_sta_lib_pins -of [get_sta_lib_cells -of $mv INVBB_MV_X1] A] .related_bias_pins] {VNW VPW}
 delete_sta_library $mv

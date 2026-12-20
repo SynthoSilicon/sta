@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "2ce86451a037112f",
+  "fingerprint": "b913b550785c1cf4",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -2873,7 +2873,8 @@
           {
             "name": "weight",
             "kind": "scalar",
-            "type": "double"
+            "type": "double",
+            "default": 1.0
           },
           {
             "name": "critical_range",
@@ -3247,6 +3248,155 @@
             "kind": "scalar",
             "type": "str",
             "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaCorner",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true
+          },
+          {
+            "name": "library_names",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "early_library_names",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "late_library_names",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "process",
+            "kind": "scalar",
+            "type": "double",
+            "default": 1.0
+          },
+          {
+            "name": "voltage",
+            "kind": "scalar",
+            "type": "voltage",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "temperature",
+            "kind": "scalar",
+            "type": "double",
+            "default": 25.0
+          },
+          {
+            "name": "rc_corner_early",
+            "kind": "scalar",
+            "type": "str",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "rc_corner_late",
+            "kind": "scalar",
+            "type": "str",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "supply_voltages",
+            "kind": "child",
+            "type": "StaSupplyVoltage",
+            "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaSupplyVoltage",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "corner",
+            "kind": "parent",
+            "type": "StaCorner",
+            "parent_field": "supply_voltages"
+          },
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true,
+            "unique_per_parent": true
+          },
+          {
+            "name": "voltage",
+            "kind": "scalar",
+            "type": "voltage"
+          }
+        ]
+      },
+      {
+        "name": "StaScenario",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true
+          },
+          {
+            "name": "mode",
+            "kind": "ref",
+            "type": "StaMode"
+          },
+          {
+            "name": "corner",
+            "kind": "ref",
+            "type": "StaCorner"
+          },
+          {
+            "name": "setup",
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
+          },
+          {
+            "name": "hold",
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
+          },
+          {
+            "name": "drv",
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
+          },
+          {
+            "name": "si",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "noise",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "active",
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
           }
         ]
       }

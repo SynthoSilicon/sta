@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario` |
 | Imported data | no: read again with `sta_read_liberty` | no | the library classes below |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
@@ -44,18 +44,59 @@ There is no `create_sta_analysis`.
 | `top` | Design | The design being timed (`sta_link -top`); empty means the current Layout's design, else the current Schematic's |
 | every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `SAME_TRANSITION`); `sta_set_option` takes any case. `crpr_refine_threshold` is a time. |
 
+## Corners and scenarios
+
+Saved, undoable, made and changed with the generated `create_`, `update_`,
+`delete_` and `get_` commands (`COMMANDS.md`, Scenarios). With none defined, timing
+makes the `default` corner and scenario.
+
+### StaCorner
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | Its name (`sta_corner:NAME`) |
+| `library_names` | string list | Its libraries by name, in link order; empty: every loaded library, in load order. Libraries aren't saved, so they're matched by name when bound (`STA-SCN-004` for one not loaded) |
+| `early_library_names`, `late_library_names` | string list | Libraries for early (min) and late (max) analysis when they differ; empty: `library_names` |
+| `process` | double | Process factor; default 1 |
+| `voltage` | voltage | Nominal voltage; unset (`{}`, the default): the libraries' own. `update_sta_corner -voltage {}` unsets it |
+| `temperature` | double | Celsius; default 25 |
+| `rc_corner_early`, `rc_corner_late` | string | The core `RcCorner`s it reads parasitics from, by name (STA-041); unset: the only one, and early for late |
+| `supply_voltages` | StaSupplyVoltage list | Its per-supply voltages |
+
+A corner's process, voltage and supply voltages can't be negative (`STA-SCN-002`); one
+a scenario uses can't be deleted (`STA-SCN-003`).
+
+### StaSupplyVoltage
+
+A corner's voltage for one supply net: `name` (the supply net, unique in the corner:
+`sta_supply_voltage:CORNER/NAME`) and `voltage`.
+
+### StaScenario
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | Its name (`sta_scenario:NAME`) |
+| `mode`, `corner` | StaMode, StaCorner | What it times, and where; both must exist (`STA-SCN-001`) |
+| `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
+| `si`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
+| `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
+
+`current_sta_scenario` is the scenario computed properties read (STA-090);
+`get_sta_scenarios` lists every one whichever is current.
+
 ## Modes and constraints
 
 ### StaMode
 
 A timing mode: one SDC setup. `sta_read_sdc` and `sta_sdc_eval` make the mode
 they name (`default` without `-mode`); the general SDC commands set its fields.
-Saved, undoable. `create_sta_mode` comes with scenarios (STA-040). Each
-constraint class (STA-032…035) is a child list of it.
+Saved, undoable. `create_sta_mode -name m` makes one with SDC's default units. A
+scenario's mode can't be deleted (`STA-SCN-003`). Each constraint class (STA-032…035) is a child list of it.
 
 | Commands | |
 |---|---|
-| `get_sta_modes` | Every mode |
+| `get_sta_modes` | Every mode, whichever is current |
+| `current_sta_mode [sta_mode:NAME]` | The current mode (empty when none is set); with a token, sets it. The constraint gets without `-of` (`get_sta_clocks`) list only its constraints, none when no mode is current, and short tokens (`sta_clock:CLK`) resolve in it. STA never sets it |
 | `update_sta_mode sta_mode:NAME -<field> value` | Changes a field, with STA's checks (`STA-SDC-012`, `-013`) |
 | `delete_sta_mode sta_mode:NAME` | Deletes it and its constraints |
 

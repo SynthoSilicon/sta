@@ -123,6 +123,16 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   MHz by default; `view.set_user_units`, Tcl `set_user_units`,
   `report_units`). They must be on a pooled class; a list of one (also a
   `shared_array`) converts every element.
+- **Bool fields in `-filter`** compare with `== true` or `== false`
+  (`1`/`0`, any case; another literal or operator is an error), or stand
+  alone: `{.flag}` means `== true`, `{!.flag}` the opposite. Through a
+  list, `.pins.flag` holds if any pin's does, so `!.pins.flag` means no
+  pin's does. `get_properties` prints them as `1`/`0`.
+- **Unset optional fields** read as `{}` in `get_properties`, not 0,
+  and in `-filter` equal only `{}` (`.load == {}`; `!=` a value matches
+  them, `<`/`>` never do). In C++ their `PropertyValue` is
+  `Type::NONE` (`has_value()` is false). `update_<type> -<field> {}`
+  unsets one (C++: `<Type>Changes{.clear_<field> = true}`).
 - **Core classes are read-only to an extension.** To attach data to a
   Layer, Net, Placement and so on, make a class of your own with `parent=`
   on theirs.
@@ -163,13 +173,18 @@ runs on, so `set_max_concurrency` caps your loops too.
 `[contents]`) defines `VERSION = "0.1.0"` and `extend(schema)`, appending
 `codegen.schema.Klass`es with `Field`s. Every field `create_<type>` takes
 needs an `example` that differs from its default (the build fails
-without). `index=True` on a `str` field makes it a name, unique in the
+without). `default=` (a str, bool, number, physical quantity in SI or enum
+value name; not on a `dbu` field) is what an omitted `create_<type>` flag
+gives, and makes the flag optional; an `is_optional=True` field without
+one is left unset, so read it with `value_or`. `index=True` on a `str` field makes it a name, unique in the
 database and the object's Tcl id; with `unique_per_parent=True` too, it's
 unique among its parent's children instead, and the id is `sta_item:NAME`
 in the current Layout/Abstract/Schematic, else `sta_item:PARENT/NAME`
 under any named parent (nesting: `sta_item:LIB/GROUP/NAME`).
 `has_current_access=True` on a class gives it `current_<type>` and lets
-its children's `sta_item:NAME` resolve within the current one. Each class gets `<Type>Id`/`<Type>Data`/
+its children's `sta_item:NAME` resolve within the current one (and their
+`get_<type>s` default to its children); on a root-level class (no parent)
+its own `get_<type>s` still lists every object. Each class gets `<Type>Id`/`<Type>Data`/
 `<Type>Changes`, parent/child navigation, delete cascades, undo, `.led`
 storage, the Properties panel, generated Tcl `get_`/`create_`/`update_`/
 `delete_<type>` commands, and generated tests. `persistent=False` keeps a
@@ -242,9 +257,10 @@ references is named in the same placement. Netlist objects have a
 per-placement reference, give the field `occurrence=True` (a netlist
 class; stored as `le::OccurrenceOf<le::PinId>`, read back as the token it
 was set with); `is_list=True` on a reference field stores a list of them
-(Tcl takes a list of tokens). Both are `-filter`/property-path hops and
-`-of` axes (`get_sta_probes -of pin:u2/u1/A`), and are saved in `.led`
-files. A command
+(Tcl takes a list of tokens). Both are `-filter`/property-path hops
+(what a path reaches past one is named in the occurrence it stores:
+`.pins.instance.full_name`) and `-of` axes (`get_sta_probes -of
+pin:u2/u1/A`), and are saved in `.led` files. A command
 SWIG can't express goes in `le_ext_sta_init_tcl(Tcl_Interp *)` with
 `TCL_INIT`. A script extension writes only the proc layer, calling
 existing Tcl commands.
@@ -428,9 +444,11 @@ fails on a class made otherwise. To add a class:
   references and reference lists are saved (layout_engine #438); one through a
   deleted Instance is saved unset, so keep the token text too and warn when it
   no longer resolves.
-- Give every field an `example` that differs from its default. The generated
-  `<Type>Data` has no default member values: build defaults in C++ (as
-  `model::default_options()` does) and test them against `schema_ext.py`.
+- Give every field an `example` that differs from its default, and a `default=`
+  where one applies: the generated `<Type>Data` starts with it and
+  `create_<type>` gives it to an omitted flag. Use `is_optional=True` only when
+  "not set" means something no value does (a corner's `voltage`: the libraries'
+  own); read those with `value_or`.
 - Register create/update checks in `model::register_checks` (they guard Tcl
   and C++ alike) and tell the change tracker which kind of input changed
   (`ChangeTracker::note`, like `options_changed`).
@@ -653,8 +671,16 @@ line in `CompiledSdc::compile`'s list and `compile_object`, a scope in
 `src/sdc/remove.cpp`. Get a mode's compiled constraints with
 `engine->compiled_sdc(view, mode)`.
 
-Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
-layout_engine #453 is fixed, `le install` then fails with missing
-`lefdef/*/include` headers. Delete the stale build stamps first:
-`rm -f .le/build/layout_engine/{lef,def}_lib-prefix/src/*-stamp/*-{configure,build,install,done}`
-(from the project directory), then `le install` and `le test sta`.
+Scenarios (STA-040): `src/model/scenario.hpp`. Code that times calls
+`model::ensure_scenarios(view)` first (it makes the `default` mode, corner and
+scenario when none exist) and loops over `model::active_scenarios(root)`; a corner's
+cells come from `engine->corner_binding(view, corner, late)`. A corner names its
+libraries (`corner_libraries`), since libraries aren't saved. StaMode and
+StaScenario have `has_current_access`: `current_sta_mode` scopes every generated
+constraint get without `-of` (nothing when no mode is current) and short tokens
+(`sta_clock:CLK`), so STA's own code and tests name the mode (`-of sta_mode:m`);
+STA never sets the current mode itself.
+
+Moving the Layout Engine pin (`rev` in `../le_project.toml`): `le install`, then
+`le test sta`. A schema change in Layout Engine rebuilds everything (about 25
+minutes).
