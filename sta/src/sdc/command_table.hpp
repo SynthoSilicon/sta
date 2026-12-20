@@ -112,4 +112,6 @@ namespace sta::sdc
     void register_exceptions(CommandTable &table);
     /// @brief Operating conditions, wire load, multi-voltage, power and area (STA-035).
     void register_conditions(CommandTable &table);
+    /// @brief remove_* and reset_* (STA-036).
+    void register_removes(CommandTable &table);
 }

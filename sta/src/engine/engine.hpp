@@ -6,11 +6,13 @@
 #include "graph/timing_graph.hpp"
 #include "liberty/compiled.hpp"
 #include "netlist/flat_netlist.hpp"
+#include "sdc/compiled.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
 #include <le/extension.hpp>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -51,6 +53,11 @@ namespace sta
         /// @brief The timing graph of netlist(view) (plan §5.3), rebuilt when
         /// the netlist was linked again.
         Result<std::shared_ptr<const graph::TimingGraph>> graph(const le::ReadView &view);
+        /// @brief A mode's compiled constraints (plan §5.4.4): patched from the
+        /// constraint changes seen since the last call, compiled again when
+        /// the netlist was linked again. Without a netlist, references stay
+        /// unresolved.
+        std::shared_ptr<const sdc::CompiledSdc> compiled_sdc(const le::ReadView &view, le::StaModeId mode);
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -72,6 +79,16 @@ namespace sta
         bool netlist_dirty_ = true;
         std::mutex graph_mutex_;
         std::shared_ptr<graph::TimingGraph> graph_;
+        // Constraint changes since the oldest compiled mode last caught up,
+        // and each mode's compiled constraints with how much of it they saw.
+        std::mutex sdc_mutex_;
+        std::vector<le::ChangeLogEntry> sdc_log_;
+        struct SdcCache
+        {
+            std::shared_ptr<const sdc::CompiledSdc> compiled;
+            std::size_t seen = 0;
+        };
+        std::map<std::uint32_t, SdcCache> sdc_;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used

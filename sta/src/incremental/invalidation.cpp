@@ -1,0 +1,104 @@
+#include "incremental/invalidation.hpp"
+
+namespace sta::incremental
+{
+    std::optional<Scope> invalidation(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        switch (klass)
+        {
+        case K::StaAnalysis:
+        case K::StaMode:
+            return Scope::everything;
+        case K::StaClock:
+        case K::StaClockLatency:
+        case K::StaClockUncertainty:
+        case K::StaClockTransition:
+        case K::StaPropagatedClock:
+        case K::StaClockGroups:
+        case K::StaClockSense:
+        case K::StaIdealNetwork:
+        case K::StaIdealLatency:
+        case K::StaIdealTransition:
+        case K::StaClockGatingCheck:
+        case K::StaMinPulseWidth:
+        case K::StaMaxTimeBorrow:
+        case K::StaClockJitter:
+            return Scope::clock_network;
+        case K::StaIoDelay:
+        case K::StaPortLoad:
+        case K::StaDrivingCell:
+        case K::StaDrive:
+        case K::StaInputTransition:
+        case K::StaFanoutLoad:
+        case K::StaPortFanoutNumber:
+            return Scope::port_fanout;
+        case K::StaCaseAnalysis:
+        case K::StaDisableTiming:
+            return Scope::edge_enables;
+        case K::StaException:
+        case K::StaExceptionPoint:
+        case K::StaPathGroup:
+            return Scope::exception_cones;
+        case K::StaDataCheck:
+        case K::StaDrvLimit:
+            return Scope::checks;
+        case K::StaResistance:
+        case K::StaDerate:
+        case K::StaOperatingConditions:
+        case K::StaWireLoadSetting:
+        case K::StaVoltage:
+            return Scope::delays;
+        case K::StaVoltageArea:
+        case K::StaLevelShifterRule:
+        case K::StaDesignLimit:
+            return Scope::none;
+        case K::StaLibrary:
+        case K::StaLibVoltage:
+        case K::StaLibOperatingConditions:
+        case K::StaWireLoad:
+        case K::StaWireLoadSelection:
+        case K::StaLibCell:
+        case K::StaLibPin:
+        case K::StaLibPinGroup:
+        case K::StaLibPgPin:
+        case K::StaLibArc:
+        case K::StaLibTable:
+        case K::StaLibSequential:
+        case K::StaLibMode:
+        case K::StaLibOcvDerate:
+        case K::StaLibCcsnStage:
+            return Scope::rebind;
+        default:
+            return std::nullopt;
+        }
+    }
+
+    std::string_view scope_name(Scope scope)
+    {
+        switch (scope)
+        {
+        case Scope::none:
+            return "none";
+        case Scope::clock_network:
+            return "clock_network";
+        case Scope::port_fanout:
+            return "port_fanout";
+        case Scope::edge_enables:
+            return "edge_enables";
+        case Scope::exception_cones:
+            return "exception_cones";
+        case Scope::checks:
+            return "checks";
+        case Scope::delays:
+            return "delays";
+        case Scope::rebind:
+            return "rebind";
+        case Scope::everything:
+            return "everything";
+        case Scope::ignored:
+            return "ignored";
+        }
+        return "?";
+    }
+}
