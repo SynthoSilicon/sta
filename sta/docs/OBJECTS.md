@@ -57,9 +57,9 @@ makes the `default` corner and scenario.
 | `name` | string | Its name (`sta_corner:NAME`) |
 | `library_names` | string list | Its libraries by name, in link order; empty: every loaded library, in load order. Libraries aren't saved, so they're matched by name when bound (`STA-SCN-004` for one not loaded) |
 | `early_library_names`, `late_library_names` | string list | Libraries for early (min) and late (max) analysis when they differ; empty: `library_names` |
-| `process` | double | Process factor; unset: 1 |
-| `voltage` | voltage | Nominal voltage; unset: the libraries' own |
-| `temperature` | double | Celsius; unset: 25 |
+| `process` | double | Process factor; default 1 |
+| `voltage` | voltage | Nominal voltage; unset (`{}`, the default): the libraries' own. `update_sta_corner -voltage {}` unsets it |
+| `temperature` | double | Celsius; default 25 |
 | `rc_corner_early`, `rc_corner_late` | string | The core `RcCorner`s it reads parasitics from, by name (STA-041); unset: the only one, and early for late |
 | `supply_voltages` | StaSupplyVoltage list | Its per-supply voltages |
 
@@ -77,17 +77,12 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 |---|---|---|
 | `name` | string | Its name (`sta_scenario:NAME`) |
 | `mode`, `corner` | StaMode, StaCorner | What it times, and where; both must exist (`STA-SCN-001`) |
-| `setup`, `hold`, `drv` | `ON`, `OFF` | Its analyses: setup (max), hold (min), design-rule checks; unset (left out): on |
+| `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
 | `si`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
-| `active` | `ON`, `OFF` | Whether `sta_update_timing` times it; unset (left out): on. `sta_set_active_scenarios` sets them all |
+| `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
 
-`current_sta_scenario`, the scenario computed properties read (STA-090), waits for
-Layout Engine (plan §5.5).
-
-Layout Engine's generated `create_` commands don't apply a field's default yet: an
-omitted bool is false and an omitted number required. So the corner's PVT fields are
-optional (empty until set) and the switches that default to on are optional `ON`/`OFF`
-enums, empty meaning on.
+`current_sta_scenario` is the scenario computed properties read (STA-090);
+`get_sta_scenarios` lists every one whichever is current.
 
 ## Modes and constraints
 
@@ -95,14 +90,13 @@ enums, empty meaning on.
 
 A timing mode: one SDC setup. `sta_read_sdc` and `sta_sdc_eval` make the mode
 they name (`default` without `-mode`); the general SDC commands set its fields.
-Saved, undoable. There's no `create_sta_mode` yet: Layout Engine's generated creates
-don't apply defaults, so it would need every unit. `current_sta_mode` waits for Layout
-Engine too (plan §5.5). A scenario's mode can't be deleted
-(`STA-SCN-003`). Each constraint class (STA-032…035) is a child list of it.
+Saved, undoable. `create_sta_mode -name m` makes one with SDC's default units. A
+scenario's mode can't be deleted (`STA-SCN-003`). Each constraint class (STA-032…035) is a child list of it.
 
 | Commands | |
 |---|---|
-| `get_sta_modes` | Every mode |
+| `get_sta_modes` | Every mode, whichever is current |
+| `current_sta_mode [sta_mode:NAME]` | The current mode (empty when none is set); with a token, sets it. The constraint gets without `-of` (`get_sta_clocks`) list only its constraints, none when no mode is current, and short tokens (`sta_clock:CLK`) resolve in it. STA never sets it |
 | `update_sta_mode sta_mode:NAME -<field> value` | Changes a field, with STA's checks (`STA-SDC-012`, `-013`) |
 | `delete_sta_mode sta_mode:NAME` | Deletes it and its constraints |
 

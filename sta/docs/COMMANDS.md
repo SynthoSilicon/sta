@@ -76,18 +76,22 @@ Corners, modes and scenarios are `StaCorner`, `StaMode` and `StaScenario` object
 create_sta_corner -name slow -library_names {lib_ss} -temperature 125
 create_sta_supply_voltage -corner sta_corner:slow -name VDDL -voltage 0.72
 sta_sdc_eval -mode func {}
-create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow -hold OFF
-update_sta_scenario sta_scenario:func_slow -active OFF
+create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow -hold false
+update_sta_scenario sta_scenario:func_slow -active false
+current_sta_scenario sta_scenario:func_slow
 ```
 
-`sta_read_sdc -mode m` or `sta_sdc_eval -mode m` makes a mode (no `create_sta_mode` yet:
-Layout Engine's generated creates don't apply field defaults, which it would need). With
+`create_sta_mode -name m`, `sta_read_sdc -mode m` or `sta_sdc_eval -mode m` makes a
+mode. A corner defaults to process 1 and 25 C at the libraries' own voltage; a scenario
+to setup, hold and design-rule checks, active. With
 no scenario defined, the `default` mode, corner (every loaded library) and
 scenario are made on first use, so a single-corner flow needs none of these. A
 scenario must name a mode and corner that exist (`STA-SCN-001`); a mode or corner a
-scenario uses can't be deleted (`STA-SCN-003`). `current_sta_mode` and
-`current_sta_scenario` wait for a Layout Engine fix: on a root-level class,
-`has_current_access` makes `get_<type>` return only the current object.
+scenario uses can't be deleted (`STA-SCN-003`). `current_sta_mode` sets the
+mode that constraint gets without `-of` (`get_sta_clocks`) and short tokens
+(`sta_clock:CLK`) use; with none set, those gets list nothing, so name the mode
+(`get_sta_clocks -of sta_mode:func`). `current_sta_scenario` sets the scenario computed
+properties read. `get_sta_modes` and `get_sta_scenarios` list every one.
 
 ### sta_set_active_scenarios
 

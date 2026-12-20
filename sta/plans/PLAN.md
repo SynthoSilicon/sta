@@ -1478,8 +1478,8 @@ sets the whole active list at once.
   per scenario. Sharing delay calc between scenarios with equal (corner, relevant mode
   settings) is a later, benchmark-driven optimization (STA-140).
 - Commands: the generated `create_`, `update_`, `delete_` and `get_sta_corners`,
-  `…_modes`, `…_scenarios`, `…_supply_voltages`; `current_sta_scenario` (which scenario
-  computed properties read, §3.5.3; LE-8); `sta_set_active_scenarios`;
+  `…_modes`, `…_scenarios`, `…_supply_voltages`; `current_sta_mode` and
+  `current_sta_scenario` (which scenario computed properties read, §3.5.3; LE-8); `sta_set_active_scenarios`;
   `sta_report_scenarios`. A mode or corner that a scenario uses can't be deleted (STA's
   delete check refuses it, LE-6).
 
@@ -1498,17 +1498,16 @@ How STA-040 builds it:
 - The change tracker flags `scenarios_changed`; corners and supply voltages invalidate
   as `rebind`, scenarios as `everything` (§5.12).
 - RC corners are named the same way (`rc_corner_early`/`_late`), resolved by STA-041.
-- Layout Engine's generated `create_` commands don't apply a field's `default` (an
-  omitted bool is false, even an optional one; an omitted number is required). So the
-  corner's PVT fields are optional, unset meaning the default (`model::pvt`), the
-  scenario's `setup`/`hold`/`drv`/`active` are optional `StaSwitch` fields (`ON`/`OFF`,
-  unset meaning on; `model::analyses`, `model::is_active`), and `create_sta_mode`
-  stays off (modes come from `sta_read_sdc`/`sta_sdc_eval -mode`) until Layout Engine
-  applies defaults (layout_engine #463).
-- `current_sta_mode`/`current_sta_scenario` wait too: `has_current_access` on a
-  root-level class scopes its own `get_<type>` (no `-of`) to the current object, so
-  `get_sta_modes` returns nothing until one is set. STA-090 needs
-  `current_sta_scenario`; add `has_current_access` back when layout_engine #464 is fixed.
+- Defaults are the schema's (`default=`, applied by the generated `create_` and data
+  structs since layout_engine #463): process 1, temperature 25 C, every analysis on
+  but `si`/`noise`, active. A corner's `voltage` is optional, unset meaning the
+  libraries' own (`update_sta_corner -voltage {}` unsets it); `rc_corner_early`/`_late`
+  likewise. `create_sta_mode` makes a mode with SDC's default units.
+- StaMode and StaScenario have `has_current_access` (layout_engine #464):
+  `current_sta_mode` scopes the constraint gets without `-of` (none when no mode is
+  current, as LE's own classes do) and short tokens (`sta_clock:CLK`);
+  `current_sta_scenario` is the scenario computed properties read (STA-090).
+  `get_sta_modes`/`get_sta_scenarios` list every one. STA never sets either itself.
 
 ### 5.6 Parasitics (STA-041…043)
 
@@ -2767,7 +2766,9 @@ These go in `SynthoSilicon/layout_engine` as issues, each with an LE PR and a re
 (`rev` with `allow_unsigned`, §8), and the interims below are not needed: each STA issue
 uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fields
 (#451) are merged too; STA-006 pins 90161d0. LE-12 (#454) is merged as well; STA-011
-pins 72a6d86.
+pins 72a6d86. STA-040 pins 69ad3d7, with field defaults in creates (#463), root-level
+current objects (#464), unset optional fields read and cleared as `{}` (#468, #470)
+and bare bool filters (#456).
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
