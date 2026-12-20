@@ -224,13 +224,14 @@ sta/
     util/               units, messages, errors, interning, glob/regexp, Tcl-list codec,
                         parallel layer, table interpolation, statistics, sparse solvers
     liberty/            lexer, parser, builder (writes Sta* library objects), compiled
-                        library cache, functions, CCS, LVF, noise, MV attrs
+                        library cache, functions, CCS, LVF, noise, MV attrs (moves to
+                        the liberty extension in STA-018, §3.6)
     netlist/            flat netlist, linker, names and indexes, LE id mapping
     graph/              timing graph, builder, levelizer and loop breaking
     sdc/                command table, argument parser, object queries, filters,
                         commands_*.cpp (write constraint objects), compiler, writer
-    upf/                command table (writes power-intent objects), supply resolution,
-                        power states
+    upf/                supply resolution and power states (the reader and its classes
+                        are the upf extension's, §3.6)
     scenario/           corners, modes, scenarios (compiled from their objects)
     parasitics/         reading NetParasitics, moments/reduction, SPEF, estimators
     delaycalc/          NLDM, Ceff, wire delay, CCS, port drive, annotations
@@ -517,6 +518,49 @@ report_properties [get_sta_scenarios func_ss]
 Computing is `sta_update_timing`; reading is LE's generated `get_sta_<type>s` and
 `get_properties`; printing is `sta_report_*` (naming rule in §4.9).
 
+### 3.6 Shared extensions and connectivity (STA-018, STA-023, STA-130)
+
+Libraries, power intent and connectivity are not only STA's: power analysis, placement,
+synthesis and ECO tools, extraction and IR drop read them too. So each moves to where
+every tool can reach it, and STA becomes one of its users:
+
+- **Connectivity → Layout Engine core (LE-13, layout_engine #481).** LE gives a cached,
+  immutable snapshot of a top Design's connectivity across hierarchy: leaf occurrences,
+  merged nets (a canonical name and occurrence, the other segments as aliases, the leaf
+  pins and top ports on each) and the Placement of each leaf, with dense indices. The
+  caller says which Designs are leaves. STA-023 rebuilds §5.2's `link()` on it.
+- **Liberty → the `liberty` extension** (its own repository, proposed
+  `SynthoSilicon/liberty`; prefix `liberty`; STA-018). It takes §5.1 whole:
+  - the parser, builder and compiled model;
+  - the library classes, renamed by the prefix rule (`StaLibCell` → `LibertyCell`,
+    `sta_lib_cell:LIB/CELL` → `liberty_cell:LIB/CELL`);
+  - `sta_read_liberty` and `sta_report_lib`, renamed to its own commands;
+  - its messages, the test-data generator and libraries of §7.1, and the Nangate45
+    benchmarks;
+  - the Liberty notes of §0 and §12.
+
+  Its compiled model (`liberty::CompiledLibraries`) is its public C++ API, reached per
+  session through `ctx.other("liberty")`. Its test libraries install as the
+  extension's `resources`, so dependents' tests read them. STA keeps what is about
+  timing: binding cells to the netlist (§5.2), corners naming libraries (§5.5), and
+  everything that reads the compiled model.
+- **UPF → the `upf` extension** (its own repository, proposed `SynthoSilicon/upf`; prefix
+  `upf`; STA-130). It holds the power-intent classes of §3.5.2 (renamed `Upf*`) and
+  §5.11.1's interpreter and reader. STA keeps supply resolution, power states in
+  scenarios and multi-voltage timing (§5.11.2–§5.11.6), which need Liberty's pg_pins and
+  the flat netlist. SDC's own multi-voltage commands (`set_level_shifter_strategy` and
+  so on, STA-035) stay in STA's SDC.
+
+STA lists both extensions in `[dependencies]` (`le_extension.toml`). The project adds
+them by GitHub pin in CI (`le add --github … --rev`) and by `path` to a sibling
+checkout for development. A saved STA class names their objects (a corner's
+libraries, a mode's power state) rather than referencing them, as it does today.
+
+**Order.** None of this changes the open stack (STA-020…STA-040). STA-018 comes right
+after it merges, before STA-041 and STA-050 add more uses of the library classes: one
+pull request with one rebuild renames them everywhere. STA-023 follows LE-13, and
+STA-130 starts the `upf` extension when M13 begins.
+
 ---
 
 ## 4. Cross-cutting conventions
@@ -712,6 +756,9 @@ Measured so far (Release build, x86_64 under WSL2):
 ## 5. Component designs
 
 ### 5.1 Liberty (STA-010…017)
+
+All of §5.1 moves to the `liberty` extension in STA-018 (§3.6). Its classes and commands
+are renamed there; the design stays as written.
 
 #### 5.1.1 Lexer and parser (STA-010)
 
@@ -1049,6 +1096,13 @@ How STA-017 builds it:
   STA-031.
 
 ### 5.2 Netlist adaptor (STA-020)
+
+STA-020 flattens the design itself. STA-023 rebuilds `FlatNetlist::link()` on Layout
+Engine's connectivity snapshot (LE-13, §3.6): the hierarchy walk, net merging, occurrence
+mappings and Placement matching come from LE, and `link()` keeps only the Liberty
+binding (the leaf rule, cells and pins, pg_pins, black boxes). `FlatNetlist`'s
+interface stays, so the graph and SDC code don't change. A merged net's canonical
+occurrence is the one `NetParasitics` uses.
 
 - **Top design.** `sta_link ?-top design_token?`. The default is the current Layout's
   Design, else the current Schematic's. It needs a Schematic: a DEF-only design has no
@@ -2119,6 +2173,10 @@ See §5.16.6.
 
 #### 5.11.1 Reading UPF (STA-130)
 
+This reader and the power-intent classes are built in the `upf` extension (§3.6); its
+commands take that extension's prefix. The design below stands; "the flat netlist" is LE's
+connectivity snapshot (LE-13).
+
 - Same interpreter mechanism as SDC (§5.4.1), one interpreter for the design:
   `sta_read_upf file` and `sta_upf_eval script`. Each command creates or updates
   power-intent objects (§3.5.2, children of the one `StaPowerIntent`); a file is one undo
@@ -2789,6 +2847,7 @@ small, local interims, listed below.
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
+| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, until STA-023 |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
@@ -3029,9 +3088,9 @@ LE: LE-6, LE-4, LE-7, LE-10, LE-8 (all before STA-006); then LE-1, LE-9 (needs L
 M0: STA-001 → {STA-002, STA-003, STA-005}; STA-003 → STA-004;
     STA-006 (needs 001 and LE-4, LE-6, LE-7, LE-8, LE-10)
 M1: STA-010 → STA-011 (needs 006) → {STA-012, STA-013, STA-014, STA-015, STA-016} → STA-017
-M2: STA-020 (needs 017) → STA-021 → STA-022
+M2: STA-020 (needs 017) → STA-021 → STA-022 ; STA-023 (needs 022 and LE-13)
 M3: STA-030 (needs 003, 006) → STA-031 (needs 020) → {STA-032, STA-033, STA-034, STA-035} → STA-036
-M4: STA-040 (needs 017, 030) → STA-041 → {STA-042, STA-043}
+M4: STA-040 (needs 017, 030) → STA-018 (the liberty extension, §3.6) → STA-041 → {STA-042, STA-043}
 M5: STA-050 (needs 021, 040, 041) → STA-051 → {STA-052, STA-053}
 M6: STA-060 (needs 050, 032) → STA-061 → STA-062 → {STA-063, STA-064, STA-065, STA-067} → STA-066 (needs 067) ; STA-068 after 062
 M7: STA-070 (needs 062, 067) → {STA-069, STA-071} → STA-072 ; STA-073 (needs 069; LE-5)
@@ -3040,7 +3099,7 @@ M9: STA-090 → STA-091 → STA-092
 M10: STA-100 (needs 091; LE-2/LE-3 for the consumer test)
 M11: STA-110 → {STA-111, STA-112} → STA-113 ; STA-114 (needs 111, 112, 066)
 M12: STA-120 → STA-121 → {STA-122, STA-123} → STA-124 (needs 084)
-M13: STA-130 → STA-131 → STA-132 → STA-133 (needs 134) ; STA-134 (needs 017, 086)
+M13: STA-130 (the upf extension, §3.6) → STA-131 → STA-132 → STA-133 (needs 134) ; STA-134 (needs 017, 086)
 M14: STA-140, STA-141, STA-142 (continuous; close at the end)
 ```
 
@@ -3137,6 +3196,13 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
 - Acceptance: a `time` field set from Tcl as `1.5` with user units ns stores `1.5e-9`,
   reads back `1.5`, and `-filter {.t < 2}` matches it; changing the units changes the
   display, not the stored value.
+
+**LE-13 · Flat connectivity across hierarchy** · M2 · layout-engine (layout_engine #481)
+- Scope: §6 LE-13.
+- Acceptance: on a design instantiating a module twice, each occurrence has its own leaf
+  pins and merged nets; a net crossing two hierarchy levels is one merged net named
+  after its highest segment; a caller's leaf set stops at a Design with a Schematic; an
+  edit to the netlist gives a new snapshot, and no edit gives the same one.
 
 #### M0 Foundations
 
@@ -3255,6 +3321,17 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   tokens) as serially; Tcl tests for the commands, errors, and generic access
   (`get_sta_lib_cells -filter {.area > 1}`); the Nangate45 import benchmark of §4.8.
 
+**STA-018 · Move Liberty into the `liberty` extension** · M4 · area:liberty · depends STA-040
+- Scope: §3.6. A new repository and extension (prefix `liberty`) takes §5.1's code,
+  classes, commands, messages, test-data generator and libraries, benchmarks and
+  docs, and the Liberty notes of §0 and §12. STA depends on it and renames every use
+  in one pull request. `sta_read_liberty -corner/-min/-max` goes: the new read command
+  returns its libraries, and `update_sta_corner` lists them.
+- Acceptance: the `liberty` extension's own tests pass in its repository. `le test sta`
+  passes with STA depending on it by GitHub pin; no `StaLib*` class, `sta_lib_*` token
+  or Liberty parser code is left in STA. Two extensions in one project share one copy
+  of the libraries.
+
 #### M2 Netlist and graph
 
 **STA-020 · Flat netlist adaptor and `sta_link`** · M2 · area:netlist · depends STA-017
@@ -3276,6 +3353,13 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Acceptance: levels on fixtures; the `loop` fixture breaks deterministically and is
   reported; `set_disable_timing` breaking the loop is respected (after STA-033; until then
   a unit-level edge disable).
+
+**STA-023 · Build the flat netlist on Layout Engine's connectivity** · M2 · area:netlist · depends STA-022, LE-13
+- Scope: §5.2's note on LE-13: `FlatNetlist::link()` binds Liberty cells over LE's
+  snapshot, with the same interface.
+- Acceptance: every STA-020 and later netlist, graph and SDC test passes unchanged; a
+  merged net's name and canonical occurrence match LE's; linking the Nangate45 benchmark
+  design is no slower than before (§4.8).
 
 #### M3 SDC
 
@@ -3629,11 +3713,13 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 
 #### M13 UPF and multi-voltage
 
-**STA-130 · UPF reader** · M13 · area:upf · depends STA-030, STA-020
-- Scope: §5.11.1: the power-intent classes of §3.5.2, written by UPF commands (one
-  undo step per file).
-- Acceptance: the `mv` fixture's UPF loads; scoping; unknown commands are recorded and
-  warned about once.
+**STA-130 · The `upf` extension: power-intent classes and reader** · M13 · area:upf · depends STA-030, STA-020, LE-13
+- Scope: §3.6 and §5.11.1. A new repository and extension (prefix `upf`) holds the
+  power-intent classes of §3.5.2, written by UPF commands (one undo step per file),
+  with its own interpreter. STA depends on it.
+- Acceptance: the `mv` fixture's UPF loads in the `upf` extension's own tests; scoping;
+  unknown commands are recorded and warned about once; STA reads the power intent
+  through the dependency.
 
 **STA-131 · Supply resolution** · M13 · area:upf · depends STA-130, STA-016
 - Scope: §5.11.2.
