@@ -188,6 +188,17 @@ expect "group defaults" [get_properties [get_sta_path_groups -of sta_mode:clk] .
 expect "reset_path" [sta_sdc_eval -mode clk {reset_path -from d}] 1
 expect "reset leaves the group" [llength [get_sta_exceptions -of sta_mode:clk]] 1
 
+# Conditions (STA-035): recorded settings, queried with the generated commands.
+sta_sdc_eval -mode clk {
+    set_operating_conditions -analysis_type bc_wc typical
+    set_voltage 0.9 -object_list VDD
+    set_max_area 500
+}
+expect "analysis type recorded" [get_properties [get_sta_operating_conditions -of sta_mode:clk] .analysis_type] BC_WC
+expect "voltage" [get_properties [get_sta_voltages -of sta_mode:clk] .value] 0.9
+expect "area" [get_properties [get_sta_design_limits -of sta_mode:clk] .kind] MAX_AREA
+expect_error "unknown condition" {*STA-SDC-052*} { sta_sdc_eval -mode clk {set_operating_conditions nope} }
+
 foreach path [concat [list $good $bad $tclbad $gz] $cleanup] {
     file delete $path
 }
