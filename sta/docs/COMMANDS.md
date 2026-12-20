@@ -161,6 +161,68 @@ result: one undo step, all or nothing. Variables and procs it defines stay there
 | `current_design ?name?` | With a name, checks that it is the linked design and records it; returns the current design's name |
 | `current_instance ?path?` | Makes names relative to a hierarchical instance: a path relative to the current one, from the top if it starts with the separator, `..` for the parent; none for the top. Returns the instance's full name |
 
+### Objects
+
+The `get_*` and `all_*` commands return a collection: a Tcl list of LE tokens
+(`instance:u1/u2`, `pin:u1/A`, `port:clk`, `net:n1`, `sta_library:LIB`,
+`sta_lib_cell:LIB/CELL`, `sta_lib_pin:LIB/CELL/PIN`), so a result also works with
+LE's own commands (`get_properties`). Netlist objects come from the linked design
+(error `STA-SDC-021` without one).
+
+| Command | |
+|---|---|
+| `get_cells ?options? ?patterns?` | Leaf and hierarchical instances |
+| `get_pins ?options? ?-leaf? ?patterns?` | Leaf pins (`u1/A`) and hierarchical instances' pins, or only leaf pins with `-leaf` |
+| `get_nets ?options? ?patterns?` | Net segments: a net at each level of hierarchy it crosses is a segment with its own name (`u_mid1/n1`) |
+| `get_ports ?options? ?patterns?` | The top design's ports (whatever the current instance) |
+| `get_libs`, `get_lib_cells`, `get_lib_pins` | Loaded libraries, `LIB/CELL` (or `CELL` in any library), `LIB/CELL/PIN` (or `CELL/PIN`) |
+| `all_inputs ?-filter e?`, `all_outputs ?-filter e?` | Input (or output) and inout ports |
+| `all_registers ?-cells? ?-data_pins? ?-clock_pins? ?-async_pins? ?-output_pins? ?-level_sensitive? ?-edge_triggered? ?-master_slave? ?-filter e?` | Leaf flip-flops and latches (not clock gates), or their pins of a role: clock (a `clock` pin, or the related pin of an edge or check arc), data (constrained by setup or hold), asynchronous (preset, clear, recovery, removal) and outputs |
+
+Options of the `get_*` commands:
+
+| Option | |
+|---|---|
+| `patterns` | Names or globs; none means `*`. A pattern is a path from the current instance (`current_instance`), or from the top if it starts with the separator. A glob's `*` stays within one hierarchy level. A bus bit (`{d[3]}`) is found by its name first |
+| `-hierarchical` | Match against the name relative to every level below the current instance (`-hier u_ff` finds every `.../u_ff`) |
+| `-hsc sep` | The hierarchy separator for this command's patterns |
+| `-regexp` | Patterns are regular expressions, anchored at both ends; they may cross levels |
+| `-nocase` | Case-insensitive |
+| `-of_objects objects` | Objects related to these instead of patterns: cells of pins or nets; pins of cells or nets; nets of cells, pins or ports; ports of nets; library cells of cells or library pins; library pins of pins or library cells; libraries of library cells |
+| `-exact` | Extension: no glob characters |
+| `-quiet` | Extension: no warning (`STA-SDC-028`) when nothing matches |
+| `-filter expr` | Extension: keep the objects for which `expr` holds (below) |
+
+Only `-hierarchical`, `-hsc`, `-regexp`, `-nocase` and `-of_objects` are SDC 2.2's.
+Exact names (no glob, no `-regexp`, `-hierarchical` or `-nocase`) are hashed
+lookups.
+
+**Filters.** `expr := term ((&& | ||) term)*`, `term := !term | (expr) | attr op
+value`, with `op` one of `== != < <= > >= =~ !~`; `&&` binds tighter than `||`. An
+attribute may be written bare or after `@` or `.`; a value is a word or a `"quoted
+string"`. `=~` and `!~` match a glob; booleans compare with `true`/`false`/`1`/`0`.
+A comparison with an attribute that has no value is false, except `!=` and `!~`.
+An attribute the class doesn't have is error `STA-SDC-026`.
+
+| Class | Attributes (besides `full_name`, `name`, `object_class`) |
+|---|---|
+| cell | `ref_name` (cell or design name), `lib_cell`, `library`, `is_hierarchical`, `is_black_box`, `area`, `dont_use`, `is_sequential`, `is_register`, `is_latch`, `is_clock_gating`, `is_level_shifter`, `is_isolation_cell`, `is_retention_cell`, `is_always_on` |
+| pin | `direction` and `pin_direction` (`in`, `out`, `inout`, `internal`), `is_port`, `is_hierarchical`, `is_clock`, `lib_pin_name`, `cell_name`, `net_name` |
+| port | `direction`, `pin_direction`, `is_port`, `is_hierarchical`, `net_name` |
+| lib_cell | `area`, `library` and the cell flags above |
+| lib_pin | `direction`, `pin_direction`, `is_clock`, `library`, `lib_cell` |
+
+**Implicit objects.** A constraint's object argument may give names instead of
+tokens; each is looked up exactly, from the current instance, as a port, then a
+pin, a cell, a net, then a library object, keeping the classes the argument takes.
+A name of two classes uses the first and warns (`STA-SDC-024`).
+
+**Collections.** `sizeof_collection c`, `foreach_in_collection var c body`,
+`add_to_collection ?-unique? c objects`, `remove_from_collection c objects`,
+`copy_collection c`, `index_collection c i`, `get_object_name c` and
+`query_objects c` (full names, with the mode's separator), `get_attribute ?-quiet?
+c attr` (one value per object) and `filter_collection c expr`.
+
 Synthesis-only commands are accepted with any arguments, reported once each as
 `STA-SDC-020` and ignored: `set_dont_touch`, `set_dont_touch_network`,
 `set_dont_use`, `set_ideal_net`, `set_fix_hold`, `set_fix_multiple_port_nets`,

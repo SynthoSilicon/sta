@@ -621,6 +621,15 @@ and rolls back on error. A constraint class is made with `constraint_class()` in
 `incremental::is_constraint_class`, takes `context.next_sequence()` and gets an
 update check.
 
+SDC objects (STA-031, plan §5.4.3): `src/sdc/objects.hpp`. A constraint
+command takes its object arguments with `sdc::objects(context, words, KindSet{...})`
+(tokens or implicit names, in the plan's lookup order) and gets `ObjectRef`s
+(indices into the linked netlist and compiled libraries; a net is a segment:
+`a` the flat net, `b` the segment). `token`/`resolve` convert to and from LE
+tokens, `attribute` reads the filter attributes, `Filter` (`src/sdc/filter.hpp`)
+parses `-filter`. Tests without Tcl substitute nested `[get_*]` themselves
+(`tests/unit/sdc_objects_test.cpp`'s fixture).
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

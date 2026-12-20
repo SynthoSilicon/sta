@@ -62,6 +62,7 @@ int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, 
         sta::sdc::SdcContext context(view, *id, engine->linked_netlist(), &engine->messages(), source);
         if (*version)
             context.set_sdc_version(version);
+        context.set_libraries(engine->libraries(view.root()));
         result = sta::sdc::exec(sta::sdc::sdc_commands(), context, std::string_view(cmdline));
         if (!result)
             view.fail();

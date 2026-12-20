@@ -235,6 +235,42 @@ proc ::sta::_sdc_interp {mode} {
         # An unknown command goes through the table too: an error, or with
         # -continue_on_error a warning.
         interp alias $child unknown {} ::sta::_sdc_dispatch $mode $child
+        # Collections are Tcl lists of tokens (plan §4.9).
+        interp eval $child {
+            proc sizeof_collection {collection} { llength $collection }
+            proc foreach_in_collection {var collection body} {
+                uplevel 1 [list foreach $var $collection $body]
+            }
+            proc add_to_collection {args} {
+                set unique [expr {[lindex $args 0] eq "-unique"}]
+                if {$unique} { set args [lrange $args 1 end] }
+                if {[llength $args] != 2} {
+                    error "add_to_collection ?-unique? collection objects"
+                }
+                set out [concat [lindex $args 0] [lindex $args 1]]
+                if {$unique} {
+                    set seen [dict create]
+                    set kept {}
+                    foreach item $out {
+                        if {![dict exists $seen $item]} {
+                            dict set seen $item 1
+                            lappend kept $item
+                        }
+                    }
+                    set out $kept
+                }
+                return $out
+            }
+            proc remove_from_collection {collection objects} {
+                set out {}
+                foreach item $collection {
+                    if {[lsearch -exact $objects $item] < 0} { lappend out $item }
+                }
+                return $out
+            }
+            proc copy_collection {collection} { return $collection }
+            proc index_collection {collection index} { lindex $collection $index }
+        }
     }
     return $child
 }

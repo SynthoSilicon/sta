@@ -33,6 +33,7 @@ namespace sta::sdc
         }
 
         le::ext::WriteView &view() { return view_; }
+        const le::ext::WriteView &view() const { return view_; }
         const le::Root &root() const { return view_.root(); }
         le::StaModeId mode() const { return mode_; }
         const le::StaModeData &mode_data() const { return *view_.root().get_sta_mode(mode_); }
@@ -40,6 +41,12 @@ namespace sta::sdc
         util::UserUnits units() const;
         /// @brief The linked netlist; null when no design was linked.
         const netlist::FlatNetlist *netlist() const { return netlist_.get(); }
+        /// @brief The loaded libraries: those set, else the netlist's; may be null.
+        const liberty::CompiledLibraries *libraries() const
+        {
+            return libraries_ ? libraries_.get() : netlist_ ? &netlist_->libraries() : nullptr;
+        }
+        void set_libraries(std::shared_ptr<const liberty::CompiledLibraries> libraries) { libraries_ = std::move(libraries); }
         /// @brief file:line of the command, or empty (interactive).
         const std::string &source() const { return source_; }
         /// @brief The sdc_version the file declares (set_sdc_version), else the mode's.
@@ -57,6 +64,7 @@ namespace sta::sdc
         util::MessageLog *messages_;
         std::string source_;
         std::string sdc_version_;
+        std::shared_ptr<const liberty::CompiledLibraries> libraries_;
     };
 
     using Handler = std::function<Result<std::string>(const ParsedArgs &, SdcContext &)>;
@@ -94,4 +102,6 @@ namespace sta::sdc
     const CommandTable &sdc_commands();
     /// @brief The general commands and synthesis-only ignore list (STA-030).
     void register_general(CommandTable &table);
+    /// @brief The object queries and collection commands (STA-031).
+    void register_objects(CommandTable &table);
 }
