@@ -245,6 +245,162 @@ namespace sta::graph
         tombstones_ = 0;
     }
 
+    bool TimingGraph::is_delay_edge(EdgeId edge, std::span<const std::uint8_t> disabled) const
+    {
+        const Edge &e = edges_[edge];
+        return !e.removed && !e.latch_d_q && !e.loop_break && !(edge < disabled.size() && disabled[edge]);
+    }
+
+    namespace
+    {
+        // Strongly connected components with more than one vertex, or one
+        // with an edge to itself, over the edges `usable` allows (iterative
+        // Tarjan). Each component's vertices are sorted.
+        template <typename Graph, typename Usable>
+        std::vector<std::vector<VertexId>> cycles(const Graph &graph, std::size_t vertex_count, Usable usable)
+        {
+            constexpr std::uint32_t unvisited = none;
+            std::vector<std::uint32_t> index(vertex_count, unvisited), low(vertex_count, 0);
+            std::vector<std::uint8_t> on_stack(vertex_count, 0);
+            std::vector<VertexId> stack;
+            std::vector<std::vector<VertexId>> out;
+            std::uint32_t next = 0;
+            struct Frame
+            {
+                VertexId v;
+                std::vector<VertexId> successors;
+                std::size_t i;
+            };
+            std::vector<Frame> frames;
+            for (VertexId root = 0; root < vertex_count; ++root)
+            {
+                if (index[root] != unvisited)
+                    continue;
+                auto enter = [&](VertexId v)
+                {
+                    index[v] = low[v] = next++;
+                    stack.push_back(v);
+                    on_stack[v] = 1;
+                    Frame frame{v, {}, 0};
+                    graph.for_each_out(v, [&](EdgeId e) {
+                        if (usable(e))
+                            frame.successors.push_back(graph.edges()[e].to);
+                    });
+                    frames.push_back(std::move(frame));
+                };
+                enter(root);
+                while (!frames.empty())
+                {
+                    Frame &frame = frames.back();
+                    if (frame.i < frame.successors.size())
+                    {
+                        const VertexId w = frame.successors[frame.i++];
+                        if (index[w] == unvisited)
+                            enter(w);
+                        else if (on_stack[w])
+                            low[frame.v] = std::min(low[frame.v], index[w]);
+                        continue;
+                    }
+                    const VertexId v = frame.v;
+                    const bool self = std::ranges::find(frame.successors, v) != frame.successors.end();
+                    frames.pop_back();
+                    if (!frames.empty())
+                        low[frames.back().v] = std::min(low[frames.back().v], low[v]);
+                    if (low[v] != index[v])
+                        continue;
+                    std::vector<VertexId> component;
+                    VertexId w;
+                    do
+                    {
+                        w = stack.back();
+                        stack.pop_back();
+                        on_stack[w] = 0;
+                        component.push_back(w);
+                    } while (w != v);
+                    if (component.size() > 1 || self)
+                    {
+                        std::ranges::sort(component);
+                        out.push_back(std::move(component));
+                    }
+                }
+            }
+            return out;
+        }
+    }
+
+    void TimingGraph::levelize(std::span<const std::uint8_t> disabled, util::MessageLog *messages)
+    {
+        for (Edge &edge : edges_)
+            edge.loop_break = false;
+        loop_breaks_.clear();
+        auto usable = [&](EdgeId e) { return is_delay_edge(e, disabled); };
+
+        // Break loops until there are none: each pass breaks one edge per
+        // component, the lowest-id edge entering its lowest-id vertex from inside.
+        for (;;)
+        {
+            const auto components = cycles(*this, vertices_.size(), usable);
+            if (components.empty())
+                break;
+            for (const std::vector<VertexId> &component : components)
+            {
+                const VertexId lowest = component.front();
+                EdgeId chosen = none;
+                for_each_in(lowest, [&](EdgeId e) {
+                    if (usable(e) && std::ranges::binary_search(component, edges_[e].from))
+                        chosen = std::min(chosen, e);
+                });
+                edges_[chosen].loop_break = true;
+                loop_breaks_.push_back(LoopBreak{.edge = chosen, .vertices = component});
+                if (messages)
+                {
+                    std::string pins;
+                    for (std::size_t i = 0; i < component.size() && i < 10; ++i)
+                        pins += (i ? ", " : "") + netlist_->pin_name(vertices_[component[i]].pin);
+                    if (component.size() > 10)
+                        pins += ", ...";
+                    messages->report("STA-GRF-005", util::Severity::warning,
+                                     std::format("combinational loop through {} pins ({}) broken at {} -> {}", component.size(), pins,
+                                                 netlist_->pin_name(vertices_[edges_[chosen].from].pin),
+                                                 netlist_->pin_name(vertices_[edges_[chosen].to].pin)));
+                }
+            }
+        }
+
+        // Kahn: a vertex's level is the longest path to it from a source.
+        std::vector<std::uint32_t> pending(vertices_.size(), 0);
+        for (EdgeId e = 0; e < edges_.size(); ++e)
+            if (usable(e))
+                ++pending[edges_[e].to];
+        level_.assign(vertices_.size(), 0);
+        std::vector<VertexId> ready;
+        for (VertexId v = 0; v < vertices_.size(); ++v)
+            if (pending[v] == 0)
+                ready.push_back(v);
+        for (std::size_t i = 0; i < ready.size(); ++i)
+        {
+            const VertexId v = ready[i];
+            for_each_out(v, [&](EdgeId e) {
+                if (!usable(e))
+                    return;
+                const VertexId to = edges_[e].to;
+                level_[to] = std::max(level_[to], level_[v] + 1);
+                if (--pending[to] == 0)
+                    ready.push_back(to);
+            });
+        }
+        std::uint32_t levels = 0;
+        for (std::uint32_t l : level_)
+            levels = std::max(levels, l + 1);
+        make_csr(levels, vertices_.size(), [&](std::uint32_t v) { return level_[v]; }, level_offsets_, level_vertices_,
+                 [](std::uint32_t) { return true; });
+    }
+
+    std::span<const VertexId> TimingGraph::level_vertices(std::uint32_t level) const
+    {
+        return std::span<const VertexId>(level_vertices_).subspan(level_offsets_[level], level_offsets_[level + 1] - level_offsets_[level]);
+    }
+
     std::vector<CornerBinding> bind_corners(const TimingGraph &graph,
                                             const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages)

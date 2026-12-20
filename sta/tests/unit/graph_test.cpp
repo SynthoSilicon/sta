@@ -265,3 +265,156 @@ TEST(Graph, EngineKeepsTheGraph)
     EXPECT_EQ(engine->graph(view)->get(), g->get());
     EXPECT_EQ((*g)->stats().cell_edges, 4u);
 }
+
+namespace
+{
+    std::uint32_t level_of(const TimingGraph &g, std::string_view pin, bool driver_side = false)
+    {
+        return g.level(g.vertex(g.netlist().find_pin(pin), driver_side));
+    }
+}
+
+// Levels are the longest path from a source, bucketed in id order.
+TEST(Levelize, Chain)
+{
+    DesignFixture f("chain");
+    auto g = build(f);
+    ASSERT_TRUE(g);
+    g->levelize();
+    EXPECT_TRUE(g->loop_breaks().empty());
+    EXPECT_EQ(g->level_count(), 10u);
+    const char *order[] = {"in", "u1/A", "u1/Z", "u2/A", "u2/Z", "u3/A", "u3/Z", "u4/A", "u4/Z", "out"};
+    for (std::uint32_t l = 0; l < 10; ++l)
+    {
+        EXPECT_EQ(level_of(*g, order[l]), l) << order[l];
+        ASSERT_EQ(g->level_vertices(l).size(), 1u);
+        EXPECT_EQ(g->level_vertices(l)[0], g->vertex(g->netlist().find_pin(order[l])));
+    }
+}
+
+// Check arcs don't level: a flop's D waits for its data only; reconvergent
+// paths take the longest.
+TEST(Levelize, Reg2Reg)
+{
+    DesignFixture f("reg2reg");
+    auto g = build(f);
+    ASSERT_TRUE(g);
+    g->levelize();
+    EXPECT_EQ(level_of(*g, "clk"), 0u);
+    EXPECT_EQ(level_of(*g, "ckb/Z"), 2u);
+    EXPECT_EQ(level_of(*g, "r1/CK"), 3u);
+    EXPECT_EQ(level_of(*g, "r1/Q"), 4u);  // CK->Q; RN->Q is shorter
+    EXPECT_EQ(level_of(*g, "r2/D"), 1u);
+    EXPECT_EQ(level_of(*g, "g1/Z"), 6u);  // q1 and q2 at 4, g1 inputs at 5
+    EXPECT_EQ(level_of(*g, "g2/A1"), 7u);
+    EXPECT_EQ(level_of(*g, "g2/Z"), 8u);  // via A1, the longest
+    EXPECT_EQ(level_of(*g, "r3/D"), 9u);
+    EXPECT_EQ(level_of(*g, "tie/Z"), 0u);
+    std::size_t total = 0;
+    for (std::uint32_t l = 0; l < g->level_count(); ++l)
+        total += g->level_vertices(l).size();
+    EXPECT_EQ(total, g->vertices().size());
+}
+
+// A latch's D->Q edge doesn't level: Q starts from G.
+TEST(Levelize, LatchDataEdgesAreSkipped)
+{
+    DesignFixture f("latchy");
+    auto g = build(f);
+    ASSERT_TRUE(g);
+    g->levelize();
+    EXPECT_TRUE(g->loop_breaks().empty());
+    EXPECT_EQ(level_of(*g, "la/G"), 3u);  // clk, ckinv/A, ckinv/Z, la/G
+    EXPECT_EQ(level_of(*g, "la/D"), 5u);  // clk, r0/CK, r0/Q, b0/A, b0/Z, la/D
+    EXPECT_EQ(level_of(*g, "la/Q"), 4u);  // from G only: D->Q doesn't count
+}
+
+// The loop fixture: broken at the lowest-id edge into the lowest-id vertex
+// of the loop, the same every time, and reported.
+TEST(Levelize, LoopIsBrokenDeterministically)
+{
+    for (int round = 0; round < 3; ++round)
+    {
+        DesignFixture f("loop");
+        auto g = build(f);
+        ASSERT_TRUE(g);
+        sta::util::MessageLog messages;
+        g->levelize({}, &messages);
+        ASSERT_EQ(g->loop_breaks().size(), 1u);
+        const auto &broken = g->loop_breaks()[0];
+        const auto &edge = g->edges()[broken.edge];
+        EXPECT_TRUE(edge.loop_break);
+        EXPECT_EQ(g->netlist().pin_name(g->vertices()[edge.from].pin), "g2/Z");
+        EXPECT_EQ(g->netlist().pin_name(g->vertices()[edge.to].pin), "g1/B");
+        EXPECT_EQ(broken.vertices.size(), 4u);
+        ASSERT_EQ(messages.counts().size(), 1u);
+        EXPECT_EQ(messages.counts()[0].id, "STA-GRF-005");
+        EXPECT_EQ(level_of(*g, "g1/B"), 0u);
+        EXPECT_EQ(level_of(*g, "g1/Z"), 2u);
+        EXPECT_EQ(level_of(*g, "out"), 5u);
+    }
+}
+
+// A disabled edge that already breaks the loop wins: nothing else breaks.
+TEST(Levelize, DisabledEdgeBreaksTheLoop)
+{
+    DesignFixture f("loop");
+    auto g = build(f);
+    ASSERT_TRUE(g);
+    std::vector<std::uint8_t> disabled(g->edges().size(), 0);
+    const auto g2a = g->vertex(g->netlist().find_pin("g2/A"));
+    for (EdgeId e : g->out_edges(g2a))
+        disabled[e] = 1;  // the inverter's arc
+    sta::util::MessageLog messages;
+    g->levelize(disabled, &messages);
+    EXPECT_TRUE(g->loop_breaks().empty());
+    EXPECT_TRUE(messages.counts().empty());
+    EXPECT_EQ(level_of(*g, "g2/Z"), 0u);
+    EXPECT_EQ(level_of(*g, "g1/Z"), 2u);
+    // Relevelizing without the disable breaks it again.
+    g->levelize();
+    EXPECT_EQ(g->loop_breaks().size(), 1u);
+}
+
+// Two loops sharing a vertex need two breaks, found pass by pass.
+TEST(Levelize, NestedLoopsAllBreak)
+{
+    DesignFixture f("loops", R"(module loops (a, out);
+  input a;
+  output out;
+  wire n1, n2, n3;
+  NAND2_X1 g1 (.A(n3), .B(n2), .Z(n1));
+  INV_X1 g2 (.A(n1), .Z(n2));
+  BUF_X1 g3 (.A(n1), .Z(n3));
+  BUF_X1 ob (.A(n1), .Z(out));
+endmodule
+)");
+    auto g = build(f);
+    ASSERT_TRUE(g);
+    sta::util::MessageLog messages;
+    g->levelize({}, &messages);
+    EXPECT_EQ(g->loop_breaks().size(), 2u);
+    // Acyclic now: every vertex has a level, and every delay edge goes up.
+    for (EdgeId e = 0; e < g->edges().size(); ++e)
+        if (g->is_delay_edge(e))
+            EXPECT_LT(g->level(g->edges()[e].from), g->level(g->edges()[e].to));
+}
+
+// The engine levelizes the graph it builds and reports loops once.
+TEST(Levelize, EngineLevelizes)
+{
+    DesignFixture f("loop");
+    le::ext::ExtensionContext ctx(f.session.handle(), "sta");
+    auto engine = sta::engine(ctx);
+    le::ext::ReadView view = f.session.read();
+    auto g = engine->graph(view);
+    ASSERT_TRUE(g);
+    EXPECT_TRUE((*g)->levelized());
+    EXPECT_EQ((*g)->loop_breaks().size(), 1u);
+    (void)engine->graph(view);
+    std::uint64_t reported = 0;
+    for (const auto &entry : engine->messages().counts())
+        if (entry.id == "STA-GRF-005")
+            reported = entry.count;
+    EXPECT_EQ(reported, 1u);
+}
