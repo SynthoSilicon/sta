@@ -582,6 +582,22 @@ forces it). `sta_link -top`/`-allow_black_boxes` are StaAnalysis's `top` and
 `view.read_verilog({cells.v, design.v}, true, lib)` and
 `link_unresolved_instances()` (`tests/unit/netlist_test.cpp`).
 
+Timing graph (STA-021, plan §5.3): `graph::TimingGraph::build(netlist)`
+(`src/graph/timing_graph.hpp`) makes one `Vertex` per flat pin (a
+bidirectional pin's load side, then its driver side: `vertex(pin,
+driver_side)`), cell edges (an arc enters `arc_to_vertex`, the driver side, and
+leaves `arc_from_vertex`, the load side), net edges from every driver to every
+load, and `CheckArc`s apart (`checks_at(v)`; `is_check(type)`).
+Clock-tree-path and retaining arcs make nothing. Walk edges with
+`for_each_out/for_each_in` (CSR, then insertions); `add_edge`/`remove_edge`
+use overflow lists and tombstones, and `compact()` runs past 5 % of the edges.
+`bind_corners(graph, corners)` binds each corner's cells by name and maps arcs
+by (from, to, timing_type, when, timing_sense) (`CornerBinding::enabled`); an
+empty corner list is the netlist's own binding. `engine->graph(view)` rebuilds
+the graph when the netlist was relinked. Tests share
+`tests/unit/design_fixture.hpp` (a session with the NLDM library, extra Liberty
+texts and a design).
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

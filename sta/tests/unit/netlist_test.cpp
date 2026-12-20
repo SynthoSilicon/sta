@@ -7,6 +7,8 @@
 #include "model/analysis.hpp"
 #include "netlist/flat_netlist.hpp"
 
+#include "design_fixture.hpp"
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -21,61 +23,8 @@ namespace
     using sta::netlist::Index;
     using sta::netlist::none;
 
-    const std::filesystem::path data_dir = STA_TEST_DATA_DIR;
-
-    // A session with the synthetic NLDM library and one design read from
-    // `verilog` (a fixture name or Verilog text) with cells.v, linked.
-    struct Fixture
-    {
-        le::Session session;
-        le::DesignId top;
-        le::SchematicId schematic;
-        std::shared_ptr<const sta::liberty::CompiledLibraries> libraries;
-        sta::util::MessageLog messages;
-
-        explicit Fixture(const std::string &design, const std::string &text = {})
-        {
-            le::ext::register_all();
-            sta::util::Executor executor(1);
-            const std::vector<std::string> libs{(data_dir / "liberty" / "sta_tt_0p9v_nldm.lib").string()};
-            std::string verilog = (data_dir / "verilog" / (design + ".v")).string();
-            if (!text.empty())
-            {
-                verilog = (std::filesystem::temp_directory_path() / std::format("sta_netlist_{}_{}.v", getpid(), design)).string();
-                std::ofstream(verilog) << text;
-            }
-            {
-                le::ext::WriteView view = session.write("setup");
-                auto loaded = sta::liberty::load_libraries(view, sta::liberty::build_files(executor, libs), libs);
-                EXPECT_TRUE(loaded);
-                const std::vector<std::string> files{(data_dir / "liberty" / "cells.v").string(), verilog};
-                auto read = view.read_verilog(files, true, "d_" + design);
-                EXPECT_TRUE(read) << read.error();
-                (void)view.link_unresolved_instances();
-                const le::Root &root = view.root();
-                top = root.get_design_by_name(root.get_library_by_name("d_" + design), design);
-                schematic = root.get_design_schematic(top);
-                EXPECT_TRUE(view.set_current_schematic(schematic));
-                libraries = sta::liberty::CompiledLibraries::compile(root, nullptr, true);
-            }
-            if (!text.empty())
-                std::filesystem::remove(verilog);
-        }
-
-        sta::Result<std::shared_ptr<const FlatNetlist>> link(bool allow_black_boxes = false, le::LayoutId layout = {})
-        {
-            le::ext::ReadView view = session.read();
-            return FlatNetlist::link(view.root(), libraries, {.top = top, .allow_black_boxes = allow_black_boxes, .layout = layout}, &messages);
-        }
-
-        std::uint64_t count(std::string_view id) const
-        {
-            for (const auto &entry : messages.counts())
-                if (entry.id == id)
-                    return entry.count;
-            return 0;
-        }
-    };
+    using sta::test::DesignFixture;
+    using Fixture = DesignFixture;
 
     std::vector<std::string> instance_names(const FlatNetlist &netlist, const std::vector<Index> &indices)
     {
