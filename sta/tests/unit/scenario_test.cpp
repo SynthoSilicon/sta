@@ -42,15 +42,14 @@ namespace
 TEST(Scenario, DefaultsMatchTheSchema)
 {
     const auto c = sta::model::default_corner("c");
-    const auto p = sta::model::pvt(c);
-    EXPECT_EQ(p.process, 1.0);
-    EXPECT_FALSE(p.voltage);
-    EXPECT_EQ(p.temperature, 25.0);
+    EXPECT_EQ(c.process, 1.0);
+    EXPECT_FALSE(c.voltage);
+    EXPECT_EQ(c.temperature, 25.0);
+    EXPECT_FALSE(c.rc_corner_early || c.rc_corner_late);
     EXPECT_TRUE(c.library_names.empty());
     const auto s = sta::model::default_scenario("s", {}, {});
-    const auto a = sta::model::analyses(s);
-    EXPECT_TRUE(a.setup && a.hold && a.drv && sta::model::is_active(s));
-    EXPECT_FALSE(a.si || a.noise);
+    EXPECT_TRUE(s.setup && s.hold && s.drv && s.active);
+    EXPECT_FALSE(s.si || s.noise);
 }
 
 // With no scenario, the default mode, corner and scenario are made once.

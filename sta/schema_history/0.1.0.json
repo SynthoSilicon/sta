@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "c5941385bce7ed11",
+  "fingerprint": "b913b550785c1cf4",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -2873,7 +2873,8 @@
           {
             "name": "weight",
             "kind": "scalar",
-            "type": "double"
+            "type": "double",
+            "default": 1.0
           },
           {
             "name": "critical_range",
@@ -3251,20 +3252,6 @@
         ]
       },
       {
-        "name": "StaSwitch",
-        "kind": "enum",
-        "values": [
-          {
-            "name": "ON",
-            "value": 0
-          },
-          {
-            "name": "OFF",
-            "value": 1
-          }
-        ]
-      },
-      {
         "name": "StaCorner",
         "kind": "pooled",
         "fields": [
@@ -3296,8 +3283,7 @@
             "name": "process",
             "kind": "scalar",
             "type": "double",
-            "optional": true,
-            "presence": true
+            "default": 1.0
           },
           {
             "name": "voltage",
@@ -3310,8 +3296,7 @@
             "name": "temperature",
             "kind": "scalar",
             "type": "double",
-            "optional": true,
-            "presence": true
+            "default": 25.0
           },
           {
             "name": "rc_corner_early",
@@ -3381,24 +3366,21 @@
           },
           {
             "name": "setup",
-            "kind": "enum",
-            "type": "StaSwitch",
-            "optional": true,
-            "presence": true
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
           },
           {
             "name": "hold",
-            "kind": "enum",
-            "type": "StaSwitch",
-            "optional": true,
-            "presence": true
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
           },
           {
             "name": "drv",
-            "kind": "enum",
-            "type": "StaSwitch",
-            "optional": true,
-            "presence": true
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
           },
           {
             "name": "si",
@@ -3412,10 +3394,9 @@
           },
           {
             "name": "active",
-            "kind": "enum",
-            "type": "StaSwitch",
-            "optional": true,
-            "presence": true
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
           }
         ]
       }

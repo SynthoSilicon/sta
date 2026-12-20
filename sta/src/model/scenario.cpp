@@ -21,20 +21,7 @@ namespace sta::model
         d.name = std::move(name);
         d.mode = mode;
         d.corner = corner;
-        d.setup = d.hold = d.drv = d.active = le::StaSwitch::ON;
-        d.si = d.noise = false;
         return d;
-    }
-
-    Pvt pvt(const le::StaCornerData &corner)
-    {
-        return {corner.process.value_or(1.0), corner.temperature.value_or(25.0), corner.voltage};
-    }
-
-    Analyses analyses(const le::StaScenarioData &s)
-    {
-        constexpr auto on = le::StaSwitch::ON;
-        return {s.setup.value_or(on) == on, s.hold.value_or(on) == on, s.drv.value_or(on) == on, s.si, s.noise};
     }
 
     std::optional<le::StaCornerId> find_corner(const le::Root &root, std::string_view name)
@@ -56,7 +43,7 @@ namespace sta::model
 
     std::vector<le::StaScenarioId> active_scenarios(const le::Root &root)
     {
-        return root.search_sta_scenario([](const le::Root &, le::StaScenarioId, const le::StaScenarioData &d) { return is_active(d); });
+        return root.search_sta_scenario([](const le::Root &, le::StaScenarioId, const le::StaScenarioData &d) { return d.active; });
     }
 
     Result<std::vector<le::StaScenarioId>> ensure_scenarios(le::ext::WriteView &view)
@@ -88,10 +75,10 @@ namespace sta::model
         {
             const le::StaScenarioData &d = *view.root().get_sta_scenario(id);
             const bool active = std::ranges::find(names, d.name) != names.end();
-            if (is_active(d) == active)
+            if (d.active == active)
                 continue;
             le::StaScenarioChanges changes;
-            changes.active = active ? le::StaSwitch::ON : le::StaSwitch::OFF;
+            changes.active = active;
             if (auto updated = view.update_sta_scenario(id, changes); !updated)
                 return fail("STA-SCN-006", updated.error());
         }
@@ -106,7 +93,7 @@ namespace sta::model
         std::vector<const liberty::CompiledLibrary *> out;
         if (names.empty())
         {
-                for (const auto &lib : libraries.libraries())
+            for (const auto &lib : libraries.libraries())
                 out.push_back(lib.get());
             return out;
         }
@@ -128,12 +115,11 @@ namespace sta::model
             const le::StaScenarioData &d = *root.get_sta_scenario(id);
             const auto *mode = root.get_sta_mode(d.mode);
             const auto *corner = root.get_sta_corner(d.corner);
-            const Analyses a = model::analyses(d);
             std::string list;
-            for (const auto &[on, name] : {std::pair{a.setup, "setup"}, {a.hold, "hold"}, {a.drv, "drv"}, {a.si, "si"}, {a.noise, "noise"}})
+            for (const auto &[on, name] : {std::pair{d.setup, "setup"}, {d.hold, "hold"}, {d.drv, "drv"}, {d.si, "si"}, {d.noise, "noise"}})
                 if (on)
                     list += (list.empty() ? "" : " ") + std::string(name);
-            out += std::format("{:<16} {:<12} {:<12} {:<6} {}\n", d.name, mode ? mode->name : "?", corner ? corner->name : "?", is_active(d) ? "yes" : "no",
+            out += std::format("{:<16} {:<12} {:<12} {:<6} {}\n", d.name, mode ? mode->name : "?", corner ? corner->name : "?", d.active ? "yes" : "no",
                                list);
         }
         for (const le::StaCornerId corner_id : root.search_sta_corner([](const le::Root &, le::StaCornerId, const le::StaCornerData &) { return true; }))
@@ -142,9 +128,8 @@ namespace sta::model
             std::string libs;
             for (const std::string &name : c.library_names)
                 libs += (libs.empty() ? "" : " ") + name;
-            const Pvt p = pvt(c);
             out += std::format("corner {}: libraries {}; process {}, voltage {}, temperature {} C\n", c.name, libs.empty() ? "(all loaded)" : libs,
-                               p.process, p.voltage ? std::format("{} V", *p.voltage) : std::string("the libraries'"), p.temperature);
+                               c.process, c.voltage ? std::format("{} V", *c.voltage) : std::string("the libraries'"), c.temperature);
         }
         return out;
     }
@@ -164,7 +149,7 @@ namespace sta::model
 
         std::optional<std::string> check_corner(const le::StaCornerData &d)
         {
-            if (d.process.value_or(0) < 0 || d.voltage.value_or(0) < 0)
+            if (d.process < 0 || d.voltage.value_or(0) < 0)
                 return message("STA-SCN-002", std::format("corner {}: process and voltage can't be negative", d.name));
             return std::nullopt;
         }
@@ -190,9 +175,10 @@ namespace sta::model
         registry.add_create_check<le::StaCornerData>([](const le::Root &, const le::StaCornerData &d) { return check_corner(d); });
         registry.add_update_check<le::StaCornerData, le::StaCornerChanges>([](const le::Root &, const le::StaCornerData &d, const le::StaCornerChanges &x) {
             le::StaCornerData n = d;
-            if (x.process)
-                n.process = x.process;
-            if (x.voltage)
+            set(n.process, x.process);
+            if (x.clear_voltage)
+                n.voltage.reset();
+            else if (x.voltage)
                 n.voltage = x.voltage;
             return check_corner(n);
         });

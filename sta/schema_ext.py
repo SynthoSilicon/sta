@@ -639,7 +639,7 @@ def _exception_classes():
     ] + _targets(cells=True, nets=True), tcl_create=False))
     constraint_class("StaPathGroup", "group_path -name: a path group", "path_groups", [
         Field(name="name", description="Its name", type="str", example="inputs", index=True, unique_per_parent=True, read_only=True),
-        Field(name="weight", description="-weight (default 1)", type="double", example=2.0),
+        Field(name="weight", description="-weight (default 1)", type="double", example=2.0, default=1.0),
         Field(name="critical_range", description="-critical_range (default 0)", type="time", example=1e-10),
     ])
 
@@ -677,20 +677,15 @@ def _mode():
     return input_class(
         "StaMode",
         "A timing mode: the constraints of one SDC setup (plan §5.4). sta_read_sdc makes 'default' when needed; "
-        "create_sta_mode and current_sta_mode wait for Layout Engine (plan §5.5)",
+        "current_sta_mode scopes get_sta_<constraint>s and short tokens (sta_clock:CLK)",
         fields,
-        # Generated creates don't apply defaults yet, so create_sta_mode would need every unit.
-        tcl_create=False,
+        has_current_access=True,
     )
 
 
 def _scenario_classes():
     """Corners and scenarios (STA-040, plan §5.5). Libraries and RC corners are
-    named: neither is saved. Generated creates don't apply `default`: numbers with
-    one are optional (unset meaning the default), and switches on by default are
-    optional StaSwitch fields, unset meaning ON (model/scenario.hpp). An omitted
-    optional bool is false, not unset."""
-    switch = enum("StaSwitch", "On or off", [("ON", "on"), ("OFF", "off")])
+    named: neither is saved."""
     corner = input_class("StaCorner", "A PVT and extraction corner: the libraries and RC corners a scenario times with", [
         Field(name="name", description="Its name", type="str", example="slow", index=True, read_only=True),
         Field(name="library_names", description="Its libraries in link order (empty: every loaded library, in load order)", type="str",
@@ -699,9 +694,9 @@ def _scenario_classes():
               type="str", example="sta_ff", is_list=True),
         Field(name="late_library_names", description="Libraries for late (max) analysis, if they differ (empty: library_names)",
               type="str", example="sta_ss", is_list=True),
-        Field(name="process", description="Process factor (unset: 1)", type="double", example=1.2, is_optional=True),
+        Field(name="process", description="Process factor", type="double", example=1.2, default=1.0),
         Field(name="voltage", description="Nominal voltage (unset: the libraries' own)", type="voltage", example=0.81, is_optional=True),
-        Field(name="temperature", description="Temperature, Celsius (unset: 25)", type="double", example=125.0, is_optional=True),
+        Field(name="temperature", description="Temperature, Celsius", type="double", example=125.0, default=25.0),
         Field(name="rc_corner_early", description="The RcCorner for early analysis, by name (unset: the only one, if any)", type="str",
               example="cbest", is_optional=True),
         Field(name="rc_corner_late", description="The RcCorner for late analysis, by name (unset: rc_corner_early)", type="str",
@@ -714,19 +709,19 @@ def _scenario_classes():
               read_only=True),
         Field(name="voltage", description="Its voltage", type="voltage", example=0.72),
     ])
-    scenario = input_class("StaScenario", "A mode timed at a corner, with its analyses",
-                           [
+    scenario = input_class("StaScenario", "A mode timed at a corner, with its analyses; current_sta_scenario is the one "
+                           "computed properties read", [
         Field(name="name", description="Its name", type="str", example="func_slow", index=True, read_only=True),
         Field(name="mode", description="The mode", type="StaMode"),
         Field(name="corner", description="The corner", type="StaCorner"),
-        Field(name="setup", description="Setup (max) analysis", type="StaSwitch", example="OFF", is_optional=True),
-        Field(name="hold", description="Hold (min) analysis", type="StaSwitch", example="OFF", is_optional=True),
-        Field(name="drv", description="Design-rule (transition, capacitance, fanout) checks", type="StaSwitch", example="OFF", is_optional=True),
+        Field(name="setup", description="Setup (max) analysis", type="bool", example=False, default=True),
+        Field(name="hold", description="Hold (min) analysis", type="bool", example=False, default=True),
+        Field(name="drv", description="Design-rule (transition, capacitance, fanout) checks", type="bool", example=False, default=True),
         Field(name="si", description="Crosstalk delay analysis", type="bool", example=True),
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
-        Field(name="active", description="Timed by sta_update_timing", type="StaSwitch", example="OFF", is_optional=True),
-    ])
-    return [switch, corner, supply, scenario]
+        Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
+    ], has_current_access=True)
+    return [corner, supply, scenario]
 
 
 # ---------------------------------------------------------------------------

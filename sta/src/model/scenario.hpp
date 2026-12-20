@@ -18,26 +18,8 @@ namespace sta::model
     inline constexpr std::string_view default_corner_name = "default";
     inline constexpr std::string_view default_scenario_name = "default";
 
-    /// @brief A corner's PVT. Fields left unset mean the default:
-    /// process 1, temperature 25 C, voltage the libraries' own (nullopt).
-    struct Pvt
-    {
-        double process = 1.0;
-        double temperature = 25.0;
-        std::optional<double> voltage;
-    };
-    Pvt pvt(const le::StaCornerData &corner);
-
-    /// @brief A scenario's analyses.
-    struct Analyses
-    {
-        bool setup = true, hold = true, drv = true, si = false, noise = false;
-    };
-    Analyses analyses(const le::StaScenarioData &scenario);
-    /// @brief Whether a scenario is timed (unset: yes).
-    inline bool is_active(const le::StaScenarioData &scenario) { return scenario.active.value_or(le::StaSwitch::ON) == le::StaSwitch::ON; }
-
-    /// @brief A corner with every optional field unset.
+    /// @brief A corner or scenario with schema_ext.py's defaults (the
+    /// generated data structs' initializers).
     le::StaCornerData default_corner(std::string name);
     le::StaScenarioData default_scenario(std::string name, le::StaModeId mode, le::StaCornerId corner);
     std::optional<le::StaCornerId> find_corner(const le::Root &root, std::string_view name);

@@ -9,7 +9,7 @@ name = "sta"
 github = "SynthoSilicon/layout_engine"
 # Unreleased: LE-1…LE-12 are on main but not yet in a release. Move back to
 # version = ">=0.3, <0.4" once 0.3.2 is tagged (plan §6).
-rev = "72a6d860a12fd925a41b83eaa1a94d54e3e1b07f"
+rev = "69ad3d72160f8d5d348a03b2f9bae202a9cdc76c"
 allow_unsigned = true
 
 [build]

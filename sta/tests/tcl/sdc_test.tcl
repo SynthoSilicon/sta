@@ -214,6 +214,22 @@ expect "old_undo_clock" [sta_sdc_eval -mode clk_again {old_undo_clock half}] 1
 expect "removed" [llength [get_sta_clocks -of sta_mode:clk_again]] 1
 expect_error "no mode" {*STA-SDC-018*} { sta_write_sdc -mode nope $written }
 
+# current_sta_mode (plan §5.5): get_sta_modes lists every mode either way; the
+# constraint gets without -of, and short tokens, are the current mode's.
+expect "no current mode" [current_sta_mode] ""
+expect "no mode, no clocks" [get_sta_clocks] ""
+set modes [llength [get_sta_modes]]
+current_sta_mode sta_mode:clk_again
+expect "current" [current_sta_mode] sta_mode:clk_again
+expect "every mode still" [llength [get_sta_modes]] $modes
+expect "its clocks" [get_properties [get_sta_clocks] .name] core
+current_sta_mode sta_mode:clk
+expect "the other's" [lsort [get_properties [get_sta_clocks] .name]] "core half"
+expect "short token" [get_properties sta_clock:half .period] 4
+create_sta_mode -name made
+expect "create_sta_mode defaults" [get_properties sta_mode:made .time_unit] 1e-09
+expect "sdc_version default" [get_properties sta_mode:made .sdc_version] 2.2
+
 foreach path [concat [list $good $bad $tclbad $gz] $cleanup] {
     file delete $path
 }

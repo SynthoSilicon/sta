@@ -19,7 +19,7 @@ proc expect_error {what pattern script} {
 }
 
 proc active {scenario} {
-    return [expr {[get_properties sta_scenario:$scenario .active] ne "OFF"}]
+    return [get_properties sta_scenario:$scenario .active]
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
@@ -34,10 +34,24 @@ create_sta_supply_voltage -corner sta_corner:slow -name VDDL -voltage 0.72
 sta_sdc_eval -mode func {}
 sta_sdc_eval -mode test {}
 create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow
-create_sta_scenario -name test_fast -mode sta_mode:test -corner sta_corner:fast -hold OFF
+create_sta_scenario -name test_fast -mode sta_mode:test -corner sta_corner:fast -hold false
 expect "on when left out" [active func_slow] 1
 expect "scenarios" [llength [get_sta_scenarios]] 2
 expect "supply" [get_properties sta_supply_voltage:slow/VDDL .voltage] 0.72
+expect "process default" [get_properties sta_corner:fast .process] 1
+expect "temperature default" [get_properties sta_corner:fast .temperature] 25
+expect "voltage unset" [get_properties sta_corner:fast .voltage] {}
+update_sta_corner sta_corner:fast -voltage 0.8
+expect "voltage set" [get_properties sta_corner:fast .voltage] 0.8
+update_sta_corner sta_corner:fast -voltage {}
+expect "voltage cleared" [get_properties sta_corner:fast .voltage] {}
+expect "inactive filter" [get_sta_scenarios -filter {!.hold}] sta_scenario:test_fast
+
+# current_sta_scenario: get_sta_scenarios still lists every one.
+expect "no current scenario" [current_sta_scenario] ""
+current_sta_scenario sta_scenario:test_fast
+expect "current scenario" [current_sta_scenario] sta_scenario:test_fast
+expect "all scenarios" [llength [get_sta_scenarios]] 2
 
 expect_error "used corner" {*STA-SCN-003*} { delete_sta_corner sta_corner:slow }
 expect_error "used mode" {*STA-SCN-003*} { delete_sta_mode sta_mode:func }
@@ -51,7 +65,7 @@ expect "test_fast on" [active test_fast] 1
 undo
 expect "undone" [active func_slow] 1
 expect_error "unknown" {*STA-SCN-005*} { sta_set_active_scenarios {nope} }
-update_sta_scenario sta_scenario:func_slow -active OFF
+update_sta_scenario sta_scenario:func_slow -active false
 expect "update" [active func_slow] 0
 undo
 expect "update undone" [active func_slow] 1
