@@ -75,6 +75,12 @@ namespace sta::incremental
         }
     }
 
+    bool is_scenario_class(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaScenario;
+    }
+
     bool is_library_class(le::ChangeKlass klass)
     {
         using K = le::ChangeKlass;
@@ -116,6 +122,8 @@ namespace sta::incremental
                 pending_.libraries_changed = true;
             else if (is_constraint_class(change.klass))
                 pending_.constraints_changed = true;
+            else if (is_scenario_class(change.klass))
+                pending_.scenarios_changed = true;
         }
         if (event.everything || pending_.entries.size() + event.changes.size() > max_entries)
         {
@@ -123,6 +131,7 @@ namespace sta::incremental
             pending_.options_changed = true;
             pending_.libraries_changed = true;
             pending_.constraints_changed = true;
+            pending_.scenarios_changed = true;
             pending_.entries = {};
             return;
         }

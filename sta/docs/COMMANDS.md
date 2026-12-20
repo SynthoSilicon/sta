@@ -24,7 +24,7 @@ compiles everything from them again. Returns nothing.
 ### sta_read_liberty
 
 ```
-sta_read_liberty [-help] [-skip kinds] [-verbose] files...
+sta_read_liberty [-help] [-corner corner [-min|-max]] [-skip kinds] [-verbose] files...
 ```
 
 Reads Liberty libraries (`.lib`, or `.lib.gz` when built with zlib) into
@@ -44,10 +44,11 @@ with the design or undoable: read them again in each session.
 
 | Option | |
 |---|---|
+| `-corner corner` | Add the libraries read to the corner's `library_names` (each name once), after reading them. `STA-SCN-007` if there's no such corner. |
+| `-min`, `-max` | With `-corner`: add them to its `early_library_names` or `late_library_names` instead. |
 | `-skip kinds` | Leave data out to save memory, a list of: `ccs` (output current, receiver capacitance, driver waveforms), `noise` (CCS noise stages and the legacy noise data), `lvf` (LVF statistical tables; AOCV `ocv_derate` groups are kept). `StaLibrary.skipped` lists what was left out. |
 | `-verbose` | Report each attribute STA doesn't model, per library, with how often it occurs: one info message `STA-LIB-018` each, sorted by name (`parent/name`, e.g. `library/revision`). Raise the print limit with `sta_set_message_limit STA-LIB-018 n` for a library with more than 100. |
 
-`-corner`, `-min` and `-max` come with corners (STA-040).
 
 ### sta_report_lib
 
@@ -65,6 +66,51 @@ in SI units, named as printed.
 |---|---|
 | `-cells pattern` | Also list the cells whose names match the glob, one row each: area, pins, arcs and kind (register class, clock gate, level shifter, isolation, switch, retention, always on, dont_use). |
 | `-unsupported` | Also list each attribute STA doesn't model (`parent/name`) and how often it occurs. |
+
+## Scenarios
+
+Corners, modes and scenarios are `StaCorner`, `StaMode` and `StaScenario` objects
+(`OBJECTS.md`), made and changed with the generated commands:
+
+```
+create_sta_corner -name slow -library_names {lib_ss} -temperature 125
+create_sta_supply_voltage -corner sta_corner:slow -name VDDL -voltage 0.72
+sta_sdc_eval -mode func {}
+create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow -hold false
+update_sta_scenario sta_scenario:func_slow -active false
+current_sta_scenario sta_scenario:func_slow
+```
+
+`create_sta_mode -name m`, `sta_read_sdc -mode m` or `sta_sdc_eval -mode m` makes a
+mode. A corner defaults to process 1 and 25 C at the libraries' own voltage; a scenario
+to setup, hold and design-rule checks, active. With
+no scenario defined, the `default` mode, corner (every loaded library) and
+scenario are made on first use, so a single-corner flow needs none of these. A
+scenario must name a mode and corner that exist (`STA-SCN-001`); a mode or corner a
+scenario uses can't be deleted (`STA-SCN-003`). `current_sta_mode` sets the
+mode that constraint gets without `-of` (`get_sta_clocks`) and short tokens
+(`sta_clock:CLK`) use; with none set, those gets list nothing, so name the mode
+(`get_sta_clocks -of sta_mode:func`). `current_sta_scenario` sets the scenario computed
+properties read. `get_sta_modes` and `get_sta_scenarios` list every one.
+
+### sta_set_active_scenarios
+
+```
+sta_set_active_scenarios [-help] scenarios
+```
+
+Makes exactly the listed scenarios (names or `sta_scenario:` tokens) active and the
+others inactive, as one undo step; `STA-SCN-005` for an unknown one. With no scenario
+defined it makes the default one first.
+
+### sta_report_scenarios
+
+```
+sta_report_scenarios [-help]
+```
+
+Prints each scenario (mode, corner, active, analyses), then each corner's libraries,
+process, voltage and temperature.
 
 ## Netlist
 

@@ -21,6 +21,8 @@ const char *sta_sdc_command_names_cmd();
 int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
 int sta_sdc_end_cmd(const char *mode, const char *file, const char *version);
 int sta_write_sdc_cmd(const char *mode, const char *file);
+int sta_set_active_scenarios_cmd(const char *names);
+int sta_report_scenarios_cmd();
 const char *sta_last_result_cmd();
 %}
 
@@ -42,4 +44,6 @@ const char *sta_sdc_command_names_cmd();
 int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
 int sta_sdc_end_cmd(const char *mode, const char *file, const char *version);
 int sta_write_sdc_cmd(const char *mode, const char *file);
+int sta_set_active_scenarios_cmd(const char *names);
+int sta_report_scenarios_cmd();
 const char *sta_last_result_cmd();
