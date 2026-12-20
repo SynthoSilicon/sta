@@ -33,6 +33,7 @@ namespace sta::util
 
         bool matches(std::string_view name) const;
         Kind kind() const { return kind_; }
+        bool nocase() const { return nocase_; }
         const std::string &text() const { return text_; }
 
     private:

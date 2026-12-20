@@ -566,6 +566,22 @@ both and reports STA-LIB-017 (and, with `-verbose`, STA-LIB-018 per unmodelled
 attribute). `liberty::report_library` is
 `sta_report_lib`'s text. `BuildOptions::skip_lvf` drops LVF tables.
 
+Netlist (STA-020, plan §5.2): `netlist::FlatNetlist::link(root, libraries,
+options, messages)` (`src/netlist/flat_netlist.hpp`) flattens the top design
+into `HierInstance`s (index 0 is the top), `FlatInstance`s (leaves; a black box
+has a null `cell`), `FlatPin`s (a leaf's Liberty signal pins, then the top
+ports) and `FlatNet`s (merged by union-find over (occurrence, Net); named after
+the highest segment, the rest are `aliases`). It is immutable after link: share
+the `shared_ptr`. Name indexes (`find_*`, `match_*`) are built on first use;
+occurrences convert both ways in O(depth) (`instance`, `pin`, `net`,
+`occurrence`, `pin_occurrence`, `net_occurrence`). The engine keeps the netlist
+(`engine->netlist(view)`, relinked lazily when a netlist, Placement, library or
+StaAnalysis change was seen, or the default top changed; `engine->link(view)`
+forces it). `sta_link -top`/`-allow_black_boxes` are StaAnalysis's `top` and
+`link_allow_black_boxes` (`model::set_link`). Tests build designs with
+`view.read_verilog({cells.v, design.v}, true, lib)` and
+`link_unresolved_instances()` (`tests/unit/netlist_test.cpp`).
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:

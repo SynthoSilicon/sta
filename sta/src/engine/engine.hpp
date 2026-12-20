@@ -4,6 +4,7 @@
 
 #include "incremental/change_tracker.hpp"
 #include "liberty/compiled.hpp"
+#include "netlist/flat_netlist.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -37,6 +38,15 @@ namespace sta
         /// from `root` only when a library changed since the last call.
         /// Call it with a view open; the result stays valid after it closes.
         std::shared_ptr<const liberty::CompiledLibraries> libraries(const le::Root &root);
+        /// @brief The linked netlist (plan §5.2): linked again only when the
+        /// netlist, the libraries, the options or the top design changed
+        /// since the last link. Link messages go to messages(). Call it with
+        /// a view open; the result stays valid after it closes.
+        Result<std::shared_ptr<const netlist::FlatNetlist>> netlist(const le::ReadView &view);
+        /// @brief Links now, even if nothing changed.
+        Result<std::shared_ptr<const netlist::FlatNetlist>> link(const le::ReadView &view);
+        /// @brief The last netlist linked, if any; never links.
+        std::shared_ptr<const netlist::FlatNetlist> linked_netlist();
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -52,6 +62,10 @@ namespace sta
         // A library object was updated in place (not created or deleted):
         // no compiled library can be reused.
         bool libraries_updated_ = false;
+        // The linked netlist and whether its inputs changed since.
+        std::mutex netlist_mutex_;
+        std::shared_ptr<const netlist::FlatNetlist> netlist_;
+        bool netlist_dirty_ = true;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used
