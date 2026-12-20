@@ -10,6 +10,8 @@ le_add_extension(sta
         src/liberty/compiled.cpp
         src/liberty/function.cpp
         src/liberty/parser.cpp
+        src/liberty/report.cpp
+        src/liberty/store.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
         src/util/intern.cpp
@@ -33,6 +35,7 @@ le_add_extension(sta
         tests/unit/liberty_ocv_test.cpp
         tests/unit/liberty_noise_test.cpp
         tests/unit/liberty_mv_test.cpp
+        tests/unit/liberty_store_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
