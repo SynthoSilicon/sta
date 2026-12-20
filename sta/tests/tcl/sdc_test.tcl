@@ -175,6 +175,19 @@ expect_error "load check" {*STA-SDC-038*} { update_sta_port_load $load -value -1
 expect "case value" [get_properties [get_sta_case_analyses -of sta_mode:clk] .value] ONE
 expect_error "derate check" {*STA-SDC-038*} { sta_sdc_eval -mode clk {set_timing_derate 0} }
 
+# Exceptions (STA-034): point sets are children, reachable by property paths.
+sta_sdc_eval -mode clk {
+    set_false_path -from [get_ports d] -through [get_pins u_out/A] -to [get_ports q1]
+    group_path -name ins -from [all_inputs]
+}
+set e [lindex [get_sta_exceptions -of sta_mode:clk] 0]
+expect "kind" [get_properties $e .kind] FALSE_PATH
+expect "points" [llength [get_properties $e .points]] 3
+expect "points.pins" [get_properties $e .points.pins] {pin:u_out/A}
+expect "group defaults" [get_properties [get_sta_path_groups -of sta_mode:clk] .weight] 1
+expect "reset_path" [sta_sdc_eval -mode clk {reset_path -from d}] 1
+expect "reset leaves the group" [llength [get_sta_exceptions -of sta_mode:clk]] 1
+
 foreach path [concat [list $good $bad $tclbad $gz] $cleanup] {
     file delete $path
 }

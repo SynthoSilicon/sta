@@ -641,6 +641,11 @@ new setting covers. Unit tests use `tests/unit/sdc_fixture.hpp` (`SdcFixture`,
 `src/model/constraints.cpp`; a new constraint class also goes in
 `incremental::is_constraint_class`.
 
+SDC exceptions (STA-034): `StaException` with `StaExceptionPoint` children (made
+after the exception, `d.exception = id`); `sdc::point_sets` reads the point options in
+order (`ParsedArgs::all_of`), and `sdc::overrides`/`shape` (`src/sdc/exceptions.hpp`)
+are the priority rule path tracing must use.
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): until
 layout_engine #453 is fixed, `le install` then fails with missing
 `lefdef/*/include` headers. Delete the stale build stamps first:
