@@ -440,6 +440,38 @@ register_command_help sta_sdc_eval \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_write_sdc {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_write_sdc \[-help\] \[-mode mode\] file - Writes a mode's constraints as SDC 2.2"
+    }
+    set mode default
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        if {$arg eq "-mode"} {
+            if {$i + 1 >= [llength $args]} {
+                error "sta_write_sdc: -mode needs a mode name"
+            }
+            set mode [lindex $args [incr i]]
+        } else {
+            lappend rest $arg
+        }
+    }
+    if {[llength $rest] != 1} {
+        error "sta_write_sdc: expected one file"
+    }
+    sta::_check sta_write_sdc [sta_write_sdc_cmd $mode [file normalize [lindex $rest 0]]]
+    return [sta_last_result_cmd]
+}
+register_command_help sta_write_sdc \
+    "sta_write_sdc \[-help\] \[-mode mode\] file" \
+    "Writes a mode's constraint objects (default mode: default) as canonical SDC 2.2, in the order they were made, with their current values: sta_read_sdc reads it back to the same constraints. Docs: COMMANDS.md." \
+    {
+        {<file> {type str required 1 description {The SDC file to write}}}
+        {-mode {type str required 0 description {The mode (default: default)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_report_lib {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_report_lib \[-help\] \[-cells pattern\] \[-unsupported\] library - Prints a summary of a library"

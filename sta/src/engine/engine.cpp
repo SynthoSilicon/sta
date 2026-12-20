@@ -3,6 +3,9 @@
 #include "model/analysis.hpp"
 #include "sta/sta.hpp"
 
+#include <algorithm>
+#include <span>
+
 namespace sta
 {
     void Engine::note_changes(const le::ext::MutationEvent &event)
@@ -18,6 +21,23 @@ namespace sta
                     updated = true;
             }
             netlist = netlist || incremental::is_netlist_class(change.klass);
+        }
+        {
+            std::lock_guard lock(sdc_mutex_);
+            if (event.everything)
+            {
+                sdc_.clear();
+                sdc_log_.clear();
+            }
+            else
+                for (const le::ChangeLogEntry &change : event.changes)
+                    if (incremental::is_constraint_class(change.klass))
+                        sdc_log_.push_back(change);
+            if (sdc_log_.size() > incremental::ChangeTracker::max_entries)
+            {
+                sdc_.clear();
+                sdc_log_.clear();
+            }
         }
         if (netlist || library)
         {
@@ -97,6 +117,34 @@ namespace sta
             graph_->levelize({}, &messages_);
         }
         return std::shared_ptr<const graph::TimingGraph>(graph_);
+    }
+
+    std::shared_ptr<const sdc::CompiledSdc> Engine::compiled_sdc(const le::ReadView &view, le::StaModeId mode)
+    {
+        if (!view.root().get_sta_mode(mode))
+            return nullptr;
+        std::shared_ptr<const netlist::FlatNetlist> linked;
+        if (auto found = netlist(view))
+            linked = *found;
+        std::lock_guard lock(sdc_mutex_);
+        SdcCache &cache = sdc_[mode.index];
+        if (!cache.compiled || cache.compiled->netlist() != linked || cache.compiled->mode() != mode)
+            cache.compiled = std::make_shared<const sdc::CompiledSdc>(sdc::CompiledSdc::compile(view.root(), mode, linked));
+        else if (cache.seen < sdc_log_.size())
+        {
+            auto patched = std::make_shared<sdc::CompiledSdc>(*cache.compiled);
+            patched->patch(view.root(), std::span(sdc_log_).subspan(cache.seen));
+            cache.compiled = std::move(patched);
+        }
+        cache.seen = sdc_log_.size();
+        // Every mode has caught up: the log can start again.
+        if (std::ranges::all_of(sdc_, [&](const auto &entry) { return entry.second.seen == sdc_log_.size(); }))
+        {
+            sdc_log_.clear();
+            for (auto &[index, c] : sdc_)
+                c.seen = 0;
+        }
+        return cache.compiled;
     }
 
     std::shared_ptr<Engine> engine(le::ext::ExtensionContext &ctx)

@@ -7,10 +7,13 @@
 #include "model/mode.hpp"
 #include "netlist/flat_netlist.hpp"
 #include "sdc/command_table.hpp"
+#include "sdc/writer.hpp"
+
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
 
 #include <format>
+#include <fstream>
 #include <string>
 
 int sta_sdc_begin_cmd(const char *mode)
@@ -114,5 +117,24 @@ int sta_sdc_end_cmd(const char *mode, const char *file, const char *version)
         view.fail();
         return sta::tcl::error(ctx, std::format("[STA-SDC-018] {}", updated.error()));
     }
+    return 0;
+}
+
+int sta_write_sdc_cmd(const char *mode, const char *file)
+{
+    le::ext::ExtensionContext ctx = sta::tcl::context();
+    std::string text;
+    {
+        le::ext::ReadView view = ctx.read();
+        const auto id = sta::model::find_mode(view.root(), mode);
+        if (!id)
+            return sta::tcl::error(ctx, std::format("[STA-SDC-018] there is no mode {}", mode));
+        text = sta::sdc::write_sdc(view.root(), *id, sta::sdc::tokens_of(view));
+    }
+    std::ofstream out(file, std::ios::binary);
+    out << text;
+    if (!out)
+        return sta::tcl::error(ctx, std::format("[STA-SDC-055] can't write {}", file));
+    sta::tcl::result(ctx, file);
     return 0;
 }
