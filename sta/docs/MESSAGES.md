@@ -72,6 +72,31 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-LNK-009` | error | A design is instantiated inside itself. | Fix the netlist. |
 | `STA-LNK-010` | info | `sta_link`'s summary: leaf instances, black boxes, hierarchical instances, pins, ports and nets. | None. |
 
+## SDC: Constraints
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-SDC-001` | error | A command in an SDC file that STA doesn't know. | Remove it, or use `-continue_on_error` to skip it. |
+| `STA-SDC-002` | error | An option the command doesn't have. | See `COMMANDS.md` for its options. |
+| `STA-SDC-003` | error | An abbreviated option that is the prefix of more than one option (they are listed). | Write more of it. |
+| `STA-SDC-004` | error | An option given without its value. | Give the value. |
+| `STA-SDC-005` | error | A value that isn't a number, an integer or a well-formed list. | Fix the value. |
+| `STA-SDC-006` | error | A required option or argument is missing. | Give it. |
+| `STA-SDC-007` | error | Options that can't be used together. | Use one of them. |
+| `STA-SDC-008` | error | More arguments than the command takes. | Remove the extra ones. |
+| `STA-SDC-009` | error | An option given twice that can only be given once. | Give it once. |
+| `STA-SDC-010` | warning | An option newer than the file's `sdc_version`. It is still applied. | Raise `sdc_version`, or drop the option. |
+| `STA-SDC-011` | warning | An `sdc_version` outside 1.1 to 2.2; the file is read as 2.2. | Fix the variable. |
+| `STA-SDC-012` | error | `set_units` with a unit STA can't read, or a mode's units that aren't positive. | Use units such as `ps`, `fF`, `kohm`. |
+| `STA-SDC-013` | error | A hierarchy separator other than `/ @ ^ # . \|`. | Use one of those. |
+| `STA-SDC-014` | error | `current_design` names no design, or one other than the linked one. | Name the linked design, or link another (`sta_link -top`). |
+| `STA-SDC-015` | error | `current_instance` names no hierarchical instance, goes above the top, or no design is linked. | Fix the path, or `sta_link` first. |
+| `STA-SDC-016` | error | `sta_read_sdc` failed: the file and line, then the error. Nothing the file did is kept. | Fix that line, or read with `-continue_on_error`. |
+| `STA-SDC-017` | warning | With `-continue_on_error`, a failing command was skipped (its error follows). | Fix it if it matters. |
+| `STA-SDC-018` | error | No such mode, or a mode that can't be made or updated. | Check the mode's name. |
+| `STA-SDC-019` | error | `sta_read_sdc` can't read the file. | Check the path. |
+| `STA-SDC-020` | info | A synthesis-only command was accepted and ignored. | None. |
+
 ## GRF: Timing graph
 
 | Id | Severity | When | What to do |

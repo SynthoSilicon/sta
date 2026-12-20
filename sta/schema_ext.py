@@ -238,6 +238,81 @@ def _analysis():
 
 
 # ---------------------------------------------------------------------------
+# Modes and their constraints (STA-030, plan §3.5, §5.4): StaMode holds what
+# an SDC file sets for the whole mode (units, hierarchy separator, current
+# design and instance, sdc_version) and one child list per constraint class.
+# ---------------------------------------------------------------------------
+
+# Constraint classes, children of StaMode, made by constraint_class() and
+# appended here by STA-032...STA-035: (class, child list name in StaMode).
+CONSTRAINTS = []
+
+
+def constraint_class(name, description, list_name, fields, **options):
+    """A constraint: a saved, undoable child of its StaMode (plan §5.4.4).
+
+    Every constraint keeps the `source` (file:line) and `sequence` (order in
+    its mode) of the SDC command that made it, for reports, priorities and
+    sta_write_sdc. It is made only by its SDC command, so there's no
+    generated create command; users may update and delete it (STA's update
+    check validates), which the change tracker reports as a constraint change.
+    """
+    options.setdefault("tcl_create", False)
+    klass = input_class(
+        name,
+        description,
+        [
+            Field(name="mode", description="The mode it belongs to", type="StaMode", parent=list_name),
+            Field(name="source", description="file:line of the SDC command that made it", type="str", example="top.sdc:12", read_only=True),
+            Field(name="sequence", description="Its order among its mode's constraints", type="int", example=7, read_only=True),
+        ]
+        + fields,
+        **options,
+    )
+    CONSTRAINTS.append((klass, list_name))
+    return klass
+
+
+def _mode():
+    fields = [
+        Field(name="name", description="Its name; sta_read_sdc without -mode uses 'default'", type="str", example="func",
+              index=True, read_only=True),
+        Field(name="power_state", description="The UPF power state it is analysed in (STA-131); empty for none",
+              type="str", example="on", default=""),
+        Field(name="sdc_files", description="The SDC files read into it, in order", type="str", example="top.sdc", is_list=True),
+        Field(name="sdc_version", description="The last file's sdc_version (1.1 to 2.2; 2.2 when not set)", type="str",
+              example="2.1", default="2.2"),
+        Field(name="time_unit", description="SI value of one SDC time unit (set_units -time)", type="double", example=1e-12, default=1e-9),
+        Field(name="capacitance_unit", description="SI value of one SDC capacitance unit (set_units -capacitance)", type="double",
+              example=1e-15, default=1e-12),
+        Field(name="resistance_unit", description="SI value of one SDC resistance unit (set_units -resistance)", type="double",
+              example=1.0, default=1e3),
+        Field(name="voltage_unit", description="SI value of one SDC voltage unit (set_units -voltage)", type="double", example=1e-3,
+              default=1.0),
+        Field(name="current_unit", description="SI value of one SDC current unit (set_units -current)", type="double", example=1e-6,
+              default=1e-3),
+        Field(name="power_unit", description="SI value of one SDC power unit (set_units -power)", type="double", example=1e-9,
+              default=1e-3),
+        Field(name="hierarchy_separator", description="Separator of hierarchical names in its SDC (set_hierarchy_separator)",
+              type="str", example=".", default="/"),
+        Field(name="current_design", description="The design its SDC was written for (current_design); unset until given",
+              type="Design", is_optional=True),
+        Field(name="current_instance", description="Instance SDC names are relative to (current_instance); empty for the top",
+              type="str", example="u_core", default=""),
+        Field(name="last_sequence", description="The sequence number of its newest constraint", type="int", example=3, default=0),
+    ]
+    for klass, list_name in CONSTRAINTS:
+        fields.append(_children(list_name, klass.name, klass.description))
+    return input_class(
+        "StaMode",
+        "A timing mode: the constraints of one SDC setup (plan §5.4). sta_read_sdc makes 'default' when needed; "
+        "create_sta_mode comes with scenarios (STA-040)",
+        fields,
+        tcl_create=False,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Liberty libraries (STA-011, plan §5.1.2): imported, so session-only and
 # never in undo history; sta_read_liberty makes them, users read them and may
 # delete a whole library. Values are SI. Classes for functions and
@@ -852,7 +927,7 @@ def _library_classes():
 
 
 def extend(schema):
-    classes = _analysis_enums() + [_analysis()] + _library_enums() + _library_classes()
+    classes = _analysis_enums() + [_analysis()] + [_mode()] + [klass for klass, _ in CONSTRAINTS] + _library_enums() + _library_classes()
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

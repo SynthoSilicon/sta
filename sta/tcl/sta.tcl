@@ -216,6 +216,194 @@ register_command_help sta_link \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+# SDC (plan §5.4.1): each mode's SDC runs in its own interpreter, where
+# every SDC command is an alias of ::sta::_sdc_dispatch, so LE's own
+# commands (get_nets, get_pins, ...) in this interpreter are untouched.
+namespace eval ::sta {
+    variable _sdc_continue 0
+    variable _sdc_echo 0
+}
+
+# The interpreter of a mode's SDC, made on first use.
+proc ::sta::_sdc_interp {mode} {
+    set child [list sta_sdc_$mode]
+    if {![interp exists $child]} {
+        interp create $child
+        foreach name [sta_sdc_command_names_cmd] {
+            interp alias $child $name {} ::sta::_sdc_dispatch $mode $child $name
+        }
+        # An unknown command goes through the table too: an error, or with
+        # -continue_on_error a warning.
+        interp alias $child unknown {} ::sta::_sdc_dispatch $mode $child
+    }
+    return $child
+}
+
+# file:line of the command running in `child`: its innermost frame from a file.
+proc ::sta::_sdc_source {child} {
+    set depth [interp eval $child {info frame}]
+    for {set level $depth} {$level > 0} {incr level -1} {
+        set frame [interp eval $child [list info frame $level]]
+        if {[dict exists $frame file] && [dict exists $frame line]} {
+            return "[dict get $frame file]:[dict get $frame line]"
+        }
+    }
+    return ""
+}
+
+proc ::sta::_sdc_dispatch {mode child name args} {
+    variable _sdc_continue
+    variable _sdc_echo
+    set source [::sta::_sdc_source $child]
+    set command [list $name {*}$args]
+    if {$_sdc_echo} {
+        puts $command
+    }
+    set version [interp eval $child {if {[info exists ::sdc_version]} {set ::sdc_version}}]
+    set status [sta_sdc_exec_cmd $mode $source $version $_sdc_continue $command]
+    sta::_print_messages
+    if {$status != 0} {
+        set message [sta_last_error_cmd]
+        if {$source ne ""} {
+            set message "$source: $message"
+        }
+        error $message
+    }
+    return [sta_last_result_cmd]
+}
+
+# Runs `script` in a mode's interpreter with the given flags; returns
+# {code result options}.
+proc ::sta::_sdc_run {mode script continue echo} {
+    variable _sdc_continue
+    variable _sdc_echo
+    sta::_check sdc [sta_sdc_begin_cmd $mode]
+    set child [::sta::_sdc_interp $mode]
+    set saved [list $_sdc_continue $_sdc_echo]
+    set _sdc_continue $continue
+    set _sdc_echo $echo
+    set code [catch {interp eval $child $script} result options]
+    lassign $saved _sdc_continue _sdc_echo
+    sta::_print_messages
+    return [list $code $result $options]
+}
+
+proc sta_read_sdc {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_read_sdc \[-help\] \[-mode mode\] \[-echo\] \[-continue_on_error\] file - Reads an SDC file into a mode"
+    }
+    set mode default
+    set echo 0
+    set continue 0
+    set files {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        switch -- $arg {
+            -mode {
+                if {$i + 1 >= [llength $args]} {
+                    error "sta_read_sdc: -mode needs a mode name"
+                }
+                set mode [lindex $args [incr i]]
+            }
+            -echo { set echo 1 }
+            -continue_on_error { set continue 1 }
+            default {
+                if {[string match -* $arg] && ![file exists $arg]} {
+                    error "sta_read_sdc: unknown option $arg"
+                }
+                lappend files $arg
+            }
+        }
+    }
+    if {[llength $files] != 1} {
+        error "sta_read_sdc: expected one SDC file"
+    }
+    set file [lindex $files 0]
+    if {![file readable $file]} {
+        error "\[STA-SDC-019\] sta_read_sdc: can't read $file"
+    }
+    # A .gz file is decompressed first, to a scratch file sourced in its place.
+    set path $file
+    set scratch ""
+    if {[string match *.gz $file]} {
+        set dir [expr {[info exists ::env(TMPDIR)] ? $::env(TMPDIR) : "/tmp"}]
+        set scratch [file join $dir "sta_sdc_[pid]_[clock clicks].sdc"]
+        set in [open $file rb]
+        zlib push gunzip $in
+        set out [open $scratch wb]
+        fcopy $in $out
+        close $in
+        close $out
+        set path $scratch
+    }
+    set script "unset -nocomplain ::sdc_version\nsource [list $path]"
+    lassign [::sta::_sdc_run $mode $script $continue $echo] code result options
+    if {$scratch ne ""} {
+        file delete $scratch
+    }
+    if {$code} {
+        # Name the file and line: a failed SDC command already has them; a Tcl
+        # error has them in its error info.
+        if {![string match "$path:*" $result] && [regexp {\(file "[^"]*" line (\d+)\)} [dict get $options -errorinfo] -> line]} {
+            set result "$file:$line: $result"
+        }
+        if {$scratch ne ""} {
+            set result [string map [list $scratch $file] $result]
+        }
+        error "\[STA-SDC-016\] sta_read_sdc: $result"
+    }
+    set child [::sta::_sdc_interp $mode]
+    set version [interp eval $child {if {[info exists ::sdc_version]} {set ::sdc_version}}]
+    sta::_check sta_read_sdc [sta_sdc_end_cmd $mode [file normalize $file] $version]
+    sta::_print_messages
+    return
+}
+register_command_help sta_read_sdc \
+    "sta_read_sdc \[-help\] \[-mode mode\] \[-echo\] \[-continue_on_error\] file" \
+    "Reads an SDC file (or .sdc.gz) into a mode's constraints, making the mode (default: default) if it doesn't exist. The file runs in the mode's own Tcl interpreter, so variables, loops, procs and source work, and LE's own commands are untouched. The whole file is one undo step, and all or nothing: on an error, reported with its file and line, nothing it did is kept. Synthesis-only commands are accepted and ignored (STA-SDC-020). The design is linked first (sta_link), for object queries. Docs: COMMANDS.md." \
+    {
+        {<file> {type file required 1 description {The SDC file}}}
+        {-mode {type str required 0 description {The mode to read into (default: default)}}}
+        {-echo {type flag required 0 description {Print each SDC command as it runs}}}
+        {-continue_on_error {type flag required 0 description {Report a failing command (STA-SDC-017) and go on, keeping the rest}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_sdc_eval {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_sdc_eval \[-help\] \[-mode mode\] script - Runs SDC commands in a mode"
+    }
+    set mode default
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        if {$arg eq "-mode"} {
+            if {$i + 1 >= [llength $args]} {
+                error "sta_sdc_eval: -mode needs a mode name"
+            }
+            set mode [lindex $args [incr i]]
+        } else {
+            lappend rest $arg
+        }
+    }
+    if {[llength $rest] != 1} {
+        error "sta_sdc_eval: expected one script"
+    }
+    lassign [::sta::_sdc_run $mode [lindex $rest 0] 0 0] code result options
+    if {$code} {
+        error $result
+    }
+    return $result
+}
+register_command_help sta_sdc_eval \
+    "sta_sdc_eval \[-help\] \[-mode mode\] script" \
+    "Runs a script of SDC commands in a mode's interpreter (making the mode, default: default, if needed) and returns its result: one undo step, all or nothing. Variables and procs it defines stay in that interpreter for later sta_sdc_eval and sta_read_sdc calls. Docs: COMMANDS.md." \
+    {
+        {<script> {type str required 1 description {SDC commands, as Tcl}}}
+        {-mode {type str required 0 description {The mode (default: default)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_report_lib {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_report_lib \[-help\] \[-cells pattern\] \[-unsupported\] library - Prints a summary of a library"

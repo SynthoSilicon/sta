@@ -49,7 +49,7 @@ namespace sta::util
         void set_scale(Quantity quantity, double si_per_unit) { scales_[index(quantity)] = si_per_unit; }
 
         double to_si(Quantity quantity, double user_value) const { return user_value * scale(quantity); }
-        double to_user(Quantity quantity, double si_value) const { return si_value / scale(quantity); }
+        double to_user(Quantity quantity, double si) const { return si / scale(quantity); }
         std::string name(Quantity quantity) const { return format_unit(scale(quantity), quantity); }
 
     private:
