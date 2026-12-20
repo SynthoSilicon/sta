@@ -79,7 +79,7 @@ namespace sta::sdc
         Result<const liberty::CompiledLibraries *> need_libraries(const SdcContext &context, std::string_view command)
         {
             if (!context.libraries())
-                return fail("STA-SDC-021", std::format("{}: no library is loaded (sta_read_liberty)", command));
+                return fail("STA-SDC-021", std::format("{}: no library is loaded (liberty_read)", command));
             return context.libraries();
         }
 
@@ -181,17 +181,17 @@ namespace sta::sdc
             return "unknown";
         }
 
-        std::string direction_name(le::StaPinDirection direction)
+        std::string direction_name(le::LibertyPinDirection direction)
         {
             switch (direction)
             {
-            case le::StaPinDirection::INPUT:
+            case le::LibertyPinDirection::INPUT:
                 return "in";
-            case le::StaPinDirection::OUTPUT:
+            case le::LibertyPinDirection::OUTPUT:
                 return "out";
-            case le::StaPinDirection::INOUT:
+            case le::LibertyPinDirection::INOUT:
                 return "inout";
-            case le::StaPinDirection::INTERNAL:
+            case le::LibertyPinDirection::INTERNAL:
                 return "internal";
             }
             return "unknown";
@@ -211,10 +211,10 @@ namespace sta::sdc
             return cell ? &cell->pins[static_cast<std::size_t>(p.lib_pin)] : nullptr;
         }
 
-        bool is_register(const liberty::CompiledCell &cell) { return cell.register_class != le::StaRegisterClass::NONE && !cell.is_clock_gate; }
+        bool is_register(const liberty::CompiledCell &cell) { return cell.register_class != le::LibertyRegisterClass::NONE && !cell.is_clock_gate; }
         bool is_latch(const liberty::CompiledCell &cell)
         {
-            return cell.register_class == le::StaRegisterClass::LATCH || cell.register_class == le::StaRegisterClass::LATCH_BANK;
+            return cell.register_class == le::LibertyRegisterClass::LATCH || cell.register_class == le::LibertyRegisterClass::LATCH_BANK;
         }
 
         // A sequential cell's pins by role, from its arcs (and is_clock).
@@ -225,7 +225,7 @@ namespace sta::sdc
 
         PinRoles pin_roles(const liberty::CompiledCell &cell)
         {
-            using T = le::StaTimingType;
+            using T = le::LibertyTimingType;
             PinRoles roles;
             const std::size_t n = cell.pins.size();
             roles.clock.assign(n, false);
@@ -282,7 +282,7 @@ namespace sta::sdc
             if (name == "dont_use")
                 return cell.dont_use;
             if (name == "is_sequential")
-                return cell.register_class != le::StaRegisterClass::NONE;
+                return cell.register_class != le::LibertyRegisterClass::NONE;
             if (name == "is_register")
                 return is_register(cell);
             if (name == "is_latch")
@@ -434,7 +434,7 @@ namespace sta::sdc
             return not_found(std::format("a clock of mode {}", context.mode_data().name));
         }
         // Library objects need no design.
-        if (const auto *lib_id = std::get_if<le::StaLibraryId>(&id); lib_id && context.libraries())
+        if (const auto *lib_id = std::get_if<le::LibertyLibraryId>(&id); lib_id && context.libraries())
         {
             const auto &libs = context.libraries()->libraries();
             for (std::size_t i = 0; i < libs.size(); ++i)
@@ -442,7 +442,7 @@ namespace sta::sdc
                     return ObjectRef{ObjectKind::lib, static_cast<std::uint32_t>(i)};
             return not_found("a loaded library");
         }
-        if (const auto *cell_id = std::get_if<le::StaLibCellId>(&id); cell_id && context.libraries())
+        if (const auto *cell_id = std::get_if<le::LibertyCellId>(&id); cell_id && context.libraries())
         {
             const auto &libs = context.libraries()->libraries();
             for (std::size_t i = 0; i < libs.size(); ++i)
@@ -451,7 +451,7 @@ namespace sta::sdc
                         return ObjectRef{ObjectKind::lib_cell, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j)};
             return not_found("a loaded library cell");
         }
-        if (const auto *pin_id = std::get_if<le::StaLibPinId>(&id); pin_id && context.libraries())
+        if (const auto *pin_id = std::get_if<le::LibertyPinId>(&id); pin_id && context.libraries())
         {
             const auto &libs = context.libraries()->libraries();
             for (std::size_t i = 0; i < libs.size(); ++i)
@@ -1475,7 +1475,7 @@ namespace sta::sdc
                     continue;
                 if (args.has("-edge_triggered") && is_latch(*cell))
                     continue;
-                if (args.has("-master_slave") && cell->register_class != le::StaRegisterClass::MASTER_SLAVE)
+                if (args.has("-master_slave") && cell->register_class != le::LibertyRegisterClass::MASTER_SLAVE)
                     continue;
                 if (!pins)
                 {

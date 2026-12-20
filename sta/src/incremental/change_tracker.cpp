@@ -1,5 +1,7 @@
 #include "incremental/change_tracker.hpp"
 
+#include "liberty/session.hpp"
+
 #include <utility>
 
 namespace sta::incremental
@@ -81,31 +83,7 @@ namespace sta::incremental
         return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaScenario;
     }
 
-    bool is_library_class(le::ChangeKlass klass)
-    {
-        using K = le::ChangeKlass;
-        switch (klass)
-        {
-        case K::StaLibrary:
-        case K::StaLibOperatingConditions:
-        case K::StaWireLoad:
-        case K::StaWireLoadSelection:
-        case K::StaLibCell:
-        case K::StaLibPin:
-        case K::StaLibPinGroup:
-        case K::StaLibPgPin:
-        case K::StaLibArc:
-        case K::StaLibTable:
-        case K::StaLibSequential:
-        case K::StaLibMode:
-        case K::StaLibOcvDerate:
-        case K::StaLibCcsnStage:
-        case K::StaLibVoltage:
-            return true;
-        default:
-            return false;
-        }
-    }
+    bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }
 
     void ChangeTracker::note(const le::ext::MutationEvent &event)
     {

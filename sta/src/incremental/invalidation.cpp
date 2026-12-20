@@ -56,21 +56,21 @@ namespace sta::incremental
             return Scope::none;
         case K::StaCorner:
         case K::StaSupplyVoltage:
-        case K::StaLibrary:
-        case K::StaLibVoltage:
-        case K::StaLibOperatingConditions:
-        case K::StaWireLoad:
-        case K::StaWireLoadSelection:
-        case K::StaLibCell:
-        case K::StaLibPin:
-        case K::StaLibPinGroup:
-        case K::StaLibPgPin:
-        case K::StaLibArc:
-        case K::StaLibTable:
-        case K::StaLibSequential:
-        case K::StaLibMode:
-        case K::StaLibOcvDerate:
-        case K::StaLibCcsnStage:
+        case K::LibertyLibrary:
+        case K::LibertyVoltage:
+        case K::LibertyOperatingConditions:
+        case K::LibertyWireLoad:
+        case K::LibertyWireLoadSelection:
+        case K::LibertyCell:
+        case K::LibertyPin:
+        case K::LibertyPinGroup:
+        case K::LibertyPgPin:
+        case K::LibertyArc:
+        case K::LibertyTable:
+        case K::LibertySequential:
+        case K::LibertyMode:
+        case K::LibertyOcvDerate:
+        case K::LibertyCcsnStage:
             return Scope::rebind;
         default:
             return std::nullopt;

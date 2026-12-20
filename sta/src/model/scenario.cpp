@@ -101,7 +101,7 @@ namespace sta::model
         {
             const liberty::CompiledLibrary *found = libraries.library(name);
             if (!found)
-                return fail("STA-SCN-004", std::format("corner {}: library {} isn't loaded (read it with sta_read_liberty)", corner.name, name));
+                return fail("STA-SCN-004", std::format("corner {}: library {} isn't loaded (read it with liberty_read)", corner.name, name));
             out.push_back(found);
         }
         return out;
