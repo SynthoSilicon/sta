@@ -92,7 +92,10 @@ namespace sta
             return std::unexpected(linked.error());
         std::lock_guard lock(graph_mutex_);
         if (!graph_ || graph_->netlist_ptr() != *linked)
+        {
             graph_ = graph::TimingGraph::build(*linked);
+            graph_->levelize({}, &messages_);
+        }
         return std::shared_ptr<const graph::TimingGraph>(graph_);
     }
 

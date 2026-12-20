@@ -54,6 +54,16 @@ namespace sta::graph
         bool latch_d_q = false;
         /// @brief Deleted: skipped by iteration until compaction.
         bool removed = false;
+        /// @brief Disabled by levelize() to break a combinational loop.
+        bool loop_break = false;
+    };
+
+    /// @brief A combinational loop and the edge disabled to break it.
+    struct LoopBreak
+    {
+        EdgeId edge = none;
+        /// @brief The loop's vertices (its strongly connected component), in id order.
+        std::vector<VertexId> vertices;
     };
 
     /// @brief A timing check on its constrained pin (setup, hold, recovery,
@@ -127,6 +137,24 @@ namespace sta::graph
         std::size_t overflow_size() const { return overflow_count_; }
         std::size_t tombstones() const { return tombstones_; }
 
+        /// @brief Levelizes (plan §5.3, STA-022): breaks every combinational
+        /// loop (iterative Tarjan; per strongly connected component, the
+        /// lowest-id edge entering its lowest-id vertex from inside it, until
+        /// none is left; reported as STA-GRF-005), then levels each vertex by
+        /// the longest path from a source (Kahn). Delay edges only: not check
+        /// arcs, latch D->Q edges, removed edges or those `disabled[edge]`
+        /// marks (a user's disable that already breaks a loop wins).
+        void levelize(std::span<const std::uint8_t> disabled = {}, util::MessageLog *messages = nullptr);
+        bool levelized() const { return !level_.empty() || vertices_.empty(); }
+        /// @brief Whether levelization walks this edge.
+        bool is_delay_edge(EdgeId edge, std::span<const std::uint8_t> disabled = {}) const;
+        std::uint32_t level(VertexId v) const { return level_[v]; }
+        /// @brief Levels 0 .. level_count() - 1.
+        std::uint32_t level_count() const { return level_offsets_.empty() ? 0 : static_cast<std::uint32_t>(level_offsets_.size() - 1); }
+        /// @brief The vertices of one level, in id order.
+        std::span<const VertexId> level_vertices(std::uint32_t level) const;
+        const std::vector<LoopBreak> &loop_breaks() const { return loop_breaks_; }
+
     private:
         template <typename Fn>
         void visit(const std::vector<std::uint32_t> &offsets, const std::vector<EdgeId> &csr,
@@ -153,6 +181,10 @@ namespace sta::graph
         std::unordered_map<VertexId, std::vector<EdgeId>> out_overflow_, in_overflow_;
         std::size_t overflow_count_ = 0;
         std::size_t tombstones_ = 0;
+        std::vector<std::uint32_t> level_;
+        std::vector<std::uint32_t> level_offsets_;
+        std::vector<VertexId> level_vertices_;
+        std::vector<LoopBreak> loop_breaks_;
     };
 
     /// @brief One corner's binding (plan §5.3): each leaf's cell in the
