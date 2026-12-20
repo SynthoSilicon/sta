@@ -115,6 +115,12 @@ Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
 | `STA-SDC-038` | error | A negative transition, pulse width or borrowing limit, or `set_clock_jitter` without `-cycle` or `-duty_cycle`. | Fix the value. |
 | `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or `set_clock_sense -clock`. | Fix the options. |
 | `STA-SDC-040` | error | The database refused a constraint for another reason (the text says why). | Report it if unexpected. |
+| `STA-SDC-041` | error | `set_input_delay`/`set_output_delay` with `-clock_fall` or `-level_sensitive` but no `-clock`, more than one `-clock`, or a `-reference_pin` that isn't a pin. | Fix the options. |
+| `STA-SDC-042` | error | `set_driving_cell` without `-lib_cell`, with a cell no loaded library has, a `-pin` that isn't an output (or none given for a cell with several outputs), or a `-from_pin` with no arc to it. | Check the cell's pins (`sta_report_lib`). |
+| `STA-SDC-043` | error | `set_disable_timing -from`/`-to` on an object that isn't a cell or library cell, or naming a pin the cell doesn't have. | Fix the pin names or objects. |
+| `STA-SDC-044` | error | `set_data_check` without both a `-from` and a `-to` pin. | Give both. |
+| `STA-SDC-045` | warning | An option STA records (and writes back) but doesn't apply yet. | None, or leave it out. |
+| `STA-SDC-046` | error | `set_case_analysis` with a value other than 0, 1, zero, one, rising, falling. | Fix the value. |
 
 ## GRF: Timing graph
 

@@ -251,6 +251,33 @@ documented with clock propagation (STA-060, STA-062, STA-065).
 | `get_clocks` | `-regexp`, `-nocase`, `-exact`, `-quiet`, `-filter` (attributes `period`, in the mode's units, `is_generated`, `is_virtual`), patterns |
 | `all_clocks` | `-filter` |
 
+### I/O delays and environment
+
+As for clocks, each command makes objects in its mode (`OBJECTS.md`). Where a
+command takes `-rise`/`-fall` and `-min`/`-max`, a new setting on the same objects
+replaces only the cases it covers: `-max` then `-min` keeps both, `-rise -min`
+splits an earlier plain value into what's left of it, and a plain value replaces
+all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
+`[current_design]` (or the design's name) as their object.
+
+| Command | Options and STA's choices |
+|---|---|
+| `set_input_delay`, `set_output_delay` | delay, ports or pins; `-clock clk` (one), `-clock_fall`, `-level_sensitive` (both need `-clock`), `-rise`, `-fall`, `-min`, `-max`, `-add_delay`, `-network_latency_included`, `-source_latency_included`, `-reference_pin pin`. Without `-add_delay` a delay replaces the objects' delays relative to any clock; with it, only those relative to the same clock edge |
+| `set_load` | capacitance, ports or nets; `-min`, `-max`, `-rise`/`-fall` (2.2), `-pin_load`, `-wire_load`, `-subtract_pin_load` (a pin load and a wire load are separate settings) |
+| `set_driving_cell` | ports; `-lib_cell cell` (or `LIB/CELL`; `-cell` is the older name), `-library`, `-pin` (default: the cell's only output), `-from_pin` (must have an arc to `-pin`), `-input_transition_rise`, `-input_transition_fall` (default 0), `-dont_scale`, `-no_design_rule`, `-clock`, `-clock_fall`, `-rise`, `-fall`, `-min`, `-max`. The cell and pins are checked against the loaded libraries (`STA-SDC-042`); `-multiply_by` isn't SDC's and is refused |
+| `set_drive` | resistance, ports; `-rise`, `-fall`, `-min`, `-max` |
+| `set_input_transition` | transition, ports; `-rise`, `-fall`, `-min`, `-max`, `-clock`, `-clock_fall` |
+| `set_fanout_load`, `set_port_fanout_number` | value (an integer for the number), ports |
+| `set_resistance` | resistance, nets; `-min`, `-max` |
+| `set_max_transition` | transition, objects (design, clocks, ports, pins, cells); `-clock_path`, `-data_path`, `-rise`, `-fall` |
+| `set_max_capacitance` | capacitance, objects; `-clock_path`, `-data_path` (2.2) |
+| `set_min_capacitance`, `set_max_fanout` | value, objects |
+| `set_case_analysis` | `0`, `1`, `zero`, `one`, `rising` (`rise`) or `falling` (`fall`), ports or pins; a new case on the same objects replaces the old |
+| `set_logic_zero`, `set_logic_one`, `set_logic_dc` | ports or pins: case values 0, 1, and don't-care |
+| `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
+| `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
+| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (recorded, not applied: `STA-SDC-045`). A derate with the same options and objects replaces the old |
+
 Synthesis-only commands are accepted with any arguments, reported once each as
 `STA-SDC-020` and ignored: `set_dont_touch`, `set_dont_touch_network`,
 `set_dont_use`, `set_ideal_net`, `set_fix_hold`, `set_fix_multiple_port_nets`,

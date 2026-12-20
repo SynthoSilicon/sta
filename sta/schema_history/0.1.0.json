@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "81fe4560a90b0711",
+  "fingerprint": "00bae10a3d31ece6",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -458,6 +458,54 @@
         ]
       },
       {
+        "name": "StaDrvKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "MAX_TRANSITION",
+            "value": 0
+          },
+          {
+            "name": "MAX_CAPACITANCE",
+            "value": 1
+          },
+          {
+            "name": "MIN_CAPACITANCE",
+            "value": 2
+          },
+          {
+            "name": "MAX_FANOUT",
+            "value": 3
+          }
+        ]
+      },
+      {
+        "name": "StaCaseValue",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "ZERO",
+            "value": 0
+          },
+          {
+            "name": "ONE",
+            "value": 1
+          },
+          {
+            "name": "RISING",
+            "value": 2
+          },
+          {
+            "name": "FALLING",
+            "value": 3
+          },
+          {
+            "name": "DONT_CARE",
+            "value": 4
+          }
+        ]
+      },
+      {
         "name": "StaMode",
         "kind": "pooled",
         "fields": [
@@ -627,6 +675,84 @@
             "name": "clock_jitters",
             "kind": "child",
             "type": "StaClockJitter",
+            "list": true
+          },
+          {
+            "name": "io_delays",
+            "kind": "child",
+            "type": "StaIoDelay",
+            "list": true
+          },
+          {
+            "name": "port_loads",
+            "kind": "child",
+            "type": "StaPortLoad",
+            "list": true
+          },
+          {
+            "name": "driving_cells",
+            "kind": "child",
+            "type": "StaDrivingCell",
+            "list": true
+          },
+          {
+            "name": "drives",
+            "kind": "child",
+            "type": "StaDrive",
+            "list": true
+          },
+          {
+            "name": "input_transitions",
+            "kind": "child",
+            "type": "StaInputTransition",
+            "list": true
+          },
+          {
+            "name": "fanout_loads",
+            "kind": "child",
+            "type": "StaFanoutLoad",
+            "list": true
+          },
+          {
+            "name": "port_fanout_numbers",
+            "kind": "child",
+            "type": "StaPortFanoutNumber",
+            "list": true
+          },
+          {
+            "name": "resistances",
+            "kind": "child",
+            "type": "StaResistance",
+            "list": true
+          },
+          {
+            "name": "drv_limits",
+            "kind": "child",
+            "type": "StaDrvLimit",
+            "list": true
+          },
+          {
+            "name": "case_analyses",
+            "kind": "child",
+            "type": "StaCaseAnalysis",
+            "list": true
+          },
+          {
+            "name": "disabled_timings",
+            "kind": "child",
+            "type": "StaDisableTiming",
+            "list": true
+          },
+          {
+            "name": "data_checks",
+            "kind": "child",
+            "type": "StaDataCheck",
+            "list": true
+          },
+          {
+            "name": "derates",
+            "kind": "child",
+            "type": "StaDerate",
             "list": true
           }
         ]
@@ -1521,6 +1647,916 @@
             "type": "time",
             "optional": true,
             "presence": true
+          }
+        ]
+      },
+      {
+        "name": "StaIoDelay",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "io_delays"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "output",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
+          },
+          {
+            "name": "clock",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "clock_fall",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "level_sensitive",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          },
+          {
+            "name": "add_delay",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "network_latency_included",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "source_latency_included",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "reference_pin",
+            "kind": "occurrence",
+            "type": "Pin",
+            "optional": true
+          },
+          {
+            "name": "reference_object",
+            "kind": "scalar",
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "StaPortLoad",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "port_loads"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "nets",
+            "kind": "occurrence",
+            "type": "Net",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "capacitance"
+          },
+          {
+            "name": "pin_load",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "wire_load",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "subtract_pin_load",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          }
+        ]
+      },
+      {
+        "name": "StaDrivingCell",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "driving_cells"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "lib_cell",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "library",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "pin",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "from_pin",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "input_transition_rise",
+            "kind": "scalar",
+            "type": "time"
+          },
+          {
+            "name": "input_transition_fall",
+            "kind": "scalar",
+            "type": "time"
+          },
+          {
+            "name": "dont_scale",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "no_design_rule",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "clock",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "clock_fall",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          }
+        ]
+      },
+      {
+        "name": "StaDrive",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "drives"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "resistance"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          }
+        ]
+      },
+      {
+        "name": "StaInputTransition",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "input_transitions"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
+          },
+          {
+            "name": "clock",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "clock_fall",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          }
+        ]
+      },
+      {
+        "name": "StaFanoutLoad",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "fanout_loads"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "double"
+          }
+        ]
+      },
+      {
+        "name": "StaPortFanoutNumber",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "port_fanout_numbers"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "int"
+          }
+        ]
+      },
+      {
+        "name": "StaResistance",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "resistances"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "nets",
+            "kind": "occurrence",
+            "type": "Net",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "resistance"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax"
+          }
+        ]
+      },
+      {
+        "name": "StaDrvLimit",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "drv_limits"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "clocks",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "kind",
+            "kind": "enum",
+            "type": "StaDrvKind"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "clock_path",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "data_path",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          }
+        ]
+      },
+      {
+        "name": "StaCaseAnalysis",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "case_analyses"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "enum",
+            "type": "StaCaseValue"
+          },
+          {
+            "name": "logic",
+            "kind": "scalar",
+            "type": "bool"
+          }
+        ]
+      },
+      {
+        "name": "StaDisableTiming",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "disabled_timings"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "lib_cells",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "lib_pins",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "from_pin",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "to_pin",
+            "kind": "scalar",
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "StaDataCheck",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "data_checks"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "from_pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "from_ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "from_objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "from_rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "to_pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "to_ports",
+            "kind": "ref",
+            "type": "Port",
+            "list": true
+          },
+          {
+            "name": "to_objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "to_rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "setup_hold",
+            "kind": "enum",
+            "type": "StaSetupHold"
+          },
+          {
+            "name": "clock",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
+          }
+        ]
+      },
+      {
+        "name": "StaDerate",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "mode",
+            "kind": "parent",
+            "type": "StaMode",
+            "parent_field": "derates"
+          },
+          {
+            "name": "source",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "sequence",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "pins",
+            "kind": "occurrence",
+            "type": "Pin",
+            "list": true
+          },
+          {
+            "name": "cells",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
+          },
+          {
+            "name": "nets",
+            "kind": "occurrence",
+            "type": "Net",
+            "list": true
+          },
+          {
+            "name": "lib_cells",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "objects",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "early_late",
+            "kind": "enum",
+            "type": "StaEarlyLate"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "cell_delay",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "net_delay",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "cell_check",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "clock",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "data",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "static_delay",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "dynamic_delay",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "increment",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "min_period",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "min_pulse_width",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "aocvm_guardband",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "pocvm_guardband",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "pocvm_coefficient_scale_factor",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "pocvm_subtract_sigma_factor_from_nominal",
+            "kind": "scalar",
+            "type": "bool"
           }
         ]
       }

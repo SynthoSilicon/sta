@@ -633,8 +633,11 @@ parses `-filter`. Tests without Tcl substitute nested `[get_*]` themselves
 SDC clocks (STA-032): constraint commands follow `src/sdc/clocks.cpp`: take
 objects with `take()`/`objects()`, fill the class's target fields with
 `set_targets(data, targets(...))`, `stamp()` it (mode, source, sequence), and
-create it with `STA_PUT(snake, list, data, same)`, which first deletes the mode's
-objects `same` says it supersedes. Checks that `update_sta_*` must share go in
+create it with `STA_PUT(snake, list, data, same)` (`src/sdc/constraint_util.hpp`),
+which first deletes the mode's objects `same` says it supersedes, or
+`STA_PUT_SPLIT` for a class with `rf`/`min_max`, which replaces only the cases the
+new setting covers. Unit tests use `tests/unit/sdc_fixture.hpp` (`SdcFixture`,
+`STA_ALL(f, snake, list)`). Checks that `update_sta_*` must share go in
 `src/model/constraints.cpp`; a new constraint class also goes in
 `incremental::is_constraint_class`.
 

@@ -175,6 +175,24 @@ namespace sta::model
             [](const le::Root &, const le::StaClockGroupsData &d, const le::StaClockGroupsChanges &x) {
                 return message(check_groups(x.groups.value_or(d.groups)));
             });
+#define STA_NON_NEGATIVE(Klass, what)                                                                                            \
+    registry.add_create_check<le::Klass##Data>([](const le::Root &, const le::Klass##Data &d) { return message(non_negative(d.value, what)); }); \
+    registry.add_update_check<le::Klass##Data, le::Klass##Changes>(                                                                           \
+        [](const le::Root &, const le::Klass##Data &d, const le::Klass##Changes &x) { return message(non_negative(x.value.value_or(d.value), what)); })
+        STA_NON_NEGATIVE(StaPortLoad, "a load");
+        STA_NON_NEGATIVE(StaDrive, "a drive resistance");
+        STA_NON_NEGATIVE(StaInputTransition, "an input transition");
+        STA_NON_NEGATIVE(StaFanoutLoad, "a fanout load");
+        STA_NON_NEGATIVE(StaPortFanoutNumber, "a fanout number");
+        STA_NON_NEGATIVE(StaResistance, "a resistance");
+        STA_NON_NEGATIVE(StaDrvLimit, "a design-rule limit");
+#undef STA_NON_NEGATIVE
+        registry.add_create_check<le::StaDerateData>([](const le::Root &, const le::StaDerateData &d) {
+            return d.value > 0 ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
+        });
+        registry.add_update_check<le::StaDerateData, le::StaDerateChanges>([](const le::Root &, const le::StaDerateData &d, const le::StaDerateChanges &x) {
+            return x.value.value_or(d.value) > 0 ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
+        });
         registry.add_create_check<le::StaClockJitterData>([](const le::Root &, const le::StaClockJitterData &d) { return message(check_jitter(d)); });
         registry.add_update_check<le::StaClockJitterData, le::StaClockJitterChanges>(
             [](const le::Root &, const le::StaClockJitterData &d, const le::StaClockJitterChanges &x) {

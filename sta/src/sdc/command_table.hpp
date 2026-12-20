@@ -106,4 +106,6 @@ namespace sta::sdc
     void register_objects(CommandTable &table);
     /// @brief The clock commands (STA-032).
     void register_clocks(CommandTable &table);
+    /// @brief The I/O delay and environment commands (STA-033).
+    void register_io(CommandTable &table);
 }
