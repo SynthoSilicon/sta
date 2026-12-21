@@ -75,7 +75,7 @@ an issue in §9.
 | R5 | C++ API for other extensions | §3.5, §5.14, §6 | LE-2, LE-3, LE-5, STA-100 (plus the generated database API of every class) | |
 | R6 | Path delay components: incremental delay, user (SDC) derates, OCV derates (OCV, AOCV, SOCV/POCV, LVF), crosstalk deltas, and more | §5.7–§5.10, §5.13 | STA-053, STA-110…114, STA-122, STA-070 | RES-04, RES-06 |
 | R7 | Multi-threaded, honouring LE's `max_concurrency` | §4.3, §6 | LE-1, STA-004, every propagation issue | |
-| R8 | Net RC, including coupling capacitance, from a separate extraction extension | §5.6 | LE-9 (RC classes in the database), STA-041 (reading them), STA-042 (SPEF), STA-043 (estimates) | |
+| R8 | Net RC, including coupling capacitance, from a separate extraction extension | §5.6 | LE-9 (RC classes in the database), STA-041 (reading them), LE-14 and STA-042 (SPEF), STA-043 (estimates) | |
 | R9 | Readable, well-formatted text reports | §5.13 | STA-070, STA-071 | |
 | R10 | Timing data never persists with the database; (follow-up decision) the user's inputs (options, corners, modes, scenarios, constraints, power intent) do | §4.4 | STA-001 (rule and test), STA-006 (class kinds checked at build time; save and reload test), STA-142 | |
 | R11 | Crosstalk: glitch (bumps over a threshold) and delay deltas in timing reports | §5.10 | STA-120…124 | RES-02, RES-10, RES-11 |
@@ -194,7 +194,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
    v
  LE database (STA classes, §3.5: inputs saved, results session-only) ------------------+
    core:  Design, Schematic, Instance, Pin, Net, Port, Layout, Placement,              |
-          RcCorner, NetParasitics (LE-9; written by the extraction extension or SPEF)  |
+          RcCorner, NetParasitics (LE-9; written by the extraction extension or LE-14's SPEF)  |
    input: LibertyLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
           StaPowerIntent..., annotations, OCV tables, StaAnalysis (options)            |
    result: StaSnapshot -> StaSummary, StaTimingPath -> StaTimingPoint, StaViolation,  |
@@ -233,7 +233,7 @@ sta/
     upf/                supply resolution and power states (the reader and its classes
                         are the upf extension's, §3.6)
     scenario/           corners, modes, scenarios (compiled from their objects)
-    parasitics/         reading NetParasitics, moments/reduction, SPEF, estimators
+    parasitics/         reading NetParasitics, moments/reduction, estimators
     delaycalc/          NLDM, Ceff, wire delay, CCS, port drive, annotations
     search/             tags, clocks, arrivals, required, checks, exceptions, latches,
                         CRPR, path enumeration, DRV, check_timing
@@ -613,8 +613,8 @@ STA-130 starts the `upf` extension when M13 begins.
   `global_control`. Until LE-1 ships, and when `-DSTA_PARALLEL=threads` is set, a small
   `std::jthread` pool sized from `ReadView::max_concurrency()` (re-read at each update)
   implements the same interface. `-DSTA_PARALLEL=serial` exists for debugging.
-- **Where it's parallel.** Liberty loading (one task per file), SPEF parsing (chunked by
-  `*D_NET`), graph build (per instance, with prefix sums), per-level delay calc and
+- **Where it's parallel.** Liberty loading (one task per file), SPEF parsing (LE-14,
+  chunked by `*D_NET`), graph build (per instance, with prefix sums), per-level delay calc and
   arrival, reverse-level required times, endpoint checks, path enumeration per endpoint,
   SI per victim net, glitch per net, SPICE simulation jobs (processes, at most
   `max_concurrency` at once).
@@ -1576,7 +1576,7 @@ How STA-040 builds it:
 #### 5.6.1 Parasitics in the database (LE-9, STA-041)
 
 RC networks are database objects of two **core** LE classes (LE-9), so the extraction
-extension and STA never call each other: the extractor (or STA's SPEF reader, or STA's
+extension and STA never call each other: the extractor (or LE's SPEF reader, or STA's
 estimator) writes them, and STA's mutation listener sees which nets changed. Other
 consumers (IR drop, EM, a GUI view of RC) can read them too.
 
@@ -1625,20 +1625,26 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
 - **Coupling caps** when SI is off: grounded, multiplied by `coupling_cap_factor`
   (default 1.0). When SI is on, grounded for the π model and kept for §5.10.
 
-#### 5.6.3 SPEF (STA-042)
+#### 5.6.3 SPEF (LE-14; STA-042)
+
+SPEF is the file form of LE's core `RcCorner`/`NetParasitics`, and other tools need it
+too, so its reader and writer are Layout Engine's (`read_spef`/`write_spef`, LE-14,
+layout_engine #490), not STA's. STA's first implementation (sta PR #124) is held as
+LE-14's reference and closed when LE has it; STA-042 then checks that STA times what
+`read_spef` made. What LE-14 is asked for:
 
 - IEEE 1481 SPEF: header (`*SPEF`, `*DESIGN`, units `*T_UNIT *C_UNIT *R_UNIT *L_UNIT`,
   `*DIVIDER`, `*DELIMITER`, `*BUS_DELIMITER`), `*NAME_MAP`, `*PORTS`, `*D_NET` with
   `*CONN` (`*P`/`*I`, direction, `*C` coordinates), `*CAP` (ground and coupling),
   `*RES`, `*INDUC` (ignored, with a warning count); `*R_NET` (reduced π models, used as
   is); `*END`.
-- `sta_read_spef ?-rc_corner c? ?-scale_res f? ?-scale_cap f? ?-scale_coupling f?
+- `read_spef ?-rc_corner c? ?-scale_res f? ?-scale_cap f? ?-scale_coupling f?
   ?-path instance_path? file`. Parse in parallel by splitting at `*D_NET` boundaries
   after the name map, into build lists; then create the `RcCorner` if needed and the
   `NetParasitics` objects in one batch (an import, not undoable, like LE's own file
   readers), replacing any a net already had in that corner. Unknown nets and pins are
   reported with a count.
-- `sta_write_spef ?-rc_corner c? file` writes the corner's `NetParasitics` objects
+- `write_spef ?-rc_corner c? file` writes the corner's `NetParasitics` objects
   (used for round trips and by SPICE correlation).
 
 #### 5.6.4 Estimates when no RC is annotated (STA-043)
@@ -2866,6 +2872,7 @@ small, local interims, listed below.
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
 | LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, until STA-023 |
+| LE-14 | **SPEF reader and writer** (layout_engine #490): `read_spef`/`write_spef` for `RcCorner`/`NetParasitics`, as §5.6.3 describes. Parsed in parallel, all-or-nothing with `file:line` errors, objects replaced in place and couplings set after, one undo step, write → read identity | SPEF is the file form of core classes; timing, IR drop, EM, the GUI and extractors all need it (§5.6.3) | None: STA reads `NetParasitics`, made by an extractor or tests, until then |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
@@ -3108,7 +3115,7 @@ M0: STA-001 → {STA-002, STA-003, STA-005}; STA-003 → STA-004;
 M1: STA-010 → STA-011 (needs 006) → {STA-012, STA-013, STA-014, STA-015, STA-016} → STA-017
 M2: STA-020 (needs 017) → STA-021 → STA-022 ; STA-023 (needs 022 and LE-13)
 M3: STA-030 (needs 003, 006) → STA-031 (needs 020) → {STA-032, STA-033, STA-034, STA-035} → STA-036
-M4: STA-040 (needs 017, 030) → STA-018 (the liberty extension, §3.6) → STA-041 → {STA-042, STA-043}
+M4: STA-040 (needs 017, 030) → STA-018 (the liberty extension, §3.6) → STA-041 → {STA-042 (needs LE-14), STA-043}
 M5: STA-050 (needs 021, 040, 041) → STA-051 → {STA-052, STA-053}
 M6: STA-060 (needs 050, 032) → STA-061 → STA-062 → {STA-063, STA-064, STA-065, STA-067} → STA-066 (needs 067) ; STA-068 after 062
 M7: STA-070 (needs 062, 067) → {STA-069, STA-071} → STA-072 ; STA-073 (needs 069; LE-5)
@@ -3221,6 +3228,15 @@ Each entry: **title** · milestone · labels · depends on. Scope, then acceptan
   pins and merged nets; a net crossing two hierarchy levels is one merged net named
   after its highest segment; a caller's leaf set stops at a Design with a Schematic; an
   edit to the netlist gives a new snapshot, and no edit gives the same one.
+
+**LE-14 · SPEF reader and writer** · M4 · layout-engine (layout_engine #490)
+- Scope: §5.6.3, §6 LE-14. sta PR #124 (`src/parasitics/spef.*` and its tests) is the
+  starting point.
+- Acceptance: hand-written fixtures read (name map, units, triplets, `*R_NET`, ports,
+  couplings on both nets); malformed files are errors with the line and make nothing;
+  parallel parse == serial; reading again replaces in place, `-scale_*` and `-path`
+  apply; write → read identity; unknown nets, pins and couplings reported with counts;
+  one undo step.
 
 #### M0 Foundations
 
@@ -3459,10 +3475,12 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   three moments; coupling de-duplication; replacing one net's object dirties only that
   net.
 
-**STA-042 · SPEF reader and writer** · M4 · area:parasitics · depends STA-041
-- Scope: §5.6.3, writing `RcCorner`/`NetParasitics` objects.
-- Acceptance: fixtures read; name maps; units; `*R_NET`; write → read identity; parallel
-  parse == serial parse (same objects); malformed SPEF errors with line numbers.
+**STA-042 · Timing from SPEF read by Layout Engine** · M4 · area:parasitics · depends STA-041, LE-14
+- Scope: §5.6.3. The reader and writer are LE-14's; STA has no SPEF code. Close sta
+  PR #124 once LE has them.
+- Acceptance: a Tcl test reads a hand-written SPEF with `read_spef`; STA's parasitics
+  cache sees every net, its pins and couplings, with the same moments and π models as
+  the networks written directly; AGENTS and COMMANDS point to LE's commands.
 
 **STA-043 · Parasitic estimation: wire-load models and placement** · M4 · area:parasitics · depends STA-041, STA-035
 - Scope: §5.6.4, including `StaWireRc` (generated `create_sta_wire_rc`, with the
