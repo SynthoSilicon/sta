@@ -1722,12 +1722,15 @@ net, so wire delays to every load come from one reduction.
   skips the driving cell's pin limits on the port. These are SDC 2.2's options; the
   `-multiply_by` some tools add isn't supported.
   `set_drive R`: `delay = R·C_load` and canonical slew `R·C_load·ln((1−l)/(1−h))/(h−l)`
-  (an RC charge measured between the library's thresholds `l`, `h`).
+  (an RC charge measured between the transition measure's thresholds `l`, `h`).
   `set_input_transition` sets the slew with no delay. The three override each other
-  per case (rise/fall, min/max): the latest wins. SDC transitions
-  (`set_input_transition`, `set_ideal_transition`) are read in the terms of the corner's
-  first library (its slew thresholds and derate), the library ports' thresholds come
-  from too; a driving cell's `-input_transition_*` in its own library's. A clocked
+  per case (rise/fall, min/max): the latest wins. **Transitions the user gives or STA
+  reports are measured 10–90 %** by default, as commercial tools do: the
+  `transition_lower_pct`/`transition_upper_pct` options (10, 90) set the measure, with no
+  derate, for `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, a
+  driving cell's `-input_transition_*`, `set_drive`'s slew, `set_max_transition` (STA-068)
+  and every reported transition (STA-07x). Libraries' tables keep their own thresholds
+  and `slew_derate_from_library`. Ports' delay thresholds are 50 %. A clocked
   driving cell or input transition (`-clock`) is kept for search (STA-061) to apply to
   that clock's arrivals. `-dont_scale` has no effect until library scaling exists, and
   `-no_design_rule` matters for DRV (STA-068). SDC doesn't define these (RES-01): they

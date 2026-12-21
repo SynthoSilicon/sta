@@ -8,7 +8,10 @@ namespace sta::delaycalc
     {
         Thresholds t;
         if (!library)
+        {
+            t.derive();
             return t;
+        }
         const le::LibertyLibraryData &d = library->data();
         auto pct = [](double v, double fallback) { return v > 0 && v < 100 ? v / 100.0 : fallback; };
         t.input[rise] = pct(d.input_threshold_pct_rise, 0.5);
@@ -26,6 +29,7 @@ namespace sta::delaycalc
                 t.upper[rf] = 0.8;
             }
         t.derate = d.slew_derate_from_library > 0 ? d.slew_derate_from_library : 1.0;
+        t.derive();
         return t;
     }
 

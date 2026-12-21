@@ -102,6 +102,7 @@ TEST(DelayCalc, ThresholdsAndLookups)
     t.lower[rise] = 0.3;
     t.upper[rise] = 0.7;
     t.derate = 0.5;
+    t.derive();
     // 0.2 between 30% and 70%, derated by 0.5: a 0.25 full ramp.
     expect_near(t.to_canonical(0.2, rise), 0.25);
     expect_near(t.to_table(0.25, rise), 0.2);
@@ -142,11 +143,12 @@ TEST(DelayCalc, ThresholdsAndLookups)
 TEST(DelayCalc, LumpedChainMatchesClosedForms)
 {
     Timing f;
-    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
     ASSERT_TRUE(f.run("set_load 0.01 [get_ports out]"));
     auto dc = f.calc();
     ASSERT_TRUE(dc);
-    // The port's slew: 0.06 measured 20-80 is a 0.1 ns ramp.
+    // The port's slew: 0.08 measured 10-90 (the default) is a 0.1 ns ramp,
+    // which INV_X1's 20-80 tables index as 0.06.
     expect_near(dc->slew(f.vertex("in", *dc), late, rise), 0.1 * ns);
     const auto *drive = dc->drive(dc->graph().netlist().find_port("in"));
     ASSERT_TRUE(drive);
@@ -196,6 +198,29 @@ TEST(DelayCalc, LumpedChainMatchesClosedForms)
     EXPECT_EQ(f.calc(), dc);
 }
 
+// SDC transitions are measured between transition_lower_pct and
+// transition_upper_pct (10-90 by default), whatever the libraries use.
+TEST(DelayCalc, TransitionMeasureOption)
+{
+    Timing f;
+    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    auto first = f.calc();
+    expect_near(first->slew(f.vertex("in", *first), late, rise), 0.06 / 0.8 * ns);
+    {
+        le::ext::WriteView view = f.session.write("options");
+        ASSERT_TRUE(sta::model::set_option(view, "transition_lower_pct", "20"));
+        ASSERT_TRUE(sta::model::set_option(view, "transition_upper_pct", "80"));
+    }
+    auto dc = f.calc();
+    expect_near(dc->slew(f.vertex("in", *dc), late, rise), 0.1 * ns);
+    expect_near(dc->edge(f.edge("u1/A", "u1/Z", *dc)).delay[late][fall][rise], inv1_rise(0.06 * ns, inv1_a));
+    le::ext::WriteView view = f.session.write("bad");
+    auto bad = sta::model::set_option(view, "transition_lower_pct", "85");
+    ASSERT_FALSE(bad);
+    EXPECT_NE(bad.error().text.find("must be below"), std::string::npos) << bad.error().text;
+    view.fail();
+}
+
 // A net between libraries with different thresholds: the driver's output
 // crossing (50%) moves to the receiver's input threshold (40%), and the
 // receiver reads the slew in its own 30-70 terms.
@@ -229,7 +254,7 @@ module thr (in, out); input in; output out; wire n1;
 endmodule
 )";
     Timing f("thr", verilog, {lib});
-    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
     auto dc = f.calc();
     ASSERT_TRUE(dc);
     const double load = 0.003 * pf;
@@ -250,7 +275,7 @@ endmodule
 TEST(DelayCalc, PortDrives)
 {
     Timing f;
-    ASSERT_TRUE(f.run("set_driving_cell -lib_cell BUF_X1 -input_transition_rise 0.06 -input_transition_fall 0.03 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_driving_cell -lib_cell BUF_X1 -input_transition_rise 0.08 -input_transition_fall 0.04 [get_ports in]"));
     auto dc = f.calc();
     const Index in = dc->graph().netlist().find_port("in");
     const PortDrive *d = dc->drive(in);
@@ -267,7 +292,8 @@ TEST(DelayCalc, PortDrives)
     EXPECT_EQ(d->kind[late][rise], DriveKind::resistance);
     const double rc = 100.0 * inv1_a;
     expect_near(d->delay[late][rise], rc);
-    expect_near(d->slew[late][rise], rc * std::log(0.8 / 0.2) / 0.6);
+    // An RC charge measured 10-90, as a full ramp.
+    expect_near(d->slew[late][rise], rc * std::log(0.9 / 0.1) / 0.8);
 
     ASSERT_TRUE(f.run("set_input_transition -rise 0.03 [get_ports in]"));
     dc = f.calc();
@@ -275,7 +301,7 @@ TEST(DelayCalc, PortDrives)
     EXPECT_EQ(d->kind[late][rise], DriveKind::input_transition);
     EXPECT_EQ(d->kind[late][fall], DriveKind::resistance);  // only -rise replaced
     EXPECT_EQ(d->delay[late][rise], 0.0);
-    expect_near(d->slew[late][rise], 0.05 * ns);
+    expect_near(d->slew[late][rise], 0.03 / 0.8 * ns);
 
     // A clocked driving cell is kept for search, not applied here.
     ASSERT_TRUE(f.run("create_clock -name clk -period 10"));
@@ -290,7 +316,7 @@ TEST(DelayCalc, PortDrives)
 TEST(DelayCalc, ExtrapolationIsCountedAndWarned)
 {
     Timing f;
-    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
     ASSERT_TRUE(f.run("set_load 0.3 [get_ports out]"));
     auto dc = f.calc();
     EXPECT_EQ(dc->stats().extrapolated_edges, 1u);  // u4 only
@@ -307,21 +333,21 @@ TEST(DelayCalc, IdealNetworks)
 {
     {
         Timing f;
-        ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+        ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
         ASSERT_TRUE(f.run("set_ideal_network [get_ports in]"));
         ASSERT_TRUE(f.run("set_ideal_transition 0.03 [get_ports in]"));
         auto dc = f.calc();
         const auto &n = dc->graph().netlist();
         for (std::string_view net : {"in", "n1", "n2", "n3", "out"})
             EXPECT_TRUE(dc->ideal(n.find_net(net))) << net;
-        expect_near(dc->slew(f.vertex("u1/A", *dc), late, rise), 0.05 * ns);
+        expect_near(dc->slew(f.vertex("u1/A", *dc), late, rise), 0.03 / 0.8 * ns);
         // Nets reached through cells have no ideal transition: slew 0.
         EXPECT_EQ(dc->slew(f.vertex("u2/A", *dc), late, rise), 0.0);
         EXPECT_EQ(dc->stats().nets_without_rc, 0u);
     }
     {
         Timing f;
-        ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+        ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
         ASSERT_TRUE(f.run("set_ideal_network -no_propagate [get_ports in]"));
         auto dc = f.calc();
         const auto &n = dc->graph().netlist();
@@ -337,7 +363,7 @@ TEST(DelayCalc, IdealNetworks)
 TEST(DelayCalc, RcFallbackAndRcSource)
 {
     Timing f;
-    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
     std::shared_ptr<const sta::netlist::FlatNetlist> netlist;
     {
         le::ext::ReadView view = f.session.read();
@@ -385,7 +411,7 @@ TEST(DelayCalc, WireLoadSettingsAreIgnored)
     Timing f;
     ASSERT_TRUE(f.run("set_wire_load_mode top"));
     f.calc();
-    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
     f.calc();
     EXPECT_EQ(f.engine_count("STA-DLY-003"), 1u);
 }
@@ -435,7 +461,7 @@ TEST(DelayCalc, ParallelEqualsSerial)
         verilog += std::format("  output out{};\n", i);
     verilog += body + "endmodule\n";
     Timing f("wide", verilog);
-    ASSERT_TRUE(f.run("set_input_transition 0.06 [get_ports in]"));
+    ASSERT_TRUE(f.run("set_input_transition 0.08 [get_ports in]"));
     for (int i = 0; i < 300; i += 7)
         ASSERT_TRUE(f.run(std::format("set_load {} [get_ports out{}]", 0.001 * (i % 13), i)));
     auto parallel = f.calc();
@@ -452,7 +478,6 @@ TEST(DelayCalc, ParallelEqualsSerial)
         in.sdc = f.engine->compiled_sdc(view, s->mode);
         const auto libs = f.engine->libraries(view.root());
         in.libraries = {libs->libraries().front().get()};
-        in.main_library = in.libraries.front();
         auto serial = DelayCalc::run(view.root(), in, nullptr, nullptr);
         ASSERT_EQ(serial->graph().edges().size(), parallel->graph().edges().size());
         for (sta::graph::EdgeId e = 0; e < serial->graph().edges().size(); ++e)

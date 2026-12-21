@@ -31,16 +31,29 @@ namespace sta::delaycalc
         double lower[2] = {0.2, 0.2};
         double upper[2] = {0.8, 0.8};
         double derate = 1.0;
+        /// @brief The conversion factors, from the values above (derive()).
+        double canonical_factor[2] = {1.0 / 0.6, 1.0 / 0.6};
+        double table_factor[2] = {0.6, 0.6};
 
-        /// @brief A library's; Liberty's defaults for none.
+        /// @brief A library's, derived; Liberty's defaults for none.
         static Thresholds of(const liberty::CompiledLibrary *library);
+        /// @brief Works the conversion factors out again after the thresholds
+        /// or derate were changed.
+        void derive()
+        {
+            for (int rf : {0, 1})
+            {
+                canonical_factor[rf] = derate / (upper[rf] - lower[rf]);
+                table_factor[rf] = (upper[rf] - lower[rf]) / derate;
+            }
+        }
 
         /// @brief A table transition (measured between this library's slew
         /// thresholds, scaled by its derate) as a canonical slew: the time of
         /// the equivalent full 0-to-1 ramp, `T·d/(h−l)`.
-        double to_canonical(double table, int rf) const { return table * derate / (upper[rf] - lower[rf]); }
+        double to_canonical(double table, int rf) const { return table * canonical_factor[rf]; }
         /// @brief The inverse: a canonical slew in this library's table terms.
-        double to_table(double canonical, int rf) const { return canonical * (upper[rf] - lower[rf]) / derate; }
+        double to_table(double canonical, int rf) const { return canonical * table_factor[rf]; }
     };
 
     /// @brief A table value and how far outside its axes the lookup was: the

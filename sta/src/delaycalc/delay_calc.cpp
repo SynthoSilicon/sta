@@ -50,13 +50,14 @@ namespace sta::delaycalc
     public:
         Calculator(const le::Root &root, const Inputs &in, util::MessageLog *messages, DelayCalc &out)
             : root_(root), in_(in), messages_(messages), out_(out), graph_(*in.graph), n_(graph_.netlist()),
-              main_(Thresholds::of(in.main_library))
+              measure_(transition_measure(in.options))
         {
         }
 
         void run(util::Executor *executor)
         {
             out_.graph_ = in_.graph;
+            cache_thresholds();
             read_port_constraints();
             compute_loads(executor);
             mark_ideal();
@@ -72,7 +73,22 @@ namespace sta::delaycalc
         DelayCalc &out_;
         const graph::TimingGraph &graph_;
         const netlist::FlatNetlist &n_;
-        Thresholds main_;
+        // Ports' delay thresholds are 50%; SDC transitions are measured
+        // between the transition_*_pct options, with no derate.
+        Thresholds ports_;
+        Thresholds measure_;
+
+        static Thresholds transition_measure(const Options &options)
+        {
+            Thresholds t;
+            for (int rf : {rise, fall})
+            {
+                t.lower[rf] = options.transition_lower;
+                t.upper[rf] = options.transition_upper;
+            }
+            t.derive();
+            return t;
+        }
 
         // set_load on ports (pin load, wire load) and nets, by flat pin / net.
         struct PortLoad
@@ -90,9 +106,31 @@ namespace sta::delaycalc
         std::unordered_map<Index, NetSetLoad> net_loads_;
         std::unordered_map<Index, int> port_fanouts_;
 
-        Thresholds thresholds(int mm, Index instance) const
+        // Each library's thresholds, worked out once per run; each leaf's
+        // index into them, per early/late binding.
+        std::vector<Thresholds> library_thresholds_;
+        std::vector<std::uint32_t> leaf_thresholds_[2];
+
+        void cache_thresholds()
         {
-            return instance == netlist::none ? main_ : Thresholds::of(in_.binding[mm]->libraries[instance]);
+            std::unordered_map<const liberty::CompiledLibrary *, std::uint32_t> index;
+            for (int mm : {early, late})
+            {
+                const auto &libraries = in_.binding[mm]->libraries;
+                leaf_thresholds_[mm].resize(libraries.size());
+                for (std::size_t i = 0; i < libraries.size(); ++i)
+                {
+                    auto [it, added] = index.try_emplace(libraries[i], static_cast<std::uint32_t>(library_thresholds_.size()));
+                    if (added)
+                        library_thresholds_.push_back(Thresholds::of(libraries[i]));
+                    leaf_thresholds_[mm][i] = it->second;
+                }
+            }
+        }
+
+        const Thresholds &thresholds(int mm, Index instance) const
+        {
+            return instance == netlist::none ? ports_ : library_thresholds_[leaf_thresholds_[mm][instance]];
         }
 
         // A leaf pin's library pin in the corner's binding, or null.
@@ -276,7 +314,7 @@ namespace sta::delaycalc
                         for (int mm : {early, late})
                             for (int rf : {rise, fall})
                                 if (applies(d.min_max, mm) && applies(d.rf, rf))
-                                    out_.nets_[net].ideal_slew[mm][rf] = main_.to_canonical(d.value, rf);
+                                    out_.nets_[net].ideal_slew[mm][rf] = measure_.to_canonical(d.value, rf);
                     }
                 });
         }
@@ -321,7 +359,7 @@ namespace sta::delaycalc
                 {
                     if (!tr.has[in_rf][rf])
                         continue;
-                    const double input = t.to_canonical(in_rf == rise ? d.input_transition_rise : d.input_transition_fall, in_rf);
+                    const double input = measure_.to_canonical(in_rf == rise ? d.input_transition_rise : d.input_transition_fall, in_rf);
                     if (auto r = arc_delay(arc, t, in_rf, rf, input, load))
                     {
                         merge(delay, r->delay, mm);
@@ -395,7 +433,7 @@ namespace sta::delaycalc
                                 if (!applies(d->min_max, mm) || !applies(d->rf, rf))
                                     continue;
                                 const double load = out_.nets_[p.net].total[mm][rf] - out_.own_cap_[graph_.vertex(port)].v[mm][rf];
-                                const double l = main_.lower[rf], h = main_.upper[rf];
+                                const double l = measure_.lower[rf], h = measure_.upper[rf];
                                 PortDrive &drive = drives[port];
                                 drive.kind[mm][rf] = DriveKind::resistance;
                                 drive.delay[mm][rf] = d->value * load;
@@ -414,7 +452,7 @@ namespace sta::delaycalc
                                     PortDrive &drive = drives[port];
                                     drive.kind[mm][rf] = DriveKind::input_transition;
                                     drive.delay[mm][rf] = 0;
-                                    drive.slew[mm][rf] = main_.to_canonical(d->value, rf);
+                                    drive.slew[mm][rf] = measure_.to_canonical(d->value, rf);
                                 }
                     }
                 }
@@ -440,7 +478,7 @@ namespace sta::delaycalc
                     const Index net = n_.pins()[graph_.vertices()[v].pin].net;
                     const Index from_inst = n_.pins()[graph_.vertices()[u].pin].instance;
                     const Index to_inst = n_.pins()[graph_.vertices()[v].pin].instance;
-                    const Thresholds drv = thresholds(mm, from_inst), rcv = thresholds(mm, to_inst);
+                    const Thresholds &drv = thresholds(mm, from_inst), &rcv = thresholds(mm, to_inst);
                     for (int rf : {rise, fall})
                     {
                         const double s = out_.slews_[u].v[mm][rf];
@@ -466,7 +504,7 @@ namespace sta::delaycalc
                 const liberty::CompiledArc &arc = cell->arcs[arc_index];
                 if (in_.options.disable_tristate && is_three_state(arc.timing_type))
                     continue;
-                const Thresholds th = thresholds(mm, inst);
+                const Thresholds &th = thresholds(mm, inst);
                 const Transitions tr = transitions(arc);
                 const Index net = n_.pins()[graph_.vertices()[v].pin].net;
                 for (int out_rf : {rise, fall})

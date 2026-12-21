@@ -118,15 +118,14 @@ namespace sta
         in.parasitics = *rc;
         in.sdc = compiled_sdc(view, s->mode);
         const auto libs = libraries(root);
-        if (auto chosen = model::corner_libraries(*corner, *libs, true); chosen && !chosen->empty())
-        {
+        if (auto chosen = model::corner_libraries(*corner, *libs, true))
             in.libraries = *chosen;
-            in.main_library = chosen->front();
-        }
         const le::StaAnalysisData options = model::options(root);
         in.options.coupling_factor = options.coupling_cap_factor;
         in.options.extrapolation_warn = options.table_extrapolation_warn;
         in.options.disable_tristate = options.timing_disable_tristate_arcs;
+        in.options.transition_lower = options.transition_lower_pct / 100.0;
+        in.options.transition_upper = options.transition_upper_pct / 100.0;
         std::uint64_t seen = 0;
         {
             std::lock_guard lock(delay_mutex_);
