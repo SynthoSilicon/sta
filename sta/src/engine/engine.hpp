@@ -7,6 +7,7 @@
 #include "liberty/compiled.hpp"
 #include "liberty/session.hpp"
 #include "netlist/flat_netlist.hpp"
+#include "delaycalc/delay_calc.hpp"
 #include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
 #include "util/messages.hpp"
@@ -17,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 
 namespace sta
@@ -71,6 +73,17 @@ namespace sta
         /// the NetParasitics and RcCorner changes seen since the last call.
         /// Its take_dirty() lists the nets whose network changed.
         Result<std::shared_ptr<parasitics::ParasiticCache>> parasitics(const le::ReadView &view);
+        /// @brief A scenario's delay calculation (plan §5.7): its corner's
+        /// bindings and RC corners, its mode's constraints. Run again after any
+        /// database change since the last run (incremental updates are
+        /// STA-090's); the same result otherwise.
+        Result<std::shared_ptr<const delaycalc::DelayCalc>> delay_calc(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
+        /// when it has a NetParasitics at the late RC corner of the current
+        /// scenario (else the first active one, else the only RC corner), or
+        /// `none`. A net below the top is read in its first placement. Empty
+        /// when the net isn't in the linked design.
+        std::optional<std::string> rc_source(const le::ReadView &view, le::NetId net);
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -114,6 +127,18 @@ namespace sta
         std::shared_ptr<parasitics::ParasiticCache> parasitics_;
         std::vector<le::ChangeLogEntry> parasitics_log_;
         bool parasitics_everything_ = false;
+        // Each scenario's delay calculation, and the change count it saw.
+        std::mutex delay_mutex_;
+        std::uint64_t changes_seen_ = 0;
+        struct DelayCache
+        {
+            std::uint64_t changes = 0;
+            std::uint32_t generation = 0;
+            std::shared_ptr<const delaycalc::DelayCalc> result;
+        };
+        std::map<std::uint32_t, DelayCache> delays_;
+        // Modes already told their wire-load settings are ignored (STA-DLY-003).
+        std::set<std::uint32_t> wire_load_reported_;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used

@@ -6,6 +6,7 @@
 #include "sta/sta.hpp"
 
 #include <algorithm>
+#include <format>
 #include <span>
 
 namespace sta
@@ -35,6 +36,10 @@ namespace sta
                 sdc_.clear();
                 sdc_log_.clear();
             }
+        }
+        {
+            std::lock_guard lock(delay_mutex_);
+            ++changes_seen_;
         }
         if (netlist || library)
         {
@@ -74,6 +79,105 @@ namespace sta
         parasitics_log_.clear();
         parasitics_everything_ = false;
         return parasitics_;
+    }
+
+    Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
+        const le::StaScenarioData *s = root.get_sta_scenario(scenario);
+        if (!s)
+            return fail("STA-SCN-007", "the scenario doesn't exist");
+        const le::StaCornerData *corner = root.get_sta_corner(s->corner);
+        if (!corner)
+            return fail("STA-SCN-007", std::format("scenario {} has no corner", s->name));
+        {
+            std::lock_guard lock(delay_mutex_);
+            auto it = delays_.find(scenario.index);
+            if (it != delays_.end() && it->second.changes == changes_seen_ && it->second.generation == scenario.generation)
+                return it->second.result;
+        }
+        delaycalc::Inputs in;
+        auto timing = graph(view);
+        if (!timing)
+            return std::unexpected(timing.error());
+        in.graph = *timing;
+        for (bool late : {false, true})
+        {
+            auto binding = corner_binding(view, s->corner, late);
+            if (!binding)
+                return std::unexpected(binding.error());
+            in.binding[late] = *binding;
+            auto rc = model::rc_corner(root, *corner, late);
+            if (!rc)
+                return std::unexpected(rc.error());
+            in.rc_corner[late] = *rc;
+        }
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        in.parasitics = *rc;
+        in.sdc = compiled_sdc(view, s->mode);
+        const auto libs = libraries(root);
+        if (auto chosen = model::corner_libraries(*corner, *libs, true))
+            in.libraries = *chosen;
+        const le::StaAnalysisData options = model::options(root);
+        in.options.coupling_factor = options.coupling_cap_factor;
+        in.options.extrapolation_warn = options.table_extrapolation_warn;
+        in.options.disable_tristate = options.timing_disable_tristate_arcs;
+        in.options.transition_lower = options.transition_lower_pct / 100.0;
+        in.options.transition_upper = options.transition_upper_pct / 100.0;
+        std::uint64_t seen = 0;
+        {
+            std::lock_guard lock(delay_mutex_);
+            seen = changes_seen_;
+            if (!root.get_sta_mode_wire_load_settings(s->mode).empty() && wire_load_reported_.insert(s->mode.index).second)
+                if (const le::StaModeData *mode = root.get_sta_mode(s->mode))
+                    messages_.report("STA-DLY-003", util::Severity::info,
+                                     std::format("mode {} has wire-load settings (set_wire_load_*): STA doesn't use wire-load models, "
+                                                 "so they don't affect timing",
+                                                 mode->name));
+        }
+        auto result = delaycalc::DelayCalc::run(root, in, &executor_, &messages_);
+        std::lock_guard lock(delay_mutex_);
+        delays_[scenario.index] = {seen, scenario.generation, result};
+        return result;
+    }
+
+    std::optional<std::string> Engine::rc_source(const le::ReadView &view, le::NetId net)
+    {
+        const le::Root &root = view.root();
+        const le::NetData *data = root.get_net(net);
+        auto linked = netlist(view);
+        if (!data || !linked)
+            return std::nullopt;
+        const netlist::FlatNetlist &n = **linked;
+        netlist::Index flat = n.net(le::OccurrenceOf<le::NetId>{net, {}});
+        for (netlist::Index h = 0; flat == netlist::none && h < n.hier_instances().size(); ++h)
+            if (n.hier_instances()[h].schematic == data->schematic)
+                flat = n.net(le::OccurrenceOf<le::NetId>{net, n.path(h)});
+        if (flat == netlist::none)
+            return std::nullopt;
+        le::StaScenarioId scenario = view.current_sta_scenario();
+        if (!root.get_sta_scenario(scenario))
+        {
+            const auto active = model::active_scenarios(root);
+            scenario = active.empty() ? le::StaScenarioId{} : active.front();
+        }
+        std::optional<le::RcCornerId> corner;
+        if (const le::StaScenarioData *s = root.get_sta_scenario(scenario))
+        {
+            if (const le::StaCornerData *c = root.get_sta_corner(s->corner))
+                if (auto found = model::rc_corner(root, *c, true))
+                    corner = *found;
+        }
+        else if (root.get_rc_corner_ids().size() == 1)
+            corner = root.get_rc_corner_ids().front();
+        auto cache = parasitics(view);
+        if (corner && cache)
+            if (auto rc = (*cache)->find(flat, *corner))
+                if (const le::NetParasiticsData *object = root.get_net_parasitics(rc->id))
+                    return "parasitics:" + object->source;
+        return std::string("none");
     }
 
     std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }

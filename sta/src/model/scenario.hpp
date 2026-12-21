@@ -42,6 +42,12 @@ namespace sta::model
     Result<std::vector<const liberty::CompiledLibrary *>> corner_libraries(const le::StaCornerData &corner,
                                                                            const liberty::CompiledLibraries &libraries, bool late);
 
+    /// @brief A corner's RC corner for early or late analysis: the one its
+    /// rc_corner_early (rc_corner_late, else rc_corner_early) names, else the
+    /// only RcCorner when there is exactly one. Empty for none; STA-SCN-008
+    /// when it names an RcCorner that doesn't exist.
+    Result<std::optional<le::RcCornerId>> rc_corner(const le::Root &root, const le::StaCornerData &corner, bool late);
+
     /// @brief sta_report_scenarios's table.
     std::string report_scenarios(const le::Root &root);
 
