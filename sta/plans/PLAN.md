@@ -1661,7 +1661,9 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC.
+had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property waits for Layout
+Engine: a computed property's getter gets only a `ReadView`, which can't reach STA's
+engine in `data<T>()`.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -1703,10 +1705,14 @@ net, so wire delays to every load come from one reduction.
   When a net connects pins whose libraries use different thresholds, the net arc adds the
   shift `(p_recv − p_drv)·S_load` (rising; mirrored for falling) so the arrival at the
   receiver is at the receiver's threshold.
-- **Loads.** Pin caps (`rise_`/`fall_capacitance` per edge, `_range` min/max for early
-  and late), wire caps, `set_load -pin_load/-wire_load` on ports and nets
-  (`-subtract_pin_load`), `set_port_fanout_number` × `set_fanout_load`, and external
-  port loads.
+- **Loads.** A driver sees its net's wire capacitance and every other pin and port on
+  it. Pin caps are `rise_`/`fall_capacitance` per output transition, from the corner's
+  early or late binding (`_range` isn't read by the liberty extension yet). The wire is
+  the net's `NetParasitics` total at the RC corner (couplings grounded ×
+  `coupling_cap_factor`). A `set_load` on a net replaces it (with
+  `-subtract_pin_load`, minus the pins). A `set_load` on a port is that port's pin
+  capacitance, or wire with `-wire_load`. `set_port_fanout_number` and
+  `set_fanout_load` count only towards DRV fanout (§5.7.7), not capacitance.
 - **Lumped load (no R):** `delay = table(S_in, C_total)`, `slew = table(S_in, C_total)`.
 - **Input ports.** `set_driving_cell` runs the driving cell's arc (`-lib_cell`,
   `-library`, `-pin`, `-from_pin`, `-input_transition_rise/fall` (default 0), with
@@ -1717,10 +1723,24 @@ net, so wire delays to every load come from one reduction.
   `-multiply_by` some tools add isn't supported.
   `set_drive R`: `delay = R·C_load` and canonical slew `R·C_load·ln((1−l)/(1−h))/(h−l)`
   (an RC charge measured between the library's thresholds `l`, `h`).
-  `set_input_transition` sets the slew with no delay. SDC doesn't define these
-  (RES-01): they are STA's choices, documented in `COMMANDS.md`.
+  `set_input_transition` sets the slew with no delay. The three override each other
+  per case (rise/fall, min/max): the latest wins. SDC transitions
+  (`set_input_transition`, `set_ideal_transition`) are read in the terms of the corner's
+  first library (its slew thresholds and derate), the library ports' thresholds come
+  from too; a driving cell's `-input_transition_*` in its own library's. A clocked
+  driving cell or input transition (`-clock`) is kept for search (STA-061) to apply to
+  that clock's arrivals. `-dont_scale` has no effect until library scaling exists, and
+  `-no_design_rule` matters for DRV (STA-068). SDC doesn't define these (RES-01): they
+  are STA's choices, documented in `COMMANDS.md`.
 - **Ideal nets and clocks**: zero wire delay. The slew comes from `set_ideal_transition`
-  or `set_clock_transition`, else 0.
+  or `set_clock_transition`, else 0. STA-050 does ideal nets (`set_ideal_network`, through
+  combinational cells unless `-no_propagate`; a net's ideal transition is the one set on
+  any of its pins); ideal clock networks come with clock propagation (STA-060), and
+  `set_disable_timing` and case analysis with STA-061.
+- **Parallel.** Level by level: each vertex's incoming edges and its slew are one task,
+  so the result is the same for any thread count. Latch D→Q edges are timed after every
+  slew is known and add nothing to Q's slew. A scenario's result is kept until the
+  database changes (`Engine::delay_calc`); incremental updates are STA-090's.
 - **Three-state.** `three_state_enable` arcs use the cell_rise/fall tables.
   `three_state_disable` arcs are timed (the `timing_disable_tristate_arcs` option turns
   them off).

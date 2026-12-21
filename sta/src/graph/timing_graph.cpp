@@ -414,7 +414,10 @@ namespace sta::graph
             if (corners[c].empty())
             {
                 for (const auto &instance : n.instances())
+                {
                     binding.cells.push_back(instance.cell);
+                    binding.libraries.push_back(instance.library >= 0 ? n.libraries().libraries()[instance.library].get() : nullptr);
+                }
                 for (const Edge &edge : graph.edges())
                     binding.edge_arcs.push_back(edge.arc);
                 for (const CheckArc &check : graph.checks())
@@ -427,15 +430,20 @@ namespace sta::graph
             for (const auto &instance : n.instances())
             {
                 const liberty::CompiledCell *cell = nullptr;
+                const liberty::CompiledLibrary *from = nullptr;
                 if (instance.cell)
                 {
                     for (const liberty::CompiledLibrary *library : corners[c])
                         if ((cell = library->cell(instance.cell->name)))
+                        {
+                            from = library;
                             break;
+                        }
                     if (!cell)
                         ++missing_cells[instance.cell->name];
                 }
                 binding.cells.push_back(cell);
+                binding.libraries.push_back(from);
             }
             // Corner-0 arc -> this corner's, per (corner-0 cell, this cell).
             struct ArcMap

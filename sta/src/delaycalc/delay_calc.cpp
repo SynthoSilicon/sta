@@ -1,0 +1,622 @@
+#include "delaycalc/delay_calc.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <unordered_map>
+
+namespace sta::delaycalc
+{
+    namespace
+    {
+        using netlist::Index;
+        using graph::EdgeId;
+        using graph::VertexId;
+
+        bool applies(le::StaRiseFall rf, int r) { return rf == le::StaRiseFall::BOTH || (rf == le::StaRiseFall::RISE) == (r == rise); }
+        bool applies(le::StaMinMax mm, int m) { return mm == le::StaMinMax::BOTH || (mm == le::StaMinMax::MAX) == (m == late); }
+
+        bool is_combinational(le::LibertyTimingType type)
+        {
+            using T = le::LibertyTimingType;
+            return type == T::COMBINATIONAL || type == T::COMBINATIONAL_RISE || type == T::COMBINATIONAL_FALL;
+        }
+
+        // Calls fn(constraint, data) for each constraint object of a class, in
+        // sequence order (a later one overrides an earlier one's cases).
+        template <typename Data, typename Get, typename Fn>
+        void each(const sdc::CompiledSdc *sdc, le::ChangeKlass klass, Get get, Fn fn)
+        {
+            if (!sdc)
+                return;
+            for (const sdc::CompiledConstraint *c : sdc->of(klass))
+                if (const Data *d = get(c->index, c->generation))
+                    fn(*c, *d);
+        }
+
+        void merge(double &into, double value, int mm)
+        {
+            if (value != value)
+                return;
+            if (into != into)
+                into = value;
+            else
+                into = mm == late ? std::max(into, value) : std::min(into, value);
+        }
+    }
+
+    class Calculator
+    {
+    public:
+        Calculator(const le::Root &root, const Inputs &in, util::MessageLog *messages, DelayCalc &out)
+            : root_(root), in_(in), messages_(messages), out_(out), graph_(*in.graph), n_(graph_.netlist()),
+              main_(Thresholds::of(in.main_library))
+        {
+        }
+
+        void run(util::Executor *executor)
+        {
+            out_.graph_ = in_.graph;
+            read_port_constraints();
+            compute_loads(executor);
+            mark_ideal();
+            compute_drives();
+            propagate(executor);
+            report();
+        }
+
+    private:
+        const le::Root &root_;
+        const Inputs &in_;
+        util::MessageLog *messages_;
+        DelayCalc &out_;
+        const graph::TimingGraph &graph_;
+        const netlist::FlatNetlist &n_;
+        Thresholds main_;
+
+        // set_load on ports (pin load, wire load) and nets, by flat pin / net.
+        struct PortLoad
+        {
+            double pin[2][2] = {};
+            double wire[2][2] = {};
+        };
+        struct NetSetLoad
+        {
+            double value[2][2] = {};
+            bool set[2][2] = {};
+            bool subtract[2][2] = {};
+        };
+        std::unordered_map<Index, PortLoad> port_loads_;
+        std::unordered_map<Index, NetSetLoad> net_loads_;
+        std::unordered_map<Index, int> port_fanouts_;
+
+        Thresholds thresholds(int mm, Index instance) const
+        {
+            return instance == netlist::none ? main_ : Thresholds::of(in_.binding[mm]->libraries[instance]);
+        }
+
+        // A leaf pin's library pin in the corner's binding, or null.
+        const liberty::CompiledPin *lib_pin(int mm, Index pin) const
+        {
+            const netlist::FlatPin &p = n_.pins()[pin];
+            if (p.is_port())
+                return nullptr;
+            const liberty::CompiledCell *cell = in_.binding[mm]->cells[p.instance];
+            if (!cell)
+                return nullptr;
+            const liberty::CompiledCell *base = n_.instances()[p.instance].cell;
+            int index = cell == base ? p.lib_pin : cell->pin(p.name);
+            return index >= 0 && static_cast<std::size_t>(index) < cell->pins.size() ? &cell->pins[index] : nullptr;
+        }
+
+        double pin_cap(int mm, int rf, Index pin) const
+        {
+            if (n_.pins()[pin].is_port())
+            {
+                auto it = port_loads_.find(pin);
+                return it == port_loads_.end() ? 0.0 : it->second.pin[mm][rf];
+            }
+            const liberty::CompiledPin *lp = lib_pin(mm, pin);
+            return lp ? (rf == rise ? lp->rise_capacitance : lp->fall_capacitance) : 0.0;
+        }
+
+        void read_port_constraints()
+        {
+            const sdc::CompiledSdc *sdc = in_.sdc.get();
+            each<le::StaPortLoadData>(
+                sdc, le::ChangeKlass::StaPortLoad, [&](auto i, auto g) { return root_.get_sta_port_load(le::StaPortLoadId{i, g}); },
+                [&](const sdc::CompiledConstraint &c, const le::StaPortLoadData &d)
+                {
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                        {
+                            if (!applies(d.min_max, mm) || !applies(d.rf, rf))
+                                continue;
+                            for (Index pin : c.targets.pins)
+                                (d.wire_load ? port_loads_[pin].wire : port_loads_[pin].pin)[mm][rf] = d.value;
+                            for (Index net : c.targets.nets)
+                            {
+                                NetSetLoad &l = net_loads_[net];
+                                l.value[mm][rf] = d.value;
+                                l.set[mm][rf] = true;
+                                l.subtract[mm][rf] = d.subtract_pin_load;
+                            }
+                        }
+                });
+            each<le::StaPortFanoutNumberData>(
+                sdc, le::ChangeKlass::StaPortFanoutNumber,
+                [&](auto i, auto g) { return root_.get_sta_port_fanout_number(le::StaPortFanoutNumberId{i, g}); },
+                [&](const sdc::CompiledConstraint &c, const le::StaPortFanoutNumberData &d)
+                {
+                    for (Index pin : c.targets.pins)
+                        port_fanouts_[pin] = d.value;
+                });
+        }
+
+        void compute_loads(util::Executor *executor)
+        {
+            const auto &nets = n_.nets();
+            out_.nets_.assign(nets.size(), {});
+            auto body = [&](std::size_t begin, std::size_t end)
+            {
+                for (std::size_t k = begin; k < end; ++k)
+                {
+                    const Index net = static_cast<Index>(k);
+                    DelayCalc::NetLoad &load = out_.nets_[k];
+                    for (int mm : {early, late})
+                    {
+                        double rc_wire = 0;
+                        if (in_.parasitics && in_.rc_corner[mm])
+                            if (auto rc = in_.parasitics->find(net, *in_.rc_corner[mm]))
+                            {
+                                rc_wire = rc->total_capacitance(in_.options.coupling_factor);
+                                load.rc[mm] = true;
+                            }
+                        for (int rf : {rise, fall})
+                        {
+                            double pins = 0, port_wire = 0;
+                            for (Index pin : nets[k].pins)
+                            {
+                                pins += pin_cap(mm, rf, pin);
+                                if (auto it = port_loads_.find(pin); it != port_loads_.end())
+                                    port_wire += it->second.wire[mm][rf];
+                            }
+                            double wire = rc_wire;
+                            if (auto it = net_loads_.find(net); it != net_loads_.end() && it->second.set[mm][rf])
+                            {
+                                wire = it->second.value[mm][rf] - (it->second.subtract[mm][rf] ? pins : 0.0);
+                                wire = std::max(wire, 0.0);
+                                load.rc[mm] = true;
+                            }
+                            load.wire[mm][rf] = wire + port_wire;
+                            load.total[mm][rf] = load.wire[mm][rf] + pins;
+                        }
+                    }
+                    for (Index pin : nets[k].pins)
+                    {
+                        const netlist::FlatPin &p = n_.pins()[pin];
+                        if (!p.loads())
+                            continue;
+                        auto it = port_fanouts_.find(pin);
+                        load.fanout += p.is_port() && it != port_fanouts_.end() ? static_cast<std::uint32_t>(std::max(it->second, 0)) : 1;
+                    }
+                }
+            };
+            if (executor)
+                executor->parallel_for(nets.size(), 256, body);
+            else
+                body(0, nets.size());
+            // Each driver's own pin capacitance, which its load leaves out.
+            out_.own_cap_.assign(graph_.vertices().size(), {});
+            for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+            {
+                const graph::Vertex &vertex = graph_.vertices()[v];
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        out_.own_cap_[v].v[mm][rf] = vertex.drives ? pin_cap(mm, rf, vertex.pin) : 0.0;
+            }
+        }
+
+        // set_ideal_network: the nets of its pins and ports, its nets, and
+        // (without -no_propagate) every net reached from them through
+        // combinational cells. set_ideal_transition on a pin of an ideal net
+        // gives the net's slew.
+        void mark_ideal()
+        {
+            const sdc::CompiledSdc *sdc = in_.sdc.get();
+            std::vector<Index> work;
+            auto mark = [&](Index net, bool propagate)
+            {
+                if (net == netlist::none || out_.nets_[net].ideal)
+                    return;
+                out_.nets_[net].ideal = true;
+                if (propagate)
+                    work.push_back(net);
+            };
+            each<le::StaIdealNetworkData>(
+                sdc, le::ChangeKlass::StaIdealNetwork, [&](auto i, auto g) { return root_.get_sta_ideal_network(le::StaIdealNetworkId{i, g}); },
+                [&](const sdc::CompiledConstraint &c, const le::StaIdealNetworkData &d)
+                {
+                    for (Index pin : c.targets.pins)
+                        mark(n_.pins()[pin].net, !d.no_propagate);
+                    for (Index net : c.targets.nets)
+                        mark(net, !d.no_propagate);
+                });
+            while (!work.empty())
+            {
+                const Index net = work.back();
+                work.pop_back();
+                for (Index pin : n_.nets()[net].pins)
+                {
+                    if (!n_.pins()[pin].loads() || n_.pins()[pin].is_port())
+                        continue;
+                    graph_.for_each_out(graph_.vertex(pin),
+                                        [&](EdgeId e)
+                                        {
+                                            const graph::Edge &edge = graph_.edges()[e];
+                                            if (edge.kind != graph::EdgeKind::cell)
+                                                return;
+                                            const Index inst = n_.pins()[pin].instance;
+                                            const liberty::CompiledCell *cell = n_.instances()[inst].cell;
+                                            if (cell && edge.arc >= 0 && is_combinational(cell->arcs[edge.arc].timing_type))
+                                                mark(n_.pins()[graph_.vertices()[edge.to].pin].net, true);
+                                        });
+                }
+            }
+            each<le::StaIdealTransitionData>(
+                sdc, le::ChangeKlass::StaIdealTransition,
+                [&](auto i, auto g) { return root_.get_sta_ideal_transition(le::StaIdealTransitionId{i, g}); },
+                [&](const sdc::CompiledConstraint &c, const le::StaIdealTransitionData &d)
+                {
+                    for (Index pin : c.targets.pins)
+                    {
+                        const Index net = n_.pins()[pin].net;
+                        if (net == netlist::none)
+                            continue;
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                                if (applies(d.min_max, mm) && applies(d.rf, rf))
+                                    out_.nets_[net].ideal_slew[mm][rf] = main_.to_canonical(d.value, rf);
+                    }
+                });
+        }
+
+        // The worst result of a driving cell's arcs into its output pin, at
+        // `load`, for each output transition.
+        bool driving_cell(const le::StaDrivingCellData &d, Index port, PortDrive &drive, int mm, int rf)
+        {
+            const liberty::CompiledCell *cell = nullptr;
+            const liberty::CompiledLibrary *library = nullptr;
+            for (const liberty::CompiledLibrary *lib : in_.libraries)
+                if ((d.library.empty() || lib->name() == d.library) && (cell = lib->cell(d.lib_cell)))
+                {
+                    library = lib;
+                    break;
+                }
+            if (!cell)
+                return false;
+            int to = -1;
+            if (!d.pin.empty())
+                to = cell->pin(d.pin);
+            else
+                for (std::size_t i = 0; i < cell->pins.size(); ++i)
+                    if (cell->pins[i].direction == le::LibertyPinDirection::OUTPUT || cell->pins[i].direction == le::LibertyPinDirection::INOUT)
+                    {
+                        if (to >= 0)
+                            return false; // more than one output: -pin is needed
+                        to = static_cast<int>(i);
+                    }
+            if (to < 0)
+                return false;
+            const int from = d.from_pin.empty() ? -1 : cell->pin(d.from_pin);
+            const Thresholds t = Thresholds::of(library);
+            const double load = out_.nets_[n_.pins()[port].net].total[mm][rf] - out_.own_cap_[graph_.vertex(port)].v[mm][rf];
+            double delay = no_value, slew = no_value;
+            for (const liberty::CompiledArc &arc : cell->arcs)
+            {
+                if (arc.to_pin != to || graph::is_check(arc.timing_type) || (from >= 0 && arc.from_pin != from))
+                    continue;
+                const Transitions tr = transitions(arc);
+                for (int in_rf : {rise, fall})
+                {
+                    if (!tr.has[in_rf][rf])
+                        continue;
+                    const double input = t.to_canonical(in_rf == rise ? d.input_transition_rise : d.input_transition_fall, in_rf);
+                    if (auto r = arc_delay(arc, t, in_rf, rf, input, load))
+                    {
+                        merge(delay, r->delay, mm);
+                        merge(slew, r->slew, mm);
+                    }
+                }
+            }
+            if (delay != delay)
+                return false;
+            drive.kind[mm][rf] = DriveKind::driving_cell;
+            drive.delay[mm][rf] = delay;
+            drive.slew[mm][rf] = slew;
+            return true;
+        }
+
+        void compute_drives()
+        {
+            const sdc::CompiledSdc *sdc = in_.sdc.get();
+            if (!sdc)
+                return;
+            // The three commands override each other: the latest wins per case.
+            struct Setting
+            {
+                int sequence;
+                const sdc::CompiledConstraint *c;
+                le::ChangeKlass klass;
+            };
+            std::vector<Setting> settings;
+            for (le::ChangeKlass k : {le::ChangeKlass::StaDrivingCell, le::ChangeKlass::StaDrive, le::ChangeKlass::StaInputTransition})
+                for (const sdc::CompiledConstraint *c : sdc->of(k))
+                    settings.push_back({c->sequence, c, k});
+            std::ranges::stable_sort(settings, {}, &Setting::sequence);
+            std::unordered_map<Index, PortDrive> drives;
+            std::size_t unusable = 0;
+            std::string first;
+            for (const Setting &s : settings)
+            {
+                const auto &c = *s.c;
+                for (Index port : c.targets.pins)
+                {
+                    const netlist::FlatPin &p = n_.pins()[port];
+                    if (!p.is_port() || !p.drives() || p.net == netlist::none)
+                        continue;
+                    if (s.klass == le::ChangeKlass::StaDrivingCell)
+                    {
+                        const le::StaDrivingCellData *d = root_.get_sta_driving_cell(le::StaDrivingCellId{c.index, c.generation});
+                        if (!d)
+                            continue;
+                        PortDrive *drive = &drives[port];
+                        if (!d->clock.empty())
+                        {
+                            out_.clock_drives_.push_back({port, d->clock, d->clock_fall, {}});
+                            drive = &out_.clock_drives_.back().drive;
+                        }
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                                if (applies(d->min_max, mm) && applies(d->rf, rf) && !driving_cell(*d, port, *drive, mm, rf))
+                                {
+                                    if (unusable++ == 0)
+                                        first = std::format("{} on {}", d->lib_cell, p.name);
+                                }
+                    }
+                    else if (s.klass == le::ChangeKlass::StaDrive)
+                    {
+                        const le::StaDriveData *d = root_.get_sta_drive(le::StaDriveId{c.index, c.generation});
+                        if (!d)
+                            continue;
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                            {
+                                if (!applies(d->min_max, mm) || !applies(d->rf, rf))
+                                    continue;
+                                const double load = out_.nets_[p.net].total[mm][rf] - out_.own_cap_[graph_.vertex(port)].v[mm][rf];
+                                const double l = main_.lower[rf], h = main_.upper[rf];
+                                PortDrive &drive = drives[port];
+                                drive.kind[mm][rf] = DriveKind::resistance;
+                                drive.delay[mm][rf] = d->value * load;
+                                drive.slew[mm][rf] = d->value * load * std::log((1 - l) / (1 - h)) / (h - l);
+                            }
+                    }
+                    else
+                    {
+                        const le::StaInputTransitionData *d = root_.get_sta_input_transition(le::StaInputTransitionId{c.index, c.generation});
+                        if (!d || !d->clock.empty())
+                            continue; // clocked transitions are search's (STA-061)
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                                if (applies(d->min_max, mm) && applies(d->rf, rf))
+                                {
+                                    PortDrive &drive = drives[port];
+                                    drive.kind[mm][rf] = DriveKind::input_transition;
+                                    drive.delay[mm][rf] = 0;
+                                    drive.slew[mm][rf] = main_.to_canonical(d->value, rf);
+                                }
+                    }
+                }
+            }
+            out_.drives_.assign(drives.begin(), drives.end());
+            std::ranges::sort(out_.drives_, {}, &std::pair<Index, PortDrive>::first);
+            if (unusable && messages_)
+                messages_->report("STA-DLY-005", util::Severity::warning,
+                                  std::format("{} set_driving_cell case(s) can't be used (no such cell, output pin or arc), first {}; "
+                                              "those ports are driven ideally",
+                                              unusable, first));
+        }
+
+        void edge_timing(EdgeId e)
+        {
+            const graph::Edge &edge = graph_.edges()[e];
+            EdgeTiming &t = out_.edges_[e];
+            const VertexId u = edge.from, v = edge.to;
+            for (int mm : {early, late})
+            {
+                if (edge.kind == graph::EdgeKind::net)
+                {
+                    const Index net = n_.pins()[graph_.vertices()[v].pin].net;
+                    const Index from_inst = n_.pins()[graph_.vertices()[u].pin].instance;
+                    const Index to_inst = n_.pins()[graph_.vertices()[v].pin].instance;
+                    const Thresholds drv = thresholds(mm, from_inst), rcv = thresholds(mm, to_inst);
+                    for (int rf : {rise, fall})
+                    {
+                        const double s = out_.slews_[u].v[mm][rf];
+                        if (net != netlist::none && out_.nets_[net].ideal)
+                        {
+                            t.delay[mm][rf][rf] = 0;
+                            t.slew[mm][rf][rf] = out_.nets_[net].ideal_slew[mm][rf];
+                            continue;
+                        }
+                        // Arrival at the receiver's threshold from the driver's.
+                        const double shift = rf == rise ? (rcv.input[rf] - drv.output[rf]) * s : (drv.output[rf] - rcv.input[rf]) * s;
+                        t.delay[mm][rf][rf] = shift;
+                        t.slew[mm][rf][rf] = s;
+                    }
+                    continue;
+                }
+                const Index inst = n_.pins()[graph_.vertices()[u].pin].instance;
+                const graph::CornerBinding &binding = *in_.binding[mm];
+                const int arc_index = binding.edge_arcs[e];
+                const liberty::CompiledCell *cell = inst == netlist::none ? nullptr : binding.cells[inst];
+                if (arc_index < 0 || !cell)
+                    continue;
+                const liberty::CompiledArc &arc = cell->arcs[arc_index];
+                if (in_.options.disable_tristate && is_three_state(arc.timing_type))
+                    continue;
+                const Thresholds th = thresholds(mm, inst);
+                const Transitions tr = transitions(arc);
+                const Index net = n_.pins()[graph_.vertices()[v].pin].net;
+                for (int out_rf : {rise, fall})
+                {
+                    const double load = net == netlist::none ? 0.0 : out_.nets_[net].total[mm][out_rf] - out_.own_cap_[v].v[mm][out_rf];
+                    for (int in_rf : {rise, fall})
+                    {
+                        if (!tr.has[in_rf][out_rf])
+                            continue;
+                        if (auto r = arc_delay(arc, th, in_rf, out_rf, out_.slews_[u].v[mm][in_rf], std::max(load, 0.0)))
+                        {
+                            t.delay[mm][in_rf][out_rf] = r->delay;
+                            t.slew[mm][in_rf][out_rf] = r->slew;
+                            t.beyond = std::max(t.beyond, r->beyond);
+                        }
+                    }
+                }
+            }
+        }
+
+        void vertex(VertexId v)
+        {
+            DelayCalc::Slews &s = out_.slews_[v];
+            for (auto &mm : s.v)
+                for (double &x : mm)
+                    x = no_value;
+            graph_.for_each_in(v,
+                               [&](EdgeId e)
+                               {
+                                   const graph::Edge &edge = graph_.edges()[e];
+                                   if (edge.latch_d_q || !graph_.is_delay_edge(e))
+                                       return;
+                                   edge_timing(e);
+                                   const EdgeTiming &t = out_.edges_[e];
+                                   for (int mm : {early, late})
+                                       for (int i : {rise, fall})
+                                           for (int o : {rise, fall})
+                                               merge(s.v[mm][o], t.slew[mm][i][o], mm);
+                               });
+            const graph::Vertex &vx = graph_.vertices()[v];
+            const netlist::FlatPin &pin = n_.pins()[vx.pin];
+            if (pin.is_port() && vx.drives)
+                if (const PortDrive *d = out_.drive(vx.pin))
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                            if (d->kind[mm][rf] != DriveKind::none)
+                                s.v[mm][rf] = d->slew[mm][rf];
+            if (pin.net != netlist::none && out_.nets_[pin.net].ideal)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        s.v[mm][rf] = out_.nets_[pin.net].ideal_slew[mm][rf];
+            for (auto &mm : s.v)
+                for (double &x : mm)
+                    if (x != x)
+                        x = 0;
+        }
+
+        void propagate(util::Executor *executor)
+        {
+            const std::size_t vertices = graph_.vertices().size();
+            out_.slews_.assign(vertices, {});
+            EdgeTiming empty;
+            for (auto &a : empty.delay)
+                for (auto &b : a)
+                    for (double &x : b)
+                        x = no_value;
+            for (auto &a : empty.slew)
+                for (auto &b : a)
+                    for (double &x : b)
+                        x = no_value;
+            out_.edges_.assign(graph_.edges().size(), empty);
+            std::vector<EdgeId> latch_edges;
+            for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
+            {
+                const auto vs = graph_.level_vertices(level);
+                auto body = [&](std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t i = begin; i < end; ++i)
+                        vertex(vs[i]);
+                };
+                if (executor && vs.size() > 64)
+                    executor->parallel_for(vs.size(), 64, body);
+                else
+                    body(0, vs.size());
+            }
+            // Latch D -> Q edges are timed once every slew is known; they add
+            // nothing to Q's slew (its clock edge sets it).
+            for (VertexId v = 0; v < vertices; ++v)
+                graph_.for_each_in(v,
+                                   [&](EdgeId e)
+                                   {
+                                       if (graph_.edges()[e].latch_d_q)
+                                           latch_edges.push_back(e);
+                                   });
+            for (EdgeId e : latch_edges)
+                edge_timing(e);
+        }
+
+        void report()
+        {
+            Stats &stats = out_.stats_;
+            stats.nets = n_.nets().size();
+            std::string first_extrapolated;
+            for (EdgeId e = 0; e < graph_.edges().size(); ++e)
+            {
+                if (graph_.edges()[e].removed)
+                    continue;
+                ++stats.edges;
+                if (out_.edges_[e].beyond > in_.options.extrapolation_warn)
+                {
+                    if (stats.extrapolated_edges++ == 0)
+                        first_extrapolated = std::format("{} -> {}", n_.pin_name(graph_.vertices()[graph_.edges()[e].from].pin),
+                                                         n_.pin_name(graph_.vertices()[graph_.edges()[e].to].pin));
+                }
+            }
+            for (std::size_t k = 0; k < n_.nets().size(); ++k)
+                if (!out_.nets_[k].rc[late] && !out_.nets_[k].ideal)
+                    ++stats.nets_without_rc;
+            if (!messages_)
+                return;
+            if (stats.extrapolated_edges)
+                messages_->report("STA-DLY-001", util::Severity::warning,
+                                  std::format("{} arc(s) were looked up more than {:g}% of an axis beyond their tables (first {}); "
+                                              "their values are extrapolated",
+                                              stats.extrapolated_edges, in_.options.extrapolation_warn * 100, first_extrapolated));
+            if (stats.nets_without_rc)
+                messages_->report("STA-DLY-002", util::Severity::info,
+                                  std::format("{} of {} net(s) have no RC (no NetParasitics at the RC corner, no set_load): "
+                                              "timed with their pin loads only",
+                                              stats.nets_without_rc, stats.nets));
+        }
+    };
+
+    double DelayCalc::load(graph::VertexId driver, int mm, int rf) const
+    {
+        const netlist::Index net = graph_->netlist().pins()[graph_->vertices()[driver].pin].net;
+        return net == netlist::none ? 0.0 : std::max(0.0, nets_[net].total[mm][rf] - own_cap_[driver].v[mm][rf]);
+    }
+
+    const PortDrive *DelayCalc::drive(netlist::Index port) const
+    {
+        auto it = std::ranges::lower_bound(drives_, port, {}, &std::pair<netlist::Index, PortDrive>::first);
+        return it != drives_.end() && it->first == port ? &it->second : nullptr;
+    }
+
+    std::shared_ptr<const DelayCalc> DelayCalc::run(const le::Root &root, const Inputs &inputs, util::Executor *executor,
+                                                    util::MessageLog *messages)
+    {
+        auto out = std::make_shared<DelayCalc>();
+        Calculator(root, inputs, messages, *out).run(executor);
+        return out;
+    }
+}
