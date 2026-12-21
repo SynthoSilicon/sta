@@ -118,6 +118,14 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 
+## PAR: Parasitics
+
+| Id | Severity | Meaning | What to do |
+|---|---|---|---|
+| `STA-PAR-001` | warning or error | A net's RC network is malformed: a node index past the node count, arrays of different lengths, or a negative or non-finite resistance, capacitance or scale. Reading the parasitics warns and ignores that net's network (Layout Engine's shape check gives the reason); a calculation on it is an error. | Fix the extractor or the SPEF file that wrote it. |
+| `STA-PAR-002` | error | The moments of a net's RC network with loops didn't converge. | Report it with the network; check for resistors of wildly different sizes. |
+| `STA-PAR-003` | warning | A `NetParasitics` names a net the linked design doesn't have (another design, or an occurrence that no longer exists); it is ignored. | Extract the design being timed, or link the design the parasitics are for. |
+
 ## GRF: Timing graph
 
 | Id | Severity | When | What to do |

@@ -41,6 +41,39 @@ namespace sta
             std::lock_guard lock(netlist_mutex_);
             netlist_dirty_ = true;
         }
+        {
+            std::lock_guard lock(parasitics_mutex_);
+            if (event.everything)
+                parasitics_everything_ = true;
+            else
+                for (const le::ChangeLogEntry &change : event.changes)
+                    if (incremental::is_parasitics_class(change.klass))
+                        parasitics_log_.push_back(change);
+            if (parasitics_log_.size() > incremental::ChangeTracker::max_entries)
+                parasitics_everything_ = true;
+            if (parasitics_everything_)
+                parasitics_log_.clear();
+        }
+    }
+
+    Result<std::shared_ptr<parasitics::ParasiticCache>> Engine::parasitics(const le::ReadView &view)
+    {
+        auto linked = netlist(view);
+        if (!linked)
+            return std::unexpected(linked.error());
+        std::lock_guard lock(parasitics_mutex_);
+        if (!parasitics_ || parasitics_->netlist_ptr() != *linked)
+        {
+            parasitics_ = std::make_shared<parasitics::ParasiticCache>(*linked);
+            parasitics_->rebuild(view.root(), &messages_);
+        }
+        else if (parasitics_everything_)
+            parasitics_->rebuild(view.root(), &messages_);
+        else if (!parasitics_log_.empty())
+            parasitics_->update(view.root(), parasitics_log_, &messages_);
+        parasitics_log_.clear();
+        parasitics_everything_ = false;
+        return parasitics_;
     }
 
     std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }

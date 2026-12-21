@@ -1,0 +1,370 @@
+#include "parasitics/cache.hpp"
+
+#include <le/parasitics.hpp>
+
+#include <algorithm>
+#include <format>
+#include <map>
+#include <set>
+
+namespace sta::parasitics
+{
+    std::optional<std::uint32_t> NetRc::node_of(netlist::Index pin) const
+    {
+        auto it = std::ranges::lower_bound(pin_nodes, pin, {}, &std::pair<netlist::Index, std::uint32_t>::first);
+        if (it == pin_nodes.end() || it->first != pin)
+            return std::nullopt;
+        return it->second;
+    }
+
+    std::vector<double> NetRc::ground_caps(double coupling_factor) const
+    {
+        std::vector<double> caps(node_count, 0.0);
+        for (std::size_t i = 0; i < cap_node.size(); ++i)
+            caps[cap_node[i]] += cap_farads[i] * scales.c;
+        for (const Coupling &c : couplings)
+            caps[c.node] += c.farads * scales.cc * coupling_factor;
+        return caps;
+    }
+
+    double NetRc::total_capacitance(double coupling_factor) const
+    {
+        double total = 0;
+        for (double c : ground_caps(coupling_factor))
+            total += c;
+        return total;
+    }
+
+    Result<Moments> NetRc::moments(std::uint32_t driver, double coupling_factor, const MomentOptions &options) const
+    {
+        const std::vector<double> caps = ground_caps(coupling_factor);
+        return parasitics::moments(node_count, {.a = res_a, .b = res_b, .ohms = res_ohms, .scale = scales.r}, caps, driver, options);
+    }
+
+    Result<PiModel> NetRc::pi(std::uint32_t driver, double coupling_factor) const
+    {
+        {
+            std::lock_guard lock(mutex_);
+            for (const auto &[d, factor, model] : pi_cache_)
+                if (d == driver && factor == coupling_factor)
+                    return model;
+        }
+        const std::vector<double> caps = ground_caps(coupling_factor);
+        auto m = parasitics::moments(node_count, {.a = res_a, .b = res_b, .ohms = res_ohms, .scale = scales.r}, caps, driver);
+        if (!m)
+            return std::unexpected(m.error());
+        const PiModel model = pi_model(admittance(*m, caps));
+        std::lock_guard lock(mutex_);
+        pi_cache_.emplace_back(driver, coupling_factor, model);
+        return model;
+    }
+
+    bool NetRc::same_network(const NetRc &o) const
+    {
+        auto same = [](const auto &a, const auto &b) { return a.size() == b.size() && (a.empty() || a.begin() == b.begin()); };
+        return id == o.id && corner == o.corner && net == o.net && node_count == o.node_count && scales == o.scales && same(res_a, o.res_a)
+            && same(res_b, o.res_b) && same(res_ohms, o.res_ohms) && same(cap_node, o.cap_node) && same(cap_farads, o.cap_farads)
+            && pin_nodes == o.pin_nodes && couplings == o.couplings && reduced == o.reduced;
+    }
+
+    namespace
+    {
+        double scale(const std::optional<double> &value) { return value.value_or(1.0); }
+    }
+
+    void ParasiticCache::read_corners(const le::Root &root)
+    {
+        corners_.clear();
+        corner_slot_.clear();
+        for (le::RcCornerId id : root.get_rc_corner_ids())
+        {
+            const le::RcCornerData *data = root.get_rc_corner(id);
+            corner_slot_[id.index] = static_cast<std::uint32_t>(corners_.size());
+            corners_.push_back({id, data->name, {scale(data->resistance_scale), scale(data->capacitance_scale), scale(data->coupling_scale)}, {}});
+        }
+    }
+
+    void ParasiticCache::read_object(const le::Root &root, le::NetParasiticsId id, util::MessageLog *messages)
+    {
+        const le::NetParasiticsData *data = root.get_net_parasitics(id);
+        if (!data)
+            return;
+        auto slot = corner_slot_.find(data->rc_corner.index);
+        if (slot == corner_slot_.end())
+            return;
+        const netlist::Index net = netlist_->net(data->net);
+        if (net == netlist::none)
+        {
+            ++skipped_;
+            if (messages)
+                messages->report("STA-PAR-003", util::Severity::warning,
+                                 std::format("net_parasitics:{} names a net the linked design doesn't have; it is ignored", id.index));
+            return;
+        }
+        if (std::optional<std::string> error = le::edit::check_net_parasitics(root, *data))
+        {
+            ++skipped_;
+            if (messages)
+                messages->report("STA-PAR-001", util::Severity::warning,
+                                 std::format("the parasitics of net {} are malformed ({}); they are ignored", netlist_->nets()[net].name, *error));
+            return;
+        }
+        Object object{id, slot->second, net, ++seen_, {}};
+        for (le::NetParasiticsId other : data->cc_other)
+            if (other.valid() && std::ranges::find(object.others, other.index) == object.others.end())
+                object.others.push_back(other.index);
+        for (std::uint32_t other : object.others)
+            incoming_[other].push_back(id.index);
+        by_net_[key(object.corner, net)].push_back(id.index);
+        objects_[id.index] = std::move(object);
+    }
+
+    void ParasiticCache::forget_object(std::uint32_t index)
+    {
+        auto it = objects_.find(index);
+        if (it == objects_.end())
+            return;
+        for (std::uint32_t other : it->second.others)
+            if (auto in = incoming_.find(other); in != incoming_.end())
+            {
+                std::erase(in->second, index);
+                if (in->second.empty())
+                    incoming_.erase(in);
+            }
+        if (auto same = by_net_.find(key(it->second.corner, it->second.net)); same != by_net_.end())
+        {
+            std::erase(same->second, index);
+            if (same->second.empty())
+                by_net_.erase(same);
+        }
+        objects_.erase(it);
+    }
+
+    std::shared_ptr<const NetRc> ParasiticCache::make(const le::Root &root, const Corner &corner, const Object &object) const
+    {
+        const le::NetParasiticsData &d = *root.get_net_parasitics(object.id);
+        auto rc = std::make_shared<NetRc>();
+        rc->id = object.id;
+        rc->corner = corner.id;
+        rc->net = object.net;
+        rc->node_count = static_cast<std::uint32_t>(d.node_count);
+        rc->res_a = d.res_a;
+        rc->res_b = d.res_b;
+        rc->res_ohms = d.res_ohms;
+        rc->cap_node = d.cap_node;
+        rc->cap_farads = d.cap_farads;
+        rc->scales = corner.scales;
+        for (std::size_t i = 0; i < d.node_pins.size(); ++i)
+            if (netlist::Index pin = netlist_->pin(d.node_pins[i]); pin != netlist::none)
+                rc->pin_nodes.push_back({pin, d.node_pin_index[i]});
+        for (std::size_t i = 0; i < d.node_ports.size(); ++i)
+            if (netlist::Index pin = netlist_->port(d.node_ports[i].id); pin != netlist::none)
+                rc->pin_nodes.push_back({pin, d.node_port_index[i]});
+        std::ranges::sort(rc->pin_nodes);
+        auto add = [&](Coupling c)
+        {
+            if (std::ranges::none_of(rc->couplings, [&](const Coupling &x) { return x.node == c.node && x.other == c.other && x.other_node == c.other_node; }))
+                rc->couplings.push_back(c);
+        };
+        for (std::size_t i = 0; i < d.cc_node.size(); ++i)
+            add({d.cc_node[i], d.cc_other[i], d.cc_other_node[i], d.cc_farads[i]});
+        if (auto in = incoming_.find(object.id.index); in != incoming_.end())
+        {
+            std::vector<std::uint32_t> referrers = in->second;
+            std::ranges::sort(referrers);
+            for (std::uint32_t r : referrers)
+            {
+                const Object &from = objects_.at(r);
+                const le::NetParasiticsData &o = *root.get_net_parasitics(from.id);
+                for (std::size_t i = 0; i < o.cc_node.size(); ++i)
+                    if (o.cc_other[i] == object.id)
+                        add({o.cc_other_node[i], from.id, o.cc_node[i], o.cc_farads[i]});
+            }
+        }
+        if (d.c1 && d.r && d.c2)
+            rc->reduced = PiModel{.c_near = *d.c1 * corner.scales.c, .r = *d.r * corner.scales.r, .c_far = *d.c2 * corner.scales.c};
+        return rc;
+    }
+
+    void ParasiticCache::refresh(const le::Root &root, std::uint32_t slot, netlist::Index net)
+    {
+        Corner &corner = corners_[slot];
+        std::shared_ptr<const NetRc> fresh;
+        if (auto same = by_net_.find(key(slot, net)); same != by_net_.end())
+        {
+            // The newest object read wins (docs/PARASITICS.md: at most one
+            // per net placement and corner; a reader takes the newest).
+            const Object *newest = nullptr;
+            for (std::uint32_t index : same->second)
+                if (const Object &o = objects_.at(index); !newest || o.seen > newest->seen)
+                    newest = &o;
+            fresh = make(root, corner, *newest);
+        }
+        auto old = corner.nets.find(net);
+        const bool had = old != corner.nets.end();
+        if (!fresh && !had)
+            return;
+        if (fresh && had && fresh->same_network(*old->second))
+            return;
+        dirty_.push_back(net);
+        if (fresh)
+            corner.nets[net] = std::move(fresh);
+        else
+            corner.nets.erase(old);
+    }
+
+    void ParasiticCache::rebuild(const le::Root &root, util::MessageLog *messages)
+    {
+        std::unique_lock lock(mutex_);
+        // What each net had, by corner name: a corner that keeps its name
+        // keeps its unchanged nets clean.
+        std::map<std::string, std::unordered_map<netlist::Index, std::shared_ptr<const NetRc>>> before;
+        for (Corner &corner : corners_)
+            before[corner.name] = std::move(corner.nets);
+        objects_.clear();
+        incoming_.clear();
+        by_net_.clear();
+        skipped_ = 0;
+        read_corners(root);
+        for (le::NetParasiticsId id : root.get_net_parasitics_ids())
+            read_object(root, id, messages);
+        std::set<netlist::Index> dirty;
+        for (std::uint32_t slot = 0; slot < corners_.size(); ++slot)
+        {
+            Corner &corner = corners_[slot];
+            auto old = before.find(corner.name);
+            for (const auto &[k, indices] : by_net_)
+                if (k >> 32 == slot)
+                {
+                    const netlist::Index net = static_cast<netlist::Index>(k & 0xffffffffu);
+                    const Object *newest = nullptr;
+                    for (std::uint32_t index : indices)
+                        if (const Object &o = objects_.at(index); !newest || o.seen > newest->seen)
+                            newest = &o;
+                    auto rc = make(root, corner, *newest);
+                    bool same = false;
+                    if (old != before.end())
+                        if (auto was = old->second.find(net); was != old->second.end())
+                        {
+                            same = rc->id == was->second->id && rc->same_network(*was->second);
+                            old->second.erase(was);
+                        }
+                    if (!same)
+                        dirty.insert(net);
+                    corner.nets[net] = std::move(rc);
+                }
+            if (old != before.end())
+            {
+                for (const auto &[net, rc] : old->second)
+                    dirty.insert(net);
+                before.erase(old);
+            }
+        }
+        for (const auto &[name, nets] : before)
+            for (const auto &[net, rc] : nets)
+                dirty.insert(net);
+        dirty_.insert(dirty_.end(), dirty.begin(), dirty.end());
+    }
+
+    void ParasiticCache::update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages)
+    {
+        std::vector<std::uint32_t> touched;
+        for (const le::ChangeLogEntry &change : changes)
+        {
+            if (change.klass == le::ChangeKlass::RcCorner
+                || (change.klass == le::ChangeKlass::NetParasitics && change.op == le::ChangeOp::BULK))
+                return rebuild(root, messages);
+            if (change.klass == le::ChangeKlass::NetParasitics)
+                touched.push_back(change.index);
+        }
+        if (touched.empty())
+            return;
+        std::ranges::sort(touched);
+        touched.erase(std::ranges::unique(touched).begin(), touched.end());
+        std::unique_lock lock(mutex_);
+        std::set<std::pair<std::uint32_t, netlist::Index>> affected;
+        auto note_others = [&](const std::vector<std::uint32_t> &others)
+        {
+            for (std::uint32_t other : others)
+                if (auto it = objects_.find(other); it != objects_.end())
+                    affected.insert({it->second.corner, it->second.net});
+        };
+        for (std::uint32_t index : touched)
+        {
+            if (auto it = objects_.find(index); it != objects_.end())
+            {
+                affected.insert({it->second.corner, it->second.net});
+                note_others(it->second.others);
+                forget_object(index);
+            }
+        }
+        // Read what is at each touched index now (an update, or a new object).
+        for (const le::ChangeLogEntry &change : changes)
+            if (change.klass == le::ChangeKlass::NetParasitics && change.op != le::ChangeOp::DELETE && !objects_.contains(change.index))
+            {
+                const le::NetParasiticsId id{change.index, change.generation};
+                if (!root.get_net_parasitics(id))
+                    continue;
+                read_object(root, id, messages);
+                if (auto it = objects_.find(change.index); it != objects_.end())
+                {
+                    affected.insert({it->second.corner, it->second.net});
+                    note_others(it->second.others);
+                }
+            }
+        for (const auto &[slot, net] : affected)
+            refresh(root, slot, net);
+    }
+
+    std::vector<netlist::Index> ParasiticCache::take_dirty()
+    {
+        std::unique_lock lock(mutex_);
+        std::vector<netlist::Index> out = std::move(dirty_);
+        dirty_.clear();
+        std::ranges::sort(out);
+        out.erase(std::ranges::unique(out).begin(), out.end());
+        return out;
+    }
+
+    std::shared_ptr<const NetRc> ParasiticCache::find(netlist::Index net, le::RcCornerId corner) const
+    {
+        std::shared_lock lock(mutex_);
+        auto slot = corner_slot_.find(corner.index);
+        if (slot == corner_slot_.end() || corners_[slot->second].id != corner)
+            return nullptr;
+        const auto &nets = corners_[slot->second].nets;
+        auto it = nets.find(net);
+        return it == nets.end() ? nullptr : it->second;
+    }
+
+    std::vector<le::RcCornerId> ParasiticCache::corners() const
+    {
+        std::shared_lock lock(mutex_);
+        std::vector<le::RcCornerId> out;
+        for (const Corner &c : corners_)
+            out.push_back(c.id);
+        return out;
+    }
+
+    std::optional<le::RcCornerId> ParasiticCache::corner(std::string_view name) const
+    {
+        std::shared_lock lock(mutex_);
+        for (const Corner &c : corners_)
+            if (c.name == name)
+                return c.id;
+        return std::nullopt;
+    }
+
+    netlist::Index ParasiticCache::net_of(le::NetParasiticsId id) const
+    {
+        std::shared_lock lock(mutex_);
+        auto it = objects_.find(id.index);
+        return it == objects_.end() || it->second.id != id ? netlist::none : it->second.net;
+    }
+
+    std::size_t ParasiticCache::skipped() const
+    {
+        std::shared_lock lock(mutex_);
+        return skipped_;
+    }
+}

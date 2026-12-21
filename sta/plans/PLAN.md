@@ -1587,31 +1587,41 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
 
 - Arrays are LE-7 shared numeric arrays, so a million nets cost a million objects, not
   tens of millions.
-- Contract (LE's `docs/PARASITICS.md`, drafted by STA-041): every pin of the net is a
+- Contract (LE's `docs/PARASITICS.md`, shipped with LE-9): every pin of the net is a
   node; resistors join nodes of the same net; values are SI. A coupling cap may be given
   on one side or both; readers mirror it and de-duplicate pairs by (net, node, other net,
   other node). A lumped net is one node per pin, caps and no resistors.
 - The extractor creates, replaces (update) or deletes `NetParasitics` objects in batches.
   Each change dirties that net for STA (§5.12).
-- **Until LE-9 ships**, STA defines the same two classes as `StaRcCorner` and
-  `StaNetParasitics`, and the extraction extension writes those (declaring `sta` as a
-  dependency). Renaming to the core classes is then mechanical.
-- `include/sta/parasitics.hpp` keeps a small helper for C++ producers: a builder that
-  collects nodes, resistors and caps and writes one `NetParasitics` in a `WriteView`.
+- LE-9 shipped before STA-041, so STA never had interim classes. LE also provides the
+  producer helper (`<le/parasitics.hpp>`'s `le::ext::ParasiticsBuilder`) and the shape
+  check (`le::edit::check_net_parasitics`), so STA has no `include/sta/parasitics.hpp`;
+  its tests' mock extractor uses LE's builder.
 
 #### 5.6.2 Store and reduction
 
-- The engine's `ParasiticCache` maps each flat net and RC corner to its
-  `NetParasitics` id and holds references to its arrays (LE-7), so nothing is copied.
-  Scale factors per corner (R, C, CC) are applied when read.
+- The engine's `ParasiticCache` (`src/parasitics/cache.hpp`, `engine->parasitics(view)`)
+  maps each flat net and RC corner to an immutable `NetRc` holding its `NetParasitics`
+  arrays (LE-7), so nothing is copied. Scale factors per corner (R, C, CC) are applied
+  when read. A net's object is found through `FlatNetlist::net(occurrence)`; one naming
+  a net the linked design doesn't have, or failing LE's shape check, is skipped with a
+  warning (STA-PAR-003, STA-PAR-001). Two objects for one net and corner: the newest
+  read wins. The listener's NetParasitics changes are applied per object (a bulk batch
+  or an RcCorner change reads everything again); a net is dirty only when its network
+  really changed (same object, same arrays by identity, same couplings, same scales),
+  and `take_dirty()` hands the dirty nets to the incremental update (§5.12). A NetRc
+  taken earlier stays valid.
 - **Moments.** For an RC tree, path-resistance recursions from the driver: downstream
   capacitance, then `μ1(k) = Σᵢ R(k,i)·Cᵢ` (Elmore) and `μ2(k) = Σᵢ R(k,i)·Cᵢ·μ1(i)`,
   each in O(N) with two traversals. For a non-tree network (resistor loops), solve
   `G·μq = C·μ(q−1)` with the driver node fixed, by preconditioned conjugate gradient
   (G is SPD once the driver is grounded); dense LU below 64 nodes.
 - **Driving-point π model** (O'Brien–Savarino) from the first three admittance moments:
-  `C_near`, `R_π`, `C_far`. Cached per (net, corner, coupling mode) until the net or its
-  annotation changes.
+  `C_near`, `R_π`, `C_far`. Cached per (net, corner, driver, coupling factor) in the
+  NetRc, so it lasts until the net's network changes. 0-ohm resistors short their
+  nodes first; parallel resistors make a mesh. A net with no resistors is lumped (all
+  at the driver); nodes with no resistive path to the driver are counted and get no
+  moments.
 - **Coupling caps** when SI is off: grounded, multiplied by `coupling_cap_factor`
   (default 1.0). When SI is on, grounded for the π model and kept for §5.10.
 
@@ -3440,10 +3450,10 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   two corners with different libraries bind different cells; mode interpreters are
   independent; `update_sta_scenario -active` and undo work.
 
-**STA-041 · Parasitics from the database, and reduction** · M4 · area:parasitics · depends STA-020 (LE-9; interim `StaRcCorner`/`StaNetParasitics`)
-- Scope: §5.6.1–5.6.2; the interim classes if LE-9 isn't released; the producer helper
-  in `include/sta/parasitics.hpp`; `ParasiticCache` fed by the listener; the contract
-  draft for LE's `docs/PARASITICS.md`; a mock extractor in tests writing objects.
+**STA-041 · Parasitics from the database, and reduction** · M4 · area:parasitics · depends STA-020 (LE-9)
+- Scope: §5.6.1–5.6.2; `ParasiticCache` fed by the listener; a mock extractor in tests
+  writing objects. (LE-9 shipped first with the contract and the producer helper, so
+  the interim classes and STA's own helper aren't needed.)
 - Acceptance: Elmore and μ2 on trees match hand calculation; mesh moments match the
   tree result on a tree-shaped mesh and a dense solve on small meshes; π model matches the
   three moments; coupling de-duplication; replacing one net's object dirties only that

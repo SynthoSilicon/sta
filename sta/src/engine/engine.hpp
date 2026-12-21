@@ -7,6 +7,7 @@
 #include "liberty/compiled.hpp"
 #include "liberty/session.hpp"
 #include "netlist/flat_netlist.hpp"
+#include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
@@ -65,6 +66,11 @@ namespace sta
         /// §5.5): graph(view) bound to the corner's libraries, bound again
         /// when the graph, the libraries or the corner's library names change.
         Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
+        /// @brief The RC networks of netlist(view) (plan §5.6): read again
+        /// when the netlist was linked again, else brought up to date with
+        /// the NetParasitics and RcCorner changes seen since the last call.
+        /// Its take_dirty() lists the nets whose network changed.
+        Result<std::shared_ptr<parasitics::ParasiticCache>> parasitics(const le::ReadView &view);
 
     private:
         // Queries take it shared, updates exclusive. Compiled inputs and
@@ -102,6 +108,12 @@ namespace sta
             std::shared_ptr<const graph::CornerBinding> binding;
         };
         std::map<std::pair<std::uint32_t, bool>, BindingCache> bindings_;
+        // The RC networks, and the parasitics changes since they were last
+        // brought up to date (`parasitics_everything_`: read them all again).
+        std::mutex parasitics_mutex_;
+        std::shared_ptr<parasitics::ParasiticCache> parasitics_;
+        std::vector<le::ChangeLogEntry> parasitics_log_;
+        bool parasitics_everything_ = false;
     };
 
     /// @brief data<T>() slot holding the session's engine. Always used

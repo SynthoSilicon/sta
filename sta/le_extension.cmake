@@ -14,6 +14,8 @@ le_add_extension(sta
         src/model/scenario.cpp
         src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
+        src/parasitics/cache.cpp
+        src/parasitics/network.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -40,6 +42,7 @@ le_add_extension(sta
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp
         tests/unit/netlist_test.cpp
+        tests/unit/parasitics_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
         tests/unit/sdc_objects_test.cpp
