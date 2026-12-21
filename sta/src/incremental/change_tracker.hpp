@@ -36,6 +36,8 @@ namespace sta::incremental
     /// constraints: StaMode and every constraint class (plan §5.4.4). Each
     /// constraint class adds itself here.
     bool is_constraint_class(le::ChangeKlass klass);
+    /// @brief RcCorner or NetParasitics (the core parasitics classes, §5.6).
+    bool is_parasitics_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class can change the linked netlist:
     /// the logical netlist, Placements, or StaAnalysis (the top design and
     /// link options).
