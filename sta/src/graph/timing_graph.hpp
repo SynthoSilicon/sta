@@ -193,6 +193,8 @@ namespace sta::graph
     struct CornerBinding
     {
         std::vector<const liberty::CompiledCell *> cells;
+        /// @brief The library each leaf's cell came from (null for none).
+        std::vector<const liberty::CompiledLibrary *> libraries;
         std::vector<int> edge_arcs;
         std::vector<int> check_arcs;
 

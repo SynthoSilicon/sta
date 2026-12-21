@@ -302,6 +302,28 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
 | `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (recorded, not applied: `STA-SDC-045`). A derate with the same options and objects replaces the old |
 
+How delay calculation uses these (plan §5.7.2):
+- **Loads.** A driver sees its net's wire capacitance and every other pin and port on
+  it. `set_load` on a port is that port's pin capacitance (or its wire, with
+  `-wire_load`). `set_load` on a net is the net's wire capacitance, replacing any
+  `NetParasitics`; with `-subtract_pin_load` the pins' capacitance comes off it.
+  `set_fanout_load` and `set_port_fanout_number` only count towards fanout limits.
+- **Input ports.**
+  - `set_driving_cell` runs the cell's arcs into its pin at the port's load, with
+    `-input_transition_*` as the cell's input slew. The worst result is kept: the
+    largest for `-max`, the smallest for `-min`. Its delay adds to the port's arrival.
+  - `set_drive R` is an RC charge: delay `R·C`, slew `R·C·ln((1−l)/(1−h))`, measured
+    between the transition thresholds `l` and `h` (below).
+  - `set_input_transition` gives the slew only.
+
+  The three override each other per case; the latest wins.
+- **Transitions are measured 10–90 %** by default: the `transition_lower_pct` and
+  `transition_upper_pct` options set the measure for every transition you give (and,
+  with STA's reports, every one it shows). Libraries' own tables keep their own
+  thresholds and `slew_derate_from_library`. Ports' delay thresholds are 50 %.
+- **Wire-load settings.** `set_wire_load_*` are recorded and written back, but timing
+  doesn't use them: STA has no wire-load models (`STA-DLY-003`).
+
 ### Timing exceptions and path groups
 
 Each command makes a `StaException` with one `StaExceptionPoint` per point set
@@ -410,6 +432,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
 | `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off |
 | `timing_disable_tristate_arcs` | `false` | switch | Ignore three-state enable and disable arcs |
+| `transition_lower_pct`, `transition_upper_pct` | `10`, `90` | 0–100, lower below upper | The thresholds (% of the swing) that transitions you give and transitions STA reports are measured between: SDC's `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, `set_driving_cell -input_transition_*`, `set_max_transition`; a library's own tables keep their own thresholds |
 | `liberty_k_factor_scaling` | `false` | switch | Scale library values by their k-factors when a corner's conditions differ from the library's |
 | `clock_lcm_limit` | `1000` | ≥ 1 | Most edges expanded to find a common period of two clocks |
 | `latch_max_iterations` | `10` | ≥ 1 | Most passes of time borrowing through latch loops |

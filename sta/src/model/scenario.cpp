@@ -30,6 +30,22 @@ namespace sta::model
         return root.get_sta_corner(id) ? std::optional(id) : std::nullopt;
     }
 
+    Result<std::optional<le::RcCornerId>> rc_corner(const le::Root &root, const le::StaCornerData &corner, bool late)
+    {
+        std::optional<std::string> name = late && corner.rc_corner_late ? corner.rc_corner_late : corner.rc_corner_early;
+        const auto &ids = root.get_rc_corner_ids();
+        if (!name)
+        {
+            if (ids.size() == 1)
+                return std::optional(ids.front());
+            return std::optional<le::RcCornerId>{};
+        }
+        for (le::RcCornerId id : ids)
+            if (const le::RcCornerData *d = root.get_rc_corner(id); d && d->name == *name)
+                return std::optional(id);
+        return fail("STA-SCN-008", std::format("corner {} names RC corner {}, which doesn't exist", corner.name, *name));
+    }
+
     std::optional<le::StaScenarioId> find_scenario(const le::Root &root, std::string_view name)
     {
         const le::StaScenarioId id = root.get_sta_scenario_by_name(std::string(name));

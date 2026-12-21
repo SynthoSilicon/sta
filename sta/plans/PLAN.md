@@ -1661,7 +1661,9 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC.
+had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property waits for LE-15
+(layout_engine #493): a computed property's getter gets only a `ReadView`, which can't
+reach STA's engine in `data<T>()`.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -1703,10 +1705,14 @@ net, so wire delays to every load come from one reduction.
   When a net connects pins whose libraries use different thresholds, the net arc adds the
   shift `(p_recv − p_drv)·S_load` (rising; mirrored for falling) so the arrival at the
   receiver is at the receiver's threshold.
-- **Loads.** Pin caps (`rise_`/`fall_capacitance` per edge, `_range` min/max for early
-  and late), wire caps, `set_load -pin_load/-wire_load` on ports and nets
-  (`-subtract_pin_load`), `set_port_fanout_number` × `set_fanout_load`, and external
-  port loads.
+- **Loads.** A driver sees its net's wire capacitance and every other pin and port on
+  it. Pin caps are `rise_`/`fall_capacitance` per output transition, from the corner's
+  early or late binding (`_range` isn't read by the liberty extension yet). The wire is
+  the net's `NetParasitics` total at the RC corner (couplings grounded ×
+  `coupling_cap_factor`). A `set_load` on a net replaces it (with
+  `-subtract_pin_load`, minus the pins). A `set_load` on a port is that port's pin
+  capacitance, or wire with `-wire_load`. `set_port_fanout_number` and
+  `set_fanout_load` count only towards DRV fanout (§5.7.7), not capacitance.
 - **Lumped load (no R):** `delay = table(S_in, C_total)`, `slew = table(S_in, C_total)`.
 - **Input ports.** `set_driving_cell` runs the driving cell's arc (`-lib_cell`,
   `-library`, `-pin`, `-from_pin`, `-input_transition_rise/fall` (default 0), with
@@ -1716,11 +1722,28 @@ net, so wire delays to every load come from one reduction.
   skips the driving cell's pin limits on the port. These are SDC 2.2's options; the
   `-multiply_by` some tools add isn't supported.
   `set_drive R`: `delay = R·C_load` and canonical slew `R·C_load·ln((1−l)/(1−h))/(h−l)`
-  (an RC charge measured between the library's thresholds `l`, `h`).
-  `set_input_transition` sets the slew with no delay. SDC doesn't define these
-  (RES-01): they are STA's choices, documented in `COMMANDS.md`.
+  (an RC charge measured between the transition measure's thresholds `l`, `h`).
+  `set_input_transition` sets the slew with no delay. The three override each other
+  per case (rise/fall, min/max): the latest wins. **Transitions the user gives or STA
+  reports are measured 10–90 %** by default, as commercial tools do: the
+  `transition_lower_pct`/`transition_upper_pct` options (10, 90) set the measure, with no
+  derate, for `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, a
+  driving cell's `-input_transition_*`, `set_drive`'s slew, `set_max_transition` (STA-068)
+  and every reported transition (STA-07x). Libraries' tables keep their own thresholds
+  and `slew_derate_from_library`. Ports' delay thresholds are 50 %. A clocked
+  driving cell or input transition (`-clock`) is kept for search (STA-061) to apply to
+  that clock's arrivals. `-dont_scale` has no effect until library scaling exists, and
+  `-no_design_rule` matters for DRV (STA-068). SDC doesn't define these (RES-01): they
+  are STA's choices, documented in `COMMANDS.md`.
 - **Ideal nets and clocks**: zero wire delay. The slew comes from `set_ideal_transition`
-  or `set_clock_transition`, else 0.
+  or `set_clock_transition`, else 0. STA-050 does ideal nets (`set_ideal_network`, through
+  combinational cells unless `-no_propagate`; a net's ideal transition is the one set on
+  any of its pins); ideal clock networks come with clock propagation (STA-060), and
+  `set_disable_timing` and case analysis with STA-061.
+- **Parallel.** Level by level: each vertex's incoming edges and its slew are one task,
+  so the result is the same for any thread count. Latch D→Q edges are timed after every
+  slew is known and add nothing to Q's slew. A scenario's result is kept until the
+  database changes (`Engine::delay_calc`); incremental updates are STA-090's.
 - **Three-state.** `three_state_enable` arcs use the cell_rise/fall tables.
   `three_state_disable` arcs are timed (the `timing_disable_tristate_arcs` option turns
   them off).
@@ -2874,6 +2897,7 @@ small, local interims, listed below.
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
 | LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, until STA-023 |
 | LE-14 | **SPEF reader and writer** (layout_engine #490): `read_spef`/`write_spef` for `RcCorner`/`NetParasitics`, as §5.6.3 describes. Parsed in parallel, all-or-nothing with `file:line` errors, objects replaced in place and couplings set after, one undo step, write → read identity | SPEF is the file form of core classes; timing, IR drop, EM, the GUI and extractors all need it (§5.6.3) | None: STA reads `NetParasitics`, made by an extractor or tests, until then |
+| LE-15 | **Computed properties reach extension data** (layout_engine #493): a computed property's getter gets its extension's `ExtensionContext` (or a way to make one from the view), so it can read `data<T>()` | Every STA computed property (§3.5: `.sta_rc_source`, slacks, slews, capacitances) reads the engine's cached results | None for timing; the properties are registered when it lands |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template

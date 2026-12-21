@@ -99,6 +99,8 @@ namespace sta::model
                 range(field<STA_FIELD(table_extrapolation_warn)>("table_extrapolation_warn", K::number, "0.25"), 0),
                 range(field<STA_FIELD(coupling_cap_factor)>("coupling_cap_factor", K::number, "1.0"), 0),
                 boolean(field<STA_FIELD(timing_disable_tristate_arcs)>("timing_disable_tristate_arcs", K::boolean, "False")),
+                range(field<STA_FIELD(transition_lower_pct)>("transition_lower_pct", K::number, "10.0"), 0, 100, true),
+                range(field<STA_FIELD(transition_upper_pct)>("transition_upper_pct", K::number, "90.0"), 0, 100),
                 boolean(field<STA_FIELD(liberty_k_factor_scaling)>("liberty_k_factor_scaling", K::boolean, "False")),
                 // Clocks and checks (§5.8)
                 range(field<STA_FIELD(clock_lcm_limit)>("clock_lcm_limit", K::integer, "1000"), 1),
@@ -256,6 +258,10 @@ namespace sta::model
                 return Error{std::string(bad_option_value_id),
                              std::format("{} must be {}, not {}", option.name, describe_range(option), format_number(value))};
         }
+        if (data.transition_lower_pct >= data.transition_upper_pct)
+            return Error{std::string(bad_option_value_id),
+                         std::format("transition_lower_pct ({}) must be below transition_upper_pct ({})", format_number(data.transition_lower_pct),
+                                     format_number(data.transition_upper_pct))};
         return std::nullopt;
     }
 

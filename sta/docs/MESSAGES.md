@@ -117,6 +117,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-005` | error | `sta_set_active_scenarios` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
+| `STA-SCN-008` | error | A corner's `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
 
 ## PAR: Parasitics
 
@@ -133,3 +134,12 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-GRF-003` | warning | A corner's libraries have no cell of a leaf's name: its arcs are disabled in that corner (once per cell). | Add the library to the corner's link libraries. |
 | `STA-GRF-004` | warning | A corner's cell has no arc matching corner 0's (same from and to pins, `timing_type`, `when` and `timing_sense`): that edge is disabled in that corner (once per cell and arc). | Check that the corners' libraries describe the same cells. |
 | `STA-GRF-005` | warning | A combinational loop (its pins, up to ten, are named) was broken by disabling one edge: the lowest-id edge entering the loop's lowest-id pin from inside it. The same netlist always breaks at the same edge. | Break it where you mean to with `set_disable_timing` (STA-033), which is respected instead. |
+
+## DLY: Delay calculation
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-DLY-001` | warning | Table lookups went further beyond a table's axis than `table_extrapolation_warn` (a fraction of the axis span), with how many arcs and the first. The values are extrapolated linearly. | Check the slews and loads (a missing `set_load`, a huge fanout), or use libraries characterised over the range. |
+| `STA-DLY-002` | info | Nets with no RC: no `NetParasitics` at the scenario's RC corner and no `set_load` on the net. They are timed with their pin loads only (plan §5.6.4). | Extract the design, read SPEF (`read_spef`), or use an RC estimation extension. |
+| `STA-DLY-003` | info | A mode has wire-load settings (`set_wire_load_*`): STA doesn't use wire-load models, so they don't affect timing. Once per mode. | None; they are kept so `sta_write_sdc` writes them back. |
+| `STA-DLY-005` | warning | A `set_driving_cell` case can't be used: the cell isn't in the corner's libraries, it has several outputs and no `-pin`, or no arc reaches the pin for that transition. The port is then driven ideally for that case. | Fix the cell, `-pin` or `-from_pin`. |
