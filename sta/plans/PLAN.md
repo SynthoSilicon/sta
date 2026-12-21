@@ -75,7 +75,7 @@ an issue in §9.
 | R5 | C++ API for other extensions | §3.5, §5.14, §6 | LE-2, LE-3, LE-5, STA-100 (plus the generated database API of every class) | |
 | R6 | Path delay components: incremental delay, user (SDC) derates, OCV derates (OCV, AOCV, SOCV/POCV, LVF), crosstalk deltas, and more | §5.7–§5.10, §5.13 | STA-053, STA-110…114, STA-122, STA-070 | RES-04, RES-06 |
 | R7 | Multi-threaded, honouring LE's `max_concurrency` | §4.3, §6 | LE-1, STA-004, every propagation issue | |
-| R8 | Net RC, including coupling capacitance, from a separate extraction extension | §5.6 | LE-9 (RC classes in the database), STA-041 (reading them), LE-14 and STA-042 (SPEF), STA-043 (estimates) | |
+| R8 | Net RC, including coupling capacitance, from a separate extraction extension | §5.6 | LE-9 (RC classes in the database), STA-041 (reading them), LE-14 and STA-042 (SPEF), STA-043 (wire-load fallback); placement estimates come from a separate RC estimation extension (§3.6) | |
 | R9 | Readable, well-formatted text reports | §5.13 | STA-070, STA-071 | |
 | R10 | Timing data never persists with the database; (follow-up decision) the user's inputs (options, corners, modes, scenarios, constraints, power intent) do | §4.4 | STA-001 (rule and test), STA-006 (class kinds checked at build time; save and reload test), STA-142 | |
 | R11 | Crosstalk: glitch (bumps over a threshold) and delay deltas in timing reports | §5.10 | STA-120…124 | RES-02, RES-10, RES-11 |
@@ -233,7 +233,7 @@ sta/
     upf/                supply resolution and power states (the reader and its classes
                         are the upf extension's, §3.6)
     scenario/           corners, modes, scenarios (compiled from their objects)
-    parasitics/         reading NetParasitics, moments/reduction, estimators
+    parasitics/         reading NetParasitics, moments/reduction, wire-load models
     delaycalc/          NLDM, Ceff, wire delay, CCS, port drive, annotations
     search/             tags, clocks, arrivals, required, checks, exceptions, latches,
                         CRPR, path enumeration, DRV, check_timing
@@ -308,7 +308,7 @@ class Engine {                       // internally synchronized
 | 2 | Sync the graph: build or patch, levelize | no |
 | 3 | Bind libraries per corner (and per voltage, §5.11) | no |
 | 4 | Annotate modes: clocks, case constants, disabled arcs, I/O delays, compiled exceptions | no |
-| 5 | Resolve parasitics per RC corner (annotated, else estimate), cached reductions | no |
+| 5 | Resolve parasitics per RC corner (NetParasitics, else wire load), cached reductions | no |
 | 6 | Clock network pass: delays and arrivals on clock-network vertices, generated clocks | no |
 | 7 | Data pass: levelized delay calc + arrival propagation, in parallel per level | no |
 | 8 | Required times (reverse levels), endpoint checks, slack, CRPR refinement of violators | no |
@@ -463,7 +463,7 @@ netlists, command, options, step, criteria) with child lists `models`
 | `StaSnapshot` | root | `command` (the `sta_update_timing` line that made it), `timing_version`, `scenarios`, the path selection used (`max_paths`, `nworst`, `delay_type`, `groups`, `from`/`through`/`to`, `slack_lesser_than`, `pba_mode`), `keep` (exempt from retention); child lists `summaries`, `paths`, `violations`, `noise_results`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `wns`, `tns`, `violating_endpoints`, `endpoints` (one per scenario, path group and delay type) |
 | `StaTimingPath` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `check_type` (setup, hold, recovery, removal, clock-gating, data check, max/min delay, output, unconstrained), `startpoint`, `endpoint` (occurrence pin or port), `launch_clock`, `capture_clock`, edges and edge times, `arrival`, `required`, `slack`, `crpr`, `uncertainty`, `check_value`, `borrowed`, `exception` (StaException), `mean`, `sigma`, `pba`; child lists `points`, `launch_clock_points`, `capture_clock_points`. Computed: `stale` |
-| `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (LibertyArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (annotated, estimated, wire load, none); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
+| `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (LibertyArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (as `.sta_rc_source`: `parasitics:<source>`, wire load, none); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaTimingPath, when made) |
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
 | `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
@@ -557,8 +557,15 @@ every tool can reach it, and STA becomes one of its users:
   scenarios and multi-voltage timing (§5.11.2–§5.11.6), which need Liberty's pg_pins and
   the flat netlist. SDC's own multi-voltage commands (`set_level_shifter_strategy` and
   so on, STA-035) stay in STA's SDC.
+- **RC estimation → its own extension** (its own repository, specified separately).
+  Estimating RC from placement (wire R and C per length from the LEF layers, pin
+  locations, a tree per net) writes core `NetParasitics` objects, as an extractor does,
+  so it is a producer of RC and not part of timing. STA never depends on it: it reads
+  whatever `NetParasitics` exist (§5.6), whoever wrote them. STA keeps only Liberty
+  wire-load models (§5.6.4), which SDC selects per mode and min/max and which are
+  evaluated during delay calculation, not stored.
 
-STA lists both extensions in `[dependencies]` (`le_extension.toml`). The project adds
+STA lists the liberty and upf extensions in `[dependencies]` (`le_extension.toml`). The project adds
 them by GitHub pin in CI (`le add --github … --rev`) and by `path` to a sibling
 checkout for development. A saved STA class names their objects (a corner's
 libraries, a mode's power state) rather than referencing them, as it does today.
@@ -649,8 +656,7 @@ STA-130 starts the `upf` extension when M13 begins.
   From the first release on, a change to a saved class bumps `VERSION`, adds a migration
   (`le makemigration sta`) and a golden file, as `AGENTS.md` says.
 - `NetParasitics` and `RcCorner` (LE-9) are extraction data owned by LE; whether they
-  persist is LE's and the extraction extension's decision. STA's own estimates are marked
-  `source = "sta_estimate"`. Report tables (STA-072) are session-only by LE's design.
+  persist is LE's and the extraction extension's decision. Report tables (STA-072) are session-only by LE's design.
 - User preferences (report precision and the like) may go in LE's `settings.json` via
   `Registry::add_settings`. That is not the database.
 - Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file; STA-142
@@ -740,7 +746,7 @@ Measured so far (Release build, x86_64 under WSL2):
     ignored): no `sta_update_snapshot` beside `update_sta_snapshot`;
   - use their own verbs: `sta_read_*`/`sta_write_*` (files), `sta_link`,
     `sta_update_timing` (compute, and write the results as objects), `sta_report_*`
-    (print), `sta_estimate_parasitics`, `sta_set_option`, `sta_set_active_scenarios`,
+    (print), `sta_set_option`, `sta_set_active_scenarios`,
     `sta_suppress_message` and the like (settings), `sta_run_spice_correlation`.
 
   A test (STA-006, run over all commands in STA-142) compares every registered `sta_*`
@@ -1145,7 +1151,7 @@ occurrence is the one `NetParasitics` uses.
   flat instances (a uniquified netlist gives one; otherwise several). A Placement maps to
   its flat instance through `Placement.name` (a hierarchical path) in the name index,
   falling back to `Placement.instance` at the top level. Placement locations are kept
-  per flat instance for AOCV distance and parasitic estimates.
+  per flat instance for AOCV distance.
 - **Occurrence references.** Objects store netlist references as LE-4 occurrence
   references (the instance path of `le::InstanceId`s plus the object id). The flat
   netlist converts between them and flat ids in O(path depth) through a hash of
@@ -1583,7 +1589,7 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
 | Class | Parent | Fields |
 |---|---|---|
 | `RcCorner` | root | `name`, `temperature`, `resistance_scale`, `capacitance_scale`, `coupling_scale` |
-| `NetParasitics` | `RcCorner` | `net` (occurrence reference, LE-4); `source` (extractor name, `spef:<file>`, `sta_estimate`); `node_count`; `node_pins` and `node_pin_index` (occurrence pin/port references and the node each sits on); optional `node_x`, `node_y` (dbu arrays) and `node_names`; `res_a`, `res_b` (u32 arrays), `res_ohms` (float array); `cap_node`, `cap_farads`; `cc_node`, `cc_other` (NetParasitics references), `cc_other_node`, `cc_farads`; optional reduced π (`c1`, `r`, `c2`) for SPEF `*R_NET` |
+| `NetParasitics` | `RcCorner` | `net` (occurrence reference, LE-4); `source` (extractor or estimator name, `spef:<file>`); `node_count`; `node_pins` and `node_pin_index` (occurrence pin/port references and the node each sits on); optional `node_x`, `node_y` (dbu arrays) and `node_names`; `res_a`, `res_b` (u32 arrays), `res_ohms` (float array); `cap_node`, `cap_farads`; `cc_node`, `cc_other` (NetParasitics references), `cc_other_node`, `cc_farads`; optional reduced π (`c1`, `r`, `c2`) for SPEF `*R_NET` |
 
 - Arrays are LE-7 shared numeric arrays, so a million nets cost a million objects, not
   tens of millions.
@@ -1647,29 +1653,35 @@ LE-14's reference and closed when LE has it; STA-042 then checks that STA times 
 - `write_spef ?-rc_corner c? file` writes the corner's `NetParasitics` objects
   (used for round trips and by SPICE correlation).
 
-#### 5.6.4 Estimates when no RC is annotated (STA-043)
+#### 5.6.4 Wire-load models when no RC is annotated (STA-043)
 
-Fallback order per net: a `NetParasitics` object (from the extractor, SPEF or a
-placement estimate) → wire-load model → zero wire (pins only). The fallback used is the
-net's computed property `.sta_rc_source`.
+STA doesn't estimate RC. Placement-based estimates come from a separate RC estimation
+extension (§3.6), which writes `NetParasitics` objects like an extractor; STA reads them
+like any other.
 
-- **Wire-load models**: Liberty `wire_load` (fanout → length; R and C per unit length,
-  slope beyond the table), selected by SDC `set_wire_load_model`, `set_wire_load_mode
-  top|enclosed|segmented`, or `set_wire_load_selection_group` (by block area).
-- **Placement estimate**: wire RC per unit length is a `StaWireRc` input object (root;
-  `layer`, `resistance`, `capacitance`, `kind` clock or signal), made with the generated
-  `create_sta_wire_rc -layer L | -resistance r -capacitance c ?-kind clock|signal?`
-  (with `-layer`, STA's create check fills R and C from LEF `RESISTANCE RPERSQ` and
-  `CAPACITANCE CPERSQDIST` at the layer's default width, plus `EDGECAPACITANCE`).
-  `sta_estimate_parasitics -placement ?-rc_corner c? ?-nets?` writes `NetParasitics`
-  objects with `source = "sta_estimate"` (never over an extractor's or SPEF's object),
-  so estimates can be inspected like extracted RC. It builds, per net, a rectilinear
-  spanning tree over
-  pin locations (driver-rooted Prim MST on Manhattan distance). Pin locations are the
-  placement transform of the LEF terminal port shape centres, or the instance origin when
-  there is no Abstract. It produces an RC tree with segments split at 1/10 of the
-  layer's characteristic length (at least 1 segment).
-- Wire-load estimates are formulas evaluated during delay calculation, not objects.
+Fallback order per net and scenario: a `NetParasitics` object at the scenario corner's
+RC corner (from an extractor, SPEF or an estimator) → the Liberty wire-load model SDC
+selects → zero wire (pins only). The fallback used is the net's computed property
+`.sta_rc_source` (for the current scenario, else the first active one; late analysis):
+`parasitics:<source>`, `wire_load:<library>/<model>` or `none`.
+
+- **Wire-load models**: Liberty `wire_load` (fanout → length by `fanout_length`, linear
+  between entries and by `slope` beyond them; R and C per unit length in the library's
+  units), from the corner's libraries.
+- **Selection**: SDC `set_wire_load_model` (design-wide or on a hierarchical cell),
+  `set_wire_load_selection_group` (a model by the block's cell area),
+  `set_wire_load_min_block_size`, and `set_wire_load_mode top|enclosed|segmented`, each
+  per min/max; without them, the library's `default_wire_load_mode`,
+  `default_wire_load_selection` and `default_wire_load`.
+  - *top*: the top design's model, with the net's whole fanout.
+  - *enclosed*: the model of the smallest hierarchical block holding all the net's pins
+    (skipping blocks under the minimum block size).
+  - *segmented*: each segment uses its own block's model with the fanout in that
+    block; the segments' R and C add.
+  A model set on a hierarchical cell is read from the constraint objects (compiled SDC
+  resolves only leaf instances).
+- Wire-load estimates are formulas evaluated during delay calculation (a lumped C and a
+  wire R, by the library's tree type), not objects.
 
 ### 5.7 Delay calculation (STA-050…053)
 
@@ -2375,7 +2387,7 @@ shows each model's `source` and `made_by`, so its origin is visible.
 | Instance rename | UPDATE, same reference | names only (index update) |
 | Pin create/delete/net change | listener (Pin) + compare cached net | reconnect: nets on both sides dirty, edges added/removed |
 | Net/Port create/delete/update | listener | connectivity rebuild for those nets |
-| Placement move | listener (Placement) | location cache; estimated parasitics dirty (annotated RC is the extractor's job) |
+| Placement move | listener (Placement) | location cache (RC is the extractor's or the RC estimation extension's job; STA sees their `NetParasitics` changes) |
 | Hierarchical Schematic edit | listener (parent chain) | every occurrence of that Schematic |
 | `everything` (read_db, read_verilog, …) | listener | full re-link at the next update |
 | `NetParasitics` create/update/delete | listener | that net in that RC corner: π model, delays of its driver and loads |
@@ -2493,7 +2505,7 @@ data arrival time                                                               
 slack (MET)                                                                            0.727
 ```
 
-- **Markers:** `r`/`f` edge; `&` the net has annotated RC; `~` estimated RC; `*`
+- **Markers:** `r`/`f` edge; `&` the net has `NetParasitics`; `~` wire-load RC; `*`
   annotated delay; `H` hierarchical boundary (with `-input_pins`).
 - **The Incr column is broken down** by the optional columns: `Derate` (factor),
   `Delta` (SI), `Mean`/`Sigma` (POCV), and annotated increments. The invariant
@@ -2620,7 +2632,7 @@ generated commands make simple inputs and read everything.
 |---|---|
 | Setup | `liberty_read`, `sta_link`, `sta_set_active_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
-| Parasitics | `sta_read_spef`, `sta_write_spef`, `sta_estimate_parasitics` |
+| Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` |
 | Variation | `sta_set_aocv_table`, `sta_set_pocv_coefficient` |
 | Timing | `sta_update_timing` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
@@ -2633,7 +2645,7 @@ generated commands make simple inputs and read everything.
 
 | Commands | Used for |
 |---|---|
-| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_wire_rc`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_si_exclusion`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
+| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_si_exclusion`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
 | `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
@@ -3482,13 +3494,12 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   cache sees every net, its pins and couplings, with the same moments and π models as
   the networks written directly; AGENTS and COMMANDS point to LE's commands.
 
-**STA-043 · Parasitic estimation: wire-load models and placement** · M4 · area:parasitics · depends STA-041, STA-035
-- Scope: §5.6.4, including `StaWireRc` (generated `create_sta_wire_rc`, with the
-  create check filling R and C from LEF for `-layer`) and estimates written as
-  `NetParasitics` objects (`source = "sta_estimate"`).
-- Acceptance: wire-load mode tests (top/enclosed/segmented); placement estimate on a
-  placed fixture gives the hand-computed MST length and RC; an estimate never replaces
-  an extractor's object; fallback order.
+**STA-043 · Wire-load models and the RC fallback** · M4 · area:parasitics · depends STA-041, STA-035
+- Scope: §5.6.4: wire-load selection (SDC and library defaults) and evaluation, the
+  fallback order, and `.sta_rc_source`. Placement estimates are not STA's (§3.6).
+- Acceptance: wire-load mode tests (top/enclosed/segmented) with hand-computed lengths,
+  R and C; selection by group and block area, the minimum block size, min/max models;
+  fallback order (`NetParasitics` → wire load → none) shown by `.sta_rc_source`.
 
 #### M5 Delay calculation
 
