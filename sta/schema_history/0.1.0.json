@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "b913b550785c1cf4",
+  "fingerprint": "67ccbb816c7e937e",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -150,6 +150,18 @@
             "kind": "scalar",
             "type": "bool",
             "default": false
+          },
+          {
+            "name": "transition_lower_pct",
+            "kind": "scalar",
+            "type": "double",
+            "default": 10.0
+          },
+          {
+            "name": "transition_upper_pct",
+            "kind": "scalar",
+            "type": "double",
+            "default": 90.0
           },
           {
             "name": "liberty_k_factor_scaling",

@@ -313,12 +313,14 @@ How delay calculation uses these (plan §5.7.2):
     `-input_transition_*` as the cell's input slew. The worst result is kept: the
     largest for `-max`, the smallest for `-min`. Its delay adds to the port's arrival.
   - `set_drive R` is an RC charge: delay `R·C`, slew `R·C·ln((1−l)/(1−h))`, measured
-    between the library's slew thresholds `l` and `h`.
+    between the transition thresholds `l` and `h` (below).
   - `set_input_transition` gives the slew only.
 
   The three override each other per case; the latest wins.
-- **Thresholds.** SDC transitions are read with the slew thresholds of the corner's
-  first library.
+- **Transitions are measured 10–90 %** by default: the `transition_lower_pct` and
+  `transition_upper_pct` options set the measure for every transition you give (and,
+  with STA's reports, every one it shows). Libraries' own tables keep their own
+  thresholds and `slew_derate_from_library`. Ports' delay thresholds are 50 %.
 - **Wire-load settings.** `set_wire_load_*` are recorded and written back, but timing
   doesn't use them: STA has no wire-load models (`STA-DLY-003`).
 
@@ -430,6 +432,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
 | `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off |
 | `timing_disable_tristate_arcs` | `false` | switch | Ignore three-state enable and disable arcs |
+| `transition_lower_pct`, `transition_upper_pct` | `10`, `90` | 0–100, lower below upper | The thresholds (% of the swing) that transitions you give and transitions STA reports are measured between: SDC's `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, `set_driving_cell -input_transition_*`, `set_max_transition`; a library's own tables keep their own thresholds |
 | `liberty_k_factor_scaling` | `false` | switch | Scale library values by their k-factors when a corner's conditions differ from the library's |
 | `clock_lcm_limit` | `1000` | ≥ 1 | Most edges expanded to find a common period of two clocks |
 | `latch_max_iterations` | `10` | ≥ 1 | Most passes of time borrowing through latch loops |

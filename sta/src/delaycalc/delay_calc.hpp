@@ -75,6 +75,10 @@ namespace sta::delaycalc
         double coupling_factor = 1.0;
         double extrapolation_warn = 0.25;
         bool disable_tristate = false;
+        /// @brief The thresholds SDC transitions are measured between
+        /// (transition_lower_pct and _upper_pct, as fractions).
+        double transition_lower = 0.1;
+        double transition_upper = 0.9;
     };
 
     struct Inputs
@@ -87,9 +91,6 @@ namespace sta::delaycalc
         std::optional<le::RcCornerId> rc_corner[2];
         /// @brief The mode's compiled constraints (may be null).
         std::shared_ptr<const sdc::CompiledSdc> sdc;
-        /// @brief The corner's first late library: thresholds of ports and of
-        /// SDC transitions, and set_drive's.
-        const liberty::CompiledLibrary *main_library = nullptr;
         /// @brief The corner's late libraries, for set_driving_cell.
         std::vector<const liberty::CompiledLibrary *> libraries;
         Options options;
