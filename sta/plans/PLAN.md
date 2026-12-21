@@ -1633,10 +1633,15 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
   `*RES`, `*INDUC` (ignored, with a warning count); `*R_NET` (reduced π models, used as
   is); `*END`.
 - `sta_read_spef ?-rc_corner c? ?-scale_res f? ?-scale_cap f? ?-scale_coupling f?
-  ?-path instance_path? file`. Parse in parallel by splitting at `*D_NET` boundaries
-  after the name map, into build lists; then create the `RcCorner` if needed and the
-  `NetParasitics` objects in one batch (an import, not undoable, like LE's own file
-  readers), replacing any a net already had in that corner. Unknown nets and pins are
+  ?-path instance_path? file` (`src/parasitics/spef.hpp`). Parse in parallel by
+  splitting at `*D_NET`/`*R_NET` line starts after the header and name map, one task
+  per net, into plain structs; then create the `RcCorner` if needed, update the objects
+  a net already had in that corner and create the rest in one batch; couplings name
+  other nets' objects, so they are set once every object exists. `NetParasitics` is
+  undoable in LE (only session-only), so a read is one undo step, not an unrecorded
+  import. Internal nodes are numbered after the `*CONN` nodes in name order, so a write
+  and read give the same node numbers. Triplets read as their typical value; `*INDUC`,
+  `*D_PNET`/`*R_PNET` and `*DEFINE` are counted and ignored. Unknown nets and pins are
   reported with a count.
 - `sta_write_spef ?-rc_corner c? file` writes the corner's `NetParasitics` objects
   (used for round trips and by SPICE correlation).

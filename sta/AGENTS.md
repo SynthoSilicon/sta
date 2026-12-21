@@ -608,6 +608,11 @@ changed since. The numerics are `src/parasitics/network.hpp` (`moments`: tree
 recursions, or dense Cholesky / Jacobi-preconditioned CG on loops; `admittance`;
 `pi_model`), plain arrays in, so test them without a database. Tests write RC with
 `le::ext::ParasiticsBuilder` (`tests/unit/parasitics_test.cpp`'s mock extractor).
+SPEF (STA-042): `parasitics::spef::parse` (plain structs, names as written with the
+name map applied; `to_le_name` converts), `import` (onto the flat netlist, one
+WriteView: updates a net's existing object, batch-creates the rest, then sets
+couplings) and `write`. Test SPEF is written in the tests (`tests/unit/spef_test.cpp`,
+`tests/tcl/parasitics_test.tcl`), never copied from the standard.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): `le install`, then
 `le test sta`. A schema change in Layout Engine rebuilds everything (about 25

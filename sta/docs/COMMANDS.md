@@ -379,6 +379,61 @@ Synthesis-only commands are accepted with any arguments, reported once each as
 `set_max_net_length`, `set_local_link_library`. Any other unknown command is error
 `STA-SDC-001`.
 
+## Parasitics
+
+RC networks are Layout Engine's core `RcCorner` and `NetParasitics` objects (its
+`docs/PARASITICS.md`), which an extraction extension, these commands or later STA's
+estimator write, and timing reads. Browse them with the generated commands:
+`get_rc_corners`, `get_net_parasitics -of rc_corner:cworst`, `get_properties`.
+
+### sta_read_spef
+
+```
+sta_read_spef [-help] [-rc_corner corner] [-scale_res f] [-scale_cap f] [-scale_coupling f] [-path instance] file
+```
+
+Reads a SPEF file (IEEE 1481) into `NetParasitics` objects at an RC corner and
+returns the corner's token (`rc_corner:NAME`). The corner is made if it doesn't
+exist. Each net in the file replaces (updates in place) what that net had at the
+corner; other nets keep theirs. The linked design is used (`sta_link`); its nets,
+pins and ports are matched by name.
+
+The file is parsed before anything is made, each `*D_NET`/`*R_NET` as its own task in
+parallel; an error anywhere (`STA-PAR-004`, with `file:line`) makes nothing. Read:
+the header (units, divider, delimiter, bus delimiters), `*NAME_MAP`, `*D_NET` with
+`*CONN` (`*P`, `*I`, `*N` and their `*C` coordinates, kept when every node of a net has
+them and a Technology gives database units), `*CAP` (ground and coupling), `*RES`;
+`*R_NET`'s `*C2_R1_C1` as the net's reduced pi model. A value given as a
+`min:typ:max` triplet reads as its typical. Ignored, with one warning (`STA-PAR-008`):
+`*INDUC`, `*D_PNET`/`*R_PNET` and `*DEFINE`/`*PDEFINE`; `*PORTS` and `*LOADS` are
+read past.
+
+A coupling capacitance names a node of another net: it is kept as a coupling when
+that net is in the file too, else grounded (`STA-PAR-010`). Nets the design doesn't
+have (`STA-PAR-006`) are skipped and connections to pins it doesn't have on that net
+(`STA-PAR-007`) become plain nodes, each reported once with a count. The read is one
+undo step. Prints a summary (`STA-PAR-011`).
+
+| Option | |
+|---|---|
+| `-rc_corner corner` | The corner (`rc_corner:NAME` or `NAME`). Default: the only RC corner, else one named `default`. |
+| `-scale_res f`, `-scale_cap f`, `-scale_coupling f` | Multiply the resistances, ground capacitances or coupling capacitances read (default 1). The corner's own `resistance_scale` and so on apply on top, when timing reads them. |
+| `-path instance` | The file describes this instance's contents: its names are below it. Its `*P` ports are then the instance's pins, read as plain nodes. |
+
+### sta_write_spef
+
+```
+sta_write_spef [-help] [-rc_corner corner] file
+```
+
+Writes an RC corner's `NetParasitics` for the linked design's nets as SPEF, with
+units 1 NS, 1 FF, 1 OHM and `/` `:` `[ ]` as divider, delimiter and bus delimiters:
+`sta_read_spef` reads it back to the same networks. Pins are named `instance:pin`,
+other nodes by their `node_names` (else `net:N`). A network with only a reduced pi
+model is written as an `*R_NET`; one with both writes the network. Two pins on one
+node are written as two nodes joined by a 0-ohm resistor. `-rc_corner` defaults to
+the only RC corner (`STA-PAR-012` if there are none or several).
+
 ## Options
 
 ### sta_set_option

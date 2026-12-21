@@ -16,6 +16,7 @@ le_add_extension(sta
         src/netlist/flat_netlist.cpp
         src/parasitics/cache.cpp
         src/parasitics/network.cpp
+        src/parasitics/spef.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -43,6 +44,7 @@ le_add_extension(sta
         tests/unit/interpolate_test.cpp
         tests/unit/netlist_test.cpp
         tests/unit/parasitics_test.cpp
+        tests/unit/spef_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
         tests/unit/sdc_objects_test.cpp
@@ -66,6 +68,7 @@ le_add_extension(sta
         tcl/sta_tcl_scenario.cpp
         tcl/sta_tcl_messages.cpp
         tcl/sta_tcl_model.cpp
+        tcl/sta_tcl_parasitics.cpp
 )
 
 # C++ tests find their data files here (tests/data/...), and the source.

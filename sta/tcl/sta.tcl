@@ -432,6 +432,90 @@ register_command_help sta_write_sdc \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_read_spef {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_read_spef \[-help\] \[-rc_corner corner\] \[-scale_res f\] \[-scale_cap f\] \[-scale_coupling f\] \[-path instance\] file - Reads SPEF parasitics into an RC corner"
+    }
+    set corner ""
+    set scale [dict create -scale_res 1.0 -scale_cap 1.0 -scale_coupling 1.0]
+    set path ""
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        switch -- $arg {
+            -rc_corner - -path - -scale_res - -scale_cap - -scale_coupling {
+                if {$i + 1 >= [llength $args]} {
+                    error "sta_read_spef: $arg needs a value"
+                }
+                set value [lindex $args [incr i]]
+                if {$arg eq "-rc_corner"} {
+                    set corner $value
+                } elseif {$arg eq "-path"} {
+                    set path $value
+                } else {
+                    if {![string is double -strict $value]} {
+                        error "sta_read_spef: $arg needs a number, not \"$value\""
+                    }
+                    dict set scale $arg $value
+                }
+            }
+            default { lappend rest $arg }
+        }
+    }
+    if {[llength $rest] != 1} {
+        error "sta_read_spef: expected one file"
+    }
+    set status [sta_read_spef_cmd [file normalize [lindex $rest 0]] $corner \
+        [dict get $scale -scale_res] [dict get $scale -scale_cap] [dict get $scale -scale_coupling] $path]
+    sta::_print_messages
+    sta::_check sta_read_spef $status
+    return [sta_last_result_cmd]
+}
+register_command_help sta_read_spef \
+    "sta_read_spef \[-help\] \[-rc_corner corner\] \[-scale_res f\] \[-scale_cap f\] \[-scale_coupling f\] \[-path instance\] file" \
+    "Reads a SPEF file (IEEE 1481) into Layout Engine's NetParasitics objects at an RC corner, made if it doesn't exist, and returns the corner's token. Each net of the file replaces what that net had at the corner; other nets keep theirs. The nets are parsed in parallel; nothing is made if the file has an error (STA-PAR-004, with file:line). Nets the linked design doesn't have, unknown pins, inductors and couplings to nets not read are reported as counts (STA-PAR-006...010). One undo step. Docs: COMMANDS.md." \
+    {
+        {<file> {type str required 1 description {The SPEF file}}}
+        {-rc_corner {type str required 0 description {The RC corner (rc_corner:NAME or NAME); default: the only one, else default}}}
+        {-scale_res {type double required 0 description {Multiply the resistances read (default 1)}}}
+        {-scale_cap {type double required 0 description {Multiply the ground capacitances read (default 1)}}}
+        {-scale_coupling {type double required 0 description {Multiply the coupling capacitances read (default 1)}}}
+        {-path {type str required 0 description {The instance the file describes; its names are below it (default: the top)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_write_spef {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_write_spef \[-help\] \[-rc_corner corner\] file - Writes an RC corner's parasitics as SPEF"
+    }
+    set corner ""
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        if {$arg eq "-rc_corner"} {
+            if {$i + 1 >= [llength $args]} {
+                error "sta_write_spef: -rc_corner needs a corner"
+            }
+            set corner [lindex $args [incr i]]
+        } else {
+            lappend rest $arg
+        }
+    }
+    if {[llength $rest] != 1} {
+        error "sta_write_spef: expected one file"
+    }
+    sta::_check sta_write_spef [sta_write_spef_cmd [file normalize [lindex $rest 0]] $corner]
+    return ""
+}
+register_command_help sta_write_spef \
+    "sta_write_spef \[-help\] \[-rc_corner corner\] file" \
+    "Writes the NetParasitics of an RC corner for the linked design's nets as SPEF (units 1 NS, 1 FF, 1 OHM): sta_read_spef reads it back to the same networks. Docs: COMMANDS.md." \
+    {
+        {<file> {type str required 1 description {The SPEF file to write}}}
+        {-rc_corner {type str required 0 description {The RC corner (rc_corner:NAME or NAME); default: the only one (STA-PAR-012 otherwise)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_set_active_scenarios {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_set_active_scenarios \[-help\] scenarios - Sets which scenarios are timed"

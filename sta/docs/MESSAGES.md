@@ -125,6 +125,15 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-PAR-001` | warning or error | A net's RC network is malformed: a node index past the node count, arrays of different lengths, or a negative or non-finite resistance, capacitance or scale. Reading the parasitics warns and ignores that net's network (Layout Engine's shape check gives the reason); a calculation on it is an error. | Fix the extractor or the SPEF file that wrote it. |
 | `STA-PAR-002` | error | The moments of a net's RC network with loops didn't converge. | Report it with the network; check for resistors of wildly different sizes. |
 | `STA-PAR-003` | warning | A `NetParasitics` names a net the linked design doesn't have (another design, or an occurrence that no longer exists); it is ignored. | Extract the design being timed, or link the design the parasitics are for. |
+| `STA-PAR-004` | error | A SPEF file doesn't parse: a missing value, name or `*END`, a keyword where it isn't allowed, an unclosed string or comment, a negative value, or a file that doesn't start with `*SPEF`. Nothing is read. | Fix the file at the line given. |
+| `STA-PAR-005` | error | A SPEF unit (`*T_UNIT`, `*C_UNIT`, `*R_UNIT`, `*L_UNIT`) isn't one SPEF has, or a `sta_read_spef` scale is negative. | Use `NS`/`PS`, `PF`/`FF`, `OHM`/`KOHM`, `HENRY`/`MH`/`UH`/`NH`. |
+| `STA-PAR-006` | warning | Nets in a SPEF file aren't in the linked design; they are skipped (one message, with the count and the first). | Check the design linked, `-path`, and the file's divider. |
+| `STA-PAR-007` | warning | `*CONN` entries name pins or ports the design doesn't have on that net; they become plain nodes. | Check the netlist matches the extracted design. |
+| `STA-PAR-008` | warning | SPEF content that isn't read: inductors (`*INDUC`), physical nets and hierarchical `*DEFINE`s, with counts. | None; extract without them, or flatten the SPEF. |
+| `STA-PAR-009` | error | A SPEF file can't be read or written. | Check the path. |
+| `STA-PAR-010` | warning | Coupling capacitances reach nodes of nets not in the file; they are grounded instead. | Read the whole design's SPEF in one file. |
+| `STA-PAR-011` | info | `sta_read_spef`'s summary: nets read, new and replaced. | None. |
+| `STA-PAR-012` | error | `sta_write_spef` (or another command taking `-rc_corner`) names no RC corner, or none was given and there are none or several. | Give `-rc_corner` with an existing corner (`get_rc_corners`). |
 
 ## GRF: Timing graph
 
