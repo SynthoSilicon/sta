@@ -195,7 +195,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
  LE database (STA classes, §3.5: inputs saved, results session-only) ------------------+
    core:  Design, Schematic, Instance, Pin, Net, Port, Layout, Placement,              |
           RcCorner, NetParasitics (LE-9; written by the extraction extension or SPEF)  |
-   input: StaLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
+   input: LibertyLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
           StaPowerIntent..., annotations, OCV tables, StaAnalysis (options)            |
    result: StaSnapshot -> StaSummary, StaTimingPath -> StaTimingPoint, StaViolation,  |
           StaNoiseResult, StaDelayCalculation; StaCorrelationRun, StaMessage           |
@@ -344,7 +344,7 @@ database:
 | Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`sta_read_upf` file | yes | read; update and delete (validated by STA's update checks, LE-6) |
 | Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
 | Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
-| Imported data | libraries and everything in them | `sta_read_liberty` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
+| Imported data | libraries and everything in them | `liberty_read` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
 | Results | snapshots and their summaries, timing paths and points, violations, noise results and delay-calculation details; correlation runs; messages | `sta_update_timing`; `sta_run_spice_correlation`, `sta_read_spice_correlation`; the message log | no (session-managed) | no: recomputed each session | read; delete; keep a snapshot |
 
 Rules:
@@ -356,7 +356,7 @@ Rules:
 - A saved class can't reference a session-only one (§2 fact 10). Saved inputs
    therefore name libraries and library objects by name (`library_names`,
    `lib_cell_names`: patterns where SDC takes them), matched when STA compiles its
-   inputs after `sta_read_liberty`; a name that matches nothing is a warning then, not
+   inputs after `liberty_read`; a name that matches nothing is a warning then, not
    an error when the input is made. Saved inputs don't reference results either.
 - Generated `create_sta_<type>` is the way to make simple inputs: their objects need
   nothing but their fields, and STA's create check (LE-6) validates them, so STA has no
@@ -389,7 +389,7 @@ Rules:
   `sequence` (a per-mode counter), so `sta_write_sdc` writes commands back in their
   original order and "the later command wins" rules hold.
 - Tokens are LE's: `sta_clock:func/CLK` (parent-scoped names, LE-8; `sta_clock:CLK`
-  inside the current mode), `sta_lib_cell:slow/NAND2_X1`, `sta_timing_path:42`
+  inside the current mode), `liberty_cell:slow/NAND2_X1`, `sta_timing_path:42`
   (numeric for unnamed results).
 - Class names are chosen so that no generated command reads like an STA command
   (§4.9): `StaDerate`, not `StaTimingDerate` (whose `update_sta_timing_derate` would
@@ -405,7 +405,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | Class | Parent | Key fields and children |
 |---|---|---|
 | `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
-| `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of StaLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
+| `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
 | `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `si`, `noise`, `active` (bools); child lists: annotation classes |
 
@@ -413,20 +413,20 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013; `noise`, STA-015); child lists `cells`, `operating_conditions` (`StaLibOperatingConditions`), `wire_loads` (`StaWireLoad`), `wire_load_selections` (`StaWireLoadSelection`), `driver_waveforms` (`StaLibTable`, STA-013), `ocv_derates` (`StaLibOcvDerate`), `default_ocv_derate_group`, `default_ocv_derate_distance_group`, `ocv_arc_depth` (default 1; STA-014); child list `voltages` (`StaLibVoltage`: `voltage_map` name and voltage; STA-016) |
-| `StaLibCell` | StaLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`StaLibPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (StaLibSequential, ff, latch and statetable groups), `modes` (StaLibMode) (STA-012). `ocv_derate_group`, `ocv_derate_distance_group`, `ocv_arc_depth`, child list `ocv_derates` (its own groups) (STA-014). `is_level_shifter`, `level_shifter_type`, `input_voltage_range`, `output_voltage_range`, `is_isolation_cell`, `is_clock_isolation_cell`, `always_on`, `switch_cell_type`, `retention_cell` (STA-016). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
-| `StaLibPin` | StaLibCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Child list `tables` (receiver capacitance; STA-013). `hyperbolic_noise_high/low/above_high/below_low` (three coefficients each), child list `ccsn_stages` (StaLibCcsnStage; STA-015). `power_pin`, `ground_pin` (StaLibPgPin: the resolved rails), `related_bias_pins`, signal levels and their high/low values, level shifter, isolation, clock-isolation and switch pin flags, `always_on`, `isolation_enable_condition`, `switch_function`, `pg_function`, `retention_pin_class`, `retention_disable_value` (STA-016) |
-| `StaLibPinGroup` | StaLibCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
-| `StaLibPgPin` | StaLibCell | `name`, `pg_type` (enum), `voltage_name`, `voltage` (from `voltage_map`), `user_pg_type`, `direction`, `std_cell_main_rail`, `related_bias_pins`, `physical_connection`, `permit_power_down`, `switch_function`, `pg_function` (STA-016) |
-| `StaLibArc` | StaLibCell | `from_pin`, `to_pin`, `related_output_pin` (StaLibPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`, `ocv_arc_depth` (STA-014); `steady_state_resistance_*`, `tied_off`, `active_input_ccbs`, `active_output_ccbs`, `propagating_ccbs` (STA-015); child lists `tables` (timing tables, and noise immunity, legacy propagated noise and steady-state current from STA-015), `ccsn_stages` (STA-015) |
-| `StaLibTable` | one of StaLibArc, StaLibPin (receiver capacitance; STA-013), StaLibrary (`driver_waveforms`; STA-013), StaLibOcvDerate (STA-014) or StaLibCcsnStage (STA-015) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_derate_factors (STA-014); dc_current, output_voltage_rise/fall, propagated_noise_high/low, noise_immunity_*, propagated_noise_height_*/width_*, steady_state_current_high/low/tristate (STA-015)), `statistic` (nominal, sigma, mean_shift, std_dev, skewness: an LVF table keeps its base kind, so `ocv_sigma_cell_rise` is CELL_RISE, SIGMA; STA-014), `sigma_type`, `rf_type`, `derate_type`, `path_type` (STA-014), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013); CCSN vectors pack `voltages` the same way, on grids of up to three axes (STA-015) |
-| `StaLibCcsnStage` | one of StaLibPin or StaLibArc (STA-015) | `kind` (first_stage, last_stage, input_ccb, output_ccb), `name` (a CCB's), `is_needed`, `is_inverting`, `is_pass_gate`, `stage_type`, `miller_cap_rise/fall`, `related_ccb_node`, `when`, `mode_name`, `mode_value`, `signal_level`; child list `tables` (dc_current, output_voltage_rise/fall, propagated_noise_high/low) |
-| `StaLibSequential` | StaLibCell | `name`, `kind` (ff, latch, ff_bank, latch_bank, statetable), `variable_1`/`_2`, `bank`, `bit`, `bits` (one object per bank bit), `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `input_nodes`, `internal_nodes`, `table` (statetable rows) |
-| `StaLibMode` | StaLibCell | `name`, `values`, `whens`, `sdf_conds` (one per `mode_value`) |
-| `StaLibOcvDerate` | one of StaLibrary or StaLibCell (a cell's own group) | `name` (not an index: two parents); child list `tables` (StaLibTable kind OCV_DERATE_FACTORS, with depth and distance axes) |
-| `StaWireLoad` | StaLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
-| `StaWireLoadSelection` | StaLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
-| `StaLibOperatingConditions` | StaLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
+| `LibertyLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013; `noise`, STA-015); child lists `cells`, `operating_conditions` (`LibertyOperatingConditions`), `wire_loads` (`LibertyWireLoad`), `wire_load_selections` (`LibertyWireLoadSelection`), `driver_waveforms` (`LibertyTable`, STA-013), `ocv_derates` (`LibertyOcvDerate`), `default_ocv_derate_group`, `default_ocv_derate_distance_group`, `ocv_arc_depth` (default 1; STA-014); child list `voltages` (`LibertyVoltage`: `voltage_map` name and voltage; STA-016) |
+| `LibertyCell` | LibertyLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`LibertyPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (LibertySequential, ff, latch and statetable groups), `modes` (LibertyMode) (STA-012). `ocv_derate_group`, `ocv_derate_distance_group`, `ocv_arc_depth`, child list `ocv_derates` (its own groups) (STA-014). `is_level_shifter`, `level_shifter_type`, `input_voltage_range`, `output_voltage_range`, `is_isolation_cell`, `is_clock_isolation_cell`, `always_on`, `switch_cell_type`, `retention_cell` (STA-016). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
+| `LibertyPin` | LibertyCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Child list `tables` (receiver capacitance; STA-013). `hyperbolic_noise_high/low/above_high/below_low` (three coefficients each), child list `ccsn_stages` (LibertyCcsnStage; STA-015). `power_pin`, `ground_pin` (LibertyPgPin: the resolved rails), `related_bias_pins`, signal levels and their high/low values, level shifter, isolation, clock-isolation and switch pin flags, `always_on`, `isolation_enable_condition`, `switch_function`, `pg_function`, `retention_pin_class`, `retention_disable_value` (STA-016) |
+| `LibertyPinGroup` | LibertyCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
+| `LibertyPgPin` | LibertyCell | `name`, `pg_type` (enum), `voltage_name`, `voltage` (from `voltage_map`), `user_pg_type`, `direction`, `std_cell_main_rail`, `related_bias_pins`, `physical_connection`, `permit_power_down`, `switch_function`, `pg_function` (STA-016) |
+| `LibertyArc` | LibertyCell | `from_pin`, `to_pin`, `related_output_pin` (LibertyPin), `timing_type`, `timing_sense` (inferred when missing, STA-012), `timing_sense_inferred`, `when`, `sdf_cond`, `mode_name`, `mode_value`, `ocv_arc_depth` (STA-014); `steady_state_resistance_*`, `tied_off`, `active_input_ccbs`, `active_output_ccbs`, `propagating_ccbs` (STA-015); child lists `tables` (timing tables, and noise immunity, legacy propagated noise and steady-state current from STA-015), `ccsn_stages` (STA-015) |
+| `LibertyTable` | one of LibertyArc, LibertyPin (receiver capacitance; STA-013), LibertyLibrary (`driver_waveforms`; STA-013), LibertyOcvDerate (STA-014) or LibertyCcsnStage (STA-015) | `kind` (cell_rise … retain_fall_slew; output_current_rise/fall, receiver_capacitance1/2_rise/fall, normalized_driver_waveform (STA-013); ocv_derate_factors (STA-014); dc_current, output_voltage_rise/fall, propagated_noise_high/low, noise_immunity_*, propagated_noise_height_*/width_*, steady_state_current_high/low/tristate (STA-015)), `statistic` (nominal, sigma, mean_shift, std_dev, skewness: an LVF table keeps its base kind, so `ocv_sigma_cell_rise` is CELL_RISE, SIGMA; STA-014), `sigma_type`, `rf_type`, `derate_type`, `path_type` (STA-014), `template_name`, `variable_1`…`variable_3`, `index_1`…`index_3`, `values` (SI double arrays, shared, LE-7), `name` (driver_waveform_name), `when` (a pin's receiver_capacitance group), CCS vectors packed: `reference_times`, `vector_offsets`, `times`, `currents` (STA-013); CCSN vectors pack `voltages` the same way, on grids of up to three axes (STA-015) |
+| `LibertyCcsnStage` | one of LibertyPin or LibertyArc (STA-015) | `kind` (first_stage, last_stage, input_ccb, output_ccb), `name` (a CCB's), `is_needed`, `is_inverting`, `is_pass_gate`, `stage_type`, `miller_cap_rise/fall`, `related_ccb_node`, `when`, `mode_name`, `mode_value`, `signal_level`; child list `tables` (dc_current, output_voltage_rise/fall, propagated_noise_high/low) |
+| `LibertySequential` | LibertyCell | `name`, `kind` (ff, latch, ff_bank, latch_bank, statetable), `variable_1`/`_2`, `bank`, `bit`, `bits` (one object per bank bit), `clocked_on`, `clocked_on_also`, `next_state`, `enable`, `enable_also`, `data_in`, `clear`, `preset`, `clear_preset_var1/2`, `input_nodes`, `internal_nodes`, `table` (statetable rows) |
+| `LibertyMode` | LibertyCell | `name`, `values`, `whens`, `sdf_conds` (one per `mode_value`) |
+| `LibertyOcvDerate` | one of LibertyLibrary or LibertyCell (a cell's own group) | `name` (not an index: two parents); child list `tables` (LibertyTable kind OCV_DERATE_FACTORS, with depth and distance axes) |
+| `LibertyWireLoad` | LibertyLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
+| `LibertyWireLoadSelection` | LibertyLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
+| `LibertyOperatingConditions` | LibertyLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
 | `StaAocvTable` | root | made by `sta_set_aocv_table` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
 | `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cell_names` (patterns, empty = every cell), `rf`, `early_late`, `coefficient` |
 
@@ -463,7 +463,7 @@ netlists, command, options, step, criteria) with child lists `models`
 | `StaSnapshot` | root | `command` (the `sta_update_timing` line that made it), `timing_version`, `scenarios`, the path selection used (`max_paths`, `nworst`, `delay_type`, `groups`, `from`/`through`/`to`, `slack_lesser_than`, `pba_mode`), `keep` (exempt from retention); child lists `summaries`, `paths`, `violations`, `noise_results`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `wns`, `tns`, `violating_endpoints`, `endpoints` (one per scenario, path group and delay type) |
 | `StaTimingPath` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `check_type` (setup, hold, recovery, removal, clock-gating, data check, max/min delay, output, unconstrained), `startpoint`, `endpoint` (occurrence pin or port), `launch_clock`, `capture_clock`, edges and edge times, `arrival`, `required`, `slack`, `crpr`, `uncertainty`, `check_value`, `borrowed`, `exception` (StaException), `mean`, `sigma`, `pba`; child lists `points`, `launch_clock_points`, `capture_clock_points`. Computed: `stale` |
-| `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (StaLibArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (annotated, estimated, wire load, none); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
+| `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (LibertyArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (annotated, estimated, wire load, none); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaTimingPath, when made) |
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
 | `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
@@ -490,8 +490,8 @@ prefix); names on STA's own classes don't.
 
 | On | Properties |
 |---|---|
-| Pin and Port occurrences | `sta_{max,min}_{rise,fall}_arrival`, `…_required`, `…_slack`, `…_slew`; `sta_max_slack`, `sta_min_slack`; `sta_{max,min}_{rise,fall}_delta` (SI); `sta_clocks`; `sta_case_value`; `sta_is_startpoint`, `sta_is_endpoint`; `sta_lib_pin`; `sta_capacitance`; `sta_noise_slack`; `sta_supply`, `sta_supply_voltage`, `sta_power_domain` |
-| Instance occurrences | `sta_lib_cell`; `sta_max_slack`, `sta_min_slack`; `sta_power_domain`; `sta_aocv_depth` |
+| Pin and Port occurrences | `sta_{max,min}_{rise,fall}_arrival`, `…_required`, `…_slack`, `…_slew`; `sta_max_slack`, `sta_min_slack`; `sta_{max,min}_{rise,fall}_delta` (SI); `sta_clocks`; `sta_case_value`; `sta_is_startpoint`, `sta_is_endpoint`; `liberty_pin`; `sta_capacitance`; `sta_noise_slack`; `sta_supply`, `sta_supply_voltage`, `sta_power_domain` |
+| Instance occurrences | `liberty_cell`; `sta_max_slack`, `sta_min_slack`; `sta_power_domain`; `sta_aocv_depth` |
 | Net occurrences | `sta_total_capacitance`, `sta_wire_capacitance`, `sta_pin_capacitance`, `sta_coupling_capacitance`, `sta_fanout`, `sta_drivers`, `sta_loads`, `sta_rc_source`, `sta_max_slack`, `sta_aggressors` |
 | STA classes | `StaScenario`: `wns`, `tns`, `violations` and their `_hold` versions, `drv_violations`, `noise_violations`; `StaClock`: `max_latency`, `min_latency`, `skew`, `sinks`; `StaSnapshot`/`StaTimingPath`: `stale`; `StaAnalysis`: `timing_version`, `linked`, `up_to_date` |
 
@@ -510,7 +510,7 @@ get_sta_timing_paths -filter {.slack < 0}
 get_properties [get_sta_summaries -filter {.wns < 0}] {.scenario .path_group .wns .tns}
 sta_paths -paths [get_sta_timing_paths -filter {.check_type == hold}]
 get_pins -of [get_instances **] -filter {.sta_max_slack < -0.1}
-get_properties [get_sta_lib_cells slow/NAND2_X1] .pins.capacitance
+get_properties [get_liberty_cells slow/NAND2_X1] .pins.capacitance
 update_sta_clock [get_sta_clocks CLK] -period 1.2    ;# then: undo
 report_properties [get_sta_scenarios func_ss]
 ```
@@ -529,21 +529,28 @@ every tool can reach it, and STA becomes one of its users:
   merged nets (a canonical name and occurrence, the other segments as aliases, the leaf
   pins and top ports on each) and the Placement of each leaf, with dense indices. The
   caller says which Designs are leaves. STA-023 rebuilds §5.2's `link()` on it.
-- **Liberty → the `liberty` extension** (its own repository, proposed
-  `SynthoSilicon/liberty`; prefix `liberty`; STA-018). It takes §5.1 whole:
+- **Liberty → the `liberty` extension** (its own repository,
+  `SynthoSilicon/liberty`; prefix `liberty`; done in STA-018). It takes §5.1 whole:
   - the parser, builder and compiled model;
   - the library classes, renamed by the prefix rule (`StaLibCell` → `LibertyCell`,
     `sta_lib_cell:LIB/CELL` → `liberty_cell:LIB/CELL`);
-  - `sta_read_liberty` and `sta_report_lib`, renamed to its own commands;
+  - `sta_read_liberty` and `sta_report_lib`, now `liberty_read` and `liberty_report`;
   - its messages, the test-data generator and libraries of §7.1, and the Nangate45
     benchmarks;
   - the Liberty notes of §0 and §12.
 
-  Its compiled model (`liberty::CompiledLibraries`) is its public C++ API, reached per
-  session through `ctx.other("liberty")`. Its test libraries install as the
-  extension's `resources`, so dependents' tests read them. STA keeps what is about
-  timing: binding cells to the netlist (§5.2), corners naming libraries (§5.5), and
-  everything that reads the compiled model.
+  Its compiled model (`liberty::CompiledLibraries`) is its public C++ API.
+  `liberty::libraries(ctx, root)` (`liberty/session.hpp`) is the session's compiled
+  libraries, kept by liberty's own mutation listener and recompiled only after a library
+  changed; STA's engine calls it with `ctx.other("liberty")`, so every extension shares
+  one copy. liberty has its own copies of the small utilities it uses (errors, units,
+  globs, Tcl lists, interpolation; ids `LIB-nnn`) and runs on oneTBB. Its test libraries
+  stay in its source tree: dependents' Tcl tests find them with `liberty::test_data`,
+  their C++ tests with `liberty_core`'s `LIBERTY_TEST_DATA_DIR` CMake property (a bundle
+  doesn't need them). `sta_read_liberty -corner`/`-min`/`-max` are gone: `liberty_read`
+  returns the libraries, and `update_sta_corner -library_names` lists them. STA keeps
+  what is about timing: binding cells to the netlist (§5.2), corners naming libraries
+  (§5.5), and everything that reads the compiled model.
 - **UPF → the `upf` extension** (its own repository, proposed `SynthoSilicon/upf`; prefix
   `upf`; STA-130). It holds the power-intent classes of §3.5.2 (renamed `Upf*`) and
   §5.11.1's interpreter and reader. STA keeps supply resolution, power states in
@@ -622,7 +629,7 @@ STA-130 starts the `upf` extension when M13 begins.
   its constraints. Options (`StaAnalysis`), corners, modes, scenarios, every SDC
   constraint (exceptions included), power intent, annotations, SI exclusions, SPICE
   setups, AOCV tables and POCV coefficients made in Tcl, and voltage models (§3.5.1).
-- **Never saved:** Liberty libraries (read again with `sta_read_liberty`), every result
+- **Never saved:** Liberty libraries (read again with `liberty_read`), every result
   (snapshots, paths, points, violations, noise results, correlation runs; recomputed by
   the next `sta_update_timing`), messages, and the engine's caches in `data<T>()`.
 - **Enforced at build time.** `schema_ext.py` makes every class through `input_class`,
@@ -649,7 +656,7 @@ STA-130 starts the `upf` extension when M13 begins.
 - Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file; STA-142
   extends it to a full timing run with every class populated: after `write_db`, a new
   session's `read_db` has every input and no library or result object, `le check`
-  passes, and `sta_read_liberty` plus `sta_update_timing` give the same report as before.
+  passes, and `liberty_read` plus `sta_update_timing` give the same report as before.
 
 ### 4.5 Messages
 
@@ -701,7 +708,7 @@ measurements, never by intuition. Machine: 8 cores, `max_concurrency 8`.
 | STA memory, 1M instances, 1 scenario, RC reduced (excluding LE and raw parasitics) | < 3 GB |
 | Incremental: one instance resized on a 1M-instance design | < 100 ms to an updated WNS |
 | `sta_paths -count 1000` after an update | < 2 s |
-| `sta_read_liberty` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
+| `liberty_read` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
 | `sta_update_timing` writing 1000 paths (about 50 points each) after an up-to-date update | < 0.5 s |
 | Computed property, e.g. `.sta_max_slack` on 1M pins with `-filter` | < 2 s |
 
@@ -712,7 +719,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-14 | STA-010 | Liberty lexing and parsing, Nangate45 typical CCS (47.3 MB), null visitor, 1 thread | ~400 MB/s (0.12 s), 0 errors; `LibertyParser.BenchNangate45Ccs` with `STA_BENCH_DATA` |
 | 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
-| 2026-12-18 | STA-017 | `sta_read_liberty` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
+| 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 
 ### 4.9 Tcl conventions
 
@@ -721,8 +728,8 @@ Measured so far (Release build, x86_64 under WSL2):
   `register_command_help` right after each proc.
 - **Object tokens.** STA returns and accepts LE's tokens: occurrence tokens for the
   netlist (`instance:u1/u2`, `pin:u1/u2/A`, `port:clk`, `net:u1/n3`; LE-4) and the
-  generated tokens of STA's classes (`sta_clock:func/CLK`, `sta_lib_cell:slow/INV_X1`,
-  `sta_lib_pin:slow/INV_X1/A`, `sta_scenario:func_ss`, `sta_timing_path:42`; §3.5).
+  generated tokens of STA's classes (`sta_clock:func/CLK`, `liberty_cell:slow/INV_X1`,
+  `liberty_pin:slow/INV_X1/A`, `sta_scenario:func_ss`, `sta_timing_path:42`; §3.5).
   Plain names and patterns are accepted where SDC accepts them.
 - **STA command names never echo a generated one.** LE generates `get_sta_<type>s`,
   `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>` and
@@ -743,7 +750,7 @@ Measured so far (Release build, x86_64 under WSL2):
   `source` or the command that sources it, so users can read, edit, generate and reuse
   it like any other script. Never JSON or a private format. Industry formats (Liberty,
   SDF, SPEF, SPICE decks) and LE's CSV export of report tables are kept as they are.
-- Commands that make objects return their tokens (`sta_read_liberty` its libraries,
+- Commands that make objects return their tokens (`liberty_read` its libraries,
   `sta_update_timing` its snapshot). A new way to read a value is a property or a class,
   never a new command.
 - A collection is a Tcl list of tokens. `old_size`, `old_foreach`,
@@ -1330,7 +1337,7 @@ How STA-031 builds it:
   (no test library has master-slave cells; add with one).
 - The attributes are computed from the netlist and libraries. `full_name` and `name`
   equal LE's properties; the LE computed properties for STA's own attributes
-  (`sta_lib_cell` and so on) come with STA-073, as §3.5.3 schedules.
+  (`liberty_cell` and so on) come with STA-073, as §3.5.3 schedules.
 - Collection commands that need no STA data (`old_size`,
   `old_foreach`, `old_add`, `old_subtract`,
   `old_copy`, `old_index`) are Tcl procs in each mode's interpreter;
@@ -1516,7 +1523,7 @@ of §3.5 (simple inputs), made with the generated `create_sta_corner`,
 sets the whole active list at once.
 
 - **Corner** (PVT plus extraction): name; libraries (`-libraries`, or separate
-  `-early_libraries`/`-late_libraries`, in `link_libraries` order; `sta_read_liberty
+  `-early_libraries`/`-late_libraries`, in `link_libraries` order; `liberty_read
   -corner c` adds to them); process, voltage, temperature; supply-net voltage overrides
   (`create_sta_supply_voltage -corner c -supply VDD -voltage 0.72`); RC corners for
   early and late; OCV files (§5.9).
@@ -1544,8 +1551,9 @@ How STA-040 builds it:
   and the checks (`STA-SCN-001`…`003`). `sta_report_scenarios` makes nothing: with no
   scenario it says what timing would make.
 - A corner's libraries are names (libraries aren't saved): an empty list is every
-  loaded library in load order. `sta_read_liberty -corner c` adds what it read, and
-  `-min`/`-max` add to `early_library_names`/`late_library_names` instead.
+  loaded library in load order. `update_sta_corner -library_names` (or
+  `-early_library_names`/`-late_library_names`) lists them; `liberty_read` returns the
+  libraries it read (STA-018).
 - `Engine::corner_binding(view, corner, late)` binds the graph to a corner's early or
   late libraries (§5.3's `bind_corners`), cached until the graph, the compiled
   libraries or the corner's library list change.
@@ -2016,7 +2024,7 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
 
 - **Tables come from Liberty or Tcl, not side files.** Liberty's `ocv_derate` groups,
   with `ocv_table_template` axes `path_depth` and `path_distance` (§5.1.5,
-  `StaLibOcvDerate` objects), are the main source. The separate AOCV table files some
+  `LibertyOcvDerate` objects), are the main source. The separate AOCV table files some
   tools read are defined only in licence-gated tool documentation, so STA doesn't read
   them (§0 "Sources for formats"; RES-01).
 - **Tcl:** `sta_set_aocv_table ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
@@ -2315,7 +2323,7 @@ Two ways to make one:
 Each run replaces any earlier model for the same libraries. `sta_report_voltage_models`
 prints them.
 
-**Checking the libraries.** `sta_read_liberty` records each library's SHA-256. A model
+**Checking the libraries.** `liberty_read` records each library's SHA-256. A model
 applies only while every library it names is loaded with the hash it was made with; when
 one differs, interpolation through that model is refused with `STA-UPF-022` (the library,
 the hash the model expects, and the command to run the analysis again). This holds for
@@ -2493,7 +2501,7 @@ and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch co
 `sta_report_analysis_coverage` (checked vs unchecked, untested reasons),
 `sta_report_units`, `sta_report_scenarios`, `sta_report_crpr -from -to`,
 `sta_report_aocv`, `sta_report_noise`, `sta_report_si_bottleneck`, `sta_report_mv`,
-`sta_report_lib`, `sta_report_messages`.
+`liberty_report`, `sta_report_messages`.
 
 #### 5.13.4 LE integration (STA-072)
 
@@ -2506,7 +2514,7 @@ Other extensions use STA through three layers:
 
 1. **The generated database API** for every STA object (§3.5): any extension in the
    build reads `view.root().get_sta_clock(id)`, iterates a mode's clocks, finds
-   `StaLibCell`s, or reads a `StaTimingPath`'s points, with no STA headers or linking.
+   `LibertyCell`s, or reads a `StaTimingPath`'s points, with no STA headers or linking.
    Extensions can also make STA inputs through the generated `WriteView` members (an
    optimizer adding a `StaDerate`, for example), and STA picks them up through
    its listener.
@@ -2594,7 +2602,7 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
-| Setup | `sta_read_liberty`, `sta_link`, `sta_set_active_scenarios`, `sta_reset` |
+| Setup | `liberty_read`, `sta_link`, `sta_set_active_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
 | Parasitics | `sta_read_spef`, `sta_write_spef`, `sta_estimate_parasitics` |
 | Variation | `sta_set_aocv_table`, `sta_set_pocv_coefficient` |
@@ -2611,7 +2619,7 @@ generated commands make simple inputs and read everything.
 |---|---|
 | `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_wire_rc`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_si_exclusion`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
-| `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_sta_lib_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
+| `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
 | `delete_sta_<type>` | Removing inputs (`delete_sta_clock` is `old_undo_clock`) and results |
 | `delete_net_parasitics` (LE-9) | Removing RC |
@@ -2842,7 +2850,7 @@ small, local interims, listed below.
 | LE-5 | **Computed properties from extensions.** `Registry::add_property(class, name, type, unit, description, getter)` where `getter(const ReadView&, id, occurrence path) → value`; shown by `get_properties`, `report_properties`, the Properties panel, CSV export and usable in `-filter` and sorting; names on another owner's classes must start with the extension's prefix; documented cost model (evaluated per read) | Values that change every update (arrival, slack, slew, load) visible as properties without storing them (§3.5.3) | Per-pin and per-net values only in reports and the C++ API; snapshot objects (summaries, paths, violations) don't need computed properties |
 | LE-6 | **Session-managed and read-only classes.** Class options: `undoable=False` (create/update/delete validated and reported to listeners, never recorded for undo; refused as a child of an undoable or core class); `tcl_create`/`tcl_update`/`tcl_delete` switches for the generated commands; field option `read_only=True` (no update flag); extension-supplied `create_check`/`update_check`/`delete_check` functions; batch create (`create_<type>_batch`, one listener notification, one change-log entry per object kind) | Imported libraries and results must not enter undo history or be edited by hand; constraints need STA's validation; materializing 50 000 path points or 2 M library objects must be fast (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-7 | **Compact shared numeric arrays.** A list field option (`shared_array=True`) for `float`/`double`/`u32`/`dbu` storing an immutable, reference-counted array: copying an object or holding the array is free, an update replaces the array, an extension can hold a reference after its view closes; `get_properties` shows a list (`report_properties` truncates long ones) | Liberty tables and RC networks live once in memory, shared by the database and the engine's compiled cache (§3.3), and the engine propagates without holding an LE lock | None: STA-006 waits for it (§10.2) |
-| LE-8 | **Parent-scoped name tokens for any class.** A `unique_per_parent` name gives `type:PARENT/NAME` (like `design:LIB/NAME`) under any named parent, and an extension class can declare `has_current_access`, which generates `current_<type>` and makes `type:NAME` resolve within the current parent | `sta_clock:func/CLK`, `sta_lib_cell:slow/NAND2_X1` instead of numeric tokens (§2 fact 17); `current_sta_scenario` and `current_sta_mode` | None: STA-006 waits for it (§10.2) |
+| LE-8 | **Parent-scoped name tokens for any class.** A `unique_per_parent` name gives `type:PARENT/NAME` (like `design:LIB/NAME`) under any named parent, and an extension class can declare `has_current_access`, which generates `current_<type>` and makes `type:NAME` resolve within the current parent | `sta_clock:func/CLK`, `liberty_cell:slow/NAND2_X1` instead of numeric tokens (§2 fact 17); `current_sta_scenario` and `current_sta_mode` | None: STA-006 waits for it (§10.2) |
 | LE-9 | **Core parasitic classes** `RcCorner` and `NetParasitics` (§5.6.1), session-only for now, with `docs/PARASITICS.md` describing the contract | One neutral place for extraction results that STA, the extraction extension and later IR/EM tools share, with no dependency between them (R8) | STA defines `StaRcCorner`/`StaNetParasitics` with the same fields, and the extractor depends on `sta` |
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
@@ -3276,16 +3284,16 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   throughput measured and recorded.
 
 **STA-011 · Liberty library classes, builder and compiled cache (NLDM)** · M1 · area:liberty · depends STA-010, STA-006
-- Scope: §5.1.2: the library classes of §3.5.2 (`StaLibrary`, `StaLibCell`, `StaLibPin`,
-  `StaLibPgPin`, `StaLibArc`, `StaLibTable`, `StaLibOperatingConditions`, `StaWireLoad`,
+- Scope: §5.1.2: the library classes of §3.5.2 (`LibertyLibrary`, `LibertyCell`, `LibertyPin`,
+  `LibertyPgPin`, `LibertyArc`, `LibertyTable`, `LibertyOperatingConditions`, `LibertyWireLoad`,
   …); the builder writing them in one batch; units, thresholds, operating conditions,
   templates, tables (interned arrays), cells, pins, buses and bundles, pg_pins (names
   only here), every timing type, wire loads, defaults, k-factors (stored); the
   `CompiledLibraries` cache and its rebuild from listener changes.
 - Acceptance: synthetic library values round-trip into SI exactly, read back through
-  `get_properties` (e.g. `[get_sta_lib_cells lib/INV_X1] .arcs.tables.values`); tables
+  `get_properties` (e.g. `[get_liberty_cells lib/INV_X1] .arcs.tables.values`); tables
   from templates with either index order; bus pins expanded; unsupported attributes
-  counted; deleting a `StaLibrary` deletes its children and dirties what was bound to it.
+  counted; deleting a `LibertyLibrary` deletes its children and dirties what was bound to it.
 
 **STA-012 · Liberty functions, sequentials and unateness** · M1 · area:liberty · depends STA-011
 - Scope: §5.1.3.
@@ -3312,20 +3320,20 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Acceptance: pg_pins with types and voltage names; LS and ISO flags and pins; per-pin
   related rails.
 
-**STA-017 · Library store and `sta_read_liberty`** · M1 · area:liberty · depends STA-012…016, STA-004
+**STA-017 · Library store and `liberty_read`** · M1 · area:liberty · depends STA-012…016, STA-004
 - Scope: §5.1.8; parallel parsing, batch creation in file order; replacement;
-  `-skip`; `sta_report_lib`. (`-corner`/`-min`/`-max` move to STA-040, which makes
+  `-skip`; `liberty_report`. (`-corner`/`-min`/`-max` move to STA-040, which makes
   corners; `get_libs`/`get_lib_cells`/`get_lib_pins` to STA-031, inside the SDC
   interpreter.)
 - Acceptance: loading N files in parallel gives the same objects (same order, same
   tokens) as serially; Tcl tests for the commands, errors, and generic access
-  (`get_sta_lib_cells -filter {.area > 1}`); the Nangate45 import benchmark of §4.8.
+  (`get_liberty_cells -filter {.area > 1}`); the Nangate45 import benchmark of §4.8.
 
 **STA-018 · Move Liberty into the `liberty` extension** · M4 · area:liberty · depends STA-040
 - Scope: §3.6. A new repository and extension (prefix `liberty`) takes §5.1's code,
   classes, commands, messages, test-data generator and libraries, benchmarks and
   docs, and the Liberty notes of §0 and §12. STA depends on it and renames every use
-  in one pull request. `sta_read_liberty -corner/-min/-max` goes: the new read command
+  in one pull request. `liberty_read -corner/-min/-max` goes: the new read command
   returns its libraries, and `update_sta_corner` lists them.
 - Acceptance: the `liberty` extension's own tests pass in its repository. `le test sta`
   passes with STA depending on it by GitHub pin; no `StaLib*` class, `sta_lib_*` token
@@ -3425,8 +3433,8 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   commands turned on and STA's create, update and delete checks (a used mode or corner
   can't be deleted); generated `create_sta_mode` for the `StaMode` class of STA-030;
   `current_sta_scenario`/`current_sta_mode` (LE-8); `sta_set_active_scenarios`; `sta_report_scenarios`;
-  `sta_read_liberty -corner c ?-min|-max?` (from STA-017: adds the libraries to the
-  corner's library lists; a file already loaded for another corner isn't parsed again).
+  corners listing libraries with `update_sta_corner -library_names` (STA-018 dropped
+  `sta_read_liberty -corner`).
 - Acceptance: the default scenario is auto-created; `create_sta_corner`,
   `create_sta_scenario` and their checks (a scenario naming a missing mode is refused);
   two corners with different libraries bind different cells; mode interpreters are

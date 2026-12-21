@@ -7,9 +7,9 @@
 
 namespace sta::graph
 {
-    bool is_check(le::StaTimingType type)
+    bool is_check(le::LibertyTimingType type)
     {
-        using T = le::StaTimingType;
+        using T = le::LibertyTimingType;
         switch (type)
         {
         case T::SETUP_RISING:
@@ -42,22 +42,22 @@ namespace sta::graph
     {
         // Timing types that make no edge and no check: clock-tree path
         // limits and retention arcs are kept in the library only.
-        bool is_ignored(le::StaTimingType type)
+        bool is_ignored(le::LibertyTimingType type)
         {
-            using T = le::StaTimingType;
+            using T = le::LibertyTimingType;
             return type == T::MAX_CLOCK_TREE_PATH || type == T::MIN_CLOCK_TREE_PATH || type == T::RETAINING_RISE ||
                    type == T::RETAINING_FALL;
         }
 
-        bool is_combinational(le::StaTimingType type)
+        bool is_combinational(le::LibertyTimingType type)
         {
-            using T = le::StaTimingType;
+            using T = le::LibertyTimingType;
             return type == T::COMBINATIONAL || type == T::COMBINATIONAL_RISE || type == T::COMBINATIONAL_FALL;
         }
 
         bool is_latch(const liberty::CompiledCell &cell)
         {
-            return cell.register_class == le::StaRegisterClass::LATCH || cell.register_class == le::StaRegisterClass::LATCH_BANK;
+            return cell.register_class == le::LibertyRegisterClass::LATCH || cell.register_class == le::LibertyRegisterClass::LATCH_BANK;
         }
 
         // CSR offsets and entries of `items` grouped by key(item), in item order.
@@ -451,7 +451,7 @@ namespace sta::graph
                 if (!made)
                     return it->second;
                 auto pin_name = [](const liberty::CompiledCell &owner, int pin) { return pin >= 0 ? owner.pins[pin].name : std::string(); };
-                using Key = std::tuple<std::string, std::string, le::StaTimingType, std::string, le::StaTimingSense>;
+                using Key = std::tuple<std::string, std::string, le::LibertyTimingType, std::string, le::LibertyTimingSense>;
                 auto key = [&](const liberty::CompiledCell &owner, const liberty::CompiledArc &arc)
                 { return Key{pin_name(owner, arc.from_pin), pin_name(owner, arc.to_pin), arc.timing_type, arc.when, arc.timing_sense}; };
                 std::map<Key, std::vector<int>> candidates;

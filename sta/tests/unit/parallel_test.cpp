@@ -184,6 +184,7 @@ TEST(Parallel, ConcurrencyCanChange)
 
 TEST(Parallel, EngineFollowsMaxConcurrency)
 {
+    le::ext::register_all(); // the engine reaches the liberty extension
     le::Session session;
     le::ext::ExtensionContext ctx(session.handle(), "sta");
     const auto engine = sta::engine(ctx);

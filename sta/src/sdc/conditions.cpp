@@ -19,15 +19,15 @@ namespace sta::sdc
 
         // Libraries to look in: the named one, else every loaded library;
         // none loaded means nothing can be checked yet.
-        Result<std::vector<le::StaLibraryId>> libraries_to_search(const SdcContext &context, const std::string &library, std::string_view command)
+        Result<std::vector<le::LibertyLibraryId>> libraries_to_search(const SdcContext &context, const std::string &library, std::string_view command)
         {
-            std::vector<le::StaLibraryId> out;
+            std::vector<le::LibertyLibraryId> out;
             const liberty::CompiledLibraries *libs = context.libraries();
             if (!libs || libs->libraries().empty())
                 return out;
             for (const auto &lib : libs->libraries())
                 if (library.empty() || lib->name() == library)
-                    if (const le::StaLibraryId id = context.root().get_sta_library_by_name(lib->name()); id.valid())
+                    if (const le::LibertyLibraryId id = context.root().get_liberty_library_by_name(lib->name()); id.valid())
                         out.push_back(id);
             if (out.empty())
                 return fail("STA-SDC-052", std::format("{}: no library {} is loaded", command, library));
@@ -45,7 +45,7 @@ namespace sta::sdc
                 return std::unexpected(libs.error());
             if (libs->empty())
                 return {};
-            for (const le::StaLibraryId lib : *libs)
+            for (const le::LibertyLibraryId lib : *libs)
                 for (const auto id : list(context.root(), lib))
                     if (const auto *d = get(context.root(), id); d && d->name == name)
                         return {};
@@ -56,8 +56,8 @@ namespace sta::sdc
         {
             return check_name(
                 context, library, name, "operating conditions", "set_operating_conditions",
-                [](const le::Root &r, le::StaLibraryId l) -> const auto & { return r.get_sta_library_operating_conditions(l); },
-                [](const le::Root &r, auto id) { return r.get_sta_lib_operating_conditions(id); });
+                [](const le::Root &r, le::LibertyLibraryId l) -> const auto & { return r.get_liberty_library_operating_conditions(l); },
+                [](const le::Root &r, auto id) { return r.get_liberty_operating_conditions(id); });
         }
 
         Result<std::string> set_operating_conditions(const ParsedArgs &args, SdcContext &context)
@@ -144,8 +144,8 @@ namespace sta::sdc
             d.min_max = min_max(args);
             if (auto ok = check_name(
                     context, d.library, d.name, "wire load", "set_wire_load_model",
-                    [](const le::Root &r, le::StaLibraryId l) -> const auto & { return r.get_sta_library_wire_loads(l); },
-                    [](const le::Root &r, auto id) { return r.get_sta_wire_load(id); });
+                    [](const le::Root &r, le::LibertyLibraryId l) -> const auto & { return r.get_liberty_library_wire_loads(l); },
+                    [](const le::Root &r, auto id) { return r.get_liberty_wire_load(id); });
                 !ok)
                 return std::unexpected(ok.error());
             return put_wire_load(context, std::move(d), &args);
@@ -159,8 +159,8 @@ namespace sta::sdc
             d.min_max = min_max(args);
             if (auto ok = check_name(
                     context, d.library, d.name, "wire load selection", "set_wire_load_selection_group",
-                    [](const le::Root &r, le::StaLibraryId l) -> const auto & { return r.get_sta_library_wire_load_selections(l); },
-                    [](const le::Root &r, auto id) { return r.get_sta_wire_load_selection(id); });
+                    [](const le::Root &r, le::LibertyLibraryId l) -> const auto & { return r.get_liberty_library_wire_load_selections(l); },
+                    [](const le::Root &r, auto id) { return r.get_liberty_wire_load_selection(id); });
                 !ok)
                 return std::unexpected(ok.error());
             return put_wire_load(context, std::move(d), &args);

@@ -209,5 +209,5 @@ namespace sta::graph
                                             util::MessageLog *messages = nullptr);
 
     /// @brief Whether a timing type is a check (kept in checks(), not edges).
-    bool is_check(le::StaTimingType type);
+    bool is_check(le::LibertyTimingType type);
 }

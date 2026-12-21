@@ -4,6 +4,7 @@
 #include "sta_tcl_common.hpp"
 
 #include <format>
+#include <string>
 
 namespace
 {
@@ -59,4 +60,23 @@ const char *sta_report_messages_cmd()
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     return sta::tcl::result(ctx, sta::engine(ctx)->messages().report_text());
+}
+
+const char *sta_take_output_cmd()
+{
+    le::ext::ExtensionContext ctx = sta::tcl::context();
+    std::string text;
+    if (auto engine = sta::existing_engine(ctx))
+        for (const std::string &line : engine->messages().take_output())
+            text += line + "\n";
+    // Not in `result`, which still holds the command's own result.
+    sta::tcl::Buffers &buffers = ctx.data<sta::tcl::Buffers>();
+    buffers.output = std::move(text);
+    return buffers.output.c_str();
+}
+
+const char *sta_last_result_cmd()
+{
+    le::ext::ExtensionContext ctx = sta::tcl::context();
+    return ctx.data<sta::tcl::Buffers>().result.c_str();
 }

@@ -361,7 +361,7 @@ Two extensions can't depend on each other.
 What it's for, its own conventions, and decisions worth remembering, for
 the next agent. `le` never changes this section.
 
-`sta` is a static timing analysis engine: Liberty (NLDM, CCS, LVF), SDC,
+`sta` is a static timing analysis engine: SDC,
 concurrent scenarios, OCV/AOCV/POCV, crosstalk and glitch, UPF multi-voltage,
 incremental updates, a C++ API for other extensions, text reports and SPICE
 correlation.
@@ -432,7 +432,7 @@ changing parallel code, run the parallel tests under each backend:
 Database classes (STA-006, plan §3.5, §4.4): `schema_ext.py` makes every class
 through its kind's helper, which decides whether it is saved and undoable:
 `input_class` (saved, undoable: options, corners, modes, scenarios, SDC and UPF
-constraints), `imported_class` (Liberty: session-only, not undoable) and
+constraints), `imported_class` (data read from files: session-only, not undoable) and
 `result_class` (session-only, not undoable, no Tcl create/update). The build
 fails on a class made otherwise. To add a class:
 - Name it so no generated command reads like an STA command (§4.9; the
@@ -477,112 +477,29 @@ documented in `register_command_help` as `{<name> {type ...}}`.
 Messages: with no sink, `MessageLog` keeps printed lines; a command that
 reports messages calls `sta::_print_messages` (which prints
 `sta_take_output_cmd`) after its SWIG call and before `sta::_check`, so warnings
-appear even when it fails. `sta_read_liberty` is the first.
+appear even when it fails.
 
-Test data (STA-005, plan §7): `tests/gen/gen_liberty.py` writes
-`tests/data/liberty/` (`sta_tt_0p9v_nldm.lib` and its CCS, OCV and noise variants `sta_tt_0p9v_ccs.lib`, `sta_tt_0p9v_ocv.lib`, `sta_tt_0p9v_noise.lib` and `sta_tt_0p9v_mv.lib`, each with its coefficients as `.json`,
-and `cells.v`, Verilog stubs of every cell). Every table is
-`a + b*index_1 + c*index_2` (ns, pF), so tests compute expected values from
-the `.json`, within 1e-9. Never edit the output: change the generator, run
-it, and commit both; `designs_test.tcl` fails if they disagree. Add variants
-as new `Variant`s, never by changing an existing library's values. The
+Test data (STA-005, plan §7): the synthetic libraries and `cells.v` (Verilog
+stubs of every cell) are the liberty extension's (`liberty::test_data` in Tcl,
+`LIBERTY_TEST_DATA_DIR` in C++ tests, from `liberty_core`'s
+`LIBERTY_TEST_DATA_DIR` property). Every table is `a + b*index_1 + c*index_2`
+(ns, pF), so tests compute expected values from each library's `.json`. The
 designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 `tests/data/sdc/`; read one with
 `read_verilog -netlist -library <lib> cells.v <design>.v` (cells.v must be in
 the same call). `get_instances **` lists every occurrence of a module
 instantiated twice (LE-4), each with its own path.
 
-Liberty parsing (STA-010) is `liberty::parse_file`/`parse_text` with a
-`liberty::Visitor` (`src/liberty/parser.hpp`): streaming, no syntax tree;
-views stay valid until the call returns, so copy what you keep. Errors come
-back in the `ParseResult` (ids STA-LIB-001…006) for the caller to report;
-use `parse_numbers` for `values`/`index_*` lists. The Nangate45 benchmark
-runs with `STA_BENCH_DATA=<layout_engine>/test_data/ISPD22__final_benchmarks`
-(not in CI); record new measurements in plan §4.8.
-
-Libraries (STA-011, plan §5.1.2): `liberty::build_file`/`build_text`
-(`src/liberty/builder.hpp`) turn a file into `LibraryBuild` lists of LE data
-structs without touching a session (safe to run in parallel);
-`liberty::create_library(view, build)` creates the `StaLibrary` and one batch per
-class. Library classes are `imported_class`: not undoable, so `view.fail()`
-doesn't remove them; delete a half-made library yourself. Values are SI doubles
-(library value × unit, so tests can compare exactly); equal arrays are shared.
-To support a new Liberty group or attribute, handle it in the builder (else it
-is counted in `unsupported_attributes`), add its field in `schema_ext.py`
-(session-only: no schema version bump) and its row in `docs/OBJECTS.md`. The
-engine's `libraries(root)` gives the immutable `CompiledLibraries`, recompiled
-only after the listener reports a library class changed; read tables through
-`CompiledTable::lookup(TableArgs)`, which follows the template's index order.
-
-Functions and sequentials (STA-012, plan §5.1.3): `liberty::Function`
-(`src/liberty/function.hpp`) parses Liberty Boolean expressions into a DAG
-(`unateness`, `unateness(name, when)`, three-valued `evaluate` for case
-analysis, `rename`, canonical `to_string`) and `TruthTable::of` enumerates up to
-20 variables (compiled pins keep tables up to 16). The builder checks every
-expression's names once the cell is complete, expands banks to one
-`StaLibSequential` per bit (renaming bus, bundle and bank names to the bit),
-derives pin roles and `register_class`, and infers a missing combinational
-`timing_sense` with `liberty::arc_timing_sense`. The Nangate45 bench
-(`LibertySequential.BenchNangate45Unateness`) checks inference against every
-declared sense; run it after changing either.
-
-CCS (STA-013, plan §5.1.4): `StaLibTable` has three parents, exactly one set:
-an arc (timing tables, CCS output current, arc receiver capacitance), a pin
-(its `receiver_capacitance` groups, each table keeping the group's `when`) or
-the library (`normalized_driver_waveform`, named by `driver_waveform_name`).
-Output current `vector`s are packed into one table on their (slew, load) grid:
-`reference_times`, `vector_offsets` (n + 1 entries), `times`, `currents`; read a
-vector with `CompiledTable::vector(i, j)`. `BuildOptions::skip_ccs` leaves all
-CCS data out and lists `ccs` in `StaLibrary.skipped` (`sta_read_liberty -skip
-ccs` in STA-017). The synthetic `sta_tt_0p9v_ccs.lib` has the NLDM library's
-tables plus CCS data whose vectors are triangles of charge exactly C·V;
-`LibertyCcs.BenchNangate45Ccs` measures Nangate45's CCS data.
-
-LVF and AOCV (STA-014, plan §5.1.5): an LVF table keeps its base kind with a
-`statistic` (`ocv_sigma_cell_fall` is CELL_FALL, SIGMA) and a `sigma_type`;
-`CompiledArc::table(kind)` is always the nominal one, `variation(kind,
-statistic, late)` the LVF one. `ocv_derate` groups are `StaLibOcvDerate` under
-the library or a cell (no name index: two parents); their factor tables are
-StaLibTable of kind OCV_DERATE_FACTORS. `CompiledCell::ocv_derate` and
-`ocv_derate_distance` are the resolved groups (indices into
-`CompiledLibrary::ocv_derates()`), `CompiledOcvDerate::factor` the clamped,
-most specific lookup, and `CompiledArc::ocv_arc_depth` the resolved depth. Test
-data: `sta_tt_0p9v_ocv.lib`.
-
-Noise (STA-015, plan §5.1.6): CCS noise groups (`ccsn_first_stage`,
-`ccsn_last_stage`, `input_ccb`, `output_ccb`) are `StaLibCcsnStage` under a pin
-or an arc, with StaLibTable children: `DC_CURRENT` (2-D) and the vector kinds
-`OUTPUT_VOLTAGE_*` and `PROPAGATED_NOISE_*`, packed like CCS output current
-but into `voltages`; `make_ccs_table` packs grids of one to three axes
-(propagated noise is height × width × load, times in `index_4`), so `Template`
-holds four variables. Legacy noise tables (noise immunity, propagated noise
-height/width, steady-state current) are arc tables; `steady_state_resistance_*`,
-`tied_off` and the CCB references are arc fields, `hyperbolic_noise_*` pin
-fields. `BuildOptions::skip_noise` leaves all of it out (`noise` in `skipped`).
-Read it compiled through `CompiledPin`/`CompiledArc::ccsn_stages`,
-`CompiledPin::ccb(name)` and `CompiledTable::vector(i, j, k)`. Test data:
-`sta_tt_0p9v_noise.lib`. Nangate45 has no noise data.
-
-Multi-voltage (STA-016, plan §5.1.7): `voltage_map` entries are
-`StaLibVoltage` objects; `pg_type` is an enum and a pg_pin's `voltage` comes
-from its `voltage_name`. Each pin's `power_pin`/`ground_pin` reference its
-pg_pins (`related_power_pin`/`related_ground_pin`, else the cell's only
-primary power/ground pg_pin), so `create_library` makes pg_pins before pins.
-Names a pin or pg_pin gives (rails, bias pins, voltage names, signal levels)
-are checked once the cell (or, for voltages, the library) ends. Compiled:
-`CompiledCell::pg_pins`, `rail_voltage(pin, power)`, the cell flags, and
-`CompiledLibrary::voltage(name)`. The variant `sta_tt_0p9v_mv.lib` adds the
-cells of `mv_cells()` (level shifters, isolation, header switch, retention,
-always-on, back-bias) on two supplies.
-
-Library store (STA-017, plan §5.1.8): `liberty::build_files(executor, paths,
-options)` (`src/liberty/store.hpp`) builds files in parallel, one task each,
-results in file order; `load_libraries(view, builds, paths)` checks every build
-(all errors together, a name twice is STA-LIB-011), deletes loaded libraries of
-the same names and creates the new ones in file order. `sta_read_liberty` uses
-both and reports STA-LIB-017 (and, with `-verbose`, STA-LIB-018 per unmodelled
-attribute). `liberty::report_library` is
-`sta_report_lib`'s text. `BuildOptions::skip_lvf` drops LVF tables.
+Libraries (STA-018, plan §3.6) are the liberty extension's (SynthoSilicon/liberty),
+which sta depends on: its classes (`Liberty*`), commands (`liberty_read`,
+`liberty_report`), messages (`LIB-nnn`) and C++ API (`#include
+"liberty/compiled.hpp"`, namespace `liberty`). The engine's `libraries(root)` is
+liberty's per-session compiled cache (`liberty::libraries`, through
+`ctx.other("liberty")`); `liberty::is_library_class` says which changes are
+library changes. A corner names its libraries (`update_sta_corner
+-library_names`). For development, `../le_project.toml` can point
+`liberty` at a sibling checkout (`path = "../liberty"`, the extension is that
+repository's root); commit it pinned by GitHub `rev`.
 
 Netlist (STA-020, plan §5.2): `netlist::FlatNetlist::link(root, libraries,
 options, messages)` (`src/netlist/flat_netlist.hpp`) flattens the top design

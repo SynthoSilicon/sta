@@ -24,14 +24,14 @@ namespace sta::netlist
 
     namespace
     {
-        PinDirection from_liberty(le::StaPinDirection direction)
+        PinDirection from_liberty(le::LibertyPinDirection direction)
         {
             switch (direction)
             {
-            case le::StaPinDirection::INPUT: return PinDirection::input;
-            case le::StaPinDirection::OUTPUT: return PinDirection::output;
-            case le::StaPinDirection::INOUT: return PinDirection::inout;
-            case le::StaPinDirection::INTERNAL: return PinDirection::internal;
+            case le::LibertyPinDirection::INPUT: return PinDirection::input;
+            case le::LibertyPinDirection::OUTPUT: return PinDirection::output;
+            case le::LibertyPinDirection::INOUT: return PinDirection::inout;
+            case le::LibertyPinDirection::INTERNAL: return PinDirection::internal;
             }
             return PinDirection::unknown;
         }

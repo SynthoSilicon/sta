@@ -1,6 +1,6 @@
 # Corners, modes and scenarios (STA-040): the generated commands with STA's
 # checks, sta_set_active_scenarios and undo,
-# sta_read_liberty -corner, independent mode interpreters and
+# corners listing libraries, independent mode interpreters and
 # sta_report_scenarios. Any error fails it.
 
 proc expect {what actual expected} {
@@ -23,8 +23,8 @@ proc active {scenario} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-set nldm [file join $data liberty sta_tt_0p9v_nldm.lib]
-sta_read_liberty $nldm
+set nldm [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+liberty_read $nldm
 
 expect "nothing yet" [string match "No scenarios*" [sta_report_scenarios_cmd; sta_last_result_cmd]] 1
 
@@ -70,14 +70,13 @@ expect "update" [active func_slow] 0
 undo
 expect "update undone" [active func_slow] 1
 
-# -corner adds the libraries read, once each; -min/-max to the early/late lists.
-sta_read_liberty -corner fast $nldm
-sta_read_liberty -corner fast $nldm
+# A corner lists libraries by name: liberty_read returns the libraries read,
+# and update_sta_corner lists them (early and late lists too).
+set read [liberty_read $nldm]
+update_sta_corner sta_corner:fast -library_names [get_properties $read .name]
 expect "corner libraries" [get_properties sta_corner:fast .library_names] sta_tt_0p9v
-sta_read_liberty -corner fast -max $nldm
+update_sta_corner sta_corner:fast -late_library_names [get_properties $read .name]
 expect "late libraries" [get_properties sta_corner:fast .late_library_names] sta_tt_0p9v
-expect_error "no corner" {*STA-SCN-007*} { sta_read_liberty -corner nope $nldm }
-expect_error "-min alone" {*need -corner*} { sta_read_liberty -min $nldm }
 
 # Each mode has its own interpreter.
 sta_sdc_eval -mode func {set period 5}

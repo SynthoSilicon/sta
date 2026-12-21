@@ -5,6 +5,7 @@
 #include "incremental/change_tracker.hpp"
 #include "graph/timing_graph.hpp"
 #include "liberty/compiled.hpp"
+#include "liberty/session.hpp"
 #include "netlist/flat_netlist.hpp"
 #include "sdc/compiled.hpp"
 #include "util/messages.hpp"
@@ -22,7 +23,9 @@ namespace sta
     class Engine
     {
     public:
-        Engine() = default;
+        /// @brief `liberty` is the liberty extension's context for the same
+        /// session, which owns the compiled libraries.
+        explicit Engine(le::ext::ExtensionContext liberty) : liberty_(std::move(liberty)) {}
         Engine(const Engine &) = delete;
         Engine &operator=(const Engine &) = delete;
 
@@ -37,9 +40,9 @@ namespace sta
         /// @brief Sizes the executor from Layout Engine's `max_concurrency`;
         /// called at the start of each update, with the update's view.
         void sync_concurrency(const le::ReadView &view) { executor_.set_concurrency(view.max_concurrency()); }
-        /// @brief The loaded libraries, compiled (plan §5.1.2): recompiled
-        /// from `root` only when a library changed since the last call.
-        /// Call it with a view open; the result stays valid after it closes.
+        /// @brief The loaded libraries, compiled: the liberty extension's
+        /// (liberty::libraries), shared with every other extension reading
+        /// them. Call it with a view open; the result stays valid after it closes.
         std::shared_ptr<const liberty::CompiledLibraries> libraries(const le::Root &root);
         /// @brief The linked netlist (plan §5.2): linked again only when the
         /// netlist, the libraries, the options or the top design changed
@@ -70,13 +73,8 @@ namespace sta
         incremental::ChangeTracker changes_;
         util::MessageLog messages_;
         util::Executor executor_;
-        // The compiled libraries and whether a library changed since.
-        std::mutex libraries_mutex_;
-        std::shared_ptr<const liberty::CompiledLibraries> libraries_;
-        bool libraries_dirty_ = true;
-        // A library object was updated in place (not created or deleted):
-        // no compiled library can be reused.
-        bool libraries_updated_ = false;
+        // The liberty extension's context: its compiled libraries.
+        le::ext::ExtensionContext liberty_;
         // The linked netlist and whether its inputs changed since.
         std::mutex netlist_mutex_;
         std::shared_ptr<const netlist::FlatNetlist> netlist_;

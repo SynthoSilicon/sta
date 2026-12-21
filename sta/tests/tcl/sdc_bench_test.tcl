@@ -13,15 +13,15 @@ if {![file exists $lib]} {
     puts "sdc_bench_test: no Nangate45 library; skipped"
     return
 }
-sta_read_liberty $lib
+liberty_read $lib
 
 # Verilog stubs of the library's cells, so the netlists read.
 set stubs [file join [pwd] "sta_sdc_bench_[pid]_stubs.v"]
 set f [open $stubs w]
-foreach cell [get_sta_lib_cells -of [get_sta_libraries]] {
+foreach cell [get_liberty_cells -of [get_liberty_libraries]] {
     set ports {}
     set body ""
-    foreach pin [get_sta_lib_pins -of $cell] {
+    foreach pin [get_liberty_pins -of $cell] {
         set name [get_properties $pin .name]
         lappend ports $name
         append body "  [expr {[get_properties $pin .direction] eq "OUTPUT" ? "output" : "input"}] $name;\n"
