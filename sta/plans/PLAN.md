@@ -1661,9 +1661,9 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property waits for Layout
-Engine: a computed property's getter gets only a `ReadView`, which can't reach STA's
-engine in `data<T>()`.
+had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property waits for LE-15
+(layout_engine #493): a computed property's getter gets only a `ReadView`, which can't
+reach STA's engine in `data<T>()`.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -2897,6 +2897,7 @@ small, local interims, listed below.
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
 | LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, until STA-023 |
 | LE-14 | **SPEF reader and writer** (layout_engine #490): `read_spef`/`write_spef` for `RcCorner`/`NetParasitics`, as §5.6.3 describes. Parsed in parallel, all-or-nothing with `file:line` errors, objects replaced in place and couplings set after, one undo step, write → read identity | SPEF is the file form of core classes; timing, IR drop, EM, the GUI and extractors all need it (§5.6.3) | None: STA reads `NetParasitics`, made by an extractor or tests, until then |
+| LE-15 | **Computed properties reach extension data** (layout_engine #493): a computed property's getter gets its extension's `ExtensionContext` (or a way to make one from the view), so it can read `data<T>()` | Every STA computed property (§3.5: `.sta_rc_source`, slacks, slews, capacitances) reads the engine's cached results | None for timing; the properties are registered when it lands |
 
 LE-4 to LE-10 are written as LE features, not STA ones: each comes with LE's own
 generated tests, docs in `EXTENSION_SDK.md`, a use in the `full` extension template
