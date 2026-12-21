@@ -1,0 +1,158 @@
+#pragma once
+// The engine's view of the core RcCorner and NetParasitics objects (plan
+// §5.6): each flat net's RC network at each RC corner, holding the
+// objects' shared arrays (nothing copied), with coupling capacitances
+// mirrored and de-duplicated, and which nets changed since last asked.
+
+#include "netlist/flat_netlist.hpp"
+#include "parasitics/network.hpp"
+#include "util/messages.hpp"
+
+#include <le/extension.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <shared_mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+namespace sta::parasitics
+{
+    /// @brief An RC corner's scale factors (unset fields are 1).
+    struct Scales
+    {
+        double r = 1.0;
+        double c = 1.0;
+        double cc = 1.0;
+        bool operator==(const Scales &) const = default;
+    };
+
+    /// @brief A coupling capacitance seen from one net: from its `node` to
+    /// node `other_node` of the `other` net's NetParasitics, in farads
+    /// (unscaled).
+    struct Coupling
+    {
+        std::uint32_t node = 0;
+        le::NetParasiticsId other;
+        std::uint32_t other_node = 0;
+        double farads = 0;
+        bool operator==(const Coupling &) const = default;
+    };
+
+    /// @brief One net's RC network at one RC corner, read from its
+    /// NetParasitics. Immutable; share it.
+    class NetRc
+    {
+    public:
+        le::NetParasiticsId id;
+        le::RcCornerId corner;
+        netlist::Index net = netlist::none;
+        std::uint32_t node_count = 0;
+        le::SharedArray<unsigned int> res_a, res_b, cap_node;
+        le::SharedArray<double> res_ohms, cap_farads;
+        Scales scales;
+        /// @brief (flat pin, node) for each pin and port on the network, by pin.
+        std::vector<std::pair<netlist::Index, std::uint32_t>> pin_nodes;
+        /// @brief Its coupling capacitances: its own entries, then those other
+        /// nets give towards it, without duplicates (same node, other net
+        /// and other node: the first wins).
+        std::vector<Coupling> couplings;
+        /// @brief A reduced pi model given with the network (SPEF `*R_NET`),
+        /// scaled.
+        std::optional<PiModel> reduced;
+
+        /// @brief The node a flat pin is on.
+        std::optional<std::uint32_t> node_of(netlist::Index pin) const;
+        /// @brief Ground capacitance per node, scaled, with each coupling
+        /// capacitance grounded and multiplied by `coupling_factor`.
+        std::vector<double> ground_caps(double coupling_factor) const;
+        double total_capacitance(double coupling_factor) const;
+        Result<Moments> moments(std::uint32_t driver, double coupling_factor, const MomentOptions &options = {}) const;
+        /// @brief The driving-point pi model at `driver`, cached per
+        /// (driver, coupling_factor).
+        Result<PiModel> pi(std::uint32_t driver, double coupling_factor) const;
+        /// @brief The same object, values and scales (arrays compared by
+        /// identity: an update stores new ones).
+        bool same_network(const NetRc &other) const;
+
+    private:
+        mutable std::mutex mutex_;
+        mutable std::vector<std::tuple<std::uint32_t, double, PiModel>> pi_cache_;
+    };
+
+    /// @brief Thread-safe: queries take a shared lock, rebuild and update an
+    /// exclusive one, and a NetRc stays valid after either replaces it.
+    class ParasiticCache
+    {
+    public:
+        explicit ParasiticCache(std::shared_ptr<const netlist::FlatNetlist> netlist) : netlist_(std::move(netlist)) {}
+
+        /// @brief Reads every RcCorner and NetParasitics again. Nets whose
+        /// network changed become dirty. Malformed objects (STA-PAR-001) and
+        /// objects naming a net the netlist doesn't have (STA-PAR-003) are
+        /// skipped with a warning.
+        void rebuild(const le::Root &root, util::MessageLog *messages = nullptr);
+        /// @brief Applies NetParasitics and RcCorner changes (others are
+        /// ignored): only nets whose network changed become dirty, which
+        /// includes a net another net's coupling towards it changed. A bulk
+        /// change or an RcCorner change rebuilds.
+        void update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages = nullptr);
+        /// @brief The nets whose network changed since the last call, sorted.
+        std::vector<netlist::Index> take_dirty();
+
+        std::shared_ptr<const NetRc> find(netlist::Index net, le::RcCornerId corner) const;
+        /// @brief The RC corners, in database order.
+        std::vector<le::RcCornerId> corners() const;
+        std::optional<le::RcCornerId> corner(std::string_view name) const;
+        /// @brief The flat net a NetParasitics is read as, or none.
+        netlist::Index net_of(le::NetParasiticsId id) const;
+        /// @brief Objects skipped: malformed or naming no net of the netlist.
+        std::size_t skipped() const;
+        const std::shared_ptr<const netlist::FlatNetlist> &netlist_ptr() const { return netlist_; }
+
+    private:
+        struct Corner
+        {
+            le::RcCornerId id;
+            std::string name;
+            Scales scales;
+            std::unordered_map<netlist::Index, std::shared_ptr<const NetRc>> nets;
+        };
+        struct Object
+        {
+            le::NetParasiticsId id;
+            std::uint32_t corner = 0;
+            netlist::Index net = netlist::none;
+            std::uint64_t seen = 0;
+            std::vector<std::uint32_t> others;
+        };
+
+        void read_corners(const le::Root &root);
+        // Reads one object into objects_/incoming_/by_net_, or counts it skipped.
+        void read_object(const le::Root &root, le::NetParasiticsId id, util::MessageLog *messages);
+        void forget_object(std::uint32_t index);
+        std::shared_ptr<const NetRc> make(const le::Root &root, const Corner &corner, const Object &object) const;
+        // Picks a net's newest object at a corner and rebuilds its NetRc.
+        void refresh(const le::Root &root, std::uint32_t corner, netlist::Index net);
+        static std::uint64_t key(std::uint32_t corner, netlist::Index net) { return (std::uint64_t{corner} << 32) | net; }
+
+        std::shared_ptr<const netlist::FlatNetlist> netlist_;
+        mutable std::shared_mutex mutex_;
+        std::vector<Corner> corners_;
+        std::unordered_map<std::uint32_t, std::uint32_t> corner_slot_;
+        std::unordered_map<std::uint32_t, Object> objects_;
+        // An object's index -> the objects whose couplings name it.
+        std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> incoming_;
+        // (corner, net) -> its objects (normally one).
+        std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> by_net_;
+        std::uint64_t seen_ = 0;
+        std::size_t skipped_ = 0;
+        std::vector<netlist::Index> dirty_;
+    };
+}
