@@ -1,6 +1,6 @@
-# STA-005: every test design reads with the synthetic library's cells.v
-# through read_verilog -netlist and links, with every instance resolved; and
-# the generator still writes exactly the committed library files.
+# STA-005: every test design reads with the synthetic library's cells.v (the
+# liberty extension's test data) through read_verilog -netlist and links, with
+# every instance resolved.
 
 proc expect {what actual expected} {
     if {$actual ne $expected} {
@@ -9,7 +9,7 @@ proc expect {what actual expected} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-set cells_v [file join $data liberty cells.v]
+set cells_v [file join [liberty::test_data] cells.v]
 
 # The cells cells.v defines.
 set cells {}
@@ -73,24 +73,4 @@ foreach {design leaves} $designs {
     delete_library library:d_$design
 }
 
-# The generator is deterministic: running it again reproduces the committed
-# files byte for byte. Skipped (with a note) where python3 isn't installed.
-if {[auto_execok python3] ne ""} {
-    set out [file join [expr {[info exists ::env(TMPDIR)] ? $::env(TMPDIR) : "/tmp"}] "sta_[pid]_liberty"]
-    file mkdir $out
-    exec python3 [file join $data .. gen gen_liberty.py] --out $out
-    foreach generated [lsort [glob -directory $out *]] {
-        set committed [file join $data liberty [file tail $generated]]
-        set a [open $generated r]; set b [open $committed r]
-        set same [expr {[read $a] eq [read $b]}]
-        close $a; close $b
-        if {!$same} {
-            file delete -force $out
-            error "[file tail $generated] differs from the generator's output: run tests/gen/gen_liberty.py and commit the result"
-        }
-    }
-    file delete -force $out
-} else {
-    puts "python3 not found: skipping the generator determinism check"
-}
 puts "sta designs Tcl test passed"

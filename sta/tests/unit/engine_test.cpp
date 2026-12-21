@@ -40,6 +40,7 @@ TEST(StaExt, IsRegistered)
 
 TEST(Engine, IsCreatedOnFirstUseAndShared)
 {
+    le::ext::register_all(); // the engine reaches the liberty extension
     le::Session session;
     le::ext::ExtensionContext ctx = context(session);
     EXPECT_EQ(sta::existing_engine(ctx), nullptr);
@@ -51,6 +52,7 @@ TEST(Engine, IsCreatedOnFirstUseAndShared)
 
 TEST(Engine, IsPerSession)
 {
+    le::ext::register_all(); // the engine reaches the liberty extension
     le::Session a, b;
     le::ext::ExtensionContext ctx_a = context(a), ctx_b = context(b);
     EXPECT_NE(sta::engine(ctx_a), sta::engine(ctx_b));
@@ -58,6 +60,7 @@ TEST(Engine, IsPerSession)
 
 TEST(Engine, ResetStartsAFreshEngine)
 {
+    le::ext::register_all(); // the engine reaches the liberty extension
     le::Session session;
     le::ext::ExtensionContext ctx = context(session);
     const auto old = sta::engine(ctx);

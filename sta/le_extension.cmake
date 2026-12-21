@@ -7,12 +7,6 @@ le_add_extension(sta
         src/engine/engine.cpp
         src/incremental/change_tracker.cpp
         src/incremental/invalidation.cpp
-        src/liberty/builder.cpp
-        src/liberty/compiled.cpp
-        src/liberty/function.cpp
-        src/liberty/parser.cpp
-        src/liberty/report.cpp
-        src/liberty/store.cpp
         src/model/analysis.cpp
         src/model/command_names.cpp
         src/model/constraints.cpp
@@ -45,15 +39,6 @@ le_add_extension(sta
         tests/unit/engine_test.cpp
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp
-        tests/unit/liberty_builder_test.cpp
-        tests/unit/liberty_function_test.cpp
-        tests/unit/liberty_parser_test.cpp
-        tests/unit/liberty_sequential_test.cpp
-        tests/unit/liberty_ccs_test.cpp
-        tests/unit/liberty_ocv_test.cpp
-        tests/unit/liberty_noise_test.cpp
-        tests/unit/liberty_mv_test.cpp
-        tests/unit/liberty_store_test.cpp
         tests/unit/netlist_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
@@ -73,7 +58,6 @@ le_add_extension(sta
     TCL_SWIG      tcl/sta.i
     TCL_SOURCES
         tcl/sta_tcl_engine.cpp
-        tcl/sta_tcl_liberty.cpp
         tcl/sta_tcl_netlist.cpp
         tcl/sta_tcl_sdc.cpp
         tcl/sta_tcl_scenario.cpp
@@ -82,9 +66,12 @@ le_add_extension(sta
 )
 
 # C++ tests find their data files here (tests/data/...), and the source.
+get_target_property(liberty_test_data_dir liberty_core LIBERTY_TEST_DATA_DIR)
 if(TARGET sta_tests)
     target_compile_definitions(sta_tests PRIVATE
         STA_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/tests/data"
+        # The liberty extension's synthetic libraries and cells.v.
+        LIBERTY_TEST_DATA_DIR="${liberty_test_data_dir}"
         # analysis_test.cpp reads schema_ext.py to compare option defaults.
         STA_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}")
 endif()
@@ -128,14 +115,3 @@ elseif(NOT sta_parallel STREQUAL "threads")
     message(FATAL_ERROR "STA_PARALLEL must be auto, tbb, threads or serial, not ${STA_PARALLEL}")
 endif()
 message(STATUS "sta: parallel backend ${sta_parallel}")
-
-# Plan §5.1.1: gzip-compressed Liberty files, when zlib is available.
-find_package(ZLIB)
-if(ZLIB_FOUND)
-    target_link_libraries(sta_core PRIVATE ZLIB::ZLIB)
-    target_compile_definitions(sta_core PRIVATE STA_HAVE_ZLIB)
-    if(TARGET sta_tests)
-        target_link_libraries(sta_tests PRIVATE ZLIB::ZLIB)
-        target_compile_definitions(sta_tests PRIVATE STA_HAVE_ZLIB)
-    endif()
-endif()

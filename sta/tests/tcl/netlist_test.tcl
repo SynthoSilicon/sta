@@ -25,13 +25,13 @@ proc message_count {id} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-sta_read_liberty [file join $data liberty sta_tt_0p9v_nldm.lib]
+liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
 
 expect_error "nothing to link" {*STA-LNK-001*} { sta_link }
 expect_error "bad -top" {*STA-LNK-001*-top*} { sta_link -top design:nope }
 expect_error "bad option" {*unexpected argument -fast*} { sta_link -fast }
 
-read_verilog -netlist -library d_hier [file join $data liberty cells.v] [file join $data verilog hier.v]
+read_verilog -netlist -library d_hier [file join [liberty::test_data] cells.v] [file join $data verilog hier.v]
 link
 current_schematic [get_schematics -of design:hier]
 expect "links the current design" [sta_link] "design:hier"
@@ -55,7 +55,7 @@ set f [open $tmp w]
 puts $f "module macro (a, z);\n  input a;\n  output z;\nendmodule\nmodule bb (a, z);\n  input a;\n  output z;\n  wire w;\n  INV_X1 u1 (.A(a), .Z(w));\n  macro u_macro (.a(w), .z(z));\nendmodule"
 puts $f "module gh (a, z);\n  input a;\n  output z;\n  wire w;\n  INV_X1 u1 (.A(a), .Z(w));\n  macro u_macro (.a(w), .z(z));\n  ghost u_ghost (.a(a));\nendmodule"
 close $f
-read_verilog -netlist -library d_bb [file join $data liberty cells.v] $tmp
+read_verilog -netlist -library d_bb [file join [liberty::test_data] cells.v] $tmp
 file delete $tmp
 link
 current_schematic [get_schematics -of design:bb]

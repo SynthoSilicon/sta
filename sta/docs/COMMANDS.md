@@ -21,51 +21,9 @@ Discards the session's timing engine (compiled inputs, timing results and caches
 and starts an empty one. Database objects are not changed, so the next query
 compiles everything from them again. Returns nothing.
 
-### sta_read_liberty
-
-```
-sta_read_liberty [-help] [-corner corner [-min|-max]] [-skip kinds] [-verbose] files...
-```
-
-Reads Liberty libraries (`.lib`, or `.lib.gz` when built with zlib) into
-`StaLibrary` objects with their cells, pins, arcs and tables (`OBJECTS.md`), and
-returns their `sta_library:` tokens in file order. Files are parsed in parallel,
-one per thread (up to `max_concurrency`); the objects, their order and their
-tokens are the same for any thread count. Every file is read before anything is
-made, so an error anywhere (`STA-LIB-001`…`016`, each with `file:line`) makes
-nothing, and every file's errors are reported together.
-
-A library whose name is already loaded replaces the loaded one (warning
-`STA-LIB-017`); the same library name twice in one call is an error
-(`STA-LIB-011`). Attributes STA doesn't model are counted and otherwise ignored;
-`-verbose` reports them, and `sta_report_lib -unsupported` lists them later.
-Libraries aren't saved
-with the design or undoable: read them again in each session.
-
-| Option | |
-|---|---|
-| `-corner corner` | Add the libraries read to the corner's `library_names` (each name once), after reading them. `STA-SCN-007` if there's no such corner. |
-| `-min`, `-max` | With `-corner`: add them to its `early_library_names` or `late_library_names` instead. |
-| `-skip kinds` | Leave data out to save memory, a list of: `ccs` (output current, receiver capacitance, driver waveforms), `noise` (CCS noise stages and the legacy noise data), `lvf` (LVF statistical tables; AOCV `ocv_derate` groups are kept). `StaLibrary.skipped` lists what was left out. |
-| `-verbose` | Report each attribute STA doesn't model, per library, with how often it occurs: one info message `STA-LIB-018` each, sorted by name (`parent/name`, e.g. `library/revision`). Raise the print limit with `sta_set_message_limit STA-LIB-018 n` for a library with more than 100. |
-
-
-### sta_report_lib
-
-```
-sta_report_lib [-help] [-cells pattern] [-unsupported] library
-```
-
-Prints a summary of a loaded library (`sta_library:NAME`): its file, units,
-nominal conditions, thresholds and supplies (`voltage_map`); how many cells,
-pins, arcs and tables it has, and its CCS, LVF, AOCV and noise data; what was
-skipped when it was read; and how many attributes STA doesn't model. Values are
-in SI units, named as printed.
-
-| Option | |
-|---|---|
-| `-cells pattern` | Also list the cells whose names match the glob, one row each: area, pins, arcs and kind (register class, clock gate, level shifter, isolation, switch, retention, always on, dont_use). |
-| `-unsupported` | Also list each attribute STA doesn't model (`parent/name`) and how often it occurs. |
+Libraries are read with the liberty extension's `liberty_read` and `liberty_report`
+([its `COMMANDS.md`](https://github.com/SynthoSilicon/liberty/blob/main/docs/COMMANDS.md)),
+which STA depends on.
 
 ## Scenarios
 
@@ -80,6 +38,10 @@ create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow 
 update_sta_scenario sta_scenario:func_slow -active false
 current_sta_scenario sta_scenario:func_slow
 ```
+
+A corner lists its libraries by name: `liberty_read` returns the libraries it read,
+and `update_sta_corner sta_corner:slow -library_names {...}` lists them (or
+`-early_library_names`/`-late_library_names`).
 
 `create_sta_mode -name m`, `sta_read_sdc -mode m` or `sta_sdc_eval -mode m` makes a
 mode. A corner defaults to process 1 and 25 C at the libraries' own voltage; a scenario
@@ -226,8 +188,8 @@ and a path group no `group_path` refers to any more.
 ### Objects
 
 The `get_*` and `all_*` commands return a collection: a Tcl list of LE tokens
-(`instance:u1/u2`, `pin:u1/A`, `port:clk`, `net:n1`, `sta_library:LIB`,
-`sta_lib_cell:LIB/CELL`, `sta_lib_pin:LIB/CELL/PIN`), so a result also works with
+(`instance:u1/u2`, `pin:u1/A`, `port:clk`, `net:n1`, `liberty_library:LIB`,
+`liberty_cell:LIB/CELL`, `liberty_pin:LIB/CELL/PIN`), so a result also works with
 LE's own commands (`get_properties`). Netlist objects come from the linked design
 (error `STA-SDC-021` without one).
 

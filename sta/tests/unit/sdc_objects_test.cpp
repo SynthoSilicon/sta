@@ -328,15 +328,14 @@ TEST(SdcObjects, BenchExactLookups)
 
     le::ext::register_all();
     le::Session session;
-    sta::util::Executor executor(1);
     const auto stubs = std::filesystem::temp_directory_path() / std::format("sta_bench_stubs_{}.v", getpid());
-    std::shared_ptr<const sta::liberty::CompiledLibraries> libraries;
+    std::shared_ptr<const liberty::CompiledLibraries> libraries;
     le::StaModeId mode;
     {
         le::ext::WriteView view = session.write("setup");
-        auto builds = sta::liberty::build_files(executor, {lib.string()});
-        ASSERT_TRUE(sta::liberty::load_libraries(view, std::move(builds), {lib.string()}));
-        libraries = sta::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+        auto builds = liberty::build_files({lib.string()});
+        ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), {lib.string()}));
+        libraries = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         std::ofstream out(stubs);
         for (const auto &cell : libraries->libraries()[0]->cells())
         {
@@ -345,7 +344,7 @@ TEST(SdcObjects, BenchExactLookups)
             for (const auto &pin : cell.pins)
             {
                 names.push_back(pin.name);
-                body += std::format("  {} {};\n", pin.direction == le::StaPinDirection::OUTPUT ? "output" : "input", pin.name);
+                body += std::format("  {} {};\n", pin.direction == le::LibertyPinDirection::OUTPUT ? "output" : "input", pin.name);
             }
             std::string list;
             for (std::size_t i = 0; i < names.size(); ++i)

@@ -19,5 +19,8 @@ type = "Release"
 
 [extensions]
 sta = { path = "sta" }
+# Pinned by commit until liberty has a signed release. For development
+# against a sibling checkout: liberty = { path = "../liberty" }
+liberty = { github = "SynthoSilicon/liberty", rev = "915efbb1c23734ba4ae4afd7b0efecd1b90eb4a8", allow_unsigned = true }
 
 [trust]

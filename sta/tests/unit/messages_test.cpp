@@ -22,11 +22,11 @@ TEST(Messages, FormatsWithAndWithoutSource)
 {
     MessageLog log;
     EXPECT_TRUE(log.report("STA-SDC-012", Severity::warning, "no such clock", "top.sdc:7"));
-    EXPECT_TRUE(log.report("STA-LIB-001", Severity::error, "bad table"));
+    EXPECT_TRUE(log.report("STA-LNK-001", Severity::error, "bad table"));
     const auto lines = log.take_output();
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_EQ(lines[0], "top.sdc:7: [STA-SDC-012] Warning: no such clock");
-    EXPECT_EQ(lines[1], "[STA-LIB-001] Error: bad table");
+    EXPECT_EQ(lines[1], "[STA-LNK-001] Error: bad table");
     EXPECT_TRUE(log.take_output().empty());
 }
 
@@ -82,9 +82,9 @@ TEST(Messages, ReportTextListsIdsInOrder)
     MessageLog log;
     EXPECT_EQ(log.report_text(), "No messages.\n");
     log.report("STA-SDC-002", Severity::warning, "b", "f.sdc:2");
-    log.report("STA-LIB-001", Severity::error, "a");
+    log.report("STA-LNK-001", Severity::error, "a");
     const std::string text = log.report_text();
-    EXPECT_LT(text.find("STA-LIB-001"), text.find("STA-SDC-002"));
+    EXPECT_LT(text.find("STA-LNK-001"), text.find("STA-SDC-002"));
     EXPECT_NE(text.find("f.sdc:2: b"), std::string::npos);
 }
 
