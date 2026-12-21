@@ -598,6 +598,17 @@ constraint get without `-of` (nothing when no mode is current) and short tokens
 (`sta_clock:CLK`), so STA's own code and tests name the mode (`-of sta_mode:m`);
 STA never sets the current mode itself.
 
+Parasitics (STA-041, plan §5.6): RC networks are Layout Engine's core `RcCorner` and
+`NetParasitics` objects (its `docs/PARASITICS.md`); STA only reads them.
+`engine->parasitics(view)` is the `parasitics::ParasiticCache` (`src/parasitics/cache.hpp`)
+of the linked netlist: `find(net, corner)` gives an immutable `NetRc` (shared arrays,
+corner scales, `node_of(pin)`, mirrored and de-duplicated `couplings`, `moments`, `pi`
+cached per driver and coupling factor), and `take_dirty()` the nets whose network
+changed since. The numerics are `src/parasitics/network.hpp` (`moments`: tree
+recursions, or dense Cholesky / Jacobi-preconditioned CG on loops; `admittance`;
+`pi_model`), plain arrays in, so test them without a database. Tests write RC with
+`le::ext::ParasiticsBuilder` (`tests/unit/parasitics_test.cpp`'s mock extractor).
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): `le install`, then
 `le test sta`. A schema change in Layout Engine rebuilds everything (about 25
 minutes).

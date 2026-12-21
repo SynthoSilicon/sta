@@ -85,6 +85,8 @@ namespace sta::incremental
 
     bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }
 
+    bool is_parasitics_class(le::ChangeKlass klass) { return klass == le::ChangeKlass::RcCorner || klass == le::ChangeKlass::NetParasitics; }
+
     void ChangeTracker::note(const le::ext::MutationEvent &event)
     {
         std::lock_guard lock(mutex_);
