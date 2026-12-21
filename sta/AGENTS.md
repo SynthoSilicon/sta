@@ -609,6 +609,17 @@ recursions, or dense Cholesky / Jacobi-preconditioned CG on loops; `admittance`;
 `pi_model`), plain arrays in, so test them without a database. Tests write RC with
 `le::ext::ParasiticsBuilder` (`tests/unit/parasitics_test.cpp`'s mock extractor).
 
+Delay calculation (STA-050, plan §5.7): `engine->delay_calc(view, scenario)` is the
+scenario's `delaycalc::DelayCalc` (`src/delaycalc/delay_calc.hpp`), kept until the
+database changes. It holds per-edge `EdgeTiming` (`delay`/`slew[min_max][in_rf][out_rf]`,
+NaN where the edge has no such transition), vertex slews (canonical: the full 0-to-1
+ramp; convert with `Thresholds::to_table`/`to_canonical`), loads, port drives and ideal
+nets. `src/delaycalc/nldm.hpp` is the table side (`arc_delay`, `transitions`, `lookup`
+with extrapolation), plain values in, so test it without a design. The corner binding
+gives each leaf's library (`CornerBinding::libraries`) for its thresholds. Tests compute
+expected values from the synthetic library's closed forms
+(`tests/unit/delay_calc_test.cpp`).
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): `le install`, then
 `le test sta`. A schema change in Layout Engine rebuilds everything (about 25
 minutes).
