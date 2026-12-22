@@ -110,6 +110,15 @@ foreach {design leaves} $designs {
         expect "$design has slack" [expr {[reported STA-SRC-025] - $slacks}] 1
         expect "$design is reported" [expr {[reported STA-SRC-018] - $before}] 1
         expect "$design has no input delay left out" [reported STA-SRC-014] 0
+        # What it reports (STA-070), to a file.
+        set rpt [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_report_[pid].rpt"]
+        expect "$design reports" [sta_paths -layout with_master_clocks -check min_max -file $rpt] ""
+        set f [open $rpt]
+        set text [read $f]
+        close $f
+        expect "$design is named" [regexp "Design   : $design\nScenario : $design\n" $text] 1
+        expect "$design has paths" [expr {[regexp -all {slack \((?:pass|fail)\)} $text] > 0}] 1
+        file delete $rpt
     }
     delete_library library:d_$design
 }
@@ -129,7 +138,39 @@ expect_error "empty list" {*-scenarios is empty*} { sta_update_timing -scenarios
 expect_error "no list" {*-scenarios needs*} { sta_update_timing -scenarios }
 expect_error "bad argument" {*unexpected argument -fast*} { sta_update_timing -fast }
 expect "help" [string match "*-scenarios*" [man sta_update_timing]] 1
+
+# sta_paths: objects from LE's own queries, files and errors.
+current_schematic [get_schematics -of design:chain]
+set rpt [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_report_[pid].rpt"]
+proc contents {file} {
+    set f [open $file]
+    set text [read $f]
+    close $f
+    return $text
+}
+# (Deleting the design above took the ports the delays were on.)
+sta_sdc_eval -mode chain {
+    set_input_delay 0.1 -clock [all_clocks] [get_ports in]
+    set_output_delay 0.1 -clock [all_clocks] [get_ports out]
+}
+sta_paths -scenarios chain -to [get_ports *] -layout end -file $rpt
+set once [contents $rpt]
+expect "a report" [regexp {Endpoint .* Slack} $once] 1
+sta_paths -scenarios chain -layout end -file $rpt -append
+expect "appended" [regexp -all {Report } [contents $rpt]] 2
+expect_error "a failed report" {*STA-RPT-001*} { sta_paths -layout nope -file $rpt }
+expect "leaves the file" [regexp -all {Report } [contents $rpt]] 2
+sta_paths -scenarios chain -file $rpt
+expect "written over" [regexp -all {Report } [contents $rpt]] 1
+file delete $rpt
+expect_error "bad file" {*STA-RPT-005*} { sta_paths -scenarios chain -file /no/such/dir/x.rpt }
+expect_error "no file" {*-file needs*} { sta_paths -file }
+expect_error "append alone" {*-append needs -file*} { sta_paths -append }
+expect_error "unknown object" {*STA-RPT-003*nope*} { sta_paths -scenarios chain -from nope }
+expect "report help" [string match "*-distinct_routes*" [man sta_paths]] 1
+expect "printed" [sta_paths -scenarios chain] ""
 sta_set_active_scenarios {}
+expect_error "none to report" {*STA-SCN-009*} { sta_paths }
 expect_error "none active" {*STA-SCN-009*} { sta_update_timing }
 
 # With no scenario the default one is made, and one undo takes it away; not
@@ -139,6 +180,12 @@ sta_update_timing
 expect "default scenario" [get_sta_scenarios] sta_scenario:default
 undo
 expect "undone" [get_sta_scenarios] {}
+sta_paths
+expect "default scenario, to report" [get_sta_scenarios] sta_scenario:default
+undo
+expect "undone again" [get_sta_scenarios] {}
+expect_error "refused" {*STA-RPT-001*} { sta_paths -count 0 }
+expect "none made" [get_sta_scenarios] {}
 delete_library library:d_chain
 expect_error "nothing to time" {*STA-LNK-001*} { sta_update_timing }
 expect "rolled back" [get_sta_scenarios] {}

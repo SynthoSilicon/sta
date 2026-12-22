@@ -116,11 +116,11 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios` or `sta_update_timing` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing` or `sta_paths` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
-| `STA-SCN-009` | error | `sta_update_timing` when no scenario is active, or for one that isn't. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-009` | error | `sta_update_timing` or `sta_paths` when no scenario is active, or for one that isn't. | Make it active with `sta_set_active_scenarios`. |
 
 ## PAR: Parasitics
 
@@ -177,3 +177,13 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-024` | info | `crpr_enabled` is on, but STA doesn't remove clock reconvergence pessimism yet: slack with propagated clocks is the same as or worse than the real one. | None needed. |
 | `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
 | `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
+
+## RPT: Reports
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-RPT-001` | error | A report option has a value it can't have, or an empty list. | The message gives the values it takes. |
+| `STA-RPT-002` | error | A report option needs an analysis STA doesn't have yet (the message says which). | Leave it out. |
+| `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
+| `STA-RPT-004` | error | `-group` names a path group no reported scenario has. `group_path` groups aren't applied yet. | Use a clock's name, `auto_async` or `auto_clock_gating`. |
+| `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |

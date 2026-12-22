@@ -22,6 +22,7 @@ int sta_write_sdc_cmd(const char *mode, const char *file);
 int sta_set_active_scenarios_cmd(const char *names);
 int sta_report_scenarios_cmd();
 int sta_update_timing_cmd(int full, const char *scenarios);
+int sta_paths_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();
 %}
 
@@ -44,4 +45,5 @@ int sta_write_sdc_cmd(const char *mode, const char *file);
 int sta_set_active_scenarios_cmd(const char *names);
 int sta_report_scenarios_cmd();
 int sta_update_timing_cmd(int full, const char *scenarios);
+int sta_paths_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();

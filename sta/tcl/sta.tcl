@@ -497,9 +497,87 @@ proc sta_update_timing {args} {
 }
 register_command_help sta_update_timing \
     "sta_update_timing \[-help\] \[-full\] \[-scenarios scenarios\]" \
-    "Brings timing up to date in the active scenarios: links the design, then works out delays, clocks and data arrivals where anything changed since the last update. With no scenario defined, makes the default one first. For now it stops at arrival times: required times and slack come next. Docs: COMMANDS.md." \
+    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows the paths. Docs: COMMANDS.md." \
     {
         {-full {type flag required 0 description {Link and time everything again, whatever changed}}}
         {-scenarios {type str required 0 description {Only these active scenarios: a list of names or sta_scenario tokens}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+# Prints a report, or writes it to `file`.
+proc sta::_put_report {command text file append} {
+    if {$file eq ""} {
+        puts -nonewline $text
+        return
+    }
+    if {[catch {
+        set out [open $file [expr {$append ? "a" : "w"}]]
+        try { puts -nonewline $out $text } finally { close $out }
+    } message]} {
+        error "$command: \[STA-RPT-005\] can't write $file: $message"
+    }
+}
+
+proc sta_paths {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_paths \[-help\] \[options\] - Prints the worst timing paths"
+    }
+    set file ""
+    set append 0
+    set rest {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        switch -exact -- $arg {
+            -file {
+                if {$i + 1 >= [llength $args] || [lindex $args [incr i]] eq ""} {
+                    error "sta_paths: -file needs a file name"
+                }
+                set file [lindex $args $i]
+            }
+            -append { set append 1 }
+            default { lappend rest $arg }
+        }
+    }
+    if {$append && $file eq ""} {
+        error "sta_paths: -append needs -file"
+    }
+    set status [sta_paths_cmd $rest [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]]
+    sta::_print_messages
+    sta::_check sta_paths $status
+    sta::_put_report sta_paths [sta_last_result_cmd] $file $append
+    return
+}
+register_command_help sta_paths \
+    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-layout value\] \[-split_nets\] \[-split_nets\] \[-columns\] \[-capacitance\] \[-columns\] \[-order value\] \[-digits n\] \[-scenarios list\] \[-wide\] \[-file value\] \[-append\]" \
+    "Prints the worst timing paths of the active scenarios, worst first in each path group, after bringing timing up to date: by default one setup path per group. With several scenarios, the worst paths of all of them together. Times and capacitances are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
+    {
+        {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
+        {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
+        {-fall_from {type str required 0 description {The same, falling}}}
+        {-through {type str required 0 description {Pins, ports, cells or nets the path passes; give it again for more, in order}}}
+        {-rise_through {type str required 0 description {The same, passed by a rising transition}}}
+        {-fall_through {type str required 0 description {The same, falling}}}
+        {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
+        {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
+        {-fall_to {type str required 0 description {The same, falling}}}
+        {-check {type str required 0 description {max (setup, the default), min (hold) or min_max}}}
+        {-group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
+        {-count {type int required 0 description {The most paths per path group and delay type (default: -per_endpoint)}}}
+        {-per_endpoint {type int required 0 description {The most paths per endpoint (default 1)}}}
+        {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
+        {-slack_below {type double required 0 description {Only slack below this}}}
+        {-slack_above {type double required 0 description {Only slack above this}}}
+        {-layout {type str required 0 description {full (default), with_clocks, with_master_clocks, short, end or summary}}}
+        {-split_nets {type flag required 0 description {A line for each input pin too}}}
+        {-split_nets {type flag required 0 description {A line for each net, with its fanout}}}
+        {-columns {type flag required 0 description {The Trans column}}}
+        {-capacitance {type flag required 0 description {The Fanout and Cap columns}}}
+        {-columns {type flag required 0 description {The Derate column}}}
+        {-order {type str required 0 description {group (default) or slack}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-wide {type flag required 0 description {Keep long names on their row's line}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }

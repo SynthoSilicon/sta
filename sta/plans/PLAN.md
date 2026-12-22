@@ -2111,7 +2111,7 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
     given up on after 10000, with a warning (STA-SRC-026).
   - Clock ways stop at the clock's own source: through a generated clock's master is for
     STA-070 (`with_master_clocks`). Derate, delta, sigma and CRPR fields come with
-    the issues that compute them, unconstrained paths with STA-070.
+    the issues that compute them, unconstrained paths with STA-071.
 - **`sta_update_timing`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
   returns its token:
@@ -2621,6 +2621,16 @@ slack: pass                                                                     
   borrowed from endpoint" / "time given to startpoint" lines. Max/min delay paths show
   "max_delay" and the `-ignore_clock_latency` effect.
 - `-layout summary` and `end` give one line per path or endpoint.
+
+**How STA-070 builds it** (`src/report/`): `formatter.hpp` has the header, columns and
+number format every report uses; `timing.hpp` prints `search::find_paths()`' paths. Until
+their issues, `-columns`, `-columns`, `-pba_mode` and `-paths` are errors
+(`STA-RPT-002`), never ignored, and there is no `*` or `H` marker or Delta column. A
+sub-column's part of the invariant is tested by the issue that adds it; STA-070 tests that
+the increments add up to the arrival and required times. Unconstrained paths come with
+STA-071. Units are the mode's `set_units` where it chose other than the defaults, else the
+session's: Layout Engine has units of its own that `set_units` doesn't change.
+`-count` defaults to `-per_endpoint`, and both count over all the scenarios reported.
 
 #### 5.13.3 Other reports (STA-071)
 
@@ -3694,7 +3704,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   invariant test; `-file/-append`; units follow `set_units`.
 
 **STA-071 · Constraint, QoR, clock and diagnostic reports** · M7 · area:reports · depends STA-070, STA-068
-- Scope: §5.13.3 (variation, SI, MV reports are added by their issues).
+- Scope: §5.13.3 (variation, SI, MV reports are added by their issues), and unconstrained
+  paths in `sta_paths` (`timing_report_unconstrained`).
 - Acceptance: golden reports per command.
 
 **STA-069 · `sta_update_timing` snapshots: summaries, timing paths and points** · M7 · area:reports, area:api · depends STA-070, STA-006
