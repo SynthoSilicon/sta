@@ -1,6 +1,8 @@
 #include "sdc/objects.hpp"
 
 #include "liberty/compiled.hpp"
+#include "sdc/compiled.hpp"
+#include "search/clock_network.hpp"
 #include "util/match.hpp"
 #include "util/tcl_list.hpp"
 
@@ -12,6 +14,15 @@
 
 namespace sta::sdc
 {
+    std::shared_ptr<const search::ClockNetwork> clock_network(const SdcContext &context)
+    {
+        auto graph = context.graph();
+        if (!graph)
+            return nullptr;
+        auto compiled = std::make_shared<const CompiledSdc>(CompiledSdc::compile(context.root(), context.mode(), graph->netlist_ptr()));
+        return search::ClockNetwork::build(context.root(), std::move(compiled), std::move(graph));
+    }
+
     using netlist::FlatNetlist;
     using netlist::Index;
     using netlist::none;
@@ -1418,13 +1429,103 @@ namespace sta::sdc
             return finish(context, args, std::move(refs));
         }
 
+        // get_clocks -of_objects: the clocks that reach the pins and ports, any
+        // pin of the nets, or a clock pin of the cells.
+        Result<std::string> clocks_of_objects(const ParsedArgs &args, SdcContext &context)
+        {
+            auto netlist = need_netlist(context, "get_clocks -of_objects");
+            if (!netlist)
+                return std::unexpected(netlist.error());
+            auto given = objects(context, args.list("-of_objects"), {ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::cell},
+                                 args.has("-quiet"));
+            if (!given)
+                return std::unexpected(given.error());
+            const FlatNetlist &n = **netlist;
+            const auto network = clock_network(context);
+            const graph::TimingGraph &graph = network->graph();
+            std::set<le::StaClockId> found;
+            auto add = [&](Index pin, bool sinks_only) {
+                for (const graph::VertexId v : {graph.vertex(pin, false), graph.vertex(pin, true)})
+                    for (const search::ClockNetwork::At &at : network->at(v))
+                        if (!sinks_only || network->points(at.clock)[static_cast<std::size_t>(at.point)].sink)
+                            found.insert(network->clocks()[static_cast<std::size_t>(at.clock)].id);
+            };
+            auto add_net = [&](Index net) {
+                if (net != none)
+                    for (Index p : n.nets()[net].pins)
+                        add(p, false);
+            };
+            for (const ObjectRef &ref : *given)
+                switch (ref.kind)
+                {
+                case ObjectKind::pin:
+                case ObjectKind::port:
+                    add(ref.a, false);
+                    break;
+                case ObjectKind::net:
+                    add_net(ref.a);
+                    break;
+                case ObjectKind::hier_pin:
+                    add_net(n.hier_pins()[ref.a].net);
+                    break;
+                case ObjectKind::cell:
+                    for (Index p = n.instances()[ref.a].first_pin; p < n.instances()[ref.a].first_pin + n.instances()[ref.a].pin_count; ++p)
+                        add(p, true);
+                    break;
+                default: // a hierarchical cell has no clock pin of its own
+                    break;
+                }
+            std::vector<ObjectRef> refs;
+            const auto clocks = context.root().get_sta_mode_clocks(context.mode());
+            for (std::size_t i = 0; i < clocks.size(); ++i)
+                if (found.contains(clocks[i]))
+                    refs.push_back({ObjectKind::clock, static_cast<std::uint32_t>(i)});
+            return finish(context, args, std::move(refs));
+        }
+
+        // all_registers -clock, -rise_clock, -fall_clock: the instances one of
+        // the clocks triggers, on either or the given edge of the clock (so
+        // through an inverter, a rising-edge flop is a -fall_clock one).
+        Result<std::vector<bool>> clocked_instances(const ParsedArgs &args, SdcContext &context, const FlatNetlist &n)
+        {
+            using T = le::LibertyTimingType;
+            const std::string_view flag = args.has("-clock") ? "-clock" : args.has("-rise_clock") ? "-rise_clock" : "-fall_clock";
+            auto given = objects(context, args.list(flag), {ObjectKind::clock});
+            if (!given)
+                return std::unexpected(given.error());
+            const auto network = clock_network(context);
+            const graph::TimingGraph &graph = network->graph();
+            std::vector<bool> out(n.instances().size(), false);
+            for (const ObjectRef &ref : *given)
+            {
+                const int clock = network->clock(clock_data(context, ref.a).name);
+                if (clock < 0)
+                    continue;
+                for (const search::ClockPoint &p : network->points(clock))
+                {
+                    if (!p.sink)
+                        continue;
+                    const auto &pin = n.pins()[graph.vertices()[p.vertex].pin];
+                    if (flag == "-clock")
+                        out[pin.instance] = true;
+                    else
+                        for (const liberty::CompiledArc &arc : n.instances()[pin.instance].cell->arcs)
+                            if (arc.from_pin == pin.lib_pin && (arc.timing_type == T::RISING_EDGE || arc.timing_type == T::FALLING_EDGE) &&
+                                p.reaches(flag == "-rise_clock" ? delaycalc::rise : delaycalc::fall,
+                                          arc.timing_type == T::RISING_EDGE ? delaycalc::rise : delaycalc::fall))
+                                out[pin.instance] = true;
+                }
+            }
+            return out;
+        }
+
         Result<std::string> get_clocks(const ParsedArgs &args, SdcContext &context)
         {
+            if (args.has("-of_objects"))
+                return clocks_of_objects(args, context);
             const auto clocks = context.root().get_sta_mode_clocks(context.mode());
             std::vector<ObjectRef> refs;
             std::set<ObjectRef> seen;
-            if (args.has("-of_objects"))
-                return fail("STA-SDC-002", "get_clocks -of_objects needs clock propagation (STA-060)");
             Query q = query_options(args, context, "get_clocks");
             q.hierarchical = false;
             q.sep = '/';
@@ -1465,11 +1566,20 @@ namespace sta::sdc
                        output = args.has("-output_pins");
             const bool pins = data || clock || async || output;
             std::vector<ObjectRef> refs;
+            const bool by_clock = args.has("-clock") || args.has("-rise_clock") || args.has("-fall_clock");
+            std::vector<bool> clocked;
+            if (by_clock)
+            {
+                auto found = clocked_instances(args, context, n);
+                if (!found)
+                    return std::unexpected(found.error());
+                clocked = std::move(*found);
+            }
             std::map<const liberty::CompiledCell *, PinRoles> roles;
             for (std::size_t i = 0; i < n.instances().size(); ++i)
             {
                 const liberty::CompiledCell *cell = n.instances()[i].cell;
-                if (!cell || !is_register(*cell))
+                if (!cell || !is_register(*cell) || (by_clock && !clocked[i]))
                     continue;
                 if (args.has("-level_sensitive") && !is_latch(*cell))
                     continue;
@@ -1585,8 +1695,11 @@ namespace sta::sdc
                                       {.name = "-level_sensitive"},
                                       {.name = "-edge_triggered"},
                                       {.name = "-master_slave", .extension = true},
+                                      {.name = "-clock", .type = ArgType::objects},
+                                      {.name = "-rise_clock", .type = ArgType::objects},
+                                      {.name = "-fall_clock", .type = ArgType::objects},
                                       {.name = "-filter", .type = ArgType::string, .extension = true}},
-                            .exclusive = {{"-level_sensitive", "-edge_triggered"}, {"-cells", "-data_pins"}, {"-cells", "-clock_pins"},
+                            .exclusive = {{"-clock", "-rise_clock", "-fall_clock"}, {"-level_sensitive", "-edge_triggered"}, {"-cells", "-data_pins"}, {"-cells", "-clock_pins"},
                                           {"-cells", "-async_pins"}, {"-cells", "-output_pins"}}},
                    .handler = all_registers});
 

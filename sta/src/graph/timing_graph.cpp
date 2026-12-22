@@ -110,6 +110,9 @@ namespace sta::graph
             if (instance.black_box())
                 continue;
             const liberty::CompiledCell &cell = *instance.cell;
+            // A clock-gating cell holds a latch too, but its clock goes
+            // straight through to the gated clock.
+            const bool data_latch = is_latch(cell) && !cell.is_clock_gate;
             lib_to_flat.assign(cell.pins.size(), netlist::none);
             for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
                 lib_to_flat[n.pins()[p].lib_pin] = p;
@@ -136,7 +139,8 @@ namespace sta::graph
                                              .to = graph->arc_to_vertex(to),
                                              .kind = EdgeKind::cell,
                                              .arc = static_cast<int>(a),
-                                             .latch_d_q = is_latch(cell) && is_combinational(arc.timing_type)});
+                                             .latch_d_q = data_latch && is_combinational(arc.timing_type) &&
+                                                          !cell.pins[static_cast<std::size_t>(arc.from_pin)].is_clock});
             }
         }
 

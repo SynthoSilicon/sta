@@ -151,6 +151,9 @@ expect "deleted" [llength [get_sta_clocks -of sta_mode:clk]] 1
 undo
 expect "undo restores" [llength [get_sta_clocks -of sta_mode:clk]] 2
 expect "get_clocks in SDC" [sta_sdc_eval -mode clk {old_name [get_clocks]}] "core half"
+expect "clocks at a pin" [sta_sdc_eval -mode clk {old_name [get_clocks -of_objects [get_pins u_mid2/u_leaf/u_ff/CK]]}] core
+expect "registers of a clock" [sta_sdc_eval -mode clk {old_name [all_registers -rise_clock core -clock_pins]}] \
+    "u_mid1/u_leaf/u_ff/CK u_mid2/u_leaf/u_ff/CK"
 expect_error "bad clock" {*STA-SDC-016*clocks_bad.sdc:1:*STA-SDC-030*} {
     sta_read_sdc -mode clk [write_file clocks_bad.sdc "create_clock -name x -period 2 -waveform {1 0}\n"]
 }

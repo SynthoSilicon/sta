@@ -81,6 +81,15 @@ namespace sta::delaycalc
         double transition_upper = 0.9;
     };
 
+    /// @brief A vertex of an ideal clock network (search::ClockNetwork):
+    /// its transitions as SDC gives them ([min_max][rf]); NaN where
+    /// set_clock_transition doesn't set one (an ideal net's, else 0).
+    struct IdealSlew
+    {
+        graph::VertexId vertex = graph::none;
+        double transition[2][2];
+    };
+
     struct Inputs
     {
         std::shared_ptr<const graph::TimingGraph> graph;
@@ -93,6 +102,8 @@ namespace sta::delaycalc
         std::shared_ptr<const sdc::CompiledSdc> sdc;
         /// @brief The corner's late libraries, for set_driving_cell.
         std::vector<const liberty::CompiledLibrary *> libraries;
+        /// @brief The ideal clock networks' slews, by vertex.
+        std::vector<IdealSlew> clock_slews;
         Options options;
     };
 
@@ -119,8 +130,8 @@ namespace sta::delaycalc
 
         const graph::TimingGraph &graph() const { return *graph_; }
         /// @brief A vertex's slew (canonical): the worst over its incoming
-        /// edges (max for late, min for early), or its port's drive. 0 when
-        /// nothing reaches it.
+        /// edges (max for late, min for early), or its port's drive, or on an
+        /// ideal clock network set_clock_transition's. 0 when nothing reaches it.
         double slew(graph::VertexId v, int mm, int rf) const { return slews_[v].v[mm][rf]; }
         const EdgeTiming &edge(graph::EdgeId e) const { return edges_[e]; }
         /// @brief The capacitance a driver vertex sees: the net's wire, and every

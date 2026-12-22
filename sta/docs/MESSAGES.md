@@ -105,6 +105,8 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-053` | error | A bad value or combination for the operating-condition, wire-load, voltage-area, level-shifter or power commands (the text says which). | Fix the options. |
 | `STA-SDC-054` | info | `set_min_porosity`, dropped from SDC 2.2, was ignored. | None. |
 | `STA-SDC-055` | error | `sta_write_sdc` couldn't write its file. | Check the path and permissions. |
+| `STA-SDC-056` | error | `create_generated_clock` without `-master_clock`, and several clocks are defined on its `-source` pin. Nothing is changed. | Choose one with `-master_clock`. |
+| `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or `old_undo_generated_clock` first to replace it. |
 
 ## SCN: Scenarios
 
@@ -143,3 +145,18 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-002` | info | Nets with no RC: no `NetParasitics` at the scenario's RC corner and no `set_load` on the net. They are timed with their pin loads only (plan §5.6.4). | Extract the design, read SPEF (`read_spef`), or use an RC estimation extension. |
 | `STA-DLY-003` | info | A mode has wire-load settings (`set_wire_load_*`): STA doesn't use wire-load models, so they don't affect timing. Once per mode. | None; they are kept so `sta_write_sdc` writes them back. |
 | `STA-DLY-005` | warning | A `set_driving_cell` case can't be used: the cell isn't in the corner's libraries, it has several outputs and no `-pin`, or no arc reaches the pin for that transition. The port is then driven ideally for that case. | Fix the cell, `-pin` or `-from_pin`. |
+
+## SRC: Search
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-SRC-001` | error | A generated clock has no waveform: its `-master_clock` doesn't exist, no clock reaches its `-source` pin, or its master has no waveform either. Nothing is timed by it. | Define the master, or fix `-source` or `-master_clock`. |
+| `STA-SRC-002` | error | Generated clocks are each other's masters (the cycle is listed). None has a waveform. | Give one of them the right `-master_clock` or `-source`. |
+| `STA-SRC-003` | error | Several clocks reach a generated clock's `-source` pin and it has no `-master_clock`. It has no waveform. | Choose its master with `-master_clock`. |
+| `STA-SRC-004` | warning | A generated clock's `-master_clock` doesn't reach its `-source` pin: the waveform is derived, but its source latency is 0 unless set. | Fix the `-source` pin, or set the latency with `set_clock_latency -source`. |
+| `STA-SRC-005` | info | No path of cells leads from a generated clock's `-source` pin to the clock (a PLL or a black box, or `-combinational` across a register). Its source latency is its master's arrival at the `-source` pin. | Add the cell's delay with `set_clock_latency -source`, if it matters. |
+| `STA-SRC-006` | warning | A generated clock's edges aren't the ones its logic makes: its rising edge is said to come from a master edge that arrives as a fall. The source latency uses the edges that do arrive. | Check `-divide_by`, `-edges` and `-invert` against the circuit. |
+| `STA-SRC-007` | warning | A `set_sense` asks for a sense the clock doesn't have at that pin (such as `-negative` after a buffer); it is ignored for that clock. | Remove it, or name the clocks it is for with `-clocks`. |
+| `STA-SRC-008` | error | A generated clock's options give edges that don't increase within one period (usually its `-edge_shift`). It has no waveform. | Fix the shifts or edges. |
+| `STA-SRC-009` | warning | `set_clock_latency -source` on a pin or port where no clock is defined; it is ignored. | Set it on the clock or its source. |
+| `STA-SRC-010` | warning | A pin or port a clock is defined on is no longer in the design. The clock starts at the ones that are left, or goes nowhere when there are none. | Define the clock again on the right pin, or delete it. |

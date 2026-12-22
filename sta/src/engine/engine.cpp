@@ -90,16 +90,19 @@ namespace sta
         const le::StaCornerData *corner = root.get_sta_corner(s->corner);
         if (!corner)
             return fail("STA-SCN-007", std::format("scenario {} has no corner", s->name));
-        {
-            std::lock_guard lock(delay_mutex_);
-            auto it = delays_.find(scenario.index);
-            if (it != delays_.end() && it->second.changes == changes_seen_ && it->second.generation == scenario.generation)
-                return it->second.result;
-        }
-        delaycalc::Inputs in;
         auto timing = graph(view);
         if (!timing)
             return std::unexpected(timing.error());
+        {
+            // The graph too: a forced link or another current design makes a
+            // new one without a database change.
+            std::lock_guard lock(delay_mutex_);
+            auto it = delays_.find(scenario.index);
+            if (it != delays_.end() && it->second.changes == changes_seen_ && it->second.generation == scenario.generation
+                && &it->second.result->graph() == timing->get())
+                return it->second.result;
+        }
+        delaycalc::Inputs in;
         in.graph = *timing;
         for (bool late : {false, true})
         {
@@ -117,6 +120,11 @@ namespace sta
             return std::unexpected(rc.error());
         in.parasitics = *rc;
         in.sdc = compiled_sdc(view, s->mode);
+        auto clocks = clock_network(view, s->mode);
+        if (!clocks)
+            return std::unexpected(clocks.error());
+        if (*clocks)
+            in.clock_slews = (*clocks)->ideal_slews();
         const auto libs = libraries(root);
         if (auto chosen = model::corner_libraries(*corner, *libs, true))
             in.libraries = *chosen;
@@ -229,13 +237,64 @@ namespace sta
         auto linked = netlist(view);
         if (!linked)
             return std::unexpected(linked.error());
+        return graph_of(*linked);
+    }
+
+    std::shared_ptr<const graph::TimingGraph> Engine::linked_graph()
+    {
+        auto linked = linked_netlist();
+        return linked ? graph_of(std::move(linked)) : nullptr;
+    }
+
+    std::shared_ptr<const graph::TimingGraph> Engine::graph_of(std::shared_ptr<const netlist::FlatNetlist> linked)
+    {
         std::lock_guard lock(graph_mutex_);
-        if (!graph_ || graph_->netlist_ptr() != *linked)
+        if (!graph_ || graph_->netlist_ptr() != linked)
         {
-            graph_ = graph::TimingGraph::build(*linked);
+            graph_ = graph::TimingGraph::build(std::move(linked));
             graph_->levelize({}, &messages_);
         }
-        return std::shared_ptr<const graph::TimingGraph>(graph_);
+        return graph_;
+    }
+
+    Result<std::shared_ptr<const search::ClockNetwork>> Engine::clock_network(const le::ReadView &view, le::StaModeId mode)
+    {
+        auto timing = graph(view);
+        if (!timing)
+            return std::unexpected(timing.error());
+        auto sdc = compiled_sdc(view, mode);
+        if (!sdc)
+            return std::shared_ptr<const search::ClockNetwork>();
+        {
+            std::lock_guard lock(clock_mutex_);
+            if (const auto &cached = clock_networks_[mode.index]; cached && cached->graph_ptr() == *timing && cached->sdc_ptr() == sdc)
+                return cached;
+        }
+        // Built unlocked: a thread waiting in a parallel loop may take on
+        // another task that asks for a clock network.
+        auto built = search::ClockNetwork::build(view.root(), std::move(sdc), *timing, &executor_, &messages_);
+        std::lock_guard lock(clock_mutex_);
+        return clock_networks_[mode.index] = std::move(built);
+    }
+
+    Result<std::shared_ptr<const search::ClockArrivals>> Engine::clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto delays = delay_calc(view, scenario);
+        if (!delays)
+            return std::unexpected(delays.error());
+        auto network = clock_network(view, view.root().get_sta_scenario(scenario)->mode);
+        if (!network)
+            return std::unexpected(network.error());
+        if (!*network)
+            return fail("STA-SCN-007", "the scenario has no mode");
+        {
+            std::lock_guard lock(clock_mutex_);
+            if (const auto &cached = clock_arrivals_[scenario.index]; cached && cached->network_ptr() == *network && cached->delays_ptr() == *delays)
+                return cached;
+        }
+        auto built = search::ClockArrivals::run(*network, *delays, &executor_);
+        std::lock_guard lock(clock_mutex_);
+        return clock_arrivals_[scenario.index] = std::move(built);
     }
 
     Result<std::shared_ptr<const graph::CornerBinding>> Engine::corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late)

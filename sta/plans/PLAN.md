@@ -1211,7 +1211,9 @@ How STA-021 builds it:
   three_state_enable and three_state_disable are two). `max_clock_tree_path`,
   `min_clock_tree_path` and `retaining_*` make neither an edge nor a check. A check
   with no related pin (`min_pulse_width`, `minimum_period`) has no related vertex.
-- The latch D→Q flag marks combinational arcs of latch cells.
+- The latch D→Q flag marks combinational arcs of latch cells, except those of
+  integrated clock-gating cells (which hold a latch, but whose clock goes
+  straight through) and those from a clock pin.
 - Until corners exist (STA-040), `bind_corners` takes each corner's library list;
   the engine has one corner, the netlist's binding. `STA-GRF-003` (cell missing in a
   corner) joins `STA-GRF-004`; both are reported once per cell, not per instance.
@@ -1738,7 +1740,7 @@ net, so wire delays to every load come from one reduction.
 - **Ideal nets and clocks**: zero wire delay. The slew comes from `set_ideal_transition`
   or `set_clock_transition`, else 0. STA-050 does ideal nets (`set_ideal_network`, through
   combinational cells unless `-no_propagate`; a net's ideal transition is the one set on
-  any of its pins); ideal clock networks come with clock propagation (STA-060), and
+  any of its pins); ideal clock networks' slews come from clock propagation (STA-060), and
   `set_disable_timing` and case analysis with STA-061.
 - **Parallel.** Level by level: each vertex's incoming edges and its slew are one task,
   so the result is the same for any thread count. Latch D→Q edges are timed after every
@@ -1866,6 +1868,39 @@ DRV checks (§5.8.9).
 - Clock gating (non-ICG): a clock passing an AND/OR-type gate (by Liberty function)
   whose other input is data produces a clock-gating check (§5.8.6).
 - `set_clock_transition` overrides slews at register clock pins for ideal clocks.
+
+How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where clocks go"):
+- **Two passes.** `search::ClockNetwork` is per mode and needs no delays: resolved clocks
+  (waveforms, masters, latency and transition settings) and each clock's points: the
+  vertices it reaches, which (clock edge, transition) pairs get there, whether delays are
+  computed there, whether it is a clock pin, and whether it is still a clock or used as
+  data. It comes first because delay calculation takes the ideal networks' slews from it
+  (`delaycalc::Inputs::clock_slews`). `search::ClockArrivals` then adds a scenario's
+  delays. `Engine::clock_network(view, mode)` and `clock_arrivals(view, scenario)` cache them.
+- Arrivals are kept relative to the clock's own edge, per (early/late, clock edge,
+  transition), so a multiplied or multi-pulse waveform needs no more storage. No predecessors
+  are kept (§5.8.8's come with STA-066).
+- Every clock is traced first, since where a clock goes doesn't depend on its waveform; then
+  masters are found, ranked, and waveforms derived rank by rank. Each clock has one
+  master, so a cycle is a chain that comes back to itself.
+- Source latency paths: a clock slower than its master is traced through registers,
+  any other through combinational cells, each falling back on the other. This keeps a bypass
+  mux or a select register out of the latency.
+- An ideal master gives a generated clock its source latency plus its network latency where
+  it enters the divider, and no cell delays; the generated clock's own latencies are added to
+  that (0.5 on every clock gives 0.5 on the master's registers and 1.0 on a divided
+  clock's). SDC doesn't settle this: it is STA's choice, to be verified against another timer.
+- Several possible masters without `-master_clock` are an error: from the command when they are
+  defined on the `-source` pin, else from propagation (a later command can change which clocks get
+  there). A generated clock on the source of one with another master needs `-add`.
+- `gates()` lists combinational cells where a clock meets data, AND-type or OR-type
+  by whether the enable at 0 or at 1 holds the output for every value of the others;
+  the checks are STA-065's, which must drop enables that case analysis makes constant.
+- `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
+- `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock` build a
+  network from the constraints as they stand, on the engine's timing graph.
+- Left to others: case analysis, `set_disable_timing`, `set_sense -type data`, data tags where a clock is
+  used as data, `set_ideal_latency` and clocked input transitions (STA-061); `-dynamic` latency (STA-066).
 
 #### 5.8.3 Arrivals (STA-061)
 

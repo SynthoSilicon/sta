@@ -110,6 +110,8 @@ namespace sta::delaycalc
         // index into them, per early/late binding.
         std::vector<Thresholds> library_thresholds_;
         std::vector<std::uint32_t> leaf_thresholds_[2];
+        // Each vertex's index into the ideal clock networks' slews, or none.
+        std::vector<std::uint32_t> clock_slew_;
 
         void cache_thresholds()
         {
@@ -556,6 +558,16 @@ namespace sta::delaycalc
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
                         s.v[mm][rf] = out_.nets_[pin.net].ideal_slew[mm][rf];
+            if (const std::uint32_t i = clock_slew_[v]; i != graph::none)
+            {
+                const bool ideal_net = pin.net != netlist::none && out_.nets_[pin.net].ideal;
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        if (const double t = in_.clock_slews[i].transition[mm][rf]; t == t)
+                            s.v[mm][rf] = measure_.to_canonical(t, rf);
+                        else if (!ideal_net)
+                            s.v[mm][rf] = 0;
+            }
             for (auto &mm : s.v)
                 for (double &x : mm)
                     if (x != x)
@@ -566,6 +578,9 @@ namespace sta::delaycalc
         {
             const std::size_t vertices = graph_.vertices().size();
             out_.slews_.assign(vertices, {});
+            clock_slew_.assign(vertices, graph::none);
+            for (std::size_t i = 0; i < in_.clock_slews.size(); ++i)
+                clock_slew_[in_.clock_slews[i].vertex] = static_cast<std::uint32_t>(i);
             EdgeTiming empty;
             for (auto &a : empty.delay)
                 for (auto &b : a)
