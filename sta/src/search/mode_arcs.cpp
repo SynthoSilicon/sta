@@ -1,0 +1,444 @@
+#include "search/mode_arcs.hpp"
+
+#include "delaycalc/nldm.hpp"
+
+#include <algorithm>
+#include <format>
+#include <set>
+#include <unordered_map>
+
+namespace sta::search
+{
+    namespace
+    {
+        using delaycalc::fall;
+        using delaycalc::rise;
+        using graph::EdgeId;
+        using graph::VertexId;
+        using netlist::Index;
+        using T = le::LibertyTimingType;
+
+        bool is_combinational(T type) { return type == T::COMBINATIONAL || type == T::COMBINATIONAL_RISE || type == T::COMBINATIONAL_FALL; }
+
+        constexpr Passes positive = pass_bit(rise, rise) | pass_bit(fall, fall);
+        constexpr Passes negative = pass_bit(rise, fall) | pass_bit(fall, rise);
+    }
+
+    class ModeArcsBuilder
+    {
+    public:
+        ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, util::MessageLog *messages, ModeArcs &out)
+            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), messages_(messages), out_(out)
+        {
+        }
+
+        void run()
+        {
+            out_.values_.assign(graph_.vertices().size(), -1);
+            out_.makes_.assign(graph_.vertices().size(), 0b11);
+            forced_.assign(graph_.vertices().size(), 0);
+            floating_.assign(graph_.vertices().size(), 0);
+            touched_.assign(n_.instances().size(), 0);
+            read_cases();
+            find_ties();
+            propagate();
+            mask_edges();
+            mask_checks();
+            read_disables();
+            out_.passes_ = std::make_shared<const std::vector<Passes>>(std::move(passes_));
+        }
+
+    private:
+        const le::Root &root_;
+        const sdc::CompiledSdc *sdc_;
+        const graph::TimingGraph &graph_;
+        const netlist::FlatNetlist &n_;
+        util::MessageLog *messages_;
+        ModeArcs &out_;
+        std::vector<Passes> passes_;
+        // The user set the vertex's case: what drives it doesn't count.
+        std::vector<std::uint8_t> forced_;
+        // An output its three_state condition turns off.
+        std::vector<std::uint8_t> floating_;
+        // Instances with a constant input.
+        std::vector<std::uint8_t> touched_;
+        std::vector<VertexId> work_;
+        std::unordered_map<const liberty::CompiledArc *, std::optional<liberty::Function>> whens_;
+
+        template <typename Fn>
+        void each_vertex(Index pin, Fn fn) const
+        {
+            const VertexId load = graph_.vertex(pin, false), driver = graph_.vertex(pin, true);
+            fn(load);
+            if (driver != load)
+                fn(driver);
+        }
+
+        void lost(const sdc::CompiledConstraint &c, std::string_view command, const std::vector<std::string> &objects)
+        {
+            if (!c.targets.unresolved || !messages_)
+                return;
+            std::string names;
+            for (std::size_t i = 0; i < objects.size() && i < 5; ++i)
+                names += (i ? ", " : "") + objects[i];
+            if (objects.size() > 5)
+                names += ", ...";
+            messages_->report("STA-SRC-011", util::Severity::warning,
+                              std::format("{} on {}: some of its objects are no longer in the design", command, names));
+        }
+
+        void set(VertexId v, bool value)
+        {
+            out_.values_[v] = value;
+            out_.makes_[v] = 0;
+            work_.push_back(v);
+        }
+
+        void read_cases()
+        {
+            if (!sdc_)
+                return;
+            for (const sdc::CompiledConstraint *c : sdc_->of(le::ChangeKlass::StaCaseAnalysis))
+            {
+                const le::StaCaseAnalysisData *d = root_.get_sta_case_analysis(le::StaCaseAnalysisId{c->index, c->generation});
+                if (!d)
+                    continue;
+                lost(*c, d->logic ? "set_logic_*" : "set_case_analysis", d->objects);
+                using V = le::StaCaseValue;
+                for (Index pin : c->targets.pins)
+                    each_vertex(pin,
+                                [&](VertexId v)
+                                {
+                                    // The later command wins.
+                                    forced_[v] = 1;
+                                    out_.values_[v] = d->value == V::ZERO ? 0 : d->value == V::ONE ? 1 : -1;
+                                    out_.makes_[v] = d->value == V::RISING ? 1u << rise : d->value == V::FALLING ? 1u << fall : d->value == V::DONT_CARE ? 0b11 : 0;
+                                });
+            }
+            for (VertexId v = 0; v < forced_.size(); ++v)
+                if (forced_[v] && out_.values_[v] >= 0)
+                    work_.push_back(v);
+        }
+
+        void find_ties()
+        {
+            for (Index i = 0; i < n_.instances().size(); ++i)
+                if (const liberty::CompiledCell *cell = n_.instances()[i].cell)
+                    if (std::ranges::any_of(cell->pins, [](const liberty::CompiledPin &p) { return p.function && p.function->variables().empty(); }))
+                        evaluate(i);
+        }
+
+        // The value of an instance's pin by its library name (an internal
+        // state such as IQ is no pin: unknown).
+        std::optional<bool> pin_value(Index instance, const std::string &name) const
+        {
+            const netlist::FlatInstance &inst = n_.instances()[instance];
+            const int lib_pin = inst.cell->pin(name);
+            if (lib_pin >= 0)
+                for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
+                    if (n_.pins()[p].lib_pin == lib_pin)
+                        return out_.value(graph_.vertex(p, false));
+            return std::nullopt;
+        }
+
+        std::optional<bool> value(const liberty::Function &f, Index instance) const
+        {
+            return f.evaluate([&](const std::string &name) { return pin_value(instance, name); });
+        }
+
+        // An instance's outputs, from the constants at its inputs.
+        void evaluate(Index i)
+        {
+            const netlist::FlatInstance &inst = n_.instances()[i];
+            for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
+            {
+                const netlist::FlatPin &pin = n_.pins()[p];
+                if (!pin.drives() || pin.lib_pin < 0)
+                    continue;
+                const VertexId v = graph_.vertex(p, true);
+                if (forced_[v] || out_.values_[v] >= 0 || floating_[v])
+                    continue;
+                const liberty::CompiledPin &lp = inst.cell->pins[static_cast<std::size_t>(pin.lib_pin)];
+                if (lp.three_state)
+                {
+                    const auto off = value(*lp.three_state, i);
+                    if (off && *off)
+                    {
+                        floating_[v] = 1;
+                        work_.push_back(v);
+                    }
+                    if (!off || *off)
+                        continue;
+                }
+                if (lp.function)
+                    if (const auto x = value(*lp.function, i))
+                        set(v, *x);
+            }
+        }
+
+        // A net's loads, once every driver that isn't turned off has the same
+        // constant.
+        void resolve(Index net)
+        {
+            std::optional<bool> value;
+            for (Index p : n_.nets()[net].pins)
+            {
+                if (!n_.pins()[p].drives())
+                    continue;
+                const VertexId v = graph_.vertex(p, true);
+                if (floating_[v])
+                    continue;
+                const auto x = out_.value(v);
+                if (!x || (value && *value != *x))
+                    return;
+                value = x;
+            }
+            if (!value)
+                return;
+            for (Index p : n_.nets()[net].pins)
+                if (n_.pins()[p].loads())
+                    if (const VertexId v = graph_.vertex(p, false); !forced_[v] && out_.values_[v] < 0)
+                        set(v, *value);
+        }
+
+        // Each vertex becomes constant at most once, and only when everything
+        // that decides it is known, so the order doesn't matter.
+        void propagate()
+        {
+            while (!work_.empty())
+            {
+                const VertexId v = work_.back();
+                work_.pop_back();
+                const graph::Vertex &vertex = graph_.vertices()[v];
+                const netlist::FlatPin &pin = n_.pins()[vertex.pin];
+                if (vertex.drives && pin.net != netlist::none)
+                    resolve(pin.net);
+                if (vertex.loads && !pin.is_port())
+                {
+                    touched_[pin.instance] = 1;
+                    if (n_.instances()[pin.instance].cell)
+                        evaluate(pin.instance);
+                }
+            }
+        }
+
+        const liberty::CompiledArc &arc(Index instance, int index) const
+        {
+            return n_.instances()[instance].cell->arcs[static_cast<std::size_t>(index)];
+        }
+
+        bool when_false(const liberty::CompiledArc &a, Index instance)
+        {
+            if (a.when.empty())
+                return false;
+            auto [it, added] = whens_.try_emplace(&a);
+            if (added)
+                if (auto parsed = liberty::Function::parse(a.when))
+                    it->second = std::move(*parsed);
+            if (!it->second)
+                return false;
+            const auto x = value(*it->second, instance);
+            return x && !*x;
+        }
+
+        // What an arc passes given the constants at its cell's other inputs:
+        // nothing when the output no longer follows its input (a mux's other
+        // data input), one sense only where the constants decide it (an XOR).
+        Passes sensitized(const liberty::CompiledArc &a, Index instance)
+        {
+            if (when_false(a, instance))
+                return 0;
+            if (!is_combinational(a.timing_type) || a.from_pin < 0 || a.to_pin < 0)
+                return pass_all;
+            const liberty::CompiledCell &cell = *n_.instances()[instance].cell;
+            const liberty::CompiledPin &to = cell.pins[static_cast<std::size_t>(a.to_pin)];
+            if (to.three_state)
+                if (const auto off = value(*to.three_state, instance); off && *off)
+                    return 0;
+            constexpr std::size_t most = 12;
+            const liberty::Function *f = to.function.get();
+            const int from = f ? f->variable(cell.pins[static_cast<std::size_t>(a.from_pin)].name) : -1;
+            if (from < 0 || f->variables().size() > 64)
+                return pass_all;
+            std::uint64_t known = 0;
+            std::vector<int> unknown;
+            for (int i = 0; i < static_cast<int>(f->variables().size()); ++i)
+                if (i != from)
+                {
+                    const auto x = pin_value(instance, f->variables()[static_cast<std::size_t>(i)]);
+                    if (!x)
+                        unknown.push_back(i);
+                    else if (*x)
+                        known |= std::uint64_t(1) << i;
+                }
+            if (unknown.size() > most)
+                return pass_all;
+            Passes out = 0;
+            for (std::uint64_t row = 0; row < (std::uint64_t(1) << unknown.size()) && out != pass_all; ++row)
+            {
+                std::uint64_t in = known;
+                for (std::size_t i = 0; i < unknown.size(); ++i)
+                    if (row >> i & 1)
+                        in |= std::uint64_t(1) << unknown[i];
+                const bool low = f->evaluate(in), high = f->evaluate(in | std::uint64_t(1) << from);
+                if (low != high)
+                    out |= high ? positive : negative;
+            }
+            // Where the library's own sense says otherwise, it wins.
+            const delaycalc::Transitions t = delaycalc::transitions(a);
+            Passes own = 0;
+            for (int i : {rise, fall})
+                for (int o : {rise, fall})
+                    if (t.has[i][o])
+                        own |= pass_bit(i, o);
+            return out && !(out & own) ? pass_all : out;
+        }
+
+        void mask_edges()
+        {
+            const auto &edges = graph_.edges();
+            passes_.assign(edges.size(), 0);
+            for (EdgeId e = 0; e < edges.size(); ++e)
+            {
+                const graph::Edge &edge = edges[e];
+                if (edge.removed)
+                    continue;
+                Passes p = edge.kind == graph::EdgeKind::net ? positive : pass_all;
+                if (edge.kind == graph::EdgeKind::cell)
+                {
+                    const Index instance = n_.pins()[graph_.vertices()[edge.from].pin].instance;
+                    const liberty::CompiledArc &a = arc(instance, edge.arc);
+                    if (a.timing_type == T::PRESET || a.timing_type == T::CLEAR)
+                        continue;
+                    if (touched_[instance])
+                        p = sensitized(a, instance);
+                }
+                for (int i : {rise, fall})
+                    for (int o : {rise, fall})
+                        if (!out_.makes(edge.from, i) || !out_.makes(edge.to, o))
+                            p &= static_cast<Passes>(~pass_bit(i, o));
+                passes_[e] = p;
+            }
+        }
+
+        void mask_checks()
+        {
+            const auto &checks = graph_.checks();
+            out_.checks_.assign(checks.size(), 0);
+            for (std::size_t i = 0; i < checks.size(); ++i)
+            {
+                const graph::CheckArc &c = checks[i];
+                out_.checks_[i] = out_.value(c.constrained) || (c.related != graph::none && out_.value(c.related)) ||
+                                  (touched_[c.instance] && when_false(arc(c.instance, c.arc), c.instance));
+            }
+        }
+
+        // The arcs a set_disable_timing names: from and to pins (empty: any),
+        // or every arc of one pin.
+        struct Named
+        {
+            std::string from, to, pin;
+        };
+
+        // The cell edges and checks of an instance whose arc `disables`.
+        template <typename Fn>
+        void disable_arcs(Index instance, Fn disables)
+        {
+            const netlist::FlatInstance &inst = n_.instances()[instance];
+            if (!inst.cell)
+                return;
+            for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
+            {
+                const VertexId v = graph_.vertex(p, false);
+                graph_.for_each_out(v,
+                                    [&](EdgeId e)
+                                    {
+                                        const graph::Edge &edge = graph_.edges()[e];
+                                        if (edge.kind == graph::EdgeKind::cell && disables(arc(instance, edge.arc)))
+                                            passes_[e] = 0;
+                                    });
+                for (std::uint32_t c : graph_.checks_at(v))
+                    if (disables(arc(instance, graph_.checks()[c].arc)))
+                        out_.checks_[c] = 1;
+            }
+        }
+
+        void read_disables()
+        {
+            if (!sdc_)
+                return;
+            std::set<VertexId> pins;
+            // Library cells and pins, by cell name whichever library they were
+            // named in: each corner's library has the cell under that name.
+            std::unordered_map<std::string, std::vector<Named>> lib;
+            for (const sdc::CompiledConstraint *c : sdc_->of(le::ChangeKlass::StaDisableTiming))
+            {
+                const le::StaDisableTimingData *d = root_.get_sta_disable_timing(le::StaDisableTimingId{c->index, c->generation});
+                if (!d)
+                    continue;
+                lost(*c, "set_disable_timing", d->objects);
+                for (Index pin : c->targets.pins)
+                    each_vertex(pin, [&](VertexId v) { pins.insert(v); });
+                for (Index i : c->targets.instances)
+                    disable_arcs(i, [&](const liberty::CompiledArc &a) { return names(a, i, {d->from_pin, d->to_pin, {}}); });
+                for (const std::string &name : d->lib_cells)
+                    lib[name.substr(name.rfind('/') + 1)].push_back({d->from_pin, d->to_pin, {}});
+                for (const std::string &name : d->lib_pins)
+                {
+                    const std::size_t pin = name.rfind('/');
+                    const std::string cell = name.substr(0, pin);
+                    lib[cell.substr(cell.rfind('/') + 1)].push_back({{}, {}, name.substr(pin + 1)});
+                }
+            }
+            for (VertexId v : pins)
+            {
+                graph_.for_each_in(v, [&](EdgeId e) { passes_[e] = 0; });
+                graph_.for_each_out(v, [&](EdgeId e) { passes_[e] = 0; });
+                for (std::uint32_t c : graph_.checks_at(v))
+                    out_.checks_[c] = 1;
+            }
+            if (!pins.empty())
+                for (std::size_t i = 0; i < graph_.checks().size(); ++i)
+                    if (pins.contains(graph_.checks()[i].related))
+                        out_.checks_[i] = 1;
+            if (!lib.empty())
+                for (Index i = 0; i < n_.instances().size(); ++i)
+                    if (const liberty::CompiledCell *cell = n_.instances()[i].cell)
+                        if (const auto found = lib.find(cell->name); found != lib.end())
+                            for (const Named &l : found->second)
+                                disable_arcs(i, [&](const liberty::CompiledArc &a) { return names(a, i, l); });
+        }
+
+        bool names(const liberty::CompiledArc &a, Index instance, const Named &l) const
+        {
+            const auto &pins = n_.instances()[instance].cell->pins;
+            auto is = [&](int pin, const std::string &name) { return pin >= 0 && pins[static_cast<std::size_t>(pin)].name == name; };
+            if (!l.pin.empty())
+                return is(a.from_pin, l.pin) || is(a.to_pin, l.pin);
+            return (l.from.empty() || is(a.from_pin, l.from)) && (l.to.empty() || is(a.to_pin, l.to));
+        }
+    };
+
+    std::shared_ptr<const ModeArcs> ModeArcs::build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
+                                                    util::MessageLog *messages)
+    {
+        auto out = std::make_shared<ModeArcs>();
+        ModeArcsBuilder(root, sdc, graph, messages, *out).run();
+        return out;
+    }
+
+    ModeGraph mode_graph(std::shared_ptr<const graph::TimingGraph> graph, std::shared_ptr<const ModeArcs> arcs)
+    {
+        if (graph->loop_breaks().empty())
+            return {std::move(graph), std::move(arcs)};
+        std::vector<std::uint8_t> disabled(graph->edges().size());
+        for (EdgeId e = 0; e < disabled.size(); ++e)
+            disabled[e] = arcs->disabled(e);
+        auto own = std::make_shared<graph::TimingGraph>(*graph);
+        own->levelize(disabled);
+        const auto same = [](const graph::LoopBreak &a, const graph::LoopBreak &b) { return a.edge == b.edge; };
+        if (std::ranges::equal(own->loop_breaks(), graph->loop_breaks(), same))
+            return {std::move(graph), std::move(arcs)};
+        return {std::move(own), std::move(arcs)};
+    }
+}

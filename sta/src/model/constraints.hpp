@@ -17,5 +17,9 @@ namespace sta::model
     /// inconsistent options (STA-SDC-031), or without a master (STA-SDC-032).
     std::optional<Error> check_clock(const le::StaClockData &clock);
 
+    /// @brief What's wrong with a set_sense: -type data with anything but
+    /// -stop_propagation (STA-SDC-039).
+    std::optional<Error> check_clock_sense(const le::StaClockSenseData &sense);
+
     void register_constraint_checks(le::ext::Registry &registry);
 }

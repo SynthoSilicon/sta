@@ -42,7 +42,7 @@ Levelization (STA-022): `graph.levelize(disabled, messages)` walks delay edges
 only (`is_delay_edge`: not removed, latch D->Q, loop-break or `disabled[edge]`),
 breaks loops (iterative Tarjan, one edge per component and pass: the lowest-id
 edge entering its lowest-id vertex from inside; `loop_breaks()`, `Edge::loop_break`,
-STA-GRF-005), then levels by longest path (Kahn): `level(v)`, `level_count()`,
+STA-GRF-005, reported by `engine->mode_graph()`), then levels by longest path (Kahn): `level(v)`, `level_count()`,
 `level_vertices(l)` in id order. Pass SDC's disabled edges as `disabled` so a
 user's break wins. Tests share
 `tests/unit/design_fixture.hpp` (a session with the NLDM library, extra Liberty
