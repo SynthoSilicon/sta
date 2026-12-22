@@ -98,7 +98,7 @@ namespace
         {"short", false, {"-path_type", "short"}},
         {"end", false, {"-path_type", "end", "-max_paths", "10", "-delay_type", "min_max"}},
         {"summary", true, {"-path_type", "summary", "-max_paths", "4", "-nworst", "2", "-sort_by", "slack"}},
-        {"input_pins", false, {"-input_pins", "-from", "a"}},
+        {"input_pins", false, {"-input_pins", "-to", "r3/D"}},
         {"nets", false, {"-nets", "-to", "r3/D"}},
         {"transition_time", false, {"-transition_time", "-to", "r3/D"}},
         {"capacitance", false, {"-capacitance", "-to", "r3/D"}},
