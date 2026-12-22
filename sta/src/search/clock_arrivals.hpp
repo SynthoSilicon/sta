@@ -43,6 +43,20 @@ namespace sta::search
         /// set, or for a generated clock its master's arrival there.
         double source_latency(int clock, std::size_t source, int mm, int edge) const { return source_latency_[clock][source][mm][edge]; }
 
+        /// @brief One pin on a clock's way through its network.
+        struct Step
+        {
+            int point = -1;
+            /// @brief The transition here.
+            int rf = 0;
+            /// @brief The edge it came through; none at the start.
+            graph::EdgeId edge = graph::none;
+        };
+        /// @brief The way that gives raw(clock, point, mm, edge, rf): from one of
+        /// the clock's sources (or the pin whose network latency starts
+        /// again) to `point`. Empty when the edge doesn't arrive as `rf`.
+        std::vector<Step> way(int clock, int point, int mm, int edge, int rf) const;
+
     private:
         friend class ArrivalBuilder;
         std::shared_ptr<const ClockNetwork> network_;
