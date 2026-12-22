@@ -24,6 +24,7 @@ le_add_extension(sta
         src/search/mode_arcs.cpp
         src/search/relations.cpp
         src/search/slacks.cpp
+        src/search/paths.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -57,6 +58,7 @@ le_add_extension(sta
         tests/unit/mode_arcs_test.cpp
         tests/unit/relations_test.cpp
         tests/unit/slacks_test.cpp
+        tests/unit/paths_test.cpp
         tests/unit/parasitics_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
