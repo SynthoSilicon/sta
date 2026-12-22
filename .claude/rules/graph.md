@@ -34,7 +34,7 @@ Clock-tree-path and retaining arcs make nothing. Walk edges with
 `for_each_out/for_each_in` (CSR, then insertions); `add_edge`/`remove_edge`
 use overflow lists and tombstones, and `compact()` runs past 5 % of the edges.
 `bind_corners(graph, corners)` binds each corner's cells by name and maps arcs
-by (from, to, timing_type, when, timing_sense) (`CornerBinding::enabled`); an
+by (from, to, timing_type, when, and timing_sense for delay arcs) (`CornerBinding::enabled`); an
 empty corner list is the netlist's own binding. `engine->graph(view)` rebuilds
 the graph when the netlist was relinked, and levelizes it.
 

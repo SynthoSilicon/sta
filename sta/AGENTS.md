@@ -424,7 +424,7 @@ module notes there, not here, with the module's directory in the rule's
 | `sdc.md` | SDC commands, objects, constraint classes, exceptions, the writer |
 | `parasitics.md` | `engine->parasitics(view)`, RC networks |
 | `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds |
-| `search.md` | `engine->mode_graph(view, mode)` (case analysis, disabled arcs), clock networks, arrivals |
+| `search.md` | `engine->mode_graph(view, mode)` (case analysis, disabled arcs), clock networks, arrivals, slack |
 
 Utilities (STA-003) in `src/util/`; use them rather than writing new ones:
 `error.hpp` (`sta::Error`, `Result<T>`, `fail(id, text)`), `units.hpp`
