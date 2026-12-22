@@ -26,6 +26,10 @@ le shell         # le_shell with sta loaded
 The extension itself is in [`sta/`](sta/); `sta/AGENTS.md` has the conventions for
 working on it.
 
+CI reports line and branch coverage nightly, on the run's summary page and as
+its `coverage` artifact, with no minimum. To run it on a branch:
+`gh workflow run ci.yml --ref <branch> -f coverage=true`.
+
 ## License
 
 Apache-2.0: see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
