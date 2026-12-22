@@ -67,6 +67,7 @@ le_add_extension(sta
         tests/unit/paths_test.cpp
         tests/unit/report_test.cpp
         tests/unit/parasitics_test.cpp
+        tests/unit/rc_corner_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
         tests/unit/sdc_objects_test.cpp

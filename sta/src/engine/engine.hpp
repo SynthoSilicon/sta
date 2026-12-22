@@ -108,9 +108,10 @@ namespace sta
         Result<std::shared_ptr<const search::Slacks>> slacks(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
         /// when it has a NetParasitics at the late RC corner of the current
-        /// scenario (else the first active one, else the only RC corner), or
+        /// scenario (else the first active one, else the default corner), or
         /// `none`. A net below the top is read in its first placement. Empty
-        /// when the net isn't in the linked design.
+        /// when the net isn't in the linked design, or the late RC corner is
+        /// ambiguous or doesn't exist, so the net isn't timed.
         std::optional<std::string> rc_source(const le::ReadView &view, le::NetId net);
 
     private:

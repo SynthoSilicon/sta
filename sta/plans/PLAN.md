@@ -1567,7 +1567,12 @@ How STA-040 builds it:
   libraries or the corner's library list change.
 - The change tracker flags `scenarios_changed`; corners and supply voltages invalidate
   as `rebind`, scenarios as `everything` (§5.12).
-- RC corners are named the same way (`rc_corner_early`/`_late`), resolved by STA-041.
+- RC corners are named the same way (`rc_corner_early`/`_late`), resolved by
+  `model::rc_corner` (STA-041): an unset late name uses the early one, and an unset
+  early name the only RC corner. With no RC corners, nets have pin loads only (§5.6.4).
+  With several and no name, delay calculation fails (`STA-SCN-010`) instead of timing
+  without RC. `sta_report_scenarios` shows each corner's early and late RC corners, and
+  which are defaults, ambiguous or missing.
 - Defaults are the schema's (`default=`, applied by the generated `create_` and data
   structs since layout_engine #463): process 1, temperature 25 C, every analysis on
   but `si`/`noise`, active. A corner's `voltage` is optional, unset meaning the

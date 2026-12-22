@@ -87,6 +87,25 @@ set report [sta_report_scenarios_cmd; sta_last_result_cmd]
 expect "report scenario" [regexp {test_fast\s+test\s+fast\s+yes\s+setup drv} $report] 1
 expect "report corner" [regexp {corner slow: libraries sta_tt_0p9v; process 1, voltage the libraries', temperature 125 C} $report] 1
 
+# The RC corners each corner is timed with.
+proc corner_line {name} {
+    regexp -line "^corner $name: .*; (RC corners .*)$" [sta_report_scenarios_cmd; sta_last_result_cmd] -> line
+    return $line
+}
+expect "no RC corners" [corner_line slow] {RC corners early none, late none}
+create_rc_corner -name cbest
+expect "the only RC corner" [corner_line slow] {RC corners early cbest (the only one), late cbest (the only one)}
+create_rc_corner -name cworst
+expect "several" [corner_line slow] {RC corners early ambiguous (cbest cworst), late ambiguous (cbest cworst)}
+update_sta_corner sta_corner:slow -rc_corner_late cworst
+expect "late only" [corner_line slow] {RC corners early ambiguous (cbest cworst), late cworst}
+update_sta_corner sta_corner:slow -rc_corner_early cbest
+expect "both" [corner_line slow] {RC corners early cbest, late cworst}
+update_sta_corner sta_corner:slow -rc_corner_late {}
+expect "early for late" [corner_line slow] {RC corners early cbest, late cbest}
+update_sta_corner sta_corner:slow -rc_corner_late nope
+expect "missing" [corner_line slow] {RC corners early cbest, late nope (doesn't exist)}
+
 delete_sta_scenario sta_scenario:func_slow
 delete_sta_corner sta_corner:slow
 expect "deleted" [llength [get_sta_corners]] 1
