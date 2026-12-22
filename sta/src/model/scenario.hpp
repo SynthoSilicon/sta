@@ -29,6 +29,11 @@ namespace sta::model
     /// @brief The active scenarios, in creation order.
     std::vector<le::StaScenarioId> active_scenarios(const le::Root &root);
 
+    /// @brief The scenarios to time or report: the active ones, or those named
+    /// (names or sta_scenario tokens), which must be active. STA-SCN-009 when
+    /// none is, or one isn't; STA-SCN-005 for an unknown name.
+    Result<std::vector<le::StaScenarioId>> timed_scenarios(const le::Root &root, const std::vector<std::string> &names);
+
     /// @brief The scenarios, making the `default` mode, corner and scenario
     /// when there is none (edits of `view`).
     Result<std::vector<le::StaScenarioId>> ensure_scenarios(le::ext::WriteView &view);

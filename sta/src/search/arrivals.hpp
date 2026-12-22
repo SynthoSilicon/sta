@@ -69,6 +69,10 @@ namespace sta::search
         int point = -1;
         double before = 0;
         double delay = 0;
+        /// @brief Of an input delay's `before`: the latency it is relative to
+        /// and the delay itself. The rest is the port's drive.
+        double reference = 0;
+        double external = 0;
     };
 
     struct ArrivalOptions
@@ -135,8 +139,13 @@ namespace sta::search
         std::vector<std::uint32_t> count_;
         std::vector<Arrival> arrivals_;
         std::unordered_map<graph::VertexId, Cases> ideal_latency_;
-        // Arrivals that start at a vertex.
-        std::unordered_map<graph::VertexId, std::vector<Arrival>> starts_;
+        // Arrivals that start at a vertex, and Fanin's parts of each.
+        struct Start
+        {
+            TagId tag;
+            double v[2][2], reference[2][2], external[2][2];
+        };
+        std::unordered_map<graph::VertexId, std::vector<Start>> starts_;
         std::size_t reached_ = 0;
     };
 

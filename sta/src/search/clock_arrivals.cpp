@@ -31,17 +31,19 @@ namespace sta::search
     class ArrivalBuilder
     {
     public:
-        ArrivalBuilder(ClockArrivals &out) : out_(out), network_(*out.network_), delays_(*out.delays_), graph_(network_.graph()) {}
+        explicit ArrivalBuilder(ClockArrivals &out) : ArrivalBuilder(static_cast<const ClockArrivals &>(out)) { write_ = &out; }
+        // Only to follow ways that were worked out.
+        explicit ArrivalBuilder(const ClockArrivals &out) : out_(out), network_(*out.network_), delays_(*out.delays_), graph_(network_.graph()) {}
 
         void run(util::Executor *executor)
         {
             const std::size_t count = network_.clocks().size();
-            out_.raw_.resize(count);
-            out_.source_latency_.resize(count);
+            write_->raw_.resize(count);
+            write_->source_latency_.resize(count);
             for (std::size_t c = 0; c < count; ++c)
             {
-                out_.raw_[c].assign(network_.points(static_cast<int>(c)).size(), nothing);
-                out_.source_latency_[c].assign(network_.clocks()[c].source_latency.size(), Cases{});
+                write_->raw_[c].assign(network_.points(static_cast<int>(c)).size(), nothing);
+                write_->source_latency_[c].assign(network_.clocks()[c].source_latency.size(), Cases{});
             }
             // A generated clock reads its master's arrivals: rank by rank.
             for (const std::vector<int> &rank : network_.ranks())
@@ -59,7 +61,8 @@ namespace sta::search
         }
 
     private:
-        ClockArrivals &out_;
+        const ClockArrivals &out_;
+        ClockArrivals *write_ = nullptr;
         const ClockNetwork &network_;
         const delaycalc::DelayCalc &delays_;
         const graph::TimingGraph &graph_;
@@ -91,7 +94,7 @@ namespace sta::search
         {
             const std::size_t at = static_cast<std::size_t>(c);
             const Clock &clock = network_.clocks()[at];
-            std::vector<Cases> &latency = out_.source_latency_[at];
+            std::vector<Cases> &latency = write_->source_latency_[at];
             for (std::size_t k = 0; k < latency.size(); ++k)
             {
                 const Cases derived = clock.generated ? generated_latency(clock, k) : Cases{};
@@ -103,7 +106,7 @@ namespace sta::search
                     }
             }
             const auto points = network_.points(c);
-            std::vector<ClockArrival> &raw = out_.raw_[at];
+            std::vector<ClockArrival> &raw = write_->raw_[at];
             for (std::size_t i = 0; i < points.size(); ++i)
             {
                 const ClockPoint &p = points[i];
@@ -196,12 +199,19 @@ namespace sta::search
         // latency counts where it enters the register.
         ClockArrival along(const SourcePath &path, int master) const
         {
-            struct State
-            {
-                ClockArrival direct = nothing, registered = nothing;
-                bool direct_computed = false, registered_computed = false;
-                const ClockPoint *point = nullptr;
-            };
+            const auto all = states(path, master);
+            const State &end = all.at(path.vertices.back());
+            return path.through_register ? end.registered : end.direct;
+        }
+
+        struct State
+        {
+            ClockArrival direct = nothing, registered = nothing;
+            bool direct_computed = false, registered_computed = false;
+            const ClockPoint *point = nullptr;
+        };
+        std::unordered_map<VertexId, State> states(const SourcePath &path, int master) const
+        {
             const auto points = network_.points(master);
             const auto &raw = out_.raw_[static_cast<std::size_t>(master)];
             std::unordered_map<VertexId, State> states;
@@ -247,8 +257,131 @@ namespace sta::search
                                        });
                 states.emplace(v, s);
             }
-            const State &end = states.at(path.vertices.back());
-            return path.through_register ? end.registered : end.direct;
+            return states;
+        }
+
+    public:
+        // The way behind generated_latency(), found again from the end back: at
+        // each pin the way in whose sum is the arrival kept there.
+        ClockArrivals::SourceWay source_way(int c, std::size_t k, int mm, int edge) const
+        {
+            using Step = ClockArrivals::SourceStep;
+            const Clock &clock = network_.clocks()[static_cast<std::size_t>(c)];
+            if (!clock.valid || !clock.generated || clock.master < 0 || k >= clock.paths.size() || is_set(clock.source_latency[k][mm][edge]))
+                return {};
+            const SourcePath &path = clock.paths[k];
+            const int m = clock.master;
+            const auto points = network_.points(m);
+            // The master's edge and the transition that make this edge.
+            auto launching = [&](const ClockArrival &arrival, int &from, int &rf)
+            {
+                double worst = unset;
+                for (int f : {rise, fall})
+                    for (int r : {rise, fall})
+                        if (const double v = arrival.v[mm][f][r]; path.launch[edge] & reach_bit(f, r))
+                            if (is_set(v) && (!is_set(worst) || (mm == late ? v > worst : v < worst)))
+                            {
+                                worst = v;
+                                from = f;
+                                rf = r;
+                            }
+                return is_set(worst);
+            };
+            std::vector<Step> back;
+            int from = 0, rf = 0, at = -1;
+            double entering = unset; // the master's arrival at `at`
+            if (path.vertices.empty())
+            {
+                at = clock.master_vertex == graph::none ? -1 : network_.point(m, clock.master_vertex);
+                if (at < 0)
+                    return {};
+                ClockArrival arrival = out_.raw_[static_cast<std::size_t>(m)][static_cast<std::size_t>(at)];
+                if (const ClockPoint &p = points[static_cast<std::size_t>(at)]; p.sink && !p.propagated)
+                    add_network_latency(arrival, p);
+                if (!launching(arrival, from, rf))
+                    return {};
+                entering = arrival.v[mm][from][rf];
+                // No way is known from the -source pin on: it jumps.
+                back.push_back({clock.sources[k], edge, graph::none, entering});
+            }
+            else
+            {
+                const auto all = states(path, m);
+                VertexId v = path.vertices.back();
+                bool registered = path.through_register;
+                if (!launching(registered ? all.at(v).registered : all.at(v).direct, from, rf))
+                    return {};
+                double value = (registered ? all.at(v).registered : all.at(v).direct).v[mm][from][rf];
+                while (registered || !all.at(v).point)
+                {
+                    bool found = false;
+                    Step step{v, rf, graph::none, value};
+                    graph_.for_each_in(v,
+                                       [&](EdgeId e)
+                                       {
+                                           const auto it = all.find(graph_.edges()[e].from);
+                                           const ClockEdge kind = network_.edge_kind(e);
+                                           if (found || it == all.end() || kind == ClockEdge::none || (kind == ClockEdge::sequential && !registered))
+                                               return;
+                                           const State &u = it->second;
+                                           const delaycalc::Transitions t = network_.transitions(e);
+                                           auto through = [&](const ClockArrival &a, bool computed, bool next_registered)
+                                           {
+                                               for (int i : {rise, fall})
+                                                   if (!found && t.has[i][step.rf] &&
+                                                       a.v[mm][from][i] + (computed ? delays_.edge(e).delay[mm][i][step.rf] : 0.0) == step.arrival)
+                                                   {
+                                                       found = true;
+                                                       step.edge = e;
+                                                       v = it->first;
+                                                       rf = i;
+                                                       value = a.v[mm][from][i];
+                                                       registered = next_registered;
+                                                   }
+                                           };
+                                           if (registered)
+                                               through(u.registered, u.registered_computed, true);
+                                           if (kind == ClockEdge::sequential || !registered)
+                                           {
+                                               ClockArrival a = u.direct;
+                                               if (kind == ClockEdge::sequential && u.point && !u.direct_computed)
+                                                   add_network_latency(a, *u.point);
+                                               through(a, u.direct_computed, false);
+                                           }
+                                       });
+                    if (!found)
+                        return {};
+                    back.push_back(step);
+                }
+                at = network_.point(m, v);
+                entering = value;
+            }
+            // The rest is the master's own network, after its own source.
+            ClockArrivals::SourceWay out;
+            const auto way = out_.way(m, at, mm, from, rf);
+            if (way.empty())
+                return {};
+            const VertexId first = points[static_cast<std::size_t>(way.front().point)].vertex;
+            const double start = way.front().point == at ? entering : out_.raw(m, way.front().point, mm, from, way.front().rf);
+            const int source = out_.source_index(m, first);
+            out.latency = source >= 0 ? out_.source_latency(m, static_cast<std::size_t>(source), mm, from) : start;
+            if (source >= 0)
+                if (ClockArrivals::SourceWay master = source_way(m, static_cast<std::size_t>(source), mm, from); !master.steps.empty())
+                {
+                    out = std::move(master);
+                    out.steps.back().rf = way.front().rf;
+                    out.steps.back().arrival = start;
+                }
+            if (out.steps.empty())
+                out.steps.push_back({first, way.front().rf, graph::none, start});
+            for (std::size_t i = 1; i < way.size(); ++i)
+                out.steps.push_back({points[static_cast<std::size_t>(way[i].point)].vertex, way[i].rf, way[i].edge,
+                                     way[i].point == at ? entering : out_.raw(m, way[i].point, mm, from, way[i].rf)});
+            // The master's -source pin can be the generated clock's own source.
+            for (auto s = back.rbegin(); s != back.rend(); ++s)
+                if (s->vertex != out.steps.back().vertex)
+                    out.steps.push_back(*s);
+            return out;
         }
     };
 
@@ -305,5 +438,17 @@ namespace sta::search
         }
         std::ranges::reverse(out);
         return out;
+    }
+
+    ClockArrivals::SourceWay ClockArrivals::source_way(int clock, std::size_t source, int mm, int edge) const
+    {
+        return ArrivalBuilder(*this).source_way(clock, source, mm, edge);
+    }
+
+    int ClockArrivals::source_index(int clock, graph::VertexId v) const
+    {
+        const auto &sources = network_->clocks()[static_cast<std::size_t>(clock)].sources;
+        const auto it = std::ranges::find(sources, v);
+        return it == sources.end() ? -1 : static_cast<int>(it - sources.begin());
     }
 }

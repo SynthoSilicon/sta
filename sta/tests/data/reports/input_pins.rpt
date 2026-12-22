@@ -1,0 +1,37 @@
+****************************************
+Report   : timing
+Options  : -input_pins -from a
+Design   : reg2reg
+Scenario : default
+Units    : time ns, capacitance pF
+Version  : sta 0.1.0
+Date     : 2026-01-02 03:04:05
+****************************************
+
+Startpoint: a (input port clocked by clk)
+Endpoint:   r1 (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type:  max (GBA)
+
+Point                                    Incr       Path
+----------------------------------------------------------
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.050      0.050
+input external delay                    0.200      0.250
+a (in)                                  0.001      0.251 f
+r1/D (DFFR_X1)                          0.000      0.251 f
+data arrival time                                  0.251
+
+clock clk (rise edge)                   1.000      1.000
+clock network delay (propagated)        0.080      1.080
+r1/CK (DFFR_X1)                         0.000      1.080 r
+clock uncertainty                      -0.020      1.060
+library setup time                     -0.056      1.004
+data required time                                 1.004
+----------------------------------------------------------
+data required time                                 1.004
+data arrival time                                 -0.251
+----------------------------------------------------------
+slack (MET)                                        0.754
+
+

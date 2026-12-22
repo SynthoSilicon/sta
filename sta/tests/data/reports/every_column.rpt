@@ -1,0 +1,75 @@
+****************************************
+Report   : timing
+Options  : -path_type full_clock -input_pins -nets -transition_time -capacitance -derate -significant_digits 5
+Design   : reg2reg
+Scenario : default
+Units    : time ns, capacitance pF
+Version  : sta 0.1.0
+Date     : 2026-01-02 03:04:05
+****************************************
+
+Startpoint: r3 (rising edge-triggered flip-flop clocked by clk)
+Endpoint:   out (output port clocked by clk)
+Path Group: clk
+Path Type:  max (GBA)
+
+Point                                 Fanout      Cap    Trans   Derate      Incr        Path
+-----------------------------------------------------------------------------------------------
+clock clk (rise edge)                                                     0.00000     0.00000
+clock source latency                                                      0.05000     0.05000
+clk (in)                                               0.05000            0.00000     0.05000 r
+clk (net)                                  1  0.00250
+ckb/A (CKBUF_X1)                                       0.05000  1.00000   0.00000     0.05000 r
+ckb/Z (CKBUF_X1)                                       0.06020  1.00000   0.05005     0.10005 r
+ck1 (net)                                  3  0.00540
+r3/CK (DFFR_X1)                                        0.06020  1.00000   0.00000     0.10005 r
+r3/Q (DFFR_X1)                                         0.07501  1.00000   0.11742     0.21746 r
+out (net)                                  1  0.01000
+out (out)                                              0.07501  1.00000   0.00000     0.21746 r
+data arrival time                                                                     0.21746
+
+clock clk (rise edge)                                                     1.00000     1.00000
+clock network delay (propagated)                                          0.03000     1.03000
+clock uncertainty                                                        -0.02000     1.01000
+output external delay                                                    -0.30000     0.71000
+data required time                                                                    0.71000
+-----------------------------------------------------------------------------------------------
+data required time                                                                    0.71000
+data arrival time                                                                    -0.21746
+-----------------------------------------------------------------------------------------------
+slack (MET)                                                                           0.49254
+
+
+Startpoint: rst_n (input port clocked by clk)
+Endpoint:   r1 (recovery check against rising edge of clock clk)
+Path Group: **async_default**
+Path Type:  max (GBA)
+
+Point                                 Fanout      Cap    Trans   Derate      Incr        Path
+-----------------------------------------------------------------------------------------------
+clock clk (rise edge)                                                     0.00000     0.00000
+clock network delay (propagated)                                          0.05000     0.05000
+input external delay                                                      0.20000     0.25000
+rst_n (in)                                             0.05000            0.00000     0.25000 f
+rst_n (net)                                2  0.00320
+r1/RN (DFFR_X1)                                        0.05000  1.00000   0.00000     0.25000 f
+data arrival time                                                                     0.25000
+
+clock clk (rise edge)                                                     1.00000     1.00000
+clock source latency                                                      0.03000     1.03000
+clk (in)                                               0.05000            0.00000     1.03000 r
+clk (net)                                  1  0.00250
+ckb/A (CKBUF_X1)                                       0.05000  1.00000   0.00000     1.03000 r
+ckb/Z (CKBUF_X1)                                       0.06020  1.00000   0.05005     1.08004 r
+ck1 (net)                                  3  0.00540
+r1/CK (DFFR_X1)                                        0.06020  1.00000   0.00000     1.08004 r
+clock uncertainty                                                        -0.02000     1.06005
+library recovery time                                                    -0.04717     1.01288
+data required time                                                                    1.01288
+-----------------------------------------------------------------------------------------------
+data required time                                                                    1.01288
+data arrival time                                                                    -0.25000
+-----------------------------------------------------------------------------------------------
+slack (MET)                                                                           0.76288
+
+

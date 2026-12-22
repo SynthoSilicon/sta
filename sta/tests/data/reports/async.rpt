@@ -1,0 +1,64 @@
+****************************************
+Report   : timing
+Options  : -group **async_default** -delay_type min_max -from rst_n
+Design   : reg2reg
+Scenario : default
+Units    : time ns, capacitance pF
+Version  : sta 0.1.0
+Date     : 2026-01-02 03:04:05
+****************************************
+
+Startpoint: rst_n (input port clocked by clk)
+Endpoint:   r1 (recovery check against rising edge of clock clk)
+Path Group: **async_default**
+Path Type:  max (GBA)
+
+Point                                    Incr       Path
+----------------------------------------------------------
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.050      0.050
+input external delay                    0.200      0.250
+rst_n (in)                              0.000      0.250 f
+r1/RN (DFFR_X1)                         0.000      0.250 f
+data arrival time                                  0.250
+
+clock clk (rise edge)                   1.000      1.000
+clock network delay (propagated)        0.080      1.080
+r1/CK (DFFR_X1)                         0.000      1.080 r
+clock uncertainty                      -0.020      1.060
+library recovery time                  -0.047      1.013
+data required time                                 1.013
+----------------------------------------------------------
+data required time                                 1.013
+data arrival time                                 -0.250
+----------------------------------------------------------
+slack (MET)                                        0.763
+
+
+Startpoint: rst_n (input port clocked by clk)
+Endpoint:   r1 (removal check against rising edge of clock clk)
+Path Group: **async_default**
+Path Type:  min (GBA)
+
+Point                                    Incr       Path
+----------------------------------------------------------
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.030      0.030
+input external delay                    0.200      0.230
+rst_n (in)                              0.000      0.230 f
+r1/RN (DFFR_X1)                         0.000      0.230 f
+data arrival time                                  0.230
+
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.100      0.100
+r1/CK (DFFR_X1)                         0.000      0.100 r
+clock uncertainty                       0.020      0.120
+library removal time                    0.037      0.157
+data required time                                 0.157
+----------------------------------------------------------
+data required time                                 0.157
+data arrival time                                 -0.230
+----------------------------------------------------------
+slack (MET)                                        0.073
+
+
