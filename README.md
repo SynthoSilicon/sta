@@ -25,3 +25,7 @@ le shell         # le_shell with sta loaded
 
 The extension itself is in [`sta/`](sta/); `sta/AGENTS.md` has the conventions for
 working on it.
+
+## License
+
+Apache-2.0: see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
