@@ -1,0 +1,53 @@
+#pragma once
+// Clock arrivals of one scenario (plan §5.8.2, STA-060): when each clock's
+// edges get to each pin of its network, early and late. An arrival is the
+// time after the clock's own edge: source latency, plus the network's part
+// (computed delays where the clock is propagated, set_clock_latency at the
+// clock pins of an ideal one). Add the edge's time (Clock::waveform) for an
+// absolute time.
+
+#include "delaycalc/delay_calc.hpp"
+#include "search/clock_network.hpp"
+#include "util/parallel.hpp"
+
+#include <memory>
+#include <vector>
+
+namespace sta::search
+{
+    /// @brief [early/late][clock edge][transition here]; NaN where the edge
+    /// doesn't arrive as that transition.
+    struct ClockArrival
+    {
+        double v[2][2][2];
+    };
+
+    class ClockArrivals
+    {
+    public:
+        static std::shared_ptr<const ClockArrivals> run(std::shared_ptr<const ClockNetwork> network,
+                                                        std::shared_ptr<const delaycalc::DelayCalc> delays, util::Executor *executor);
+
+        const ClockNetwork &network() const { return *network_; }
+        const std::shared_ptr<const ClockNetwork> &network_ptr() const { return network_; }
+        const std::shared_ptr<const delaycalc::DelayCalc> &delays_ptr() const { return delays_; }
+
+        /// @brief A clock's arrival at one of its points: at an ideal
+        /// clock's sink it includes the network latency. NaN for a clock with no
+        /// waveform.
+        double arrival(int clock, int point, int mm, int edge, int rf) const;
+        /// @brief The same without the ideal network latency: what goes on
+        /// through the network (and into data paths that branch off it).
+        double raw(int clock, int point, int mm, int edge, int rf) const { return raw_[clock][point].v[mm][edge][rf]; }
+        /// @brief A clock's latency at one of its sources (0 for a virtual clock):
+        /// set, or for a generated clock its master's arrival there.
+        double source_latency(int clock, std::size_t source, int mm, int edge) const { return source_latency_[clock][source][mm][edge]; }
+
+    private:
+        friend class ArrivalBuilder;
+        std::shared_ptr<const ClockNetwork> network_;
+        std::shared_ptr<const delaycalc::DelayCalc> delays_;
+        std::vector<std::vector<ClockArrival>> raw_;
+        std::vector<std::vector<Cases>> source_latency_;
+    };
+}

@@ -15,8 +15,17 @@
 #include <string_view>
 #include <vector>
 
+namespace sta::search
+{
+    class ClockNetwork;
+}
+
 namespace sta::sdc
 {
+    /// @brief Where the mode's clocks go, as its constraints stand now: no
+    /// delays, and no messages. Built on each call; null with no netlist.
+    std::shared_ptr<const search::ClockNetwork> clock_network(const SdcContext &context);
+
     enum class ObjectKind : std::uint8_t
     {
         cell,      // a leaf instance: netlist.instances()[a]

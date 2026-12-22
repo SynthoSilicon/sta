@@ -1,5 +1,6 @@
 #include "sdc/command_table.hpp"
 
+#include "graph/timing_graph.hpp"
 #include "model/mode.hpp"
 #include "util/tcl_list.hpp"
 
@@ -8,6 +9,18 @@
 namespace sta::sdc
 {
     util::UserUnits SdcContext::units() const { return model::mode_units(mode_data()); }
+
+    std::shared_ptr<const graph::TimingGraph> SdcContext::graph() const
+    {
+        if (!netlist_)
+            return nullptr;
+        if (graph_)
+            if (auto shared = graph_(); shared && shared->netlist_ptr() == netlist_)
+                return shared;
+        auto built = graph::TimingGraph::build(netlist_);
+        built->levelize();
+        return built;
+    }
 
     Result<std::int64_t> SdcContext::next_sequence()
     {

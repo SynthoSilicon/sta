@@ -19,6 +19,11 @@
 #include <string_view>
 #include <vector>
 
+namespace sta::graph
+{
+    class TimingGraph;
+}
+
 namespace sta::sdc
 {
     /// @brief Where an SDC command runs: its mode, its write view (joining the
@@ -47,6 +52,11 @@ namespace sta::sdc
             return libraries_ ? libraries_.get() : netlist_ ? &netlist_->libraries() : nullptr;
         }
         void set_libraries(std::shared_ptr<const liberty::CompiledLibraries> libraries) { libraries_ = std::move(libraries); }
+        /// @brief The linked netlist's timing graph, for the queries that follow
+        /// clocks: from the engine when it was given, else built here. Null
+        /// with no netlist.
+        std::shared_ptr<const graph::TimingGraph> graph() const;
+        void set_graph(std::function<std::shared_ptr<const graph::TimingGraph>()> graph) { graph_ = std::move(graph); }
         /// @brief file:line of the command, or empty (interactive).
         const std::string &source() const { return source_; }
         /// @brief The sdc_version the file declares (set_sdc_version), else the mode's.
@@ -65,6 +75,7 @@ namespace sta::sdc
         std::string source_;
         std::string sdc_version_;
         std::shared_ptr<const liberty::CompiledLibraries> libraries_;
+        std::function<std::shared_ptr<const graph::TimingGraph>()> graph_;
     };
 
     using Handler = std::function<Result<std::string>(const ParsedArgs &, SdcContext &)>;

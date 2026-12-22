@@ -10,6 +10,8 @@
 #include "delaycalc/delay_calc.hpp"
 #include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
+#include "search/clock_arrivals.hpp"
+#include "search/clock_network.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -59,6 +61,9 @@ namespace sta
         /// @brief The timing graph of netlist(view) (plan §5.3), rebuilt when
         /// the netlist was linked again.
         Result<std::shared_ptr<const graph::TimingGraph>> graph(const le::ReadView &view);
+        /// @brief The timing graph of the last netlist linked (null for none);
+        /// never links, so it needs no view.
+        std::shared_ptr<const graph::TimingGraph> linked_graph();
         /// @brief A mode's compiled constraints (plan §5.4.4): patched from the
         /// constraint changes seen since the last call, compiled again when
         /// the netlist was linked again. Without a netlist, references stay
@@ -78,6 +83,12 @@ namespace sta
         /// database change since the last run (incremental updates are
         /// STA-090's); the same result otherwise.
         Result<std::shared_ptr<const delaycalc::DelayCalc>> delay_calc(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief Where a mode's clocks go (plan §5.8.2): built again when the
+        /// graph or the mode's constraints change. Null for no such mode.
+        Result<std::shared_ptr<const search::ClockNetwork>> clock_network(const le::ReadView &view, le::StaModeId mode);
+        /// @brief When a scenario's clock edges get there: its mode's clock
+        /// network with delay_calc(view, scenario)'s delays, and kept with it.
+        Result<std::shared_ptr<const search::ClockArrivals>> clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
         /// when it has a NetParasitics at the late RC corner of the current
         /// scenario (else the first active one, else the only RC corner), or
@@ -86,6 +97,7 @@ namespace sta
         std::optional<std::string> rc_source(const le::ReadView &view, le::NetId net);
 
     private:
+        std::shared_ptr<const graph::TimingGraph> graph_of(std::shared_ptr<const netlist::FlatNetlist> linked);
         // Queries take it shared, updates exclusive. Compiled inputs and
         // results (§3.3) are added by later issues.
         mutable std::shared_mutex mutex_;
@@ -137,6 +149,11 @@ namespace sta
             std::shared_ptr<const delaycalc::DelayCalc> result;
         };
         std::map<std::uint32_t, DelayCache> delays_;
+        // Each mode's clock network (what it was built from is in it), and each
+        // scenario's clock arrivals.
+        std::mutex clock_mutex_;
+        std::map<std::uint32_t, std::shared_ptr<const search::ClockNetwork>> clock_networks_;
+        std::map<std::uint32_t, std::shared_ptr<const search::ClockArrivals>> clock_arrivals_;
         // Modes already told their wire-load settings are ignored (STA-DLY-003).
         std::set<std::uint32_t> wire_load_reported_;
     };
