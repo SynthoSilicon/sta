@@ -18,6 +18,8 @@ le_add_extension(sta
         src/delaycalc/nldm.cpp
         src/parasitics/cache.cpp
         src/parasitics/network.cpp
+        src/search/clock_arrivals.cpp
+        src/search/clock_network.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -30,6 +32,7 @@ le_add_extension(sta
         src/sdc/writer.cpp
         src/sdc/compiled.cpp
         src/sdc/objects.cpp
+        src/sdc/waveform.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -45,6 +48,7 @@ le_add_extension(sta
         tests/unit/interpolate_test.cpp
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
+        tests/unit/clock_network_test.cpp
         tests/unit/parasitics_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp

@@ -141,6 +141,19 @@ TEST(Graph, LatchEdgesAreFlagged)
 
 // A bidirectional pin has a load vertex and a driver vertex; a pulse-width
 // check with no related pin is a check with no related vertex.
+// An integrated clock-gating cell holds a latch, but its clock-to-gated-clock
+// arc is an ordinary delay edge.
+TEST(Graph, ClockGatesAreNotLatches)
+{
+    DesignFixture f("gated");
+    auto g = build(f);
+    ASSERT_TRUE(g);
+    EXPECT_EQ(g->stats().latch_edges, 0u);
+    const auto &n = g->netlist();
+    g->levelize();
+    EXPECT_GT(g->level(g->vertex(n.find_pin("icg/GCK"), true)), g->level(g->vertex(n.find_pin("icg/CK"), false)));
+}
+
 TEST(Graph, BidirectionalPinsGetTwoVertices)
 {
     DesignFixture f("pad", R"(module PAD_X1 (A, EN, PAD, Y);

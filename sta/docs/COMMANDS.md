@@ -201,7 +201,7 @@ LE's own commands (`get_properties`). Netlist objects come from the linked desig
 | `get_ports ?options? ?patterns?` | The top design's ports (whatever the current instance) |
 | `get_libs`, `get_lib_cells`, `get_lib_pins` | Loaded libraries, `LIB/CELL` (or `CELL` in any library), `LIB/CELL/PIN` (or `CELL/PIN`) |
 | `all_inputs ?-exclude_clocks? ?-filter e?`, `all_outputs ?-filter e?` | Input (or output) and inout ports; `-exclude_clocks` leaves out ports a clock is defined on |
-| `all_registers ?-cells? ?-data_pins? ?-clock_pins? ?-async_pins? ?-output_pins? ?-level_sensitive? ?-edge_triggered? ?-master_slave? ?-filter e?` | Leaf flip-flops and latches (not clock gates), or their pins of a role: clock (a `clock` pin, or the related pin of an edge or check arc), data (constrained by setup or hold), asynchronous (preset, clear, recovery, removal) and outputs |
+| `all_registers ?-cells? ?-data_pins? ?-clock_pins? ?-async_pins? ?-output_pins? ?-level_sensitive? ?-edge_triggered? ?-master_slave? ?-clock c\|-rise_clock c\|-fall_clock c? ?-filter e?` | Leaf flip-flops and latches (not clock gates), all or those triggered by a clock (on its rising or falling edge: a rising-edge flop behind an inverter is a `-fall_clock` one), or their pins of a role: clock (a `clock` pin, or the related pin of an edge or check arc), data (constrained by setup or hold), asynchronous (preset, clear, recovery, removal) and outputs |
 
 Options of the `get_*` commands:
 
@@ -253,8 +253,8 @@ Each command makes objects of the clock classes in its mode (`OBJECTS.md`).
 Values are in the mode's units. A command that sets what an earlier one set on the
 same objects with the same qualifiers (`-rise`, `-min`, `-setup`...) replaces it, so
 the mode holds the effective constraints; `get_sta_*`, `update_sta_*` (with the same
-checks) and `delete_sta_*` work on them, with undo. What each means for timing is
-documented with clock propagation (STA-060, STA-062, STA-065).
+checks) and `delete_sta_*` work on them, with undo. What they mean for clock arrivals is
+under "Where clocks go" below; checks come with STA-062 and STA-065.
 
 | Command | Options |
 |---|---|
@@ -272,8 +272,45 @@ documented with clock propagation (STA-060, STA-062, STA-065).
 | `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
 | `set_max_time_borrow` | value, objects (clocks, pins, cells) |
 | `set_clock_jitter` | 2.2: `-clock clocks`, `-cycle c` and/or `-duty_cycle d`; later settings for the same clocks merge |
-| `get_clocks` | `-regexp`, `-nocase`, `-exact`, `-quiet`, `-filter` (attributes `period`, in the mode's units, `is_generated`, `is_virtual`), patterns |
+| `get_clocks` | `-regexp`, `-nocase`, `-exact`, `-quiet`, `-filter` (attributes `period`, in the mode's units, `is_generated`, `is_virtual`), patterns, or `-of_objects` (extension): the clocks that reach these pins, ports or nets, or the clock pins of these cells |
 | `all_clocks` | `-filter` |
+
+#### Where clocks go
+
+SDC leaves some of this to the tool; these are STA's choices.
+
+- **Path.** A clock starts at its sources and goes through nets and combinational and
+  three-state arcs, each edge by the arc's sense: an inverter swaps rise and fall, an XOR
+  or a mux's select makes both. It stops at register, latch and clock-gating clock pins
+  (going on through an integrated clock-gating cell), and where another clock is defined;
+  `-add` clocks share a source. Where it leads to no clock pin and no generated clock
+  (a register's `D`, an output port), it is data.
+- **`set_sense`** on a pin keeps only the edges with that sense from the clock's source
+  (`-positive`, `-negative`), or both edges of a pulse launched by one clock edge
+  (`-pulse`); a sense the clock can't have there is ignored (`STA-SRC-007`).
+  `-stop_propagation` stops the clock before the pin, which no longer has it.
+- **Ideal clocks** have no cell or wire delay. A clock pin's arrival is the source latency
+  plus the network latency (`set_clock_latency` without `-source`) for the transition at
+  that pin. A latency on a pin replaces the clock's for the clock pins after it. Slews are 0
+  inside the network and `set_clock_transition`'s at clock pins.
+- **Propagated clocks** use computed delays and slews, from the source or from the pin
+  `set_propagated_clock` names, including a clock port's driving cell or drive
+  resistance; network latency isn't used. When a clock or pin has both settings, the
+  later one counts. A generated clock doesn't inherit it from its master.
+- **Early and late.** `-early`/`-late` say which bound a source latency is; without them
+  `-min` is early and `-max` late. If all four are given, the smaller early and larger
+  late values are used. A case never set is 0. `-source` on a pin applies to the clocks
+  defined there and wins over the clock's (elsewhere `STA-SRC-009`). `-dynamic` is
+  recorded, not used yet.
+- **Generated clocks.** The master is `-master_clock`, else the clock reaching the
+  `-source` pin (the first made, if several do: `STA-SRC-003`). The waveform is derived
+  again whenever the master changes. The source latency, unless set, is the
+  master's arrival at the `-source` pin plus the delay from there to the generated clock's
+  own source: through registers for a clock slower than its master, through combinational
+  cells otherwise or with `-combinational`, or the other kind when there is no such path.
+  An ideal master adds no delays, only its network latency where it enters the register. A clock
+  whose master can't be found (`STA-SRC-001`), or that is its own master through others
+  (`STA-SRC-002`), has no edges and times nothing.
 
 ### I/O delays and environment
 
