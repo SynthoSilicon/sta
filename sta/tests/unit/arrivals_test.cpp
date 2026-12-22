@@ -668,6 +668,126 @@ TEST(Arrivals, FollowsEachDependency)
     expect_near(at(*after, "v", "out", late, rise), 9 * ns);
 }
 
+// The delay options, the RC corner, a set_ideal_transition and the clock itself.
+TEST(Arrivals, FollowsDelaySettings)
+{
+    Data f("chain");
+    f.sdc({clock_v, "set_input_delay 1 -clock v [get_ports in]", "set_input_transition 0.08 [get_ports in]"});
+    {
+        std::shared_ptr<const sta::netlist::FlatNetlist> n;
+        {
+            le::ext::ReadView view = f.session.read();
+            n = *f.engine->netlist(view);
+        }
+        // n1 couples to n3 in both corners; "big" has more ground capacitance.
+        le::ext::WriteView view = f.session.write("extract");
+        for (const char *name : {"small", "big"})
+        {
+            const le::RcCornerId corner = *view.create_rc_corner({.name = name});
+            le::ext::ParasiticsBuilder far, near;
+            const std::uint32_t y = far.add_node(), x = near.add_node();
+            far.add_pin(y, n->pin_occurrence(n->find_pin("u3/Z")));
+            const auto other = far.create(view, corner, n->net_occurrence(n->find_net("n3")), "mock");
+            ASSERT_TRUE(other);
+            near.add_pin(x, n->pin_occurrence(n->find_pin("u1/Z")));
+            near.add_pin(x, n->pin_occurrence(n->find_pin("u2/A")));
+            near.add_capacitor(x, (std::string_view(name) == "big" ? 0.03 : 0.01) * pf);
+            near.add_coupling(x, *other, y, 0.01 * pf);
+            ASSERT_TRUE(near.create(view, corner, n->net_occurrence(n->find_net("n1")), "mock"));
+        }
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.rc_corner_early = std::string("small")}));
+    }
+    auto out = [&] { return at(*f.data(), "v", "out", late, rise); };
+    const double base = out();
+    ASSERT_GT(base, 0);
+    auto undone = [&]
+    {
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(out(), base);
+    };
+    auto option = [&](const char *name, const char *value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, name, value));
+    };
+    for (const auto &[name, value] : {std::pair{"coupling_cap_factor", "2"}, {"transition_lower_pct", "20"}, {"transition_upper_pct", "80"}})
+    {
+        SCOPED_TRACE(name);
+        option(name, value);
+        EXPECT_GT(out(), base);
+        undone();
+    }
+    {
+        le::ext::WriteView view = f.session.write("rc corner");
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.rc_corner_late = std::string("big")}));
+    }
+    EXPECT_GT(out(), base);
+    undone();
+
+    f.sdc({"set_ideal_network [get_ports in]"});
+    const double ideal = at(*f.data(), "v", "u1/Z", late, rise);
+    f.sdc({"set_ideal_transition 0.2 [get_ports in]"});
+    EXPECT_GT(at(*f.data(), "v", "u1/Z", late, rise), ideal);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(at(*f.data(), "v", "u1/Z", late, rise), ideal);
+    ASSERT_TRUE(f.session.write().undo());
+
+    // Early and late have their own.
+    {
+        le::ext::WriteView view = f.session.write("early");
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.rc_corner_early = std::string("big"), .rc_corner_late = std::string("small")}));
+    }
+    EXPECT_EQ(out(), base);
+    EXPECT_GT(at(*f.data(), "v", "out", early, rise), base);
+
+    // Three-state arcs.
+    Data t("tristate");
+    t.sdc({clock_v, "set_input_delay 1 -clock v [get_ports en_a]"});
+    EXPECT_EQ(tags(*t.data(), "out"), 1u);
+    {
+        le::ext::WriteView view = t.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "timing_disable_tristate_arcs", "true"));
+    }
+    EXPECT_EQ(tags(*t.data(), "out"), 0u);
+    ASSERT_TRUE(t.session.write().undo());
+    EXPECT_EQ(tags(*t.data(), "out"), 1u);
+}
+
+// Another current design is timed instead, and the first again after it.
+TEST(Arrivals, FollowsTheCurrentDesign)
+{
+    Data f("outer", R"(
+module inner (a, z);
+  input a;
+  output z;
+  INV_X1 u (.A(a), .Z(z));
+endmodule
+module outer (a, z);
+  input a;
+  output z;
+  wire w;
+  inner i (.a(a), .z(w));
+  INV_X1 v (.A(w), .Z(z));
+endmodule
+)");
+    f.sdc({clock_v, "set_input_delay 1 -clock v [get_ports a]"});
+    const auto outer = f.data();
+    const double z = at(*outer, "v", "z", late, rise);
+    EXPECT_NE(z, -1);
+    auto current = [&](const char *design)
+    {
+        le::ext::WriteView view = f.session.write("current");
+        const le::Root &root = view.root();
+        ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_outer"), design))));
+    };
+    current("inner");
+    const auto inner = f.data();
+    EXPECT_EQ(inner->graph().vertices().size(), 4u);
+    EXPECT_EQ(inner->reached(), 0u); // the delay is on outer's port
+    current("outer");
+    EXPECT_EQ(at(*f.data(), "v", "z", late, rise), z);
+}
+
 // Clock waveforms, senses and what a clock used as data follows.
 TEST(Arrivals, FollowsItsClocks)
 {
@@ -688,6 +808,11 @@ TEST(Arrivals, FollowsItsClocks)
     ASSERT_TRUE(f.session.write().undo());
     EXPECT_EQ(tags(*f.data(), "u/Z"), 2u);
     f.sdc({"set_sense -type clock -stop_propagation [get_pins r/CK]"});
+    EXPECT_EQ(tags(*f.data(), "q"), 0u);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(q(), base);
+    // The clock moved to another port.
+    f.sdc({"create_clock -name clk -period 5 [get_ports d]"});
     EXPECT_EQ(tags(*f.data(), "q"), 0u);
     ASSERT_TRUE(f.session.write().undo());
     EXPECT_EQ(q(), base);
