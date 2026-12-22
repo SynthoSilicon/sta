@@ -1,0 +1,5 @@
+{
+  "claudeMdExcludes": [
+    "**/.le/src/layout_engine/CLAUDE.md"
+  ]
+}
