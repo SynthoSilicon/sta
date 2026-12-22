@@ -413,7 +413,8 @@ endmodule
             EXPECT_LT(g->level(g->edges()[e].from), g->level(g->edges()[e].to));
 }
 
-// The engine levelizes the graph it builds and reports loops once.
+// The engine levelizes the graph it builds, and reports loops once a mode uses it
+// (ModeArcs.LoopsTheModeBreaks).
 TEST(Levelize, EngineLevelizes)
 {
     DesignFixture f("loop");
@@ -424,10 +425,5 @@ TEST(Levelize, EngineLevelizes)
     ASSERT_TRUE(g);
     EXPECT_TRUE((*g)->levelized());
     EXPECT_EQ((*g)->loop_breaks().size(), 1u);
-    (void)engine->graph(view);
-    std::uint64_t reported = 0;
-    for (const auto &entry : engine->messages().counts())
-        if (entry.id == "STA-GRF-005")
-            reported = entry.count;
-    EXPECT_EQ(reported, 1u);
+    EXPECT_TRUE(engine->messages().counts().empty()); // by mode_graph(): a mode may break them itself
 }

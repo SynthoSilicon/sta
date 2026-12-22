@@ -1,0 +1,77 @@
+#pragma once
+// Which transitions each timing edge passes in one mode (plan §5.8.3,
+// STA-061): case analysis and tie cells make pins constant, constants go
+// forward through Liberty functions, and what they block is disabled, with
+// what set_disable_timing names. Built once per mode from the timing graph and
+// the compiled constraints, before clocks and delays, which both follow it.
+//
+// Immutable once built: share it.
+
+#include "graph/timing_graph.hpp"
+#include "sdc/compiled.hpp"
+#include "util/messages.hpp"
+
+#include <le/extension.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sta::search
+{
+    /// @brief Transition pairs an edge passes: bit `2 * in + out` (rise 0, fall 1).
+    using Passes = std::uint8_t;
+    inline constexpr Passes pass_bit(int in, int out) { return static_cast<Passes>(1u << (2 * in + out)); }
+    inline constexpr Passes pass_all = 0b1111;
+
+    class ModeArcs
+    {
+    public:
+        /// @brief `sdc` may be null (no constraints: tie cells only). `root` is
+        /// read while it runs; nothing is kept from it. Objects no longer in
+        /// the design are reported as STA-SRC-011.
+        static std::shared_ptr<const ModeArcs> build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
+                                                     util::MessageLog *messages = nullptr);
+
+        /// @brief The transitions an edge may pass; its arc may have fewer.
+        Passes passes(graph::EdgeId e) const { return (*passes_)[e]; }
+        const std::shared_ptr<const std::vector<Passes>> &passes_ptr() const { return passes_; }
+        /// @brief Passes nothing: disabled by the user, by a constant, or a
+        /// preset or clear arc (STA doesn't time through those).
+        bool disabled(graph::EdgeId e) const { return (*passes_)[e] == 0; }
+        bool check_disabled(std::uint32_t check) const { return checks_[check]; }
+        /// @brief A vertex's constant value, if it has one.
+        std::optional<bool> value(graph::VertexId v) const
+        {
+            return values_[v] < 0 ? std::nullopt : std::optional<bool>(values_[v] != 0);
+        }
+        /// @brief Whether a vertex can make a transition: not when it is
+        /// constant, nor the other one where the case is rising or falling.
+        bool makes(graph::VertexId v, int rf) const { return makes_[v] & (1u << rf); }
+
+        bool same_as(const ModeArcs &other) const
+        {
+            return *passes_ == *other.passes_ && checks_ == other.checks_ && values_ == other.values_ && makes_ == other.makes_;
+        }
+
+    private:
+        friend class ModeArcsBuilder;
+        std::shared_ptr<const std::vector<Passes>> passes_;
+        std::vector<std::uint8_t> checks_;
+        std::vector<std::int8_t> values_; // -1: not constant
+        std::vector<std::uint8_t> makes_; // bit per transition
+    };
+
+    /// @brief A mode's edges and the graph to walk them on.
+    struct ModeGraph
+    {
+        /// @brief The design's timing graph; or, where the mode's disabled edges
+        /// already break a combinational loop, a copy levelized with them (the
+        /// same vertex and edge ids).
+        std::shared_ptr<const graph::TimingGraph> graph;
+        std::shared_ptr<const ModeArcs> arcs;
+    };
+    ModeGraph mode_graph(std::shared_ptr<const graph::TimingGraph> graph, std::shared_ptr<const ModeArcs> arcs);
+}

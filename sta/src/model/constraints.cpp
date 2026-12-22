@@ -79,6 +79,13 @@ namespace sta::model
         return check_waveform(c);
     }
 
+    std::optional<Error> check_clock_sense(const le::StaClockSenseData &sense)
+    {
+        if (sense.data && sense.sense != le::StaClockSenseKind::STOP_PROPAGATION)
+            return Error{"STA-SDC-039", "set_sense -type data only takes -stop_propagation: a clock used as data keeps the sense its cells give it"};
+        return std::nullopt;
+    }
+
     namespace
     {
         le::StaClockData apply(le::StaClockData c, const le::StaClockChanges &x)
@@ -144,6 +151,16 @@ namespace sta::model
         registry.add_create_check<le::StaClockData>([](const le::Root &, const le::StaClockData &c) { return message(check_clock(c)); });
         registry.add_update_check<le::StaClockData, le::StaClockChanges>(
             [](const le::Root &, const le::StaClockData &c, const le::StaClockChanges &x) { return message(check_clock(apply(c, x))); });
+
+        registry.add_create_check<le::StaClockSenseData>(
+            [](const le::Root &, const le::StaClockSenseData &d) { return message(check_clock_sense(d)); });
+        registry.add_update_check<le::StaClockSenseData, le::StaClockSenseChanges>(
+            [](const le::Root &, const le::StaClockSenseData &d, const le::StaClockSenseChanges &x) {
+                le::StaClockSenseData after = d;
+                set(after.data, x.data);
+                set(after.sense, x.sense);
+                return message(check_clock_sense(after));
+            });
 
         registry.add_create_check<le::StaClockTransitionData>(
             [](const le::Root &, const le::StaClockTransitionData &d) { return message(non_negative(d.value, "a clock transition")); });

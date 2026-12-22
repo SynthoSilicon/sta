@@ -20,7 +20,8 @@ namespace sta::sdc
         if (!graph)
             return nullptr;
         auto compiled = std::make_shared<const CompiledSdc>(CompiledSdc::compile(context.root(), context.mode(), graph->netlist_ptr()));
-        return search::ClockNetwork::build(context.root(), std::move(compiled), std::move(graph));
+        auto arcs = search::ModeArcs::build(context.root(), compiled.get(), *graph);
+        return search::ClockNetwork::build(context.root(), std::move(compiled), search::mode_graph(std::move(graph), std::move(arcs)));
     }
 
     using netlist::FlatNetlist;

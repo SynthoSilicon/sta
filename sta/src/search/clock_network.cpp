@@ -304,6 +304,10 @@ namespace sta::search
                     const VertexId v = graph_.vertex(pin, true);
                     clock.sources.push_back(v);
                     out_.is_source_[v] = 1;
+                    if (const auto x = out_.arcs_->value(v))
+                        report("STA-SRC-012", util::Severity::warning,
+                               std::format("clock {} doesn't start at {}: case analysis or a tie cell makes the pin a constant {}", c.name, n_.pin_name(pin),
+                                           *x ? 1 : 0));
                 }
                 if (!c.generated)
                 {
@@ -377,7 +381,7 @@ namespace sta::search
                  [&](const sdc::CompiledConstraint &c, const le::StaClockSenseData &d)
                  {
                      if (d.data)
-                         return; // data arrivals' (STA-061)
+                         return; // data arrivals' (search::Arrivals)
                      for (Index pin : c.targets.pins)
                          each_vertex(pin, [&](VertexId v) { senses_[v].push_back({d.sense, &d.clocks}); });
                  });
@@ -479,7 +483,12 @@ namespace sta::search
                     continue;
                 ClockPoint p;
                 p.vertex = v;
-                p.reach = reach_positive;
+                p.reach = 0;
+                for (int rf : {rise, fall})
+                    if (out_.arcs_->makes(v, rf))
+                        p.reach |= reach_bit(rf, rf);
+                if (!p.reach)
+                    continue; // constant (STA-SRC-012)
                 p.source = true;
                 p.sink = sink_[v];
                 p.propagated = clock.propagated;
@@ -510,9 +519,9 @@ namespace sta::search
                                     {
                                         const graph::Edge &edge = graph_.edges()[e];
                                         // A clock stops where another (or itself) is defined.
-                                        if (out_.is_source_[edge.to] || clock_edge(graph_, e) != ClockEdge::combinational)
+                                        if (out_.is_source_[edge.to] || out_.edge_kind(e) != ClockEdge::combinational)
                                             return;
-                                        const Reach reach = pass(p.reach, clock_transitions(graph_, edge));
+                                        const Reach reach = pass(p.reach, out_.transitions(e));
                                         if (!reach)
                                             return;
                                         auto [it, added] = index.try_emplace(edge.to, open.size());
@@ -770,7 +779,7 @@ namespace sta::search
             const VertexId from = clock.master_vertex;
             auto passes = [&](EdgeId e)
             {
-                const ClockEdge kind = clock_edge(graph_, e);
+                const ClockEdge kind = out_.edge_kind(e);
                 return kind == ClockEdge::combinational || (kind == ClockEdge::sequential && !clock.combinational);
             };
             // Back from the source: not through other clocks' sources.
@@ -818,8 +827,8 @@ namespace sta::search
                                            auto it = seen.find(edge.from);
                                            if (it == seen.end() || !passes(e))
                                                return;
-                                           const auto t = clock_transitions(graph_, edge);
-                                           if (clock_edge(graph_, e) == ClockEdge::sequential)
+                                           const auto t = out_.transitions(e);
+                                           if (out_.edge_kind(e) == ClockEdge::sequential)
                                                s.registered |= pass(it->second.direct | it->second.registered, t);
                                            else
                                            {
@@ -871,7 +880,7 @@ namespace sta::search
                         graph_.for_each_out(p.vertex,
                                             [&](EdgeId e)
                                             {
-                                                if (p.clock_path || clock_edge(graph_, e) != ClockEdge::combinational)
+                                                if (p.clock_path || out_.edge_kind(e) != ClockEdge::combinational)
                                                     return;
                                                 const VertexId to = graph_.edges()[e].to;
                                                 const int next = out_.point(static_cast<int>(c), to);
@@ -898,7 +907,7 @@ namespace sta::search
                                         [&](EdgeId e)
                                         {
                                             const graph::Edge &edge = graph_.edges()[e];
-                                            if (edge.kind != graph::EdgeKind::cell || clock_edge(graph_, e) != ClockEdge::combinational)
+                                            if (edge.kind != graph::EdgeKind::cell || out_.edge_kind(e) != ClockEdge::combinational)
                                                 return;
                                             const int next = out_.point(static_cast<int>(c), edge.to);
                                             if (next < 0 || !out_.points_[c][static_cast<std::size_t>(next)].clock_path)
@@ -912,7 +921,7 @@ namespace sta::search
                       std::set<std::tuple<VertexId, VertexId, VertexId>> &seen)
         {
             const graph::Edge &edge = graph_.edges()[in];
-            if (edge.kind != graph::EdgeKind::cell || clock_edge(graph_, in) != ClockEdge::combinational || !out_.at(edge.from).empty() ||
+            if (edge.kind != graph::EdgeKind::cell || out_.edge_kind(in) != ClockEdge::combinational || !out_.at(edge.from).empty() ||
                 !seen.emplace(clock, edge.from, edge.to).second)
                 return;
             const netlist::FlatPin &output = n_.pins()[graph_.vertices()[edge.to].pin];
@@ -922,12 +931,23 @@ namespace sta::search
         }
     };
 
-    std::shared_ptr<const ClockNetwork> ClockNetwork::build(const le::Root &root, std::shared_ptr<const sdc::CompiledSdc> sdc,
-                                                            std::shared_ptr<const graph::TimingGraph> graph, util::Executor *executor,
-                                                            util::MessageLog *messages)
+    ClockEdge ClockNetwork::edge_kind(graph::EdgeId edge) const { return arcs_->disabled(edge) ? ClockEdge::none : clock_edge(*graph_, edge); }
+
+    delaycalc::Transitions ClockNetwork::transitions(graph::EdgeId edge) const
+    {
+        delaycalc::Transitions t = clock_transitions(*graph_, graph_->edges()[edge]);
+        for (int i : {rise, fall})
+            for (int o : {rise, fall})
+                t.has[i][o] = t.has[i][o] && (arcs_->passes(edge) & pass_bit(i, o));
+        return t;
+    }
+
+    std::shared_ptr<const ClockNetwork> ClockNetwork::build(const le::Root &root, std::shared_ptr<const sdc::CompiledSdc> sdc, ModeGraph mode,
+                                                            util::Executor *executor, util::MessageLog *messages)
     {
         auto out = std::make_shared<ClockNetwork>();
-        out->graph_ = std::move(graph);
+        out->graph_ = std::move(mode.graph);
+        out->arcs_ = std::move(mode.arcs);
         out->sdc_ = std::move(sdc);
         ClockBuilder(root, messages, *out).run(executor);
         return out;
