@@ -1663,9 +1663,9 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property waits for LE-15
-(layout_engine #493): a computed property's getter gets only a `ReadView`, which can't
-reach STA's engine in `data<T>()`.
+had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property isn't registered yet.
+LE-15 (layout_engine #493), which it waited for, is merged and pinned: a computed
+property's getter can take its `ExtensionContext`, and so reach STA's engine.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -2909,7 +2909,9 @@ uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fie
 (#451) are merged too; STA-006 pins 90161d0. LE-12 (#454) is merged as well; STA-011
 pins 72a6d86. STA-040 pins 69ad3d7, with field defaults in creates (#463), root-level
 current objects (#464), unset optional fields read and cleared as `{}` (#468, #470)
-and bare bool filters (#456).
+and bare bool filters (#456). LE-13 (#481), LE-14 (#490) and LE-15 (#493, #499) are
+merged too, and the pin is now 876664d; STA-023, STA-042 and the computed properties
+(§3.5) can use them.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
@@ -3024,7 +3026,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   zlib1g-dev, python3, ccache), install `le`, then `le install` and `le test sta`.
   Because STA has a schema, this builds Layout Engine from source: cache `.le/` and
   ccache's directory, keyed on `le_project.lock`.
-- **Layout Engine version.** Until LE-1…LE-12 are released, `le_project.toml` pins
+- **Layout Engine version.** Until LE-1…LE-15 are released, `le_project.toml` pins
   `[layout_engine]` to a commit of LE's `main` (`rev = "<sha>"`, `allow_unsigned = true`,
   recorded in `le_project.lock`); an STA PR that needs a later LE feature moves the pin.
   Once LE 0.3.2 (or 0.4) ships them, pin the release again
