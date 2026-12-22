@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace sta::search
@@ -69,6 +71,22 @@ namespace sta::search
         /// @brief A vertex's arrival with a tag, or null.
         const Arrival *find(graph::VertexId v, TagId tag) const;
 
+        /// @brief Where at(v) starts in the list of every arrival, for values
+        /// kept beside them; and the length of that list.
+        std::size_t first(graph::VertexId v) const { return first_[v]; }
+        std::size_t size() const { return arrivals_.size(); }
+
+        /// @brief Whether a clock (with a waveform) is defined at a vertex: it
+        /// alone says when the pin switches, so data arriving there (a
+        /// divider's own output) goes no further.
+        bool defines_clock(graph::VertexId v) const;
+        /// @brief What set_ideal_latency added to a vertex's arrivals, or null.
+        const Cases *ideal_latency(graph::VertexId v) const
+        {
+            const auto it = ideal_latency_.find(v);
+            return it == ideal_latency_.end() ? nullptr : &it->second;
+        }
+
         static Tag tag(TagId id);
         static TagId id(const Tag &tag);
 
@@ -81,6 +99,17 @@ namespace sta::search
         std::vector<std::size_t> first_;
         std::vector<std::uint32_t> count_;
         std::vector<Arrival> arrivals_;
+        std::unordered_map<graph::VertexId, Cases> ideal_latency_;
         std::size_t reached_ = 0;
     };
+
+    /// @brief "the input delay on in1, in2", for messages.
+    std::string io_delay_name(const le::StaIoDelayData &delay);
+    /// @brief The clock an input or output delay is relative to; -1 for none.
+    /// Errors: STA-SRC-014 (no such clock), -015 (a reference pin but no clock).
+    Result<int> io_clock(const ClockNetwork &network, const le::StaIoDelayData &delay);
+    /// @brief What an input or output delay is relative to besides its clock's
+    /// edge: the clock's latency, or its arrival at the reference pin
+    /// (STA-SRC-015 when it doesn't get there).
+    Result<double> io_reference(const ClockArrivals &clocks, const le::StaIoDelayData &delay, int clock, int mm);
 }

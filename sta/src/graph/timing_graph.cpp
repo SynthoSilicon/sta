@@ -470,8 +470,12 @@ namespace sta::graph
                     return it->second;
                 auto pin_name = [](const liberty::CompiledCell &owner, int pin) { return pin >= 0 ? owner.pins[pin].name : std::string(); };
                 using Key = std::tuple<std::string, std::string, le::LibertyTimingType, std::string, le::LibertyTimingSense>;
+                // A check's timing_sense means nothing, and libraries differ on it.
                 auto key = [&](const liberty::CompiledCell &owner, const liberty::CompiledArc &arc)
-                { return Key{pin_name(owner, arc.from_pin), pin_name(owner, arc.to_pin), arc.timing_type, arc.when, arc.timing_sense}; };
+                {
+                    return Key{pin_name(owner, arc.from_pin), pin_name(owner, arc.to_pin), arc.timing_type, arc.when,
+                               is_check(arc.timing_type) ? le::LibertyTimingSense{} : arc.timing_sense};
+                };
                 std::map<Key, std::vector<int>> candidates;
                 for (std::size_t a = 0; a < cell->arcs.size(); ++a)
                     candidates[key(*cell, cell->arcs[a])].push_back(static_cast<int>(a));

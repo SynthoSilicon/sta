@@ -360,6 +360,42 @@ namespace sta
         return arrivals_[scenario.index] = std::move(*built);
     }
 
+    Result<std::shared_ptr<const search::Slacks>> Engine::slacks(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto data = arrivals(view, scenario);
+        if (!data)
+            return std::unexpected(data.error());
+        {
+            // The arrivals are new after any database change (so after one to the
+            // scenario, the options, the constraints or the libraries), a forced
+            // link and a change of the current design.
+            std::lock_guard lock(clock_mutex_);
+            if (const auto &cached = slacks_[scenario.index]; cached && cached->arrivals_ptr() == *data)
+                return cached;
+        }
+        const le::Root &root = view.root();
+        const le::StaScenarioData &s = *root.get_sta_scenario(scenario);
+        const le::StaAnalysisData options = model::options(root);
+        search::SlackInputs in{.arrivals = *data,
+                               .libraries = libraries(root),
+                               .setup = s.setup,
+                               .hold = s.hold,
+                               .edge_limit = static_cast<int>(options.clock_lcm_limit),
+                               .crpr = options.crpr_enabled};
+        for (bool late : {false, true})
+        {
+            auto binding = corner_binding(view, s.corner, late);
+            if (!binding)
+                return std::unexpected(binding.error());
+            in.binding[late] = *binding;
+        }
+        auto built = search::Slacks::run(root, std::move(in), &executor_, &messages_);
+        if (!built)
+            return std::unexpected(built.error());
+        std::lock_guard lock(clock_mutex_);
+        return slacks_[scenario.index] = std::move(*built);
+    }
+
     Result<std::shared_ptr<const graph::CornerBinding>> Engine::corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late)
     {
         const le::StaCornerData *data = view.root().get_sta_corner(corner);
