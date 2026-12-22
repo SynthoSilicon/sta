@@ -391,8 +391,8 @@ Conventions (plan §4), in short:
   for any thread count.
 - **Persistence** (§4.4): the user's inputs (options, corners, modes,
   scenarios, constraints, power intent) are saved by `write_db`; libraries and
-  everything STA computes are not. Each class's kind decides it (see Database
-  classes below).
+  everything STA computes are not. Each class's kind decides it (see
+  `model.md` below).
 - **Messages** (§4.5): ids `STA-<AREA>-<nnn>`, each listed in
   `docs/MESSAGES.md`.
 - **Tcl** (§4.9): STA's commands never start with `sta_get_` or
@@ -409,6 +409,23 @@ Conventions (plan §4), in short:
   text or examples, no third-party sample files without a redistribution
   licence. Record each source and its terms.
 
+Module notes are in `.claude/rules/` at the repository root. Claude Code loads
+each when it opens a file of that module; other agents, and anyone planning a
+change before opening its files, should read the ones it touches first. Put new
+module notes there, not here, with the module's directory in the rule's
+`paths`.
+
+| Rule | Read it for |
+|---|---|
+| `model.md` | adding or changing a database class or option; scenarios, modes, corners (code that times calls `model::ensure_scenarios(view)` first) |
+| `parallel.md` | `engine->executor()`: never your own threads, accumulate floating point per chunk and combine with `reduce` |
+| `tcl.md` | SWIG functions, procs, `sta::_check`, printing messages |
+| `graph.md` | `engine->netlist(view)`, `engine->graph(view)`, levelization |
+| `sdc.md` | SDC commands, objects, constraint classes, exceptions, the writer |
+| `parasitics.md` | `engine->parasitics(view)`, RC networks |
+| `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds |
+| `search.md` | `engine->clock_network(view, mode)`, clock arrivals |
+
 Utilities (STA-003) in `src/util/`; use them rather than writing new ones:
 `error.hpp` (`sta::Error`, `Result<T>`, `fail(id, text)`), `units.hpp`
 (`Quantity`, `parse_unit`, `UserUnits`), `messages.hpp` (`MessageLog`, the
@@ -416,68 +433,6 @@ engine's is `engine->messages()`), `intern.hpp` (`StringPool`), `match.hpp`
 (Tcl globs and anchored regexps), `tcl_list.hpp` (split/join Tcl lists
 without Tcl, matching real Tcl's canonical form) and `interpolate.hpp`
 (Liberty-style table lookup with linear extrapolation).
-
-Parallel work (STA-004) goes through the engine's `util::Executor`
-(`engine->executor()`): `parallel_for(n, grain, fn(begin, end))`,
-`parallel_invoke`, `reduce` (deterministic), `TaskGroup` and `ThreadLocal`.
-Chunks depend only on `n` and `grain`, so keep any floating-point
-accumulation per chunk and combine with `reduce`. The backend is chosen by
-the `STA_PARALLEL` CMake cache variable (`auto`, `tbb`, `threads`, `serial`);
-`auto` is `tbb` when Layout Engine provides `le::tbb` (LE-1, which the pinned
-Layout Engine does), else `threads`. After
-changing parallel code, run the parallel tests under each backend:
-`cmake -DSTA_PARALLEL=<backend> .le/build`, then build `sta_tests` and run
-`ctest -R sta.Parallel --repeat until-fail:10`, and set it back to `auto`.
-
-Database classes (STA-006, plan §3.5, §4.4): `schema_ext.py` makes every class
-through its kind's helper, which decides whether it is saved and undoable:
-`input_class` (saved, undoable: options, corners, modes, scenarios, SDC and UPF
-constraints), `imported_class` (data read from files: session-only, not undoable) and
-`result_class` (session-only, not undoable, no Tcl create/update). The build
-fails on a class made otherwise. To add a class:
-- Name it so no generated command reads like an STA command (§4.9; the
-  `model_test.tcl` check runs over every command). Generated deletes are
-  singular (`delete_sta_clock`); set `tcl_plural` when `get_<plural>` would
-  be wrong (`sta_analyses`).
-- A saved class can't reference a session-only one: name libraries and
-  library objects by name and match them when inputs are compiled. Occurrence
-  references and reference lists are saved (layout_engine #438); one through a
-  deleted Instance is saved unset, so keep the token text too and warn when it
-  no longer resolves.
-- Give every field an `example` that differs from its default, and a `default=`
-  where one applies: the generated `<Type>Data` starts with it and
-  `create_<type>` gives it to an omitted flag. Use `is_optional=True` only when
-  "not set" means something no value does (a corner's `voltage`: the libraries'
-  own); read those with `value_or`.
-- Register create/update checks in `model::register_checks` (they guard Tcl
-  and C++ alike) and tell the change tracker which kind of input changed
-  (`ChangeTracker::note`, like `options_changed`).
-- Document it in `docs/OBJECTS.md`.
-- A change to a saved class: until sta's first release, delete
-  `schema_history/0.1.0.json`, rebuild to re-record it, and rewrite the golden
-  files (`sta_tests --gtest_also_run_disabled_tests
-  --gtest_filter='*WriteGolden*'`, into `tests/data/led/0.1.0/`). After the
-  first release: bump `VERSION`, `le makemigration sta`, and add a golden file
-  for the new version.
-
-Options (STA-006): `model::options(root)` gives the session's options (the
-defaults when no `StaAnalysis` exists; STA makes no object until the user
-does, so saved designs only need STA when they hold STA inputs).
-`model::set_option(view, name, text)` parses and checks one, making the
-object on first use. Add an option as a field in `schema_ext.py`'s
-`_analysis()` and a row in `analysis.cpp`'s `make_table()`, then document it in
-`COMMANDS.md`.
-
-Tcl layer: SWIG functions returning `int` return 0 or 1 and record the
-reason with `sta::tcl::error()` (`tcl/sta_tcl_common.hpp`); the proc calls
-`sta::_check <command> [..._cmd ...]`, which raises it as a Tcl error.
-Returned strings go through `sta::tcl::result()`. Positional arguments are
-documented in `register_command_help` as `{<name> {type ...}}`.
-
-Messages: with no sink, `MessageLog` keeps printed lines; a command that
-reports messages calls `sta::_print_messages` (which prints
-`sta_take_output_cmd`) after its SWIG call and before `sta::_check`, so warnings
-appear even when it fails.
 
 Test data (STA-005, plan §7): the synthetic libraries and `cells.v` (Verilog
 stubs of every cell) are the liberty extension's (`liberty::test_data` in Tcl,
@@ -500,138 +455,6 @@ library changes. A corner names its libraries (`update_sta_corner
 -library_names`). For development, `../le_project.toml` can point
 `liberty` at a sibling checkout (`path = "../liberty"`, the extension is that
 repository's root); commit it pinned by GitHub `rev`.
-
-Netlist (STA-020, plan §5.2): `netlist::FlatNetlist::link(root, libraries,
-options, messages)` (`src/netlist/flat_netlist.hpp`) flattens the top design
-into `HierInstance`s (index 0 is the top), `FlatInstance`s (leaves; a black box
-has a null `cell`), `FlatPin`s (a leaf's Liberty signal pins, then the top
-ports) and `FlatNet`s (merged by union-find over (occurrence, Net); named after
-the highest segment, the rest are `aliases`). It is immutable after link: share
-the `shared_ptr`. Name indexes (`find_*`, `match_*`) are built on first use;
-occurrences convert both ways in O(depth) (`instance`, `pin`, `net`,
-`occurrence`, `pin_occurrence`, `net_occurrence`). The engine keeps the netlist
-(`engine->netlist(view)`, relinked lazily when a netlist, Placement, library or
-StaAnalysis change was seen, or the default top changed; `engine->link(view)`
-forces it). `sta_link -top`/`-allow_black_boxes` are StaAnalysis's `top` and
-`link_allow_black_boxes` (`model::set_link`). Tests build designs with
-`view.read_verilog({cells.v, design.v}, true, lib)` and
-`link_unresolved_instances()` (`tests/unit/netlist_test.cpp`).
-
-Timing graph (STA-021, plan §5.3): `graph::TimingGraph::build(netlist)`
-(`src/graph/timing_graph.hpp`) makes one `Vertex` per flat pin (a
-bidirectional pin's load side, then its driver side: `vertex(pin,
-driver_side)`), cell edges (an arc enters `arc_to_vertex`, the driver side, and
-leaves `arc_from_vertex`, the load side), net edges from every driver to every
-load, and `CheckArc`s apart (`checks_at(v)`; `is_check(type)`).
-Clock-tree-path and retaining arcs make nothing. Walk edges with
-`for_each_out/for_each_in` (CSR, then insertions); `add_edge`/`remove_edge`
-use overflow lists and tombstones, and `compact()` runs past 5 % of the edges.
-`bind_corners(graph, corners)` binds each corner's cells by name and maps arcs
-by (from, to, timing_type, when, timing_sense) (`CornerBinding::enabled`); an
-empty corner list is the netlist's own binding. `engine->graph(view)` rebuilds
-the graph when the netlist was relinked, and levelizes it.
-
-Levelization (STA-022): `graph.levelize(disabled, messages)` walks delay edges
-only (`is_delay_edge`: not removed, latch D->Q, loop-break or `disabled[edge]`),
-breaks loops (iterative Tarjan, one edge per component and pass: the lowest-id
-edge entering its lowest-id vertex from inside; `loop_breaks()`, `Edge::loop_break`,
-STA-GRF-005), then levels by longest path (Kahn): `level(v)`, `level_count()`,
-`level_vertices(l)` in id order. Pass SDC's disabled edges as `disabled` so a
-user's break wins. Tests share
-`tests/unit/design_fixture.hpp` (a session with the NLDM library, extra Liberty
-texts and a design).
-
-SDC framework (STA-030, plan §5.4.1): `sdc::CommandTable` (`src/sdc/`) maps
-each name to an `ArgSpec` and a handler run in an `SdcContext` (the mode, a
-`WriteView` joining the command's undo step, the linked netlist, messages,
-`file:line`); `sdc::exec(table, context, cmdline)` runs one command with no Tcl,
-as the tests do. `sdc_commands()` is the table every group registers into (add
-`register_<group>(table)` there). `sdc::parse` takes flags by unique prefix and
-converts unit values to SI with the mode's units. Tcl: each mode has an
-interpreter `sta_sdc_<mode>` whose commands are aliases of
-`::sta::_sdc_dispatch`, which records `file:line` from the child's frames and
-calls `sta_sdc_exec_cmd`; `sta_read_sdc` is registered, so it is one undo step
-and rolls back on error. A constraint class is made with `constraint_class()` in
-`schema_ext.py` (`mode` parent, `source`, `sequence`, no Tcl create), joins
-`incremental::is_constraint_class`, takes `context.next_sequence()` and gets an
-update check.
-
-SDC objects (STA-031, plan §5.4.3): `src/sdc/objects.hpp`. A constraint
-command takes its object arguments with `sdc::objects(context, words, KindSet{...})`
-(tokens or implicit names, in the plan's lookup order) and gets `ObjectRef`s
-(indices into the linked netlist and compiled libraries; a net is a segment:
-`a` the flat net, `b` the segment). `token`/`resolve` convert to and from LE
-tokens, `attribute` reads the filter attributes, `Filter` (`src/sdc/filter.hpp`)
-parses `-filter`. Tests without Tcl substitute nested `[get_*]` themselves
-(`tests/unit/sdc_objects_test.cpp`'s fixture).
-
-SDC clocks (STA-032): constraint commands follow `src/sdc/clocks.cpp`: take
-objects with `take()`/`objects()`, fill the class's target fields with
-`set_targets(data, targets(...))`, `stamp()` it (mode, source, sequence), and
-create it with `STA_PUT(snake, list, data, same)` (`src/sdc/constraint_util.hpp`),
-which first deletes the mode's objects `same` says it supersedes, or
-`STA_PUT_SPLIT` for a class with `rf`/`min_max`, which replaces only the cases the
-new setting covers. Unit tests use `tests/unit/sdc_fixture.hpp` (`SdcFixture`,
-`STA_ALL(f, snake, list)`). Checks that `update_sta_*` must share go in
-`src/model/constraints.cpp`; a new constraint class also goes in
-`incremental::is_constraint_class`.
-
-SDC exceptions (STA-034): `StaException` with `StaExceptionPoint` children (made
-after the exception, `d.exception = id`); `sdc::point_sets` reads the point options in
-order (`ParsedArgs::all_of`), and `sdc::overrides`/`shape` (`src/sdc/exceptions.hpp`)
-are the priority rule path tracing must use.
-
-SDC writer and compiled constraints (STA-036): a new constraint class needs a writer in
-`src/sdc/writer.cpp` (the round-trip test lists one command per class: add yours), a
-line in `CompiledSdc::compile`'s list and `compile_object`, a scope in
-`incremental::invalidation`, and, if SDC has one, its remove command in
-`src/sdc/remove.cpp`. Get a mode's compiled constraints with
-`engine->compiled_sdc(view, mode)`.
-
-Scenarios (STA-040): `src/model/scenario.hpp`. Code that times calls
-`model::ensure_scenarios(view)` first (it makes the `default` mode, corner and
-scenario when none exist) and loops over `model::active_scenarios(root)`; a corner's
-cells come from `engine->corner_binding(view, corner, late)`. A corner names its
-libraries (`corner_libraries`), since libraries aren't saved. StaMode and
-StaScenario have `has_current_access`: `current_sta_mode` scopes every generated
-constraint get without `-of` (nothing when no mode is current) and short tokens
-(`sta_clock:CLK`), so STA's own code and tests name the mode (`-of sta_mode:m`);
-STA never sets the current mode itself.
-
-Parasitics (STA-041, plan §5.6): RC networks are Layout Engine's core `RcCorner` and
-`NetParasitics` objects (its `docs/PARASITICS.md`); STA only reads them.
-`engine->parasitics(view)` is the `parasitics::ParasiticCache` (`src/parasitics/cache.hpp`)
-of the linked netlist: `find(net, corner)` gives an immutable `NetRc` (shared arrays,
-corner scales, `node_of(pin)`, mirrored and de-duplicated `couplings`, `moments`, `pi`
-cached per driver and coupling factor), and `take_dirty()` the nets whose network
-changed since. The numerics are `src/parasitics/network.hpp` (`moments`: tree
-recursions, or dense Cholesky / Jacobi-preconditioned CG on loops; `admittance`;
-`pi_model`), plain arrays in, so test them without a database. Tests write RC with
-`le::ext::ParasiticsBuilder` (`tests/unit/parasitics_test.cpp`'s mock extractor).
-
-Delay calculation (STA-050, plan §5.7): `engine->delay_calc(view, scenario)` is the
-scenario's `delaycalc::DelayCalc` (`src/delaycalc/delay_calc.hpp`), kept until the
-database changes. It holds per-edge `EdgeTiming` (`delay`/`slew[min_max][in_rf][out_rf]`,
-NaN where the edge has no such transition), vertex slews (canonical: the full 0-to-1
-ramp; convert with `Thresholds::to_table`/`to_canonical`), loads, port drives and ideal
-nets. `src/delaycalc/nldm.hpp` is the table side (`arc_delay`, `transitions`, `lookup`
-with extrapolation), plain values in, so test it without a design. The corner binding
-gives each leaf's library (`CornerBinding::libraries`); each library's `Thresholds`
-(with its conversion factors: call `derive()` after changing one by hand) is worked out
-once per run and looked up per leaf. Slews stay full ramps inside; transitions users
-give or reports show are in the `transition_*_pct` measure (10–90 % by default). Tests compute
-expected values from the synthetic library's closed forms
-(`tests/unit/delay_calc_test.cpp`).
-
-Clocks (STA-060, plan §5.8.2): `engine->clock_network(view, mode)` is the mode's
-`search::ClockNetwork` (`src/search/clock_network.hpp`): resolved `Clock`s (a generated one's
-waveform derived from its master; check `valid`), and each clock's `ClockPoint`s (`at(v)`
-for the clocks at a vertex). A `Reach` is a mask of (clock edge, transition here) pairs.
-`engine->clock_arrivals(view, scenario)` adds delays: `arrival()` is relative to the
-clock's edge (add `waveform[edge]`) and includes an ideal clock's network latency at its
-clock pins; `raw()` doesn't, for data branching off the network. Follow clocks with
-`clock_edge()` and `clock_transitions()`. `sdc::derive_waveform` is the only place a
-generated waveform is worked out. In an SDC command, `context.graph()` is the timing graph.
 
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): `le install`, then
 `le test sta`. A schema change in Layout Engine rebuilds everything (about 25
