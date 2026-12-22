@@ -43,6 +43,17 @@ A corner lists its libraries by name: `liberty_read` returns the libraries it re
 and `update_sta_corner sta_corner:slow -library_names {...}` lists them (or
 `-early_library_names`/`-late_library_names`).
 
+A corner reads parasitics from the RC corners it names (`get_rc_corners` lists them):
+
+```
+update_sta_corner sta_corner:slow -rc_corner_early cbest -rc_corner_late cworst
+```
+
+Without `-rc_corner_late`, late analysis uses the early one. With neither, the only RC
+corner is used; when there are several, name one, or timing fails (`STA-SCN-010`). To
+use several without defining a scenario, make the default corner yourself:
+`create_sta_corner -name default -rc_corner_early cbest -rc_corner_late cworst`.
+
 `create_sta_mode -name m`, `sta_read_sdc -mode m` or `sta_sdc_eval -mode m` makes a
 mode. A corner defaults to process 1 and 25 C at the libraries' own voltage; a scenario
 to setup, hold and design-rule checks, active. With
@@ -72,7 +83,12 @@ sta_report_scenarios [-help]
 ```
 
 Prints each scenario (mode, corner, active, analyses), then each corner's libraries,
-process, voltage and temperature.
+process, voltage, temperature, and the RC corners it reads parasitics from for early
+and late analysis. An RC corner is followed by `(the only one)` when it is used because
+there is no other, and by `(doesn't exist)` when the corner names one there isn't;
+`none` means there are no RC corners. `ambiguous (cbest cworst)` lists the RC corners to
+choose from: the corner names none and there are several, so its scenarios can't be
+timed until it does (`STA-SCN-010`).
 
 ## Timing
 

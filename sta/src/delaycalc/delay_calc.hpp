@@ -108,7 +108,7 @@ namespace sta::delaycalc
         /// @brief The corner's early and late bindings.
         std::shared_ptr<const graph::CornerBinding> binding[2];
         std::shared_ptr<const parasitics::ParasiticCache> parasitics;
-        /// @brief The RC corner for early and late analysis; empty: no RC.
+        /// @brief The RC corner for early and late analysis; empty: there are none.
         std::optional<le::RcCornerId> rc_corner[2];
         /// @brief The mode's compiled constraints (may be null).
         std::shared_ptr<const sdc::CompiledSdc> sdc;

@@ -121,6 +121,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
 | `STA-SCN-009` | error | `sta_update_timing` or `sta_report_timing` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-010` | error | A corner doesn't name its early or late RC corner and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner_early <rc corner>`, and `-rc_corner_late` when late analysis uses another. With no corner defined yet, `create_sta_corner -name default -rc_corner_early <rc corner>`. |
 
 ## PAR: Parasitics
 
