@@ -7,6 +7,7 @@
 #include "sdc/command_table.hpp"
 #include "sdc/constraint_util.hpp"
 #include "sdc/objects.hpp"
+#include "sdc/waveform.hpp"
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
@@ -99,57 +100,6 @@ namespace sta::sdc
             return make_clock(context, clock);
         }
 
-        // A master edge's time: edge 1 is the first rising edge, 2 the first
-        // falling, 3 the next rising...
-        double edge_time(double period, const std::vector<double> &waveform, int edge)
-        {
-            const int index = edge - 1;
-            const int per_period = static_cast<int>(waveform.size());
-            return (index / per_period) * period + waveform[static_cast<std::size_t>(index % per_period)];
-        }
-
-        // A generated clock's period and waveform from its master's (plan
-        // §5.4.5); left unset (0, empty) when the master isn't known yet.
-        void derive(le::StaClockData &clock, const le::StaClockData &master)
-        {
-            const double p = master.period;
-            if (!(p > 0))
-                return;
-            std::vector<double> w = master.waveform.size() >= 2 ? master.waveform : std::vector<double>{0.0, p / 2};
-            if (clock.preinvert)
-            {
-                std::vector<double> inverted(w.begin() + 1, w.end());
-                inverted.push_back(w.front() + p);
-                w = std::move(inverted);
-            }
-            if (clock.divide_by > 0)
-            {
-                clock.period = p * clock.divide_by;
-                clock.waveform = clock.divide_by == 1 ? w : std::vector<double>{w[0], w[0] + p * (clock.divide_by / 2)};
-            }
-            else if (clock.multiply_by > 0)
-            {
-                clock.period = p / clock.multiply_by;
-                const double rise = w[0] / clock.multiply_by;
-                const double duty = clock.duty_cycle > 0 ? clock.duty_cycle / 100 : (w[1] - w[0]) / p;
-                clock.waveform = {rise, rise + clock.period * duty};
-            }
-            else if (!clock.edges.empty())
-            {
-                std::vector<double> edges;
-                for (std::size_t i = 0; i < clock.edges.size(); ++i)
-                    edges.push_back(edge_time(p, w, clock.edges[i]) + (i < clock.edge_shift.size() ? clock.edge_shift[i] : 0.0));
-                clock.period = edges.back() - edges.front();
-                clock.waveform.assign(edges.begin(), edges.end() - 1);
-            }
-            if (clock.invert && clock.waveform.size() >= 2)
-            {
-                std::vector<double> inverted(clock.waveform.begin() + 1, clock.waveform.end());
-                inverted.push_back(clock.waveform.front() + clock.period);
-                clock.waveform = std::move(inverted);
-            }
-        }
-
         Result<std::string> create_generated_clock(const ParsedArgs &args, SdcContext &context)
         {
             auto sources = take(context, args, "sources", {K::pin, K::port});
@@ -219,7 +169,8 @@ namespace sta::sdc
                                      (clock.master_port.valid() && std::ranges::find(other.source_ports, clock.master_port) != other.source_ports.end()));
                 if (named || on_pin)
                 {
-                    derive(clock, other);
+                    // Left unset (0, empty) when the master isn't known yet.
+                    derive_waveform(clock, other.period, other.waveform);
                     break;
                 }
             }
