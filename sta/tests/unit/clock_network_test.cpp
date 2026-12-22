@@ -377,6 +377,112 @@ TEST(ClockNetwork, DividerSourceLatency)
         EXPECT_EQ(f.reported(id), 0u) << id;
 }
 
+// An ideal master's network latency gets to the divider's clock pin, so the
+// divided clock starts from it and adds its own: the latencies sum.
+TEST(ClockNetwork, IdealLatenciesSumThroughADivider)
+{
+    auto expect = [](std::initializer_list<const char *> latencies, double master, double divided)
+    {
+        for (const char *source : {"[get_ports clk_a]", "[get_pins div/CK]"})
+        {
+            SCOPED_TRACE(std::format("{} {}", *latencies.begin(), source));
+            Clocks f("multiclock");
+            const std::string div2 = std::format("create_generated_clock -name div2 -source {} -divide_by 2 [get_pins div/Q]", source);
+            f.sdc({"create_clock -name clk_a -period 1 [get_ports clk_a]", div2.c_str()});
+            f.sdc(latencies);
+            auto a = f.arrivals();
+            expect_near(at(*a, "clk_a", "ra/CK", late, rise, rise), master * ns);
+            expect_near(at(*a, "div2", "rm/CK", late, rise, rise), divided * ns);
+        }
+    };
+    expect({"set_clock_latency 0.5 [all_clocks]"}, 0.5, 1.0);
+    expect({"set_clock_latency 0.5 clk_a"}, 0.5, 0.5);
+    expect({"set_clock_latency 0.5 clk_a", "set_clock_latency 0.2 div2"}, 0.5, 0.7);
+    // A source latency on the divided clock replaces what comes from its master.
+    expect({"set_clock_latency 0.5 [all_clocks]", "set_clock_latency -source 0 div2"}, 0.5, 0.5);
+}
+
+// Errors the command itself gives; the clocks there stay as they were.
+TEST(ClockNetwork, AmbiguousOrDifferentMastersAreErrors)
+{
+    Clocks f("multiclock");
+    auto names = [&]
+    {
+        std::string out;
+        for (const auto &c : STA_ALL(f, clock, clocks))
+            out += c.name + " ";
+        return out;
+    };
+    f.sdc({"create_clock -name slow -period 4 [get_ports clk_a]", "create_clock -name fast -period 1 -add [get_ports clk_a]"});
+    // Both are defined on the -source port itself.
+    auto refused = f.run("create_generated_clock -name g -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().id, "STA-SDC-056");
+    EXPECT_NE(refused.error().text.find("slow, fast"), std::string::npos) << refused.error().text;
+    EXPECT_NE(refused.error().text.find("-master_clock"), std::string::npos) << refused.error().text;
+    EXPECT_EQ(names(), "slow fast ");
+
+    // A second one from another master needs -add.
+    f.sdc({"create_generated_clock -name gs -master_clock slow -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]"});
+    refused = f.run("create_generated_clock -name gf -master_clock fast -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().id, "STA-SDC-057");
+    EXPECT_NE(refused.error().text.find("-add"), std::string::npos) << refused.error().text;
+    EXPECT_EQ(names(), "slow fast gs ");
+    f.sdc({"create_generated_clock -name gf -master_clock fast -add -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]"});
+    EXPECT_EQ(names(), "slow fast gs gf ");
+    expect_waveform(*f.network(), "gs", 8, {0, 4});
+    expect_waveform(*f.network(), "gf", 2, {0, 1});
+
+    // The same master without -add still replaces; so does the same name.
+    Clocks same("multiclock");
+    same.sdc({"create_clock -name a -period 4 [get_ports clk_a]", "create_generated_clock -name g1 -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]",
+              "create_generated_clock -name g2 -source [get_pins div/CK] -divide_by 4 [get_pins div/Q]",
+              "create_generated_clock -name g3 -master_clock a -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]",
+              "create_clock -name b -period 3 [get_ports clk_b]",
+              "create_generated_clock -name g3 -master_clock b -source [get_ports clk_b] -divide_by 2 [get_pins div/Q]"});
+    EXPECT_EQ(STA_ALL(same, clock, clocks).size(), 3u);
+    EXPECT_EQ(same.error("create_generated_clock -name g4 -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]"), "STA-SDC-057");
+}
+
+// Reading an SDC file again redefines its clocks, those with -add too.
+TEST(ClockNetwork, ReadingTheSameClocksAgain)
+{
+    Clocks f("multiclock");
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        SCOPED_TRACE(pass);
+        f.sdc({"create_clock -name slow -period 4 [get_ports clk_a]", "create_clock -name fast -period 1 -add [get_ports clk_a]",
+               "create_generated_clock -name gs -master_clock slow -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]",
+               "create_generated_clock -name gf -master_clock fast -add -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]"});
+        EXPECT_EQ(STA_ALL(f, clock, clocks).size(), 4u);
+        expect_waveform(*f.network(), "gs", 8, {0, 4});
+        expect_waveform(*f.network(), "gf", 2, {0, 1});
+    }
+}
+
+// Masters that aren't known when the command runs.
+TEST(ClockNetwork, MastersKnownOnlyLater)
+{
+    Clocks f("multiclock");
+    // No clock yet: the same -source pin means the same master, whichever it
+    // will be; another pin might not, so nothing is dropped.
+    f.sdc({"create_generated_clock -name g1 -source [get_ports clk_a] -divide_by 2 [get_pins ckmux/Z]",
+           "create_generated_clock -name g2 -source [get_ports clk_a] -divide_by 4 [get_pins ckmux/Z]"});
+    EXPECT_EQ(f.error("create_generated_clock -name g3 -source [get_ports clk_b] -divide_by 2 [get_pins ckmux/Z]"), "STA-SDC-057");
+    EXPECT_EQ(STA_ALL(f, clock, clocks).back().name, "g2");
+    // One clock made later is the master; a second makes it ambiguous, and
+    // taking that one away again puts it right.
+    f.sdc({"create_clock -name a -period 1 [get_ports clk_a]"});
+    expect_waveform(*f.network(), "g2", 4, {0, 2});
+    EXPECT_EQ(f.reported("STA-SRC-003"), 0u);
+    f.sdc({"create_clock -name b -period 2 -add [get_ports clk_a]"});
+    EXPECT_FALSE(clock(*f.network(), "g2").valid);
+    EXPECT_EQ(f.reported("STA-SRC-003"), 1u);
+    f.sdc({"remove_clock b"});
+    expect_waveform(*f.network(), "g2", 4, {0, 2});
+}
+
 TEST(ClockNetwork, CombinationalSourceLatency)
 {
     Clocks f("tree", tree);
@@ -447,11 +553,14 @@ TEST(ClockNetwork, ChoosingTheMaster)
     Clocks f("multiclock");
     f.sdc({"create_clock -name slow -period 4 [get_ports clk_a]", "create_clock -name fast -period 1 -add [get_ports clk_a]",
            "create_generated_clock -name g -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]"});
-    // Two clocks reach the pin: the first, with a warning.
-    expect_waveform(*f.network(), "g", 8, {0, 4});
+    // Two clocks reach the pin, which the command can't see: no waveform, and
+    // the other clocks are timed.
+    EXPECT_FALSE(clock(*f.network(), "g").valid);
+    EXPECT_TRUE(clock(*f.network(), "slow").valid);
     EXPECT_EQ(f.reported("STA-SRC-003"), 1u);
+    EXPECT_EQ(at(*f.arrivals(), "g", "rm/CK", late, rise, rise), -1);
     // -add and -master_clock make one for each.
-    f.sdc({"create_generated_clock -name gs -master_clock slow -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]",
+    f.sdc({"remove_generated_clock g", "create_generated_clock -name gs -master_clock slow -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]",
            "create_generated_clock -name gf -master_clock fast -add -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]"});
     auto n = f.network();
     expect_waveform(*n, "gs", 8, {0, 4});

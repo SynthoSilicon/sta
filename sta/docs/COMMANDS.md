@@ -303,12 +303,21 @@ SDC leaves some of this to the tool; these are STA's choices.
   defined there and wins over the clock's (elsewhere `STA-SRC-009`). `-dynamic` is
   recorded, not used yet.
 - **Generated clocks.** The master is `-master_clock`, else the clock reaching the
-  `-source` pin (the first made, if several do: `STA-SRC-003`). The waveform is derived
+  `-source` pin; if several do, choose with `-master_clock`: without it the command
+  fails when they are defined on that pin (`STA-SDC-056`), and when they only turn out to reach
+  it later, the generated clock has no edges (`STA-SRC-003`, an error). Another generated
+  clock on the same source replaces the first if both have the same master; with another
+  master, or one not known yet, it needs `-add` (`STA-SDC-057`), unless it redefines a clock
+  of its own name there. The waveform is derived
   again whenever the master changes. The source latency, unless set, is the
   master's arrival at the `-source` pin plus the delay from there to the generated clock's
   own source: through registers for a clock slower than its master, through combinational
   cells otherwise or with `-combinational`, or the other kind when there is no such path.
-  An ideal master adds no delays, only its network latency where it enters the register. A clock
+  An ideal master adds no delays, only its network latency where it enters the register; the
+  generated clock's own network latency comes on top. So after
+  `set_clock_latency 0.5 [all_clocks]` registers on the master get their clock at 0.5 and those
+  on a clock divided from it at 1.0: give a divided clock only the latency after the
+  divider, or `set_clock_latency -source` to replace what comes from the master. A clock
   whose master can't be found (`STA-SRC-001`), or that is its own master through others
   (`STA-SRC-002`), has no edges and times nothing.
 
