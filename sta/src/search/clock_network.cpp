@@ -556,7 +556,7 @@ namespace sta::search
         }
 
         // Each generated clock's master: -master_clock, else the clock that
-        // reaches its -source pin (the first made, when several do).
+        // reaches its -source pin (an error when several do).
         void find_masters()
         {
             for (std::size_t g = 0; g < out_.clocks_.size(); ++g)
@@ -588,11 +588,17 @@ namespace sta::search
                            std::format("generated clock {} has no waveform: no clock reaches its -source pin {}", clock.name, vertex_name(clock.master_vertex)));
                     continue;
                 }
-                clock.master = found.front();
                 if (found.size() > 1)
-                    report("STA-SRC-003", util::Severity::warning,
-                           std::format("{} clocks reach {}, the -source pin of generated clock {}: {} is taken as its master (choose with -master_clock)",
-                                       found.size(), vertex_name(clock.master_vertex), clock.name, out_.clocks_[static_cast<std::size_t>(clock.master)].name));
+                {
+                    std::string names;
+                    for (int c : found)
+                        names += (names.empty() ? "" : ", ") + out_.clocks_[static_cast<std::size_t>(c)].name;
+                    report("STA-SRC-003", util::Severity::error,
+                           std::format("generated clock {} has no waveform: several clocks ({}) reach its -source pin {}. Choose its master with -master_clock",
+                                       clock.name, names, vertex_name(clock.master_vertex)));
+                    continue;
+                }
+                clock.master = found.front();
             }
         }
 

@@ -1887,8 +1887,12 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   any other through combinational cells, each falling back on the other. This keeps a bypass
   mux or a select register out of the latency.
 - An ideal master gives a generated clock its source latency plus its network latency where
-  it enters the divider, and no cell delays, so both clocks' registers line up before the clock
-  tree exists. SDC doesn't settle this: it is STA's choice.
+  it enters the divider, and no cell delays; the generated clock's own latencies are added to
+  that (0.5 on every clock gives 0.5 on the master's registers and 1.0 on a divided
+  clock's). SDC doesn't settle this: it is STA's choice, to be verified against another timer.
+- Several possible masters without `-master_clock` are an error: from the command when they are
+  defined on the `-source` pin, else from propagation (a later command can change which clocks get
+  there). A generated clock on the source of one with another master needs `-add`.
 - `gates()` lists combinational cells where a clock meets data, AND-type or OR-type
   by whether the enable at 0 or at 1 holds the output for every value of the others;
   the checks are STA-065's, which must drop enables that case analysis makes constant.

@@ -14,6 +14,15 @@
 
 namespace sta::sdc
 {
+    std::shared_ptr<const search::ClockNetwork> clock_network(const SdcContext &context)
+    {
+        auto graph = context.graph();
+        if (!graph)
+            return nullptr;
+        auto compiled = std::make_shared<const CompiledSdc>(CompiledSdc::compile(context.root(), context.mode(), graph->netlist_ptr()));
+        return search::ClockNetwork::build(context.root(), std::move(compiled), std::move(graph));
+    }
+
     using netlist::FlatNetlist;
     using netlist::Index;
     using netlist::none;
@@ -1418,15 +1427,6 @@ namespace sta::sdc
                     refs.push_back({ObjectKind::port, p});
             }
             return finish(context, args, std::move(refs));
-        }
-
-        // Where the mode's clocks go, as its constraints stand now: no
-        // delays, and no messages (propagating for timing reports them).
-        std::shared_ptr<const search::ClockNetwork> clock_network(const SdcContext &context)
-        {
-            auto graph = context.graph();
-            auto compiled = std::make_shared<const CompiledSdc>(CompiledSdc::compile(context.root(), context.mode(), graph->netlist_ptr()));
-            return search::ClockNetwork::build(context.root(), std::move(compiled), std::move(graph));
         }
 
         // get_clocks -of_objects: the clocks that reach the pins and ports, any

@@ -8,6 +8,7 @@
 #include "sdc/constraint_util.hpp"
 #include "sdc/objects.hpp"
 #include "sdc/waveform.hpp"
+#include "search/clock_network.hpp"
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
@@ -53,6 +54,73 @@ namespace sta::sdc
                                          : std::format("clock {} replaces clock {} on the same source (-add keeps both)", clock.name, old->name));
                 if (auto deleted = context.view().delete_sta_clock(id); !deleted)
                     return refused(deleted.error());
+            }
+            return {};
+        }
+
+        bool on_master_pin(const le::StaClockData &generated, const le::StaClockData &other)
+        {
+            return (generated.master_pin.id.valid() && std::ranges::find(other.source_pins, generated.master_pin) != other.source_pins.end()) ||
+                   (generated.master_port.valid() && std::ranges::find(other.source_ports, generated.master_port) != other.source_ports.end());
+        }
+
+        // Without -add a clock replaces those on the same source. For
+        // generated clocks of different masters that is nearly always a missing -add,
+        // and one would be lost: an error. So is a master that can't be told
+        // yet, unless both take whatever reaches the same -source pin.
+        Result<void> check_masters(const SdcContext &context, const le::StaClockData &clock)
+        {
+            if (clock.add)
+                return {};
+            // Redefining a clock isn't adding a second one: an SDC file with -add
+            // clocks can be read again, which makes them all anew.
+            for (le::StaClockId id : context.root().get_sta_mode_clocks(context.mode()))
+                if (const le::StaClockData &old = *context.root().get_sta_clock(id); old.name == clock.name && shares_source(old, clock))
+                    return {};
+            std::shared_ptr<const search::ClockNetwork> network; // built only when a master isn't named
+            auto master_of = [&](const le::StaClockData &c, bool made) -> std::string
+            {
+                if (!c.master_clock.empty())
+                    return c.master_clock;
+                if (!network)
+                    network = clock_network(context);
+                if (!network)
+                    return {};
+                const auto &clocks = network->clocks();
+                if (made)
+                {
+                    const int i = network->clock(c.name);
+                    const int m = i < 0 ? -1 : clocks[static_cast<std::size_t>(i)].master;
+                    return m < 0 ? std::string() : clocks[static_cast<std::size_t>(m)].name;
+                }
+                const netlist::FlatNetlist &n = network->graph().netlist();
+                const netlist::Index pin = c.master_pin.id.valid() ? n.pin(c.master_pin) : c.master_port.valid() ? n.port(c.master_port) : netlist::none;
+                std::string found;
+                if (pin != netlist::none)
+                    for (const auto &at : network->at(network->graph().vertex(pin, true)))
+                        if (const std::string &name = clocks[static_cast<std::size_t>(at.clock)].name; name != c.name)
+                        {
+                            if (!found.empty())
+                                return {}; // more than one
+                            found = name;
+                        }
+                return found;
+            };
+            for (le::StaClockId id : context.root().get_sta_mode_clocks(context.mode()))
+            {
+                const le::StaClockData &old = *context.root().get_sta_clock(id);
+                if (!old.generated || old.name == clock.name || !shares_source(old, clock))
+                    continue;
+                if (old.master_clock.empty() && clock.master_clock.empty() && old.master_pin == clock.master_pin && old.master_port == clock.master_port)
+                    continue;
+                const std::string before = master_of(old, true), now = master_of(clock, false);
+                if (!before.empty() && before == now)
+                    continue;
+                auto said = [](const std::string &master) { return master.empty() ? std::string("not known yet") : master; };
+                return fail("STA-SDC-057",
+                            std::format("create_generated_clock: {} would replace generated clock {} on the same source, but their masters aren't the same clock "
+                                        "({}: {}; {}: {}). To keep both, use -add with -master_clock; to replace it, use old_undo_generated_clock {} first",
+                                        clock.name, old.name, clock.name, said(now), old.name, said(before), old.name));
             }
             return {};
         }
@@ -159,21 +227,31 @@ namespace sta::sdc
             if (args.has("-duty_cycle") && !args.has("-multiply_by"))
                 return fail("STA-SDC-031", "create_generated_clock: -duty_cycle needs -multiply_by");
 
-            // The master: -master_clock, else the clock defined on the master pin.
+            // The master: -master_clock, else the clock defined on the master
+            // pin. None is known yet when it is made later, or reaches the pin
+            // through cells: clock propagation finds it (and reports
+            // STA-SRC-003 for several).
+            const le::StaClockData *source = nullptr;
+            std::string several;
             for (le::StaClockId id : context.root().get_sta_mode_clocks(context.mode()))
             {
                 const le::StaClockData &other = *context.root().get_sta_clock(id);
-                const bool named = !clock.master_clock.empty() && other.name == clock.master_clock;
-                const bool on_pin = clock.master_clock.empty() &&
-                                    ((clock.master_pin.id.valid() && std::ranges::find(other.source_pins, clock.master_pin) != other.source_pins.end()) ||
-                                     (clock.master_port.valid() && std::ranges::find(other.source_ports, clock.master_port) != other.source_ports.end()));
-                if (named || on_pin)
-                {
-                    // Left unset (0, empty) when the master isn't known yet.
-                    derive_waveform(clock, other.period, other.waveform);
-                    break;
-                }
+                if (other.name == clock.name || !(clock.master_clock.empty() ? on_master_pin(clock, other) : other.name == clock.master_clock))
+                    continue; // the clock of the same name is about to go
+                several += (source ? ", " : "") + other.name;
+                if (source)
+                    continue;
+                source = &other;
             }
+            if (source && several != source->name)
+                return fail("STA-SDC-056", std::format("create_generated_clock: {} has several possible masters on its -source pin {} ({}). Choose one with "
+                                                       "-master_clock",
+                                                       clock.name, clock.master_object, several));
+            if (auto checked = check_masters(context, clock); !checked)
+                return std::unexpected(checked.error());
+            // Left unset (0, empty) when the master isn't known yet.
+            if (source)
+                derive_waveform(clock, source->period, source->waveform);
             return make_clock(context, clock);
         }
 
