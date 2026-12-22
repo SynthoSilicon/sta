@@ -845,6 +845,9 @@ TEST(Slacks, FollowsEachDependency)
     follows("where a clock goes", sdc("set_sense -type clock -stop_propagation [get_pins r2/CK]"));
     follows("case analysis", sdc("set_case_analysis 0 [get_pins r2/D]"));
     follows("input transitions", sdc("set_input_transition 0.2 [get_ports d]"));
+    follows("a drive", sdc("set_drive 1 [get_ports d]"));
+    follows("a driving cell", sdc("set_driving_cell -lib_cell INV_X1 [get_ports d]"));
+    follows("an ideal network", sdc("set_ideal_network [get_ports d]"));
     follows("transition_lower_pct", [&] { f.option("transition_lower_pct", "20"); });
     follows("transition_upper_pct", [&] { f.option("transition_upper_pct", "80"); });
     follows("clock transition", sdc("set_clock_transition 0.1 b"));
@@ -920,6 +923,10 @@ TEST(Slacks, FollowsEachDependency)
     const Seen ideal = see();
     f.sdc({"set_ideal_latency 0.3 [get_pins r1/D]"});
     expect_near(see().r1[late], ideal.r1[late] - 0.3 * ns);
+    f.undo();
+    EXPECT_TRUE(see() == ideal);
+    f.sdc({"set_ideal_transition 0.3 [get_ports d]"});
+    EXPECT_LT(see().r1[late], ideal.r1[late]);
     f.undo();
     EXPECT_TRUE(see() == ideal);
     f.undo();
