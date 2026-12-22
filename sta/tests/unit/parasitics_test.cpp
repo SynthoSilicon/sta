@@ -149,6 +149,12 @@ TEST(Parasitics, TreeMomentsMatchHandCalculation)
     expect_near_rel(m->m2[1], 4850 * unit2);
     expect_near_rel(m->m2[2], 8850 * unit2);
     expect_near_rel(m->m2[3], 5975 * unit2);
+    // C·m2: 4850, 17700, 17925; m3(1) = 10·40475 = 404750,
+    // m3(2) = 404750 + 20·17700, m3(3) = 404750 + 5·17925 (ohm³·fF³).
+    const double unit3 = fF * fF * fF;
+    expect_near_rel(m->m3[1], 404750 * unit3);
+    expect_near_rel(m->m3[2], 758750 * unit3);
+    expect_near_rel(m->m3[3], 494375 * unit3);
     // The corner's resistance scale scales m1 by s and m2 by s².
     auto scaled = moments(n.nodes, n.resistors(2.0), n.caps, 0);
     ASSERT_TRUE(scaled);
@@ -174,8 +180,10 @@ TEST(Parasitics, MeshSolversMatchTheTreeOnATree)
     {
         expect_near_rel(dense->m1[k], tree->m1[k]);
         expect_near_rel(dense->m2[k], tree->m2[k]);
+        expect_near_rel(dense->m3[k], tree->m3[k]);
         expect_near_rel(cg->m1[k], tree->m1[k], 1e-8);
         expect_near_rel(cg->m2[k], tree->m2[k], 1e-8);
+        expect_near_rel(cg->m3[k], tree->m3[k], 1e-8);
     }
 }
 
@@ -189,6 +197,10 @@ TEST(Parasitics, MeshMomentsMatchADenseSolve)
     for (std::uint32_t k = 0; k < n.nodes; ++k)
         c_m1[k] = n.caps[k] * m1[k];
     const std::vector<double> m2 = reference_solve(n, 0, c_m1);
+    std::vector<double> c_m2(n.nodes);
+    for (std::uint32_t k = 0; k < n.nodes; ++k)
+        c_m2[k] = n.caps[k] * m2[k];
+    const std::vector<double> m3 = reference_solve(n, 0, c_m2);
     for (const MomentOptions &options : {MomentOptions{}, MomentOptions{.dense_limit = 0}})
     {
         auto m = moments(n.nodes, n.resistors(), n.caps, 0, options);
@@ -198,6 +210,7 @@ TEST(Parasitics, MeshMomentsMatchADenseSolve)
         {
             expect_near_rel(m->m1[k], m1[k], 1e-8);
             expect_near_rel(m->m2[k], m2[k], 1e-8);
+            expect_near_rel(m->m3[k], m3[k], 1e-8);
         }
     }
 }
