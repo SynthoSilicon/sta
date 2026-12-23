@@ -318,6 +318,42 @@ TEST(Netlist, EngineRelinksAfterChanges)
     EXPECT_EQ((*relinked)->find_instance("u_out"), none);
 }
 
+// A net an assign joins to another is one flat net with it, found by either
+// name and named by its port; the engine relinks when the join changes.
+TEST(Netlist, AssignedNetsAreOneNet)
+{
+    Fixture f("assigned", "module inner (input i, output o);\n  wire m;\n  INV_X1 u (.A(i), .Z(m));\n  assign o = m;\nendmodule\n"
+                          "module assigned (input a, output x, output y);\n  wire n;\n  inner u1 (.i(a), .o(n));\n"
+                          "  assign x = n;\n  assign y = n;\nendmodule\n");
+    auto linked = f.link();
+    ASSERT_TRUE(linked) << linked.error().text;
+    const FlatNetlist &n = **linked;
+    const Index net = n.find_net("n");
+    ASSERT_NE(net, none);
+    for (const char *name : {"x", "y", "u1/o", "u1/m"})
+        EXPECT_EQ(n.find_net(name), net) << name;
+    EXPECT_TRUE(n.nets()[net].name == "x" || n.nets()[net].name == "y") << n.nets()[net].name;
+    std::vector<std::string> pins;
+    for (Index p : n.nets()[net].pins)
+        pins.push_back(n.pin_name(p));
+    EXPECT_EQ(pins, (std::vector<std::string>{"u1/u/Z", "x", "y"}));
+
+    le::ext::ExtensionContext ctx(f.session.handle(), "sta");
+    auto engine = sta::engine(ctx);
+    const auto same_net = [&]
+    {
+        le::ext::ReadView view = f.session.read();
+        auto now = engine->netlist(view);
+        return now && (*now)->find_net("x") == (*now)->find_net("n");
+    };
+    EXPECT_TRUE(same_net());
+    {
+        le::ext::WriteView view = f.session.write("part x from n");
+        ASSERT_TRUE(view.update_net(view.root().get_net_by_name(f.schematic, "x"), {.joined_to = le::NetId{}}));
+    }
+    EXPECT_FALSE(same_net());
+}
+
 // sta_link's settings are StaAnalysis fields; the defaults make no object.
 TEST(Netlist, LinkSettingsAreSaved)
 {
