@@ -7,9 +7,10 @@ name = "sta"
 
 [layout_engine]
 github = "SynthoSilicon/layout_engine"
-# Unreleased: Net.joined_to and LE-1…LE-15 are not yet in a release. Move back to
+# Unreleased: unset neighbours in NetParasitics, Net.joined_to and LE-1…LE-15
+# are not yet in a release. Move back to
 # version = ">=0.3, <0.4" once 0.3.2 is tagged (plan §6).
-rev = "64753ebee5bdbe37623210512b1b23a817ad90bb"
+rev = "c070f397335ce8ac074dd0b809757be941a7791b"
 allow_unsigned = true
 
 [build]

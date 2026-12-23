@@ -506,3 +506,46 @@ TEST(Parasitics, CouplingsAreMirroredAndDeduplicated)
     // mirrored one) has the same values: neither is dirty.
     EXPECT_TRUE(cache->take_dirty().empty());
 }
+
+// A coupling to neighbours that aren't known, as an estimate before routing
+// gives: scaled as coupling, never taken for another's other side, and its
+// net's alone.
+TEST(Parasitics, CouplingsToUnknownNeighbours)
+{
+    ParasiticsFixture p;
+    auto cache = p.cache();
+    (void)cache->take_dirty();
+    const Index n1 = p.net("n1"), n3 = p.net("n3");
+    const le::NetParasiticsId b = p.objects.at(n3);
+    const auto couple = [&](double femtofarads)
+    {
+        le::ext::WriteView view = p.f.session.write("couple");
+        le::NetParasiticsChanges changes;
+        // Two on one node, and one that n3 has the other side of.
+        changes.cc_node = le::SharedArray<unsigned int>{1, 1, 2, 2};
+        changes.cc_other = std::vector<le::NetParasiticsId>{{}, {}, b, b};
+        changes.cc_other_node = le::SharedArray<unsigned int>{0, 0, 1, 1};
+        changes.cc_farads = le::SharedArray<double>{0.5 * fF, femtofarads * fF, 0.125 * fF, 9 * fF};
+        const auto changed = view.update_net_parasitics(p.objects.at(n1), changes);
+        ASSERT_TRUE(changed) << changed.error();
+    };
+    couple(0.25);
+    cache = p.cache();
+    EXPECT_EQ(cache->take_dirty(), (std::vector<Index>{std::min(n1, n3), std::max(n1, n3)}));
+    const auto rc = cache->find(n1, p.corner);
+    EXPECT_EQ(rc->couplings, (std::vector<Coupling>{{1, {}, 0, 0.5 * fF}, {1, {}, 0, 0.25 * fF}, {2, b, 1, 0.125 * fF}}));
+    EXPECT_EQ(cache->find(n3, p.corner)->couplings.size(), 1u);
+    expect_near_rel(rc->total_capacitance(0.0), 3 * fF);
+    expect_near_rel(rc->total_capacitance(2.0), 3 * fF + 1.75 * fF);
+    // Only its value changes: only its own net is timed again.
+    couple(0.75);
+    cache = p.cache();
+    EXPECT_EQ(cache->take_dirty(), std::vector<Index>{n1});
+    expect_near_rel(cache->find(n1, p.corner)->total_capacitance(1.0), 3 * fF + 1.375 * fF);
+    // And the corner's own scale for coupling.
+    {
+        le::ext::WriteView view = p.f.session.write("scale");
+        ASSERT_TRUE(view.update_rc_corner(p.corner, {.coupling_scale = 3.0}));
+    }
+    expect_near_rel(p.cache()->find(n1, p.corner)->total_capacitance(1.0), 3 * fF + 3 * 1.375 * fF);
+}
