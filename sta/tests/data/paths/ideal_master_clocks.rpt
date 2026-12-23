@@ -1,0 +1,52 @@
+sta_paths -with_master_clocks -from rm -to rb
+Design multiclock, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Path 0
+=================================================================
+Start:    rm/CK
+End:      rb/D
+Clocks:   div2 rise to clk_b rise
+Check:    setup
+Slack:    -0.061 ns
+Scenario: default
+Group:    clk_b
+Status:   fail
+=================================================================
+
+Data path
+=================================================================
+Cell    Wire    Total   Properties                 Reference  Pin
+=================================================================
+0.087   0.000   0.087   rise                       DFF_X1     rm/CK -> Q
+0.082   0.000   0.169   rise                       XOR2_X1    x1/B -> Z
+        0.000   0.169   rise                       DFF_X1     rb/D
+=================================================================
+
+Start clock path
+=================================================================
+Cell    Wire    Total   Properties                 Reference  Pin
+=================================================================
+                0.040   rise, source latency                  clk_a
+        0.000   0.340   rise, ideal latency 0.300  DFF_X1     div/CK
+0.000           0.340   rise                       DFF_X1     div/CK -> Q
+                0.640   rise, ideal latency 0.300  DFF_X1     rm/CK
+=================================================================
+
+End clock path
+=================================================================
+Cell    Wire    Total   Properties                 Reference  Pin
+=================================================================
+                0.000   rise, source latency                  clk_b
+                0.300   rise, ideal latency 0.300  DFF_X1     rb/CK
+=================================================================
+
+Slack
+=================================================================
+   0.500   div2 rise at 4.000 to clk_b rise at 4.500
+  -0.169   data path
+  -0.340   clock skew: 0.300 at end, 0.640 at start
+  -0.051   setup time of end
+  -0.061   slack
+=================================================================
+

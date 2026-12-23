@@ -1,0 +1,40 @@
+sta_paths -list -count 10 -check both -split_by group
+Design reg2reg, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Setup paths in group clk
+==========================================
+Path  Slack  Check  Group  Start       End
+==========================================
+0     0.493  setup  clk    r3/CK rise  out rise
+1     0.685  setup  clk    r1/CK rise  r3/D rise
+2     0.753  setup  clk    b fall      r2/D fall
+3     0.754  setup  clk    a fall      r1/D fall
+==========================================
+
+Setup paths in group **async_default**
+=========================================================
+Path  Slack  Check     Group              Start       End
+=========================================================
+4     0.763  recovery  **async_default**  rst_n fall  r1/RN fall
+5     0.763  recovery  **async_default**  rst_n fall  r3/RN fall
+=========================================================
+
+Hold paths in group clk
+==========================================
+Path  Slack  Check  Group  Start       End
+==========================================
+6     0.103  hold   clk    b fall      r2/D fall
+7     0.108  hold   clk    a fall      r1/D fall
+8     0.113  hold   clk    r1/CK rise  r3/D rise
+9     0.413  hold   clk    r3/CK rise  out fall
+==========================================
+
+Hold paths in group **async_default**
+========================================================
+Path  Slack  Check    Group              Start       End
+========================================================
+10    0.073  removal  **async_default**  rst_n fall  r1/RN fall
+11    0.073  removal  **async_default**  rst_n fall  r3/RN fall
+========================================================
+

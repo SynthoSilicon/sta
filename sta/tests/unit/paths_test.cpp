@@ -713,6 +713,8 @@ TEST(Paths, GivesUpAndSaysSo)
     EXPECT_EQ(find_paths(s, q, nullptr, &log).size(), 1u);
     ASSERT_EQ(log.counts().size(), 1u);
     EXPECT_EQ(log.counts().front().id, "STA-SRC-026");
+    // It names sta_paths' options.
+    EXPECT_NE(log.counts().front().first_text.find("(-distinct_routes, -slack_above)"), std::string::npos) << log.counts().front().first_text;
     // Nothing is missing when what is left is out of range anyway.
     sta::util::MessageLog quiet;
     q.slack_lesser_than = find_paths(s, {.hold = false}).front().slack() + 1e-18;

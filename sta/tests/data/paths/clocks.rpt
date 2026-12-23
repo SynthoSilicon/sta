@@ -1,0 +1,163 @@
+sta_paths -with_clocks -split_by group -check both
+Design reg2reg, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Path 0
+============================================================
+Start:    r3/CK
+End:      out
+Clocks:   clk rise to clk rise
+Check:    setup
+Slack:    0.493 ns
+Scenario: default
+Group:    clk
+Status:   pass
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+0.117   0.000   0.117   rise                  DFFR_X1    r3/CK -> Q
+        0.000   0.117   rise                             out
+============================================================
+
+Start clock path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.050   rise, source latency             clk
+0.050   0.000   0.100   rise                  CKBUF_X1   ckb/A -> Z
+        0.000   0.100   rise                  DFFR_X1    r3/CK
+============================================================
+
+Slack
+============================================================
+   1.000   one period of clk
+  -0.117   data path
+  -0.070   clock skew: 0.030 at end, 0.100 at start
+  -0.020   clock uncertainty
+  -0.300   output delay
+   0.493   slack
+============================================================
+
+Path 1
+============================================================
+Start:    rst_n
+End:      r1/RN
+Clocks:   clk rise to clk rise
+Check:    recovery
+Slack:    0.763 ns
+Scenario: default
+Group:    **async_default**
+Status:   pass
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.000   fall                             rst_n
+        0.000   0.000   fall                  DFFR_X1    r1/RN
+============================================================
+
+End clock path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.030   rise, source latency             clk
+0.050   0.000   0.080   rise                  CKBUF_X1   ckb/A -> Z
+        0.000   0.080   rise                  DFFR_X1    r1/CK
+============================================================
+
+Slack
+============================================================
+   1.000   one period of clk
+   0.000   data path
+  -0.200   input delay
+   0.030   clock skew: 0.080 at end, 0.050 at start
+  -0.020   clock uncertainty
+  -0.047   recovery time of end
+   0.763   slack
+============================================================
+
+Path 2
+============================================================
+Start:    b
+End:      r2/D
+Clocks:   clk rise to clk rise
+Check:    hold
+Slack:    0.103 ns
+Scenario: default
+Group:    clk
+Status:   pass
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.000   fall                             b
+        0.000   0.000   fall                  DFF_X1     r2/D
+============================================================
+
+End clock path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.050   rise, source latency             clk
+0.050   0.000   0.100   rise                  CKBUF_X1   ckb/A -> Z
+        0.000   0.100   rise                  DFF_X1     r2/CK
+============================================================
+
+Slack
+============================================================
+   0.000   same edge of clk
+   0.000   data path
+   0.200   input delay
+  -0.070   clock skew: 0.100 at end, 0.030 at start
+  -0.020   clock uncertainty
+  -0.007   hold time of end
+   0.103   slack
+============================================================
+
+Path 3
+============================================================
+Start:    rst_n
+End:      r1/RN
+Clocks:   clk rise to clk rise
+Check:    removal
+Slack:    0.073 ns
+Scenario: default
+Group:    **async_default**
+Status:   pass
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.000   fall                             rst_n
+        0.000   0.000   fall                  DFFR_X1    r1/RN
+============================================================
+
+End clock path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.050   rise, source latency             clk
+0.050   0.000   0.100   rise                  CKBUF_X1   ckb/A -> Z
+        0.000   0.100   rise                  DFFR_X1    r1/CK
+============================================================
+
+Slack
+============================================================
+   0.000   same edge of clk
+   0.000   data path
+   0.200   input delay
+  -0.070   clock skew: 0.100 at end, 0.030 at start
+  -0.020   clock uncertainty
+  -0.037   removal time of end
+   0.073   slack
+============================================================
+
