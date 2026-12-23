@@ -1899,8 +1899,8 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
 - `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock` build a
   network from the constraints as they stand, on the engine's timing graph.
-- Left to others: case analysis, `set_disable_timing`, `set_sense -type data`, data tags where a clock is
-  used as data, `set_ideal_latency` and clocked input transitions (STA-061); `-dynamic` latency (STA-066).
+- Case analysis and disabled arcs come first (§5.8.3's `ModeArcs`). Left to others: `-dynamic`
+  latency (STA-066).
 
 #### 5.8.3 Arrivals (STA-061)
 
@@ -1920,6 +1920,30 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   An arc whose `when` is false under the constants, or whose input is constant, is
   disabled. Constant pins carry no arrivals.
 - `set_disable_timing` (cell, lib cell, pin, `-from/-to`) disables edges per mode.
+
+How STA-061 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where data goes"
+and "Constants and disabled arcs"):
+- **`search::ModeArcs`** is per mode and comes before clocks and delays: each pin's
+  constant and transitions, and which (in, out) transition pairs each edge passes, in one
+  byte. An arc is judged by its cell's function under the constants (does the output still
+  follow the input, and in which sense), which covers muxes and XORs without
+  `when` conditions. Clocks, clock gates and slews all follow it.
+  `Engine::mode_graph(view, mode)` gives it with the graph to walk: the design's, or a copy levelized again when
+  the mode's own disabled edges break a loop. A constraint edit that changes no arc keeps both.
+- **`search::Arrivals`** is per scenario, on top of `ClockArrivals`, and relative to the
+  launching clock's edge like it. A tag for now is (clock, its edge, whether it is the
+  clock itself as data): the transition is an index of the stored value, clocks' own
+  arrivals stay in `ClockArrivals`, and exception states come with STA-063.
+- Levels run one after the other. Each chunk of a level gathers its own list and they are
+  joined in chunk order, so storage and results don't depend on the thread count.
+- Delays are computed before arrivals, in their own pass (§5.7), not vertex by vertex with them.
+- Preset and clear arcs aren't timed (nor counted in slews): there is no option for it.
+- An input delay that can't be placed in time (no such clock, a reference pin its clock
+  doesn't reach) is an error, not a delay from 0. `-reference_pin` doesn't add latencies.
+- `set_ideal_latency` counts for data arrivals at its pin on ideal nets. SDC doesn't say
+  more: STA's choice, to be verified against another timer.
+- Latch D→Q waits for STA-064: until then paths through an open latch are missing, which
+  STA-062 must say wherever it reports slack in a design with latches.
 
 #### 5.8.4 Checks, relations and required times (STA-062)
 

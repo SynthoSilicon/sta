@@ -90,20 +90,23 @@ namespace sta
         const le::StaCornerData *corner = root.get_sta_corner(s->corner);
         if (!corner)
             return fail("STA-SCN-007", std::format("scenario {} has no corner", s->name));
-        auto timing = graph(view);
-        if (!timing)
-            return std::unexpected(timing.error());
+        auto mode = mode_graph(view, s->mode);
+        if (!mode)
+            return std::unexpected(mode.error());
+        if (!mode->graph)
+            return fail("STA-SCN-007", std::format("scenario {} has no mode", s->name));
         {
             // The graph too: a forced link or another current design makes a
             // new one without a database change.
             std::lock_guard lock(delay_mutex_);
             auto it = delays_.find(scenario.index);
             if (it != delays_.end() && it->second.changes == changes_seen_ && it->second.generation == scenario.generation
-                && &it->second.result->graph() == timing->get())
+                && &it->second.result->graph() == mode->graph.get())
                 return it->second.result;
         }
         delaycalc::Inputs in;
-        in.graph = *timing;
+        in.graph = mode->graph;
+        in.passes = mode->arcs->passes_ptr();
         for (bool late : {false, true})
         {
             auto binding = corner_binding(view, s->corner, late);
@@ -124,7 +127,15 @@ namespace sta
         if (!clocks)
             return std::unexpected(clocks.error());
         if (*clocks)
+        {
             in.clock_slews = (*clocks)->ideal_slews();
+            for (const search::Clock &clock : (*clocks)->clocks())
+                in.starts.insert(in.starts.end(), clock.sources.begin(), clock.sources.end());
+        }
+        for (const sdc::CompiledConstraint *c : in.sdc->of(le::ChangeKlass::StaIoDelay))
+            if (const auto *d = root.get_sta_io_delay(le::StaIoDelayId{c->index, c->generation}); d && !d->output)
+                for (netlist::Index pin : c->targets.pins)
+                    in.starts.push_back(in.graph->vertex(pin, true));
         const auto libs = libraries(root);
         if (auto chosen = model::corner_libraries(*corner, *libs, true))
             in.libraries = *chosen;
@@ -252,14 +263,47 @@ namespace sta
         if (!graph_ || graph_->netlist_ptr() != linked)
         {
             graph_ = graph::TimingGraph::build(std::move(linked));
-            graph_->levelize({}, &messages_);
+            graph_->levelize(); // loops are reported by mode_graph()
         }
         return graph_;
     }
 
-    Result<std::shared_ptr<const search::ClockNetwork>> Engine::clock_network(const le::ReadView &view, le::StaModeId mode)
+    Result<search::ModeGraph> Engine::mode_graph(const le::ReadView &view, le::StaModeId mode)
     {
         auto timing = graph(view);
+        if (!timing)
+            return std::unexpected(timing.error());
+        auto sdc = compiled_sdc(view, mode);
+        if (!sdc)
+            return search::ModeGraph{};
+        {
+            std::lock_guard lock(clock_mutex_);
+            if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc)
+                return it->second.result;
+        }
+        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, &messages_);
+        std::lock_guard lock(clock_mutex_);
+        ModeCache &cache = modes_[mode.index];
+        // Most constraint edits change no arc: keep the graph then.
+        if (cache.base == *timing && cache.result.arcs->same_as(*arcs))
+        {
+            cache.sdc = std::move(sdc);
+            return cache.result;
+        }
+        cache = {*timing, std::move(sdc), search::mode_graph(*timing, std::move(arcs))};
+        if (cache.result.graph != *timing)
+            cache.result.graph->report_loops(messages_);
+        else if (loops_reported_ != *timing)
+        {
+            (*timing)->report_loops(messages_);
+            loops_reported_ = *timing;
+        }
+        return cache.result;
+    }
+
+    Result<std::shared_ptr<const search::ClockNetwork>> Engine::clock_network(const le::ReadView &view, le::StaModeId mode)
+    {
+        auto timing = mode_graph(view, mode);
         if (!timing)
             return std::unexpected(timing.error());
         auto sdc = compiled_sdc(view, mode);
@@ -267,7 +311,7 @@ namespace sta
             return std::shared_ptr<const search::ClockNetwork>();
         {
             std::lock_guard lock(clock_mutex_);
-            if (const auto &cached = clock_networks_[mode.index]; cached && cached->graph_ptr() == *timing && cached->sdc_ptr() == sdc)
+            if (const auto &cached = clock_networks_[mode.index]; cached && cached->graph_ptr() == timing->graph && cached->arcs_ptr() == timing->arcs && cached->sdc_ptr() == sdc)
                 return cached;
         }
         // Built unlocked: a thread waiting in a parallel loop may take on
@@ -295,6 +339,25 @@ namespace sta
         auto built = search::ClockArrivals::run(*network, *delays, &executor_);
         std::lock_guard lock(clock_mutex_);
         return clock_arrivals_[scenario.index] = std::move(built);
+    }
+
+    Result<std::shared_ptr<const search::Arrivals>> Engine::arrivals(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto clocks = clock_arrivals(view, scenario);
+        if (!clocks)
+            return std::unexpected(clocks.error());
+        {
+            // The clock arrivals are new after any database change.
+            std::lock_guard lock(clock_mutex_);
+            if (const auto &cached = arrivals_[scenario.index]; cached && cached->clocks_ptr() == *clocks)
+                return cached;
+        }
+        const search::ArrivalOptions options{.unconstrained = model::options(view.root()).timing_report_unconstrained};
+        auto built = search::Arrivals::run(view.root(), *clocks, options, &executor_, &messages_);
+        if (!built)
+            return std::unexpected(built.error());
+        std::lock_guard lock(clock_mutex_);
+        return arrivals_[scenario.index] = std::move(*built);
     }
 
     Result<std::shared_ptr<const graph::CornerBinding>> Engine::corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late)

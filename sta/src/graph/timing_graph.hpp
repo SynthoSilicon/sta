@@ -145,6 +145,8 @@ namespace sta::graph
         /// arcs, latch D->Q edges, removed edges or those `disabled[edge]`
         /// marks (a user's disable that already breaks a loop wins).
         void levelize(std::span<const std::uint8_t> disabled = {}, util::MessageLog *messages = nullptr);
+        /// @brief Reports each loop_breaks() entry as STA-GRF-005.
+        void report_loops(util::MessageLog &messages) const;
         bool levelized() const { return !level_.empty() || vertices_.empty(); }
         /// @brief Whether levelization walks this edge.
         bool is_delay_edge(EdgeId edge, std::span<const std::uint8_t> disabled = {}) const;
