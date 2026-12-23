@@ -7,9 +7,9 @@ name = "sta"
 
 [layout_engine]
 github = "SynthoSilicon/layout_engine"
-# Unreleased: LE-1…LE-15 are on main but not yet in a release. Move back to
+# Unreleased: Net.joined_to and LE-1…LE-15 are not yet in a release. Move back to
 # version = ">=0.3, <0.4" once 0.3.2 is tagged (plan §6).
-rev = "876664d22505c874f2e57db9fbcaf76cb2b28828"
+rev = "64753ebee5bdbe37623210512b1b23a817ad90bb"
 allow_unsigned = true
 
 [build]
