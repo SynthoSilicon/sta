@@ -44,7 +44,7 @@ namespace
                 return current;
             const auto active = sta::model::active_scenarios(root);
             if (active.empty())
-                return sta::fail("STA-SCN-005", "no scenario is active");
+                return sta::fail("STA-SCN-009", "no scenario is active: use sta_set_active_scenarios");
             return active.front();
         }
         constexpr std::string_view prefix = "sta_scenario:";

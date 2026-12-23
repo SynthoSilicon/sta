@@ -4,12 +4,7 @@
 // data, inferred clock gates, and the SDC queries that follow clocks.
 // Expected delays come from the synthetic library's closed forms.
 
-#include "engine/engine.hpp"
-#include "model/scenario.hpp"
-#include "search/clock_arrivals.hpp"
-#include "search/clock_network.hpp"
-
-#include "sdc_fixture.hpp"
+#include "search_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -25,69 +20,8 @@ namespace
     using namespace sta::search;
     using namespace sta::delaycalc;
     using sta::netlist::Index;
-    using sta::test::SdcFixture;
 
-    constexpr double ns = 1e-9, pf = 1e-12;
-
-    // A closed-form table value: a + b·slew + c·load (ns, pF; slews 20-80 %).
-    struct Linear
-    {
-        double a, b, c;
-        double operator()(double slew, double load) const { return (a + b * slew / ns + c * load / pf) * ns; }
-    };
-    const Linear ckbuf_rise{0.029, 0.23, 2.3}, ckbuf_fall{0.027, 0.18, 1.9}, ckbuf_rise_t{0.016, 0.115, 4.6}, ckbuf_fall_t{0.014, 0.095, 3.6};
-    const Linear inv_rise{0.023, 0.21, 2.1}, inv_fall{0.021, 0.16, 1.7};
-    const Linear dff_rise{0.08, 0.12, 2.2}, dff_fall{0.07, 0.1, 1.8};
-    constexpr double ck_cap = 0.0018 * pf, inv_cap = 0.002 * pf;
-
-    struct Clocks : SdcFixture
-    {
-        le::ext::ExtensionContext ctx{session.handle(), "sta"};
-        std::shared_ptr<sta::Engine> engine = sta::engine(ctx);
-        le::StaScenarioId scenario;
-
-        explicit Clocks(const std::string &design, const std::string &text = {}) : SdcFixture(design, text)
-        {
-            le::ext::WriteView view = session.write("scenarios");
-            scenario = (*sta::model::ensure_scenarios(view)).front();
-        }
-
-        void sdc(std::initializer_list<const char *> commands)
-        {
-            for (const char *command : commands)
-            {
-                auto result = run(command);
-                EXPECT_TRUE(result) << command << ": " << (result ? "" : result.error().text);
-            }
-        }
-
-        std::shared_ptr<const ClockArrivals> arrivals()
-        {
-            le::ext::ReadView view = session.read();
-            auto result = engine->clock_arrivals(view, scenario);
-            EXPECT_TRUE(result) << (result ? "" : result.error().text);
-            return result ? *result : nullptr;
-        }
-
-        std::shared_ptr<const ClockNetwork> network()
-        {
-            le::ext::ReadView view = session.read();
-            return *engine->clock_network(view, mode);
-        }
-
-        std::uint64_t reported(std::string_view id) const
-        {
-            auto c = engine->messages().count(id);
-            return c ? c->count : 0;
-        }
-    };
-
-    sta::graph::VertexId vertex(const ClockNetwork &n, std::string_view pin)
-    {
-        const Index p = n.graph().netlist().find_pin(pin);
-        EXPECT_NE(p, sta::netlist::none) << pin;
-        return n.graph().vertex(p, true);
-    }
+    using namespace sta::test;
 
     const ClockPoint *point(const ClockNetwork &n, std::string_view clock, std::string_view pin)
     {
@@ -107,8 +41,6 @@ namespace
     }
 
     const Clock &clock(const ClockNetwork &n, std::string_view name) { return n.clocks().at(static_cast<std::size_t>(n.clock(name))); }
-
-    void expect_near(double actual, double expected) { EXPECT_NEAR(actual, expected, std::abs(expected) * 1e-9 + 1e-21); }
 
     void expect_waveform(const ClockNetwork &n, std::string_view name, double period, std::vector<double> waveform)
     {
@@ -630,6 +562,32 @@ TEST(ClockNetwork, VirtualClocks)
     expect_near(clock(a->network(), "v").network_latency[late][rise], 0.2 * ns);
 }
 
+// Case analysis on a clock mux's select leaves one clock, so a generated clock
+// behind it needs no -master_clock.
+TEST(ClockNetwork, CaseAnalysisPicksTheMaster)
+{
+    const char *const muxed = R"(
+module muxed (c0, c1, s, d, q);
+  input c0, c1, s, d;
+  output q;
+  wire m, dq;
+  MUX2_X1 mx (.I0(c0), .I1(c1), .S(s), .Z(m));
+  DFF_X1 div (.D(d), .CK(m), .Q(dq));
+  DFF_X1 r (.D(d), .CK(dq), .Q(q));
+endmodule
+)";
+    Clocks f("muxed", muxed);
+    f.sdc({"create_clock -name c0 -period 2 [get_ports c0]", "create_clock -name c1 -period 3 [get_ports c1]", "set_case_analysis 1 [get_ports s]",
+           "create_generated_clock -name g -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]"});
+    auto n = f.network();
+    EXPECT_FALSE(point(*n, "c0", "div/CK"));
+    EXPECT_TRUE(point(*n, "c1", "div/CK"));
+    expect_waveform(*n, "g", 6, {0, 3});
+    EXPECT_EQ(f.reported("STA-SRC-003"), 0u);
+    f.sdc({"set_case_analysis 0 [get_ports s]"});
+    expect_waveform(*f.network(), "g", 4, {0, 2});
+}
+
 TEST(ClockNetwork, SameForAnyThreadCount)
 {
     Clocks f("multiclock");
@@ -640,7 +598,7 @@ TEST(ClockNetwork, SameForAnyThreadCount)
     {
         sta::util::Executor executor(threads);
         le::ext::ReadView view = f.session.read();
-        const auto network = ClockNetwork::build(view.root(), first->network().sdc_ptr(), first->network().graph_ptr(), &executor);
+        const auto network = ClockNetwork::build(view.root(), first->network().sdc_ptr(), {first->network().graph_ptr(), first->network().arcs_ptr()}, &executor);
         const auto again = ClockArrivals::run(network, first->delays_ptr(), &executor);
         for (int c = 0; c < 3; ++c)
         {

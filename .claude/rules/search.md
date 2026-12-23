@@ -2,9 +2,17 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
+  - "sta/tests/unit/{arrivals,mode_arcs,paths,relations,slacks}_test.cpp"
+  - "sta/tests/unit/search_fixture.hpp"
 ---
 
-# Search: clocks
+# Search: disabled arcs, clocks, arrivals, slack
+
+Mode arcs (STA-061, plan §5.8.3): `engine->mode_graph(view, mode)` is what a mode's constants
+and `set_disable_timing` leave of the timing graph (`src/search/mode_arcs.hpp`):
+`passes(edge)`, `disabled`, `check_disabled`, `value(vertex)`. Per-mode code walks its
+`graph`, not `engine->graph(view)`: a mode that breaks a loop itself has its own copy, with
+the same ids.
 
 Clocks (STA-060, plan §5.8.2): `engine->clock_network(view, mode)` is the mode's
 `search::ClockNetwork` (`src/search/clock_network.hpp`): resolved `Clock`s (a generated one's
@@ -13,5 +21,23 @@ for the clocks at a vertex). A `Reach` is a mask of (clock edge, transition here
 `engine->clock_arrivals(view, scenario)` adds delays: `arrival()` is relative to the
 clock's edge (add `waveform[edge]`) and includes an ideal clock's network latency at its
 clock pins; `raw()` doesn't, for data branching off the network. Follow clocks with
-`clock_edge()` and `clock_transitions()`. `sdc::derive_waveform` is the only place a
+`ClockNetwork::edge_kind()` and `transitions()`, which leave out disabled arcs. `sdc::derive_waveform` is the only place a
 generated waveform is worked out. In an SDC command, `context.graph()` is the timing graph.
+
+Arrivals (STA-061): `engine->arrivals(view, scenario)` is the scenario's `search::Arrivals`:
+`at(vertex)` gives one `Arrival` per tag (clock, its edge, clock used as data), relative to
+the clock's edge like clock arrivals. Tests share `tests/unit/search_fixture.hpp`.
+
+Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Slacks`:
+`required()` beside each arrival, `slack(vertex, mm)`, `endpoints()` and `summary()` per path
+group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
+wrong number, when something STA doesn't apply yet would change it: whoever adds
+exceptions, derates or borrowing takes theirs out of `SlackBuilder::check_applied()` or
+`check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
+only in `relations.hpp`.
+
+Paths (STA-067): `find_paths(slacks, query)` in `src/search/paths.hpp` lists the worst paths per
+endpoint and path group. It walks back over `Arrivals::for_each_fanin()`: a new way for data to
+arrive goes there, never only into the arrivals. `ClockArrivals::way()` is a clock's way to a
+pin; a change to how clock arrivals merge has to change it too. `tests/unit/paths_test.cpp`
+compares with a listing of every path.

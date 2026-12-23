@@ -172,10 +172,12 @@ namespace sta::report
             {
                 const Index net = n_.pins()[graph_.vertices()[edge.from].pin].net;
                 line("Net arc: {}", n_.nets()[net].name);
+                bool any = false;
                 for (int rf : {rise, fall})
                 {
                     if (!d_.edge(e).has(mm_, rf, rf))
                         continue;
+                    any = true;
                     line("  {} -> {} {}", n_.pin_name(graph_.vertices()[edge.from].pin), n_.pin_name(graph_.vertices()[edge.to].pin), rf_name(rf));
                     line("    Driver transition: {}", transition(d_.slew(edge.from, mm_, rf), rf));
                     if (d_.ideal(net))
@@ -194,6 +196,8 @@ namespace sta::report
                     line("    Delay: {}", time(d_.edge(e).delay[mm_][rf][rf]));
                     line("    Load transition: {}", transition(d_.edge(e).slew[mm_][rf][rf], rf));
                 }
+                if (!any)
+                    line("  No transition is timed through this arc");
             }
         };
     }

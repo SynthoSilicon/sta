@@ -74,6 +74,34 @@ sta_report_scenarios [-help]
 Prints each scenario (mode, corner, active, analyses), then each corner's libraries,
 process, voltage and temperature.
 
+## Timing
+
+### sta_update_timing
+
+```
+sta_update_timing [-help] [-full] [-scenarios scenarios]
+```
+
+Brings timing up to date in the active scenarios, or only those named (which must be
+active: `STA-SCN-009`): links the design, then works out delays, clock arrivals, data
+arrivals, required times and slack. Only what a change since the last update affects is done again; `-full` links and
+times everything again. With no scenario defined it makes the default one first
+(an undo step). It prints two lines per scenario and returns nothing: what it timed
+(`STA-SRC-018`), then for setup and hold the worst slack, the sum of the negative ones and
+how many endpoints are violated (`STA-SRC-025`). An endpoint counts once, with its worst
+slack. "How slack is worked out" below says what is compared with what.
+
+It gives no slack, but an error, when the number would be wrong because STA doesn't
+apply something yet:
+- a mode with `set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay` or
+  `set_timing_derate` (`STA-SRC-019`; coming with STA-063 and STA-110);
+- data going on through a latch while it is open (`STA-SRC-020`; STA-064).
+
+Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): `set_data_check`,
+clock gating by plain cells and `set_clock_gating_check`, `set_min_pulse_width`, skew and
+no-change checks. The libraries' own minimum pulse width and period checks aren't done either
+(STA-065).
+
 ## Netlist
 
 ### sta_link
@@ -254,7 +282,7 @@ Values are in the mode's units. A command that sets what an earlier one set on t
 same objects with the same qualifiers (`-rise`, `-min`, `-setup`...) replaces it, so
 the mode holds the effective constraints; `get_sta_*`, `update_sta_*` (with the same
 checks) and `delete_sta_*` work on them, with undo. What they mean for clock arrivals is
-under "Where clocks go" below; checks come with STA-062 and STA-065.
+under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 
 | Command | Options |
 |---|---|
@@ -265,7 +293,7 @@ under "Where clocks go" below; checks come with STA-062 and STA-065.
 | `set_clock_transition` | `-rise`, `-fall`, `-min`, `-max`, transition (not negative), clocks |
 | `set_propagated_clock` | clocks, pins, ports |
 | `set_clock_groups` | one of `-asynchronous`, `-logically_exclusive`, `-physically_exclusive`; `-group clocks` (repeated); `-allow_paths` (with `-asynchronous`); `-name` (else `clock_groups_<sequence>`; the same name replaces); `-comment` |
-| `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data`; `-clocks clocks`; pins. `set_clock_sense` is the older name |
+| `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data` (`data` only with `-stop_propagation`, `STA-SDC-039`); `-clocks clocks`; pins. `set_clock_sense` is the older name |
 | `set_ideal_network` | `-no_propagate`, pins, ports, nets |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
 | `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
@@ -303,7 +331,7 @@ SDC leaves some of this to the tool; these are STA's choices.
   defined there and wins over the clock's (elsewhere `STA-SRC-009`). `-dynamic` is
   recorded, not used yet.
 - **Generated clocks.** The master is `-master_clock`, else the clock reaching the
-  `-source` pin; if several do, choose with `-master_clock`: without it the command
+  `-source` pin (case analysis can leave one of a mux's clocks); if several do, choose with `-master_clock`: without it the command
   fails when they are defined on that pin (`STA-SDC-056`), and when they only turn out to reach
   it later, the generated clock has no edges (`STA-SRC-003`, an error). Another generated
   clock on the same source replaces the first if both have the same master; with another
@@ -321,6 +349,93 @@ SDC leaves some of this to the tool; these are STA's choices.
   whose master can't be found (`STA-SRC-001`), or that is its own master through others
   (`STA-SRC-002`), has no edges and times nothing.
 
+#### Where data goes
+
+- **Starts.** Data starts at registers' and latches' outputs, when the clock gets to their
+  clock pin (a latch: when it opens); at ports and pins with an input delay; and where a
+  clock turns into data. With `timing_report_unconstrained`, inputs without an input delay
+  and black boxes' outputs start too, at 0 and with no clock.
+- **What merges.** At each pin STA keeps the earliest and latest rise and fall for each
+  clock edge data was launched by, apart from the clock itself used as data. Slews
+  are the worst of everything that arrives, whichever clock it is from.
+- **Input delays** count from the clock's edge plus its source latency (the worst over
+  its sources) and, for an ideal clock, its network latency: `-source_latency_included` and
+  `-network_latency_included` leave those out. A propagated clock's network latency isn't
+  added: its network ends at the registers inside. With `-reference_pin` the delay counts from when the
+  clock gets to that pin instead; it is an error if it doesn't get there, or if the
+  delay has no `-clock` (`STA-SRC-015`). The port's drive adds its delay. A case that isn't given
+  (`-min` when only `-max` is) isn't timed. On a pin inside the design, an input delay adds
+  a start to what already arrives there. On a pin where a clock is defined it is
+  ignored (`STA-SRC-013`). `-level_sensitive` is recorded, not used yet.
+- **A clock used as data** has computed delays from where it leaves the clock's network, even
+  when the clock is ideal, and no network latency. `set_sense -type data
+  -stop_propagation` ends it at a pin; other data goes on (`STA-SRC-016` when there is no such
+  clock there). Only the clocks leave a pin where a clock is defined.
+- **Not through:** preset and clear arcs, and a latch's `D` to `Q` while it is
+  open (STA-064).
+- **`set_ideal_latency`** adds to data arrivals at that pin, on ideal nets only (elsewhere
+  `STA-SRC-017`).
+
+#### How slack is worked out
+
+- **Endpoints.** Pins with a Liberty setup, hold, recovery or removal check whose clock
+  pin a clock gets to, and ports and pins with an output delay. Setup and recovery take the latest
+  data arrival and the earliest arrival of the capturing clock; hold and removal the earliest data
+  and the latest clock. The library's time is looked up at the data's and the clock's slews, from
+  the corner's late libraries for setup and early ones for hold. A scenario with
+  `setup` or `hold` off leaves those checks out.
+- **Which edges.** Data launched by an edge is caught by the first edge of the capturing
+  clock's kind that comes strictly after it: the setup check uses the closest such pair over the two
+  clocks' common period. For hold, data launched by an edge must not be caught by a capture edge at
+  or before it: the closest such pair counts. One clock and one kind of edge gives one period for
+  setup and 0 for hold. Edges within a millionth of the shorter period are the same edge. When the
+  common period has more edges than `clock_lcm_limit`, only one launch period is
+  looked at, which can miss the closest pair (`STA-SRC-021`).
+- **Output delays** count back from the clock's edge plus the same latencies as an input
+  delay's (`-source_latency_included`, `-network_latency_included`, `-reference_pin`):
+  data must arrive `-max` before it, and no earlier than `-min` before it. Only the
+  cases given are checked. One without `-clock` checks nothing (`STA-SRC-022`).
+  `-level_sensitive` is recorded, not used yet.
+- **`set_clock_uncertainty`** makes both checks tighter. Between two clocks (`-from`, `-to`)
+  it wins over one on a pin, and that over one on the capturing clock; among equals the later
+  command counts. One on a pin holds for the clock pins after it (the largest where
+  several ways meet), but not past a generated clock. `-rise` and `-fall` mean the capturing
+  clock's own edge. Generated clocks don't take their master's.
+- **`set_clock_jitter`** adds to that between edges of the one clock: `-cycle` for
+  edges of the same kind whole cycles apart (so not to the hold check of an edge against
+  itself), `-duty_cycle` for a rising edge against a falling one.
+- **`set_clock_groups`**: clocks in different groups aren't timed against each other, unless
+  `-asynchronous` with `-allow_paths`. A single `-group` is apart from every other clock. A
+  generated clock isn't in its master's group unless you name it.
+- **Latches** are checked at the edge that closes them. When data gets there before the latch
+  opens, the paths before and after it are timed apart, and right; when later, see
+  `STA-SRC-020`.
+- **Path groups.** A path is in its capturing clock's group; recovery and removal checks
+  are in `auto_async`, and integrated clock-gating cells' checks in
+  `auto_clock_gating`. `group_path` isn't applied yet (`STA-SRC-022`).
+- **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack.
+- **Pessimism.** The part of a propagated clock's path that launch and capture share counts late
+  for one and early for the other: `crpr_enabled` isn't applied yet (`STA-SRC-024`), so
+  real slack is the same or better.
+
+#### Constants and disabled arcs
+
+- **Constants** come from `set_case_analysis`, `set_logic_zero`, `set_logic_one` and tie
+  cells, and go forward through the cells' Liberty functions, but not through
+  registers, latches or clock-gating cells. A value you set on a pin replaces the one its
+  driver gives; `set_logic_dc` makes a pin unknown, so a constant stops there. A net with several
+  drivers is constant when all of them that aren't turned off (three-state) agree.
+- **What a constant blocks.** A constant pin has no arrivals, clocks included. An arc
+  is off when its `when` is false, when its output no longer depends on its input (a
+  mux's other data input), or when its three-state output is turned off. An XOR with one input
+  constant keeps one sense. A check with a constant pin or a false `when` is off. Slews
+  through arcs that are off don't count.
+- `rising` and `falling` keep only that transition at the pin.
+- **`set_disable_timing`** on a pin or port turns off every arc and net through it and its
+  checks; on a cell, its arcs and checks, or those `-from` and `-to` name; on a library
+  cell or pin, the same for every such cell, whichever library a corner takes it from.
+- **Loops** that a constant or a disabled arc already breaks aren't broken anywhere else.
+
 ### I/O delays and environment
 
 As for clocks, each command makes objects in its mode (`OBJECTS.md`). Where a
@@ -336,7 +451,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_load` | capacitance, ports or nets; `-min`, `-max`, `-rise`/`-fall` (2.2), `-pin_load`, `-wire_load`, `-subtract_pin_load` (a pin load and a wire load are separate settings) |
 | `set_driving_cell` | ports; `-lib_cell cell` (or `LIB/CELL`; `-cell` is the older name), `-library`, `-pin` (default: the cell's only output), `-from_pin` (must have an arc to `-pin`), `-input_transition_rise`, `-input_transition_fall` (default 0), `-dont_scale`, `-no_design_rule`, `-clock`, `-clock_fall`, `-rise`, `-fall`, `-min`, `-max`. The cell and pins are checked against the loaded libraries (`STA-SDC-042`); `-multiply_by` isn't SDC's and is refused |
 | `set_drive` | resistance, ports; `-rise`, `-fall`, `-min`, `-max` |
-| `set_input_transition` | transition, ports; `-rise`, `-fall`, `-min`, `-max`, `-clock`, `-clock_fall` |
+| `set_input_transition` | transition, ports; `-rise`, `-fall`, `-min`, `-max`, `-clock`, `-clock_fall` (only for arrivals from that clock edge, as for `set_driving_cell`) |
 | `set_fanout_load`, `set_port_fanout_number` | value (an integer for the number), ports |
 | `set_resistance` | resistance, nets; `-min`, `-max` |
 | `set_max_transition` | transition, objects (design, clocks, ports, pins, cells); `-clock_path`, `-data_path`, `-rise`, `-fall` |
@@ -370,7 +485,9 @@ How delay calculation uses these (plan §5.7.2):
     between the transition thresholds `l` and `h` (below).
   - `set_input_transition` gives the slew only.
 
-  The three override each other per case; the latest wins.
+  The three override each other per case; the latest wins. One set with `-clock` counts for
+  arrivals from that clock edge, instead of the one without; the port's slew is the worst
+  of those its input delays and clocks use.
 - **Transitions are measured 10–90 %** by default: the `transition_lower_pct` and
   `transition_upper_pct` options set the measure for every transition you give (and,
   with STA's reports, every one it shows). Libraries' own tables keep their own

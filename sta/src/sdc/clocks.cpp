@@ -4,6 +4,7 @@
 // inconsistencies they refuse, are here and in model/constraints.cpp.
 
 #include "model/analysis.hpp"
+#include "model/constraints.hpp"
 #include "sdc/command_table.hpp"
 #include "sdc/constraint_util.hpp"
 #include "sdc/objects.hpp"
@@ -418,6 +419,8 @@ namespace sta::sdc
             }
             else
                 return fail("STA-SDC-039", "set_sense: give -positive, -negative, -stop_propagation or -pulse");
+            if (auto wrong = model::check_clock_sense(d))
+                return std::unexpected(*wrong);
             auto refs = take(context, args, "pins", {K::pin});
             if (!refs)
                 return std::unexpected(refs.error());

@@ -91,7 +91,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-036` | error | `set_clock_uncertainty` with only one of `-from`/`-to`, with both objects and `-from`/`-to`, or with neither. | Use one form. |
 | `STA-SDC-037` | error | `set_clock_groups` without a kind, without a non-empty group, or with `-allow_paths` not asynchronous. | Fix the options. |
 | `STA-SDC-038` | error | A negative transition, pulse width or borrowing limit, or `set_clock_jitter` without `-cycle` or `-duty_cycle`. | Fix the value. |
-| `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or `set_clock_sense -clock`. | Fix the options. |
+| `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or with `-type data` and anything but `-stop_propagation`; or `set_clock_sense -clock`. | Fix the options. |
 | `STA-SDC-040` | error | The database refused a constraint for another reason (the text says why). | Report it if unexpected. |
 | `STA-SDC-041` | error | `set_input_delay`/`set_output_delay` with `-clock_fall` or `-level_sensitive` but no `-clock`, more than one `-clock`, or a `-reference_pin` that isn't a pin. | Fix the options. |
 | `STA-SDC-042` | error | `set_driving_cell` without `-lib_cell`, with a cell no loaded library has, a `-pin` that isn't an output (or none given for a cell with several outputs), or a `-from_pin` with no arc to it. | Check the cell's pins (`liberty_report`). |
@@ -116,10 +116,11 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios` or `sta_report_delay_calculation` names a scenario that doesn't exist, or no scenario is active to report. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
+| `STA-SCN-009` | error | `sta_update_timing` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
 
 ## PAR: Parasitics
 
@@ -134,8 +135,8 @@ liberty extension's `LIB-<nnn>` messages
 | Id | Severity | When | What to do |
 |---|---|---|---|
 | `STA-GRF-003` | warning | A corner's libraries have no cell of a leaf's name: its arcs are disabled in that corner (once per cell). | Add the library to the corner's link libraries. |
-| `STA-GRF-004` | warning | A corner's cell has no arc matching corner 0's (same from and to pins, `timing_type`, `when` and `timing_sense`): that edge is disabled in that corner (once per cell and arc). | Check that the corners' libraries describe the same cells. |
-| `STA-GRF-005` | warning | A combinational loop (its pins, up to ten, are named) was broken by disabling one edge: the lowest-id edge entering the loop's lowest-id pin from inside it. The same netlist always breaks at the same edge. | Break it where you mean to with `set_disable_timing` (STA-033), which is respected instead. |
+| `STA-GRF-004` | warning | A corner's cell has no arc matching corner 0's (same from and to pins, `timing_type`, `when` and, except for checks, `timing_sense`): that edge is disabled in that corner (once per cell and arc). | Check that the corners' libraries describe the same cells. |
+| `STA-GRF-005` | warning | A combinational loop (its pins, up to ten, are named) was broken by disabling one edge: the lowest-id edge entering the loop's lowest-id pin from inside it. The same netlist always breaks at the same edge. Reported once a mode is timed, unless its constants or disabled arcs break the loop. | Break it where you mean to with `set_disable_timing` (STA-033), which is respected instead. |
 
 ## DLY: Delay calculation
 
@@ -163,3 +164,19 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-008` | error | A generated clock's options give edges that don't increase within one period (usually its `-edge_shift`). It has no waveform. | Fix the shifts or edges. |
 | `STA-SRC-009` | warning | `set_clock_latency -source` on a pin or port where no clock is defined; it is ignored. | Set it on the clock or its source. |
 | `STA-SRC-010` | warning | A pin or port a clock is defined on is no longer in the design. The clock starts at the ones that are left, or goes nowhere when there are none. | Define the clock again on the right pin, or delete it. |
+| `STA-SRC-011` | warning | A `set_case_analysis`, `set_logic_*`, `set_disable_timing`, `set_input_delay`, `set_output_delay` or `set_clock_uncertainty` names objects that are no longer in the design. It counts for the ones that are left. | Set it again on the right objects, or delete it. |
+| `STA-SRC-012` | warning | Case analysis or a tie cell makes the pin a clock is defined on constant: the clock doesn't start there. | Remove the case, or define the clock elsewhere. |
+| `STA-SRC-013` | info | `set_input_delay` on pins where a clock is defined is ignored: the clock says when they switch. | None needed; often from `[all_inputs]`. |
+| `STA-SRC-014` | error | An input or output delay's clock doesn't exist. The scenario isn't timed. | Define the clock, or set the delay again with another. |
+| `STA-SRC-015` | error | An input or output delay's `-reference_pin` isn't reached by its clock or is no longer in the design, or it has no `-clock`. The scenario isn't timed. | Fix `-reference_pin` or `-clock`. |
+| `STA-SRC-016` | warning | `set_sense -type data -stop_propagation` on a pin where none of the clocks it names arrives as data. It stops nothing. | Move it to the clock's way as data, or use `-type clock`. |
+| `STA-SRC-017` | warning | `set_ideal_latency` on a pin that isn't on an ideal network; it is ignored. | Add `set_ideal_network`, or remove it. |
+| `STA-SRC-018` | info | What `sta_update_timing` did in a scenario: its clocks, and how many pins data arrives at. | None needed. |
+| `STA-SRC-019` | error | The mode has timing exceptions (`set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay`) or `set_timing_derate`, which STA doesn't apply yet. Slack that ignored them would be wrong, so none is given; arrival times are. | Wait for STA-063 (exceptions) and STA-110 (derates), or time a mode without them. |
+| `STA-SRC-020` | error | Data arrives at a latch after it opens (or the latch is held open by a constant), so it goes on through it. STA doesn't time that yet, so it gives no slack. | Wait for STA-064, or time a slower clock. |
+| `STA-SRC-021` | warning | Two clocks' periods have no common multiple within `clock_lcm_limit` edges. They are timed by the edges nearest one launch period, which may not be the closest pair. | Usually the clocks are asynchronous: say so with `set_clock_groups`. Else give the periods more digits, or raise `clock_lcm_limit`. |
+| `STA-SRC-022` | warning | What the slack leaves out, because STA doesn't check it yet or because it has no clock. | Give output delays a `-clock`; the checks come with STA-063, STA-064 and STA-065. |
+| `STA-SRC-023` | warning | `set_clock_uncertainty` on a pin no clock gets to; it is ignored. | Set it on a pin of the clock's network, or on the clock. |
+| `STA-SRC-024` | info | `crpr_enabled` is on, but STA doesn't remove clock reconvergence pessimism yet: slack with propagated clocks is the same as or worse than the real one. | None needed. |
+| `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
+| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |

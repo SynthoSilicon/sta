@@ -983,6 +983,69 @@ endmodule
     EXPECT_GT(pi.c_far, 0);
 }
 
+// Arrivals and slack are made of these delays: a wire's resistance moves both
+// by its own delay, they follow a change of it, and RC that can't be timed
+// refuses them, instead of leaving the last ones.
+TEST(RcDelay, ArrivalsAndSlackFollow)
+{
+    RcTiming f;
+    for (const char *command : {"create_clock -name v -period 10", "set_input_delay 1 -clock v [get_ports in]", "set_output_delay 1 -clock v [get_ports out]"})
+        ASSERT_TRUE(f.run(command)) << command;
+    const auto rc = f.wire("n1", "u1/Z", "u2/A", 3, 2000, 18);
+    const auto slacks = [&]
+    {
+        le::ext::ReadView view = f.session.read();
+        return f.engine->slacks(view, f.scenario);
+    };
+    const auto arrival = [&](const sta::search::Slacks &s, std::string_view pin, int rf)
+    {
+        const sta::graph::TimingGraph &graph = s.arrivals().graph();
+        const auto data = s.arrivals().at(graph.vertex(graph.netlist().find_pin(pin)));
+        EXPECT_EQ(data.size(), 1u) << pin;
+        return data.front().v[late][rf];
+    };
+    // Every delay on the way to out, for its late rise and fall.
+    const auto consistent = [&](const sta::search::Slacks &s)
+    {
+        const auto dc = f.calc();
+        near_rel(arrival(s, "u2/A", rise) - arrival(s, "u1/Z", rise), f.edge("u1/Z", "u2/A", *dc).delay[late][rise][rise], 1e-6);
+        const auto out = s.arrivals().graph().vertex(s.arrivals().graph().netlist().find_pin("out"));
+        near_rel(s.slack(out, late), 9 * ns - std::max(arrival(s, "out", rise), arrival(s, "out", fall)), 1e-9);
+        return s.slack(out, late);
+    };
+    const auto before = slacks();
+    ASSERT_TRUE(before) << before.error().text;
+    const double first = consistent(**before);
+
+    const auto resistance = [&](double ohms)
+    {
+        le::NetParasiticsChanges c;
+        c.res_ohms = le::SharedArray<double>{ohms};
+        EXPECT_TRUE(f.session.write("resistance").update_net_parasitics(rc, c));
+    };
+    resistance(6000);
+    const auto after = slacks();
+    ASSERT_TRUE(after);
+    EXPECT_LT(consistent(**after), first - 20 * ps);
+    f.option("wire_delay_model", "elmore");
+    ASSERT_TRUE(slacks());
+    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(consistent(**slacks()), first);
+
+    {
+        le::NetParasiticsChanges c;
+        c.node_count = 3;
+        c.node_pin_index = le::SharedArray<unsigned int>{0u, 2u};
+        EXPECT_TRUE(f.session.write("open").update_net_parasitics(rc, c));
+    }
+    const auto open = slacks();
+    ASSERT_FALSE(open);
+    EXPECT_EQ(open.error().id, "STA-DLY-006");
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(consistent(**slacks()), first);
+}
+
 // wire_delay_model elmore: one pole, whatever the moments say.
 TEST(RcDelay, ElmoreOption)
 {
@@ -1072,6 +1135,12 @@ TEST(RcDelay, ReportShowsTheCalculation)
     const auto lumped = report("u2/Z", "u3/A");
     ASSERT_TRUE(lumped);
     EXPECT_NE(lumped->find("no resistance"), std::string::npos) << *lumped;
+    // Arcs that case analysis turns off, a net's too.
+    ASSERT_TRUE(f.run("set_case_analysis 0 [get_pins u2/A]"));
+    const auto blocked = f.calc();
+    const auto off = sta::report::delay_calculation(*blocked, f.netlist->find_pin("u2/Z"), f.netlist->find_pin("u3/A"), {});
+    ASSERT_TRUE(off);
+    EXPECT_NE(off->find("Net arc: n2\n  No transition is timed through this arc"), std::string::npos) << *off;
     const auto none = report("u1/A", "u3/Z");
     ASSERT_FALSE(none);
     EXPECT_EQ(none.error().id, "STA-DLY-008");
