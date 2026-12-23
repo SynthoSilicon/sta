@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <numeric>
 #include <set>
+#include <tuple>
 
 namespace sta::parasitics
 {
@@ -75,6 +77,27 @@ namespace sta::parasitics
 
     namespace
     {
+        // Leaves the first of those between the same two nodes, since both
+        // nets may give one. One to neighbours that aren't known has no other
+        // side to come from.
+        void drop_repeated(std::vector<Coupling> &couplings)
+        {
+            // A net of many pins may have a hundred thousand: compare only
+            // neighbours in sorted order.
+            const auto ends = [&](std::uint32_t i) { return std::tie(couplings[i].other, couplings[i].node, couplings[i].other_node); };
+            std::vector<std::uint32_t> order(couplings.size());
+            std::ranges::iota(order, 0u);
+            std::ranges::stable_sort(order, {}, ends);
+            std::vector<bool> repeated(couplings.size(), false);
+            for (std::size_t i = 1; i < order.size(); ++i)
+                repeated[order[i]] = couplings[order[i]].other.valid() && ends(order[i]) == ends(order[i - 1]);
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < couplings.size(); ++i)
+                if (!repeated[i])
+                    couplings[kept++] = couplings[i];
+            couplings.resize(kept);
+        }
+
         double scale(const std::optional<double> &value) { return value.value_or(1.0); }
     }
 
@@ -167,13 +190,9 @@ namespace sta::parasitics
             if (netlist::Index pin = netlist_->port(d.node_ports[i].id); pin != netlist::none)
                 rc->pin_nodes.push_back({pin, d.node_port_index[i]});
         std::ranges::sort(rc->pin_nodes);
-        auto add = [&](Coupling c)
-        {
-            if (std::ranges::none_of(rc->couplings, [&](const Coupling &x) { return x.node == c.node && x.other == c.other && x.other_node == c.other_node; }))
-                rc->couplings.push_back(c);
-        };
+        rc->couplings.reserve(d.cc_node.size());
         for (std::size_t i = 0; i < d.cc_node.size(); ++i)
-            add({d.cc_node[i], d.cc_other[i], d.cc_other_node[i], d.cc_farads[i]});
+            rc->couplings.push_back({d.cc_node[i], d.cc_other[i], d.cc_other_node[i], d.cc_farads[i]});
         if (auto in = incoming_.find(object.id.index); in != incoming_.end())
         {
             std::vector<std::uint32_t> referrers = in->second;
@@ -184,9 +203,10 @@ namespace sta::parasitics
                 const le::NetParasiticsData &o = *root.get_net_parasitics(from.id);
                 for (std::size_t i = 0; i < o.cc_node.size(); ++i)
                     if (o.cc_other[i] == object.id)
-                        add({o.cc_other_node[i], from.id, o.cc_node[i], o.cc_farads[i]});
+                        rc->couplings.push_back({o.cc_other_node[i], from.id, o.cc_node[i], o.cc_farads[i]});
             }
         }
+        drop_repeated(rc->couplings);
         if (d.c1 && d.r && d.c2)
             rc->reduced = PiModel{.c_near = *d.c1 * corner.scales.c, .r = *d.r * corner.scales.r, .c_far = *d.c2 * corner.scales.c};
         return rc;
