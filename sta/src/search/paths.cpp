@@ -186,6 +186,8 @@ namespace sta::search
                 const auto way = clocks_.way(tag.clock, f.point, f.mm, tag.edge, f.from_rf);
                 return !way.empty() && query_.from->has(clocks_.network().points(tag.clock)[static_cast<std::size_t>(way.front().point)].vertex, way.front().rf);
             }
+            // -from names the output `v` a register launches this path through.
+            bool starts_through(const Fanin &f, VertexId v) const { return query_.from && f.kind == Fanin::Kind::launch && query_.from->has_output(v, f.rf); }
 
             // Calls fn(fanin, matched before v, matched at v) for every way into
             // `v` that the query lets through, but for data without the arrival.
@@ -203,10 +205,12 @@ namespace sta::search
                                                  fn(f, k, meet(k, v, f.rf));
                                              return;
                                          }
-                                         if (!starts_from(f, v))
+                                         const bool at_start = starts_from(f, v);
+                                         if (!at_start && !starts_through(f, v))
                                              return;
+                                         // From an output, the clock pin before it isn't on the way.
                                          const VertexId start = start_of(f, v);
-                                         const int k = start == v ? 0 : meet(0, start, f.from_rf);
+                                         const int k = start == v || !at_start ? 0 : meet(0, start, f.from_rf);
                                          fn(f, k, meet(k, v, f.rf));
                                      });
             }

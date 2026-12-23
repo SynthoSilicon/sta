@@ -226,23 +226,14 @@ namespace sta::search
             return launches;
         }
 
-        // A register's or latch's output: a clock launches data there.
-        bool launch_output(netlist::Index p) const
-        {
-            bool launched = false;
-            graph_.for_each_in(graph_.vertex(p, true), [&](EdgeId e) { launched |= clock_edge(graph_, e) == ClockEdge::sequential; });
-            return launched;
-        }
-
         // -from naming a register's or latch's output: the paths launched there
         // that leave through it, from the clock pin on. A cell's outputs don't
         // count: the cell stands for its clock pin.
         void outputs(const Exception &e, const sdc::CompiledTargets &t, Exceptions::Hit hit)
         {
             for (const netlist::Index p : t.pins)
-                if (launch_output(p))
+                if (const VertexId v = graph_.vertex(p, true); launch_output(graph_, v))
                 {
-                    const VertexId v = graph_.vertex(p, true);
                     out_.flags_[v] |= Exceptions::output_flag;
                     out_.outputs_[v].push_back(hit);
                     // Starting at the output instead would leave out the launch
@@ -281,7 +272,7 @@ namespace sta::search
             const bool from = std::string_view(flag) == "-from";
             std::vector<std::pair<std::string, std::string>> wrong; // and what to do
             for (const netlist::Index p : t.pins)
-                if (!pin(p) && !(from && launch_output(p)))
+                if (!pin(p) && !(from && launch_output(graph_, graph_.vertex(p, true))))
                     wrong.emplace_back(n_.pin_name(p), hint(n_.pins()[p].is_port() ? netlist::none : n_.pins()[p].instance, from));
             // A hierarchical cell stands for the cells in it, not all of which count.
             if (!t.blocks)

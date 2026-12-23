@@ -651,7 +651,9 @@ gives an error instead of slack, so does this.
 Objects are tokens (`[get_pins u1/Z]`, `sta_clock:func/CLK`) or full names. A name is looked
 up as a clock (not in `-through`), a port or pin, a cell, a hierarchical cell, then a net
 (only in `-through`). `-from` takes startpoints: a register's clock pin or the register
-itself, an input port, or the launching clock. `-to` takes endpoints: a data pin or its cell,
+itself, an input port, or the launching clock. A register's or latch's output there means the paths
+launched through it, as in the timing exceptions; they are still shown from the clock pin on.
+`-to` takes endpoints: a data pin or its cell,
 an output port, or the capturing clock. A hierarchical cell there means the cells in it. An
 object that doesn't exist is an error (`STA-RPT-003`), not an empty report.
 
