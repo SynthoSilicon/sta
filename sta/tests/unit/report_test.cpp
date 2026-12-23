@@ -388,6 +388,29 @@ TEST(ReportTiming, WireResistance)
     EXPECT_GT(delays->slew(to, late, rf), delays->slew(from, late, rf));
 }
 
+// A register's output in -from: its paths through there, shown from the clock pin.
+TEST(ReportTiming, FromAnOutput)
+{
+    Reports f("reg2reg");
+    constrain_reg2reg(f);
+    auto paths = [&](std::vector<std::string> args)
+    {
+        const std::string text = f.report(args);
+        return text.substr(text.find("Startpoint"));
+    };
+    const std::string from_q = paths({"-from", "r1/Q", "-to", "r3/D"});
+    EXPECT_NE(from_q.find("\nr1/CK (DFFR_X1) "), std::string::npos) << from_q;
+    EXPECT_EQ(from_q, paths({"-from", "r1/CK", "-to", "r3/D"}));
+    EXPECT_NE(paths({"-fall_from", "r1/Q", "-to", "r3/D"}).find("r1/Q (DFFR_X1)"), std::string::npos);
+    EXPECT_NE(paths({"-fall_from", "r1/Q", "-to", "r3/D"}), paths({"-rise_from", "r1/Q", "-to", "r3/D"}));
+    // Not a pin further on, nor another register's.
+    EXPECT_NE(f.report({"-from", "g1/Z"}).find("No constrained path matches."), std::string::npos);
+    EXPECT_NE(f.report({"-from", "r3/Q", "-to", "r3/D"}).find("No constrained path matches."), std::string::npos);
+    Reports g("latchy");
+    g.sdc({"create_clock -name clk -period 4 [get_ports clk]"});
+    EXPECT_NE(g.report({"-from", "la/Q"}).find("Endpoint:   lb "), std::string::npos);
+}
+
 TEST(ReportTiming, Violations)
 {
     Reports f("reg2reg");

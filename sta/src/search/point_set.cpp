@@ -2,6 +2,13 @@
 
 namespace sta::search
 {
+    bool launch_output(const graph::TimingGraph &graph, graph::VertexId v)
+    {
+        bool launched = false;
+        graph.for_each_in(v, [&](graph::EdgeId e) { launched |= clock_edge(graph, e) == ClockEdge::sequential; });
+        return launched;
+    }
+
     PointSet PointSet::of(const ClockNetwork &network, const sdc::CompiledTargets &targets, le::StaRiseFall rf)
     {
         const std::uint8_t mask = rf_mask(rf);
@@ -13,6 +20,12 @@ namespace sta::search
                                out.vertices.resize(graph.vertices().size());
                                out.vertices[v] |= mask;
                            });
+        for (const netlist::Index p : targets.pins)
+            if (const graph::VertexId v = graph.vertex(p, true); launch_output(graph, v))
+            {
+                out.outputs.resize(graph.vertices().size());
+                out.outputs[v] |= mask;
+            }
         for (const std::string &name : targets.clocks)
             if (const int c = network.clock(name); c >= 0)
             {

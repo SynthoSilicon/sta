@@ -143,17 +143,8 @@ endmodule
         bool ignore = false;
         std::string group;
         PathQuery points;
-        // -from a register's output: the paths its clock pin launches through it.
-        std::optional<PointSet> output;
         int score = 0;
         std::string command;
-
-        bool covers(const Whole &w) const
-        {
-            if (output && !(w.points.size() > 1 && w.launched && output->has(w.points[1].v, w.points[1].rf)))
-                return false;
-            return matches(w, points);
-        }
     };
 
     struct End
@@ -168,7 +159,7 @@ endmodule
     {
         if (from.object)
         {
-            (from.object->sdc.ends_with("/Q]") ? r.output : r.points.from) = f.set(from.object->targets, from.rf);
+            r.points.from = f.set(from.object->targets, from.rf);
             r.command += std::format(" {}from {}", edge(from.rf), from.object->sdc);
             r.score += from.object->targets.clocks.empty() ? 16 : 2;
         }
@@ -195,7 +186,7 @@ endmodule
         {
             const Rule *out = nullptr;
             for (const Rule &r : rules) // the later wins a tie
-                if (wanted(r) && (r.rf == RF::BOTH || (r.rf == RF::RISE) == (w.check.rf == rise)) && r.covers(w) && (!out || r.score >= out->score))
+                if (wanted(r) && (r.rf == RF::BOTH || (r.rf == RF::RISE) == (w.check.rf == rise)) && matches(w, r.points) && (!out || r.score >= out->score))
                     out = &r;
             return out;
         };

@@ -160,6 +160,12 @@ TEST(Paths, Filters)
     other.clocks = {"other"};
 
     EXPECT_GT(both({.from = f.set({"r1/CK"})}, "from a clock pin"), 0u);
+    EXPECT_GT(both({.from = f.set({"r1/Q"})}, "from a register's output"), 0u);
+    EXPECT_GT(both({.from = f.set({"r1/Q"}, FALL)}, "from a register's falling output"), 0u);
+    EXPECT_GT(both({.from = f.set({"r1/Q", "r2/CK", "b"})}, "from an output, a clock pin and an input"), 0u);
+    EXPECT_GT(both({.from = f.set({"r1/Q"}), .through = {f.set({"r1/Q"}), f.set({"g1/A"})}, .to = f.set({"r3/D"})}, "from and through an output"), 0u);
+    EXPECT_EQ(both({.from = f.set({"r1/Q"}), .through = {f.set({"r1/CK"})}}, "from an output through the clock pin before it"), 0u);
+    EXPECT_GT(both({.from = f.set({"r1/CK", "r1/Q"}), .through = {f.set({"r1/CK"})}}, "from both through the clock pin"), 0u);
     EXPECT_GT(both({.from = f.set({"a", "b"})}, "from inputs"), 0u);
     EXPECT_GT(both({.from = f.set({"a"}, FALL)}, "from a falling input"), 0u);
     EXPECT_EQ(both({.from = f.set({"b"}, FALL)}, "from an input that only rises"), 0u);
@@ -439,7 +445,7 @@ TEST(Paths, RandomDesigns)
         {
             PathQuery q{.through = {some(), some()}, .max_paths = 1 + pick(40), .nworst = 1 + pick(12)};
             if (i % 2)
-                q.from = f.set({"a", "ck", "r1/CK"});
+                q.from = seed % 2 ? f.set({"a", "ck", "r1/CK"}) : f.set({"a", "r1/Q"});
             compare(f, all, q, std::format("filtered {}", i));
             q.max_paths = q.nworst = every;
             compare(f, all, q, std::format("filtered {}, all", i));

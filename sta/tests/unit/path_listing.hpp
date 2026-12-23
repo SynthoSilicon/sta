@@ -154,13 +154,18 @@ namespace sta::test
     {
         const Tag launch = Arrivals::tag(w.check.launch);
         const Point &start = w.points.front();
+        // From a register's output on, for one named as such.
+        std::size_t at = 0;
         if (q.from && !q.from->has(start.v, start.rf) && !q.from->has_clock(launch.clock, launch.edge) &&
             !(w.source.v != sta::graph::none && (q.from->has(w.source.v, launch.edge))))
-            return false;
+        {
+            if (!w.launched || !q.from->has_output(w.points[1].v, w.points[1].rf))
+                return false;
+            at = 1;
+        }
         if (q.to && !q.to->has(w.points.back().v, w.points.back().rf) && !q.to->has_clock(w.check.clock, w.check.clock_edge))
             return false;
         // Some way of picking a point for each set, in order.
-        std::size_t at = 0;
         for (const PointSet &t : q.through)
         {
             while (at < w.points.size() && !t.has(w.points[at].v, w.points[at].rf))
