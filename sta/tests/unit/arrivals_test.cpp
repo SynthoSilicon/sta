@@ -492,6 +492,121 @@ endmodule
     EXPECT_EQ(tags(*f.data(), "a"), 0u);
 }
 
+// timing_enable_preset_clear_arcs: off, a reset counts neither in when Q
+// arrives nor in its slew; on, in both.
+TEST(Arrivals, PresetAndClearArcs)
+{
+    const Linear clear_fall{0.06, 0.1, 1.9};
+    const double load = nand_a + aoi_b, slow = 0.3 * ns; // 0.4 ns from 10 to 90 %
+    Data f("reg2reg");
+    f.sdc({"create_clock -name clk -period 5 [get_ports clk]", "set_input_transition 0.4 [get_ports rst_n]"});
+    auto option = [&](const char *value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", value));
+    };
+    // Q's arrival, and its slew in the library's terms.
+    auto q = [&](int mm, int rf)
+    {
+        const auto a = f.data();
+        return Walk{at(*a, "clk", "r1/Q", mm, rf), a->clocks().delays_ptr()->slew(vertex(a->clocks().network(), "r1/Q"), mm, rf) * 0.6};
+    };
+    auto expect = [&](int mm, int rf, double time, double slew)
+    {
+        const Walk w = q(mm, rf);
+        expect_near(w.time, time);
+        expect_near(w.slew, slew);
+    };
+    const double launched = dffr_fall(0, load), own = dff_fall_t(0, load), cleared = 0.2 * ns + clear_fall(slow, load), worse = dff_fall_t(slow, load);
+    auto off = [&]
+    {
+        for (int mm : {early, late})
+        {
+            expect(mm, fall, launched, own);
+            expect(mm, rise, dffr_rise(0, load), dff_rise_t(0, load));
+        }
+    };
+    off();
+    // A reset with no input delay has no arrival to pass on, but has a slew.
+    option("true");
+    expect(late, fall, launched, worse);
+    expect(early, fall, launched, own);
+    expect(late, rise, dffr_rise(0, load), dff_rise_t(0, load));
+    f.sdc({"set_input_delay 0.2 -clock clk [get_ports rst_n]"});
+    auto on = [&]
+    {
+        expect(late, fall, cleared, worse);
+        expect(early, fall, launched, own);
+        expect(late, rise, dffr_rise(0, load), dff_rise_t(0, load));
+        // And on from there.
+        expect_near(at(*f.data(), "clk", "g1/Z", late, rise), cleared + nand_a_rise(worse, aoi_a1));
+    };
+    on();
+    option("false");
+    off();
+    ASSERT_TRUE(f.session.write().undo());
+    on();
+    ASSERT_TRUE(f.session.write().redo());
+    off();
+    ASSERT_TRUE(f.session.write().undo());
+    // Not when the reset never switches.
+    f.sdc({"set_case_analysis 1 [get_ports rst_n]"});
+    off();
+    ASSERT_TRUE(f.session.write().undo());
+
+    // Saved with the design.
+    const auto path = std::filesystem::temp_directory_path() / std::format("sta_clears_{}.led", getpid());
+    ASSERT_TRUE(f.session.write().write_db(path.string()));
+    le::Session reopened;
+    le::ext::WriteView view = reopened.write("reopen");
+    const auto read = view.read_db(path.string());
+    std::filesystem::remove(path);
+    ASSERT_TRUE(read) << read.error();
+    EXPECT_TRUE(sta::model::options(view.root()).timing_enable_preset_clear_arcs);
+}
+
+// A preset arc makes Q rise.
+TEST(Arrivals, PresetArc)
+{
+    const std::string lib = R"(library (presets) {
+  time_unit : "1ns"; capacitive_load_unit (1, pf);
+  lu_table_template (t) { variable_1 : total_output_net_capacitance; index_1 ("0.0, 1.0"); }
+  cell (DFFS_T) {
+    ff (IQ, IQN) { next_state : "D"; clocked_on : "CK"; preset : "!SN"; }
+    pin (D) { direction : input; capacitance : 0.001; }
+    pin (CK) { direction : input; capacitance : 0.001; clock : true; }
+    pin (SN) { direction : input; capacitance : 0.001; }
+    pin (Q) { direction : output; function : "IQ";
+      timing () { related_pin : "CK"; timing_type : rising_edge; cell_rise (t) { values ("0.1, 0.2"); } cell_fall (t) { values ("0.1, 0.2"); }
+        rise_transition (t) { values ("0.01, 0.02"); } fall_transition (t) { values ("0.01, 0.02"); } }
+      timing () { related_pin : "SN"; timing_type : preset; timing_sense : negative_unate; cell_rise (t) { values ("0.4, 0.5"); }
+        rise_transition (t) { values ("0.03, 0.04"); } }
+    }
+  }
+})";
+    Data f("preset", R"(
+module DFFS_T (D, CK, SN, Q);
+  input D, CK, SN;
+  output Q;
+endmodule
+module preset (clk, d, sn, q);
+  input clk, d, sn;
+  output q;
+  DFFS_T r (.D(d), .CK(clk), .SN(sn), .Q(q));
+endmodule
+)",
+           {lib});
+    f.sdc({"create_clock -name clk -period 5 [get_ports clk]", "set_input_delay 1 -clock clk [get_ports sn]"});
+    expect_near(at(*f.data(), "clk", "q", late, rise), 0.1 * ns);
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", "true"));
+    }
+    expect_near(at(*f.data(), "clk", "q", late, rise), 1.4 * ns);
+    expect_near(at(*f.data(), "clk", "q", early, rise), 0.1 * ns);
+    expect_near(at(*f.data(), "clk", "q", late, fall), 0.1 * ns);
+}
+
 // Wide enough for several chunks a level.
 TEST(Arrivals, SameForAnyThreadCount)
 {

@@ -1040,6 +1040,20 @@ TEST(Slacks, FollowsTheRest)
     t.undo();
     EXPECT_NE(slack(*t.slacks(), "out", late), none);
 
+    // Slack through a register's reset, back to the reset itself.
+    Timed c("reg2reg");
+    c.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_input_delay 0.6 -clock clk [get_ports rst_n]"});
+    auto through = [](const Slacks &s, std::string_view pin) { return s.slack(load(s, pin), late); };
+    const double d = slack(*c.slacks(), "r3/D", late), reset = through(*c.slacks(), "r1/RN");
+    c.option("timing_enable_preset_clear_arcs", "true");
+    const auto cleared = c.slacks();
+    EXPECT_LT(slack(*cleared, "r3/D", late), d);
+    EXPECT_LT(through(*cleared, "r1/RN"), reset);
+    expect_near(through(*cleared, "r1/RN"), slack(*cleared, "r3/D", late));
+    c.undo();
+    EXPECT_EQ(slack(*c.slacks(), "r3/D", late), d);
+    EXPECT_EQ(through(*c.slacks(), "r1/RN"), reset);
+
     Timed o("outer", R"(
 module inner (a, z);
   input a;

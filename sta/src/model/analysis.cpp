@@ -99,6 +99,7 @@ namespace sta::model
                 range(field<STA_FIELD(table_extrapolation_warn)>("table_extrapolation_warn", K::number, "0.25"), 0),
                 range(field<STA_FIELD(coupling_cap_factor)>("coupling_cap_factor", K::number, "1.0"), 0),
                 boolean(field<STA_FIELD(timing_disable_tristate_arcs)>("timing_disable_tristate_arcs", K::boolean, "False")),
+                boolean(field<STA_FIELD(timing_enable_preset_clear_arcs)>("timing_enable_preset_clear_arcs", K::boolean, "False")),
                 range(field<STA_FIELD(transition_lower_pct)>("transition_lower_pct", K::number, "10.0"), 0, 100, true),
                 range(field<STA_FIELD(transition_upper_pct)>("transition_upper_pct", K::number, "90.0"), 0, 100),
                 boolean(field<STA_FIELD(liberty_k_factor_scaling)>("liberty_k_factor_scaling", K::boolean, "False")),

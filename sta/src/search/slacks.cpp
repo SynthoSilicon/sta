@@ -709,7 +709,8 @@ namespace sta::search
                                 [&](EdgeId e)
                                 {
                                     const VertexId to = graph_.edges()[e].to;
-                                    if (network_.edge_kind(e) != ClockEdge::combinational || data_.defines_clock(to))
+                                    const ClockEdge kind = network_.edge_kind(e);
+                                    if ((kind != ClockEdge::combinational && kind != ClockEdge::preset_clear) || data_.defines_clock(to))
                                         return;
                                     const delaycalc::EdgeTiming &timing = clocks_.delays_ptr()->edge(e);
                                     const Cases *ideal = data_.ideal_latency(to);
