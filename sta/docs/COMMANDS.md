@@ -114,12 +114,12 @@ sta_paths [-help]
     [-slack_below time] [-slack_above time]
     [-layout full|with_clocks|with_master_clocks|short|end|summary]
     [-split_nets] [-split_nets] [-columns] [-capacitance] [-columns]
-    [-order group|slack] [-digits n] [-wide]
+    [-split_by] [-split_by] [-digits n] [-wide]
     [-file name [-append]]
 ```
 
-Brings timing up to date and prints the worst paths of the active scenarios. By default
-that is the worst setup path of each path group. Returns nothing. Where `sta_update_timing`
+Brings timing up to date and prints the worst paths of the active scenarios, worst first. By
+default that is the one worst setup path over all of them. Returns nothing. Where `sta_update_timing`
 gives an error instead of slack, so does this.
 
 **Which paths**
@@ -131,8 +131,8 @@ gives an error instead of slack, so does this.
 | `-check` | `max` (setup and recovery, the default), `min` (hold and removal) or `min_max`. A scenario that is off for setup or hold has no such paths. |
 | `-group` | Only these path groups: the capturing clock's name, or `auto_async` for recovery and removal, `auto_clock_gating` for clock gating cells. |
 | `-scenarios` | Only these active scenarios. |
-| `-count` | The most paths in each path group, for each delay type. Default: `-per_endpoint`. |
-| `-per_endpoint` | The most paths to each endpoint. Default 1. |
+| `-count` | The most paths in each list (below); by default there is one list. Default: `-per_endpoint`. |
+| `-per_endpoint` | The most paths to each endpoint in a list. Default 1. |
 | `-distinct_routes` | Of paths over the same pins with other transitions, only the worst. |
 | `-slack_below`, `-slack_above` | Only paths with slack below or above this. |
 
@@ -143,9 +143,19 @@ itself, an input port, or the launching clock. `-to` takes endpoints: a data pin
 an output port, or the capturing clock. A hierarchical cell there means the cells in it. An
 object that doesn't exist is an error (`STA-RPT-003`), not an empty report.
 
-With several scenarios, the paths are the worst of all of them together: `-count` and
-`-per_endpoint` count over them all, path groups of the same name are one, and each path says which
-scenario it is from.
+The paths are one list over all the active scenarios and path groups, ordered by slack, and each
+says which scenario and group it is from. `-split_by` and `-split_by` split it into lists
+of their own. `-count` and `-per_endpoint` count in each list:
+
+| | `-count N` gives |
+|---|---|
+| (neither) | the N worst paths of all |
+| `-split_by` | N per path group, over all scenarios; groups of the same name are one |
+| `-split_by` | N per scenario, over all its path groups |
+| both | N per path group in each scenario |
+
+Setup and hold paths (`-check min_max`) are always lists of their own. With `-split_by`, a
+scenario with no paths to list says so.
 
 **What is shown**
 
@@ -171,7 +181,7 @@ is the one before it plus its `Incr`. `r` or `f` after `Path` is the pin's trans
 after `Incr` says that the delay goes over a net with RC. `slack: pass` is zero or more. A
 violation too small for the digits shown says "less than the digits shown".
 
-`-order slack` lists the groups together, worst first. `-digits` (0 to 15) is by
+`-digits` (0 to 15) is by
 default the option `report_significant_digits`. A name too long for its column has a line of
 its own, unless `-wide`. `-file` writes the report to a file instead of printing it, and
 `-append` adds it to the end of that file; when the command fails, the file is left as it was.
@@ -188,7 +198,8 @@ Not yet: `-columns`, `-columns`, `-pba_mode` and `-paths` are errors
 sta_paths
 sta_paths -check min -count 10 -slack_below 0
 sta_paths -from [get_ports in*] -to u_core/r1 -layout with_clocks -split_nets -capacitance
-sta_paths -layout summary -count 100 -order slack -file worst.rpt
+sta_paths -layout summary -count 100 -file worst.rpt
+sta_paths -layout summary -count 10 -split_by -split_by
 ```
 
 ## Netlist

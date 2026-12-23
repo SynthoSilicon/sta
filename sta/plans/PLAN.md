@@ -2570,7 +2570,7 @@ Options: `-from/-rise_from/-fall_from`, `-through/-rise_through/-fall_through`
 (repeatable), `-to/-rise_to/-fall_to`, `-check max|min|min_max`, `-group`,
 `-count`, `-per_endpoint`, `-distinct_routes`, `-layout full|with_clocks|with_master_clocks|end|summary|short`,
 `-split_nets`, `-split_nets`, `-columns`, `-capacitance`, `-columns`,
-`-columns`, `-columns`, `-digits`, `-order group|slack`, `-scenarios`,
+`-columns`, `-columns`, `-digits`, `-split_by`, `-split_by`, `-scenarios`,
 `-slack_below`, `-slack_above`, `-pba_mode`, `-wide`, `-file`,
 `-append`, `-paths $paths` (path objects, e.g. `[get_sta_timing_paths -filter {.slack < 0}]`).
 
@@ -2630,7 +2630,9 @@ sub-column's part of the invariant is tested by the issue that adds it; STA-070 
 the increments add up to the arrival and required times. Unconstrained paths come with
 STA-071. Units are the mode's `set_units` where it chose other than the defaults, else the
 session's: Layout Engine has units of its own that `set_units` doesn't change.
-`-count` defaults to `-per_endpoint`, and both count over all the scenarios reported.
+`-count` defaults to `-per_endpoint`, and both count in each
+list. There is one, over all scenarios and path groups and ordered by slack, unless
+`-split_by` or `-split_by` splits it (decided in review; other timers list per group).
 
 #### 5.13.3 Other reports (STA-071)
 
