@@ -235,6 +235,7 @@ namespace sta::search
                                            switch (network_.edge_kind(e))
                                            {
                                            case ClockEdge::none:
+                                           case ClockEdge::preset_clear:
                                                return;
                                            case ClockEdge::combinational:
                                                // Only the end isn't a point of the master's.
@@ -321,7 +322,8 @@ namespace sta::search
                                        {
                                            const auto it = all.find(graph_.edges()[e].from);
                                            const ClockEdge kind = network_.edge_kind(e);
-                                           if (found || it == all.end() || kind == ClockEdge::none || (kind == ClockEdge::sequential && !registered))
+                                           if (found || it == all.end() || kind == ClockEdge::none || kind == ClockEdge::preset_clear ||
+                                               (kind == ClockEdge::sequential && !registered))
                                                return;
                                            const State &u = it->second;
                                            const delaycalc::Transitions t = network_.transitions(e);

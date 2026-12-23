@@ -213,6 +213,13 @@ endmodule
              f.sdc({"set_drive 1 [get_ports clk_a]", "set_input_transition 0.1 [get_ports clk_b]", "set_clock_latency -source -late 0.4 div2",
                     "set_input_delay 0.1 -clock clk_a -reference_pin [get_pins ra/CK] [get_ports d]"});
          }},
+        // Through the registers' resets.
+        {"reg2reg", "",
+         [](Reports &f)
+         {
+             constrain_reg2reg(f);
+             f.option("timing_enable_preset_clear_arcs", "true");
+         }},
         // Clocks that are data from their ports on, one edge or the other.
         {"asdata", as_data,
          [](Reports &f)

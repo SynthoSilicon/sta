@@ -27,8 +27,9 @@ namespace sta::search
     class ModeArcsBuilder
     {
     public:
-        ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, util::MessageLog *messages, ModeArcs &out)
-            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), messages_(messages), out_(out)
+        ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, util::MessageLog *messages, bool preset_clear,
+                        ModeArcs &out)
+            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), messages_(messages), preset_clear_(preset_clear), out_(out)
         {
         }
 
@@ -54,6 +55,7 @@ namespace sta::search
         const graph::TimingGraph &graph_;
         const netlist::FlatNetlist &n_;
         util::MessageLog *messages_;
+        const bool preset_clear_;
         ModeArcs &out_;
         std::vector<Passes> passes_;
         // The user set the vertex's case: what drives it doesn't count.
@@ -308,7 +310,7 @@ namespace sta::search
                 {
                     const Index instance = n_.pins()[graph_.vertices()[edge.from].pin].instance;
                     const liberty::CompiledArc &a = arc(instance, edge.arc);
-                    if (a.timing_type == T::PRESET || a.timing_type == T::CLEAR)
+                    if (!preset_clear_ && (a.timing_type == T::PRESET || a.timing_type == T::CLEAR))
                         continue;
                     if (touched_[instance])
                         p = sensitized(a, instance);
@@ -420,10 +422,10 @@ namespace sta::search
     };
 
     std::shared_ptr<const ModeArcs> ModeArcs::build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
-                                                    util::MessageLog *messages)
+                                                    util::MessageLog *messages, bool preset_clear)
     {
         auto out = std::make_shared<ModeArcs>();
-        ModeArcsBuilder(root, sdc, graph, messages, *out).run();
+        ModeArcsBuilder(root, sdc, graph, messages, preset_clear, *out).run();
         return out;
     }
 

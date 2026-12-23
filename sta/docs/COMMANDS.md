@@ -471,8 +471,13 @@ SDC leaves some of this to the tool; these are STA's choices.
   when the clock is ideal, and no network latency. `set_sense -type data
   -stop_propagation` ends it at a pin; other data goes on (`STA-SRC-016` when there is no such
   clock there). Only the clocks leave a pin where a clock is defined.
-- **Not through:** preset and clear arcs, and a latch's `D` to `Q` while it is
-  open (STA-064).
+- **Preset and clear arcs** (a register's asynchronous set or reset pin to its output) aren't
+  timed unless the option `timing_enable_preset_clear_arcs` is on. Off, a reset counts neither in
+  when data arrives at the output nor in the output's slew. On, it counts in both: data goes on
+  through the pin, and a slow reset worsens the output's slew, even one with no input delay.
+  Recovery and removal are checked either way. No clock goes on through them as a clock. A
+  register that resets itself is then a combinational loop (`STA-GRF-005`).
+- **Not through:** a latch's `D` to `Q` while it is open (STA-064).
 - **`set_ideal_latency`** adds to data arrivals at that pin, on ideal nets only (elsewhere
   `STA-SRC-017`).
 
@@ -695,6 +700,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
 | `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off |
 | `timing_disable_tristate_arcs` | `false` | switch | Ignore three-state enable and disable arcs |
+| `timing_enable_preset_clear_arcs` | `false` | switch | Time data through registers' preset and clear arcs, and count them in slews ("Where data goes") |
 | `transition_lower_pct`, `transition_upper_pct` | `10`, `90` | 0–100, lower below upper | The thresholds (% of the swing) that transitions you give and transitions STA reports are measured between: SDC's `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, `set_driving_cell -input_transition_*`, `set_max_transition`; a library's own tables keep their own thresholds |
 | `liberty_k_factor_scaling` | `false` | switch | Scale library values by their k-factors when a corner's conditions differ from the library's |
 | `clock_lcm_limit` | `1000` | ≥ 1 | Most edges expanded to find a common period of two clocks |

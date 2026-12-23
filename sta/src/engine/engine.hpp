@@ -180,6 +180,7 @@ namespace sta
         {
             std::shared_ptr<const graph::TimingGraph> base;
             std::shared_ptr<const sdc::CompiledSdc> sdc;
+            bool preset_clear; // timing_enable_preset_clear_arcs
             search::ModeGraph result;
         };
         std::map<std::uint32_t, ModeCache> modes_;

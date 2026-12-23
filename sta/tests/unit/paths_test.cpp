@@ -108,7 +108,7 @@ namespace
                             start(clocks.arrival(t.clock, point, mm, t.edge, i));
                         continue;
                     }
-                    if (network.edge_kind(e) != ClockEdge::combinational)
+                    if (network.edge_kind(e) != ClockEdge::combinational && network.edge_kind(e) != ClockEdge::preset_clear)
                         continue;
                     for (Whole w : to(from, tag, mm, i))
                     {
@@ -405,6 +405,45 @@ TEST(Paths, OtherDesigns)
             EXPECT_GT(find_paths(s, {.groups = {design[0] == 'r' ? s.async_group() : s.clock_gating_group()}}).size(), 0u);
         }
     }
+}
+
+// timing_enable_preset_clear_arcs: resets from an input, another register and
+// a clock go on to the output, and paths through them are listed.
+TEST(Paths, ThroughResets)
+{
+    Paths f("resets", R"(
+module resets (clk, rst, d, q);
+  input clk, rst, d;
+  output q;
+  wire a, b, k, c;
+  BUF_X1 u (.A(clk), .Z(k));
+  DFFR_X1 r1 (.D(d), .CK(clk), .RN(rst), .Q(a));
+  DFFR_X1 r2 (.D(a), .CK(clk), .RN(a), .Q(b));
+  DFFR_X1 r3 (.D(b), .CK(clk), .RN(k), .Q(c));
+  DFF_X1 r4 (.D(c), .CK(clk), .Q(q));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_propagated_clock clk", "set_input_delay 0.2 -clock clk [concat [get_ports d] [get_ports rst]]",
+           "set_output_delay 0.1 -clock clk [get_ports q]"});
+    f.slacks();
+    const std::size_t before = f.all().size();
+    auto through = [&](const char *pin) { return find_paths(*f.timed, {.through = {f.set({pin}), f.set({"r4/D"})}, .hold = false, .max_paths = every, .nworst = every}); };
+    EXPECT_TRUE(through("r3/RN").empty());
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", "true"));
+    }
+    f.slacks();
+    const auto all = f.all();
+    EXPECT_GT(all.size(), before);
+    EXPECT_EQ(compare(f, all, {.max_paths = every, .nworst = every}, "resets"), all.size());
+    compare(f, all, {.through = {f.set({"r2/RN"})}, .max_paths = 5, .nworst = 2}, "through a reset");
+    const auto clocked = through("r3/RN");
+    ASSERT_FALSE(clocked.empty());
+    EXPECT_TRUE(Arrivals::tag(clocked.front().check.launch).clock_as_data);
+    const auto from_input = find_paths(*f.timed, {.from = f.set({"rst"}), .to = f.set({"r2/D"}), .hold = false});
+    ASSERT_EQ(from_input.size(), 1u);
+    EXPECT_EQ(from_input.front().points.size(), 4u); // rst, r1/RN, r1/Q, r2/D
 }
 
 // What a path says of itself adds up, along the data and along the clocks.

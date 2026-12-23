@@ -1937,7 +1937,9 @@ and "Constants and disabled arcs"):
 - Levels run one after the other. Each chunk of a level gathers its own list and they are
   joined in chunk order, so storage and results don't depend on the thread count.
 - Delays are computed before arrivals, in their own pass (§5.7), not vertex by vertex with them.
-- Preset and clear arcs aren't timed (nor counted in slews): there is no option for it.
+- Preset and clear arcs aren't timed, nor counted in slews, unless
+  `timing_enable_preset_clear_arcs` is on: then `ModeArcs` lets them pass, so arrivals,
+  slews, slack, paths and loops all have them. Clocks never go through.
 - An input delay that can't be placed in time (no such clock, a reference pin its clock
   doesn't reach) is an error, not a delay from 0. `-reference_pin` doesn't add latencies.
 - `set_ideal_latency` counts for data arrivals at its pin on ideal nets. SDC doesn't say
@@ -2777,7 +2779,8 @@ generated commands make simple inputs and read everything.
 - Linking: `link_allow_black_boxes false` (`sta_link -allow_black_boxes`, STA-020).
 - Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
   `table_extrapolation_warn 0.25`, `coupling_cap_factor 1.0`,
-  `timing_disable_tristate_arcs false`, `liberty_k_factor_scaling false`.
+  `timing_disable_tristate_arcs false`, `timing_enable_preset_clear_arcs false`,
+  `liberty_k_factor_scaling false`.
 - Clocks and checks: `clock_lcm_limit 1000`, `latch_max_iterations 10`,
   `timing_report_unconstrained false`.
 - CRPR: `crpr_enabled true`, `crpr_mode same_transition`, `crpr_refine_threshold 0`.

@@ -170,11 +170,13 @@ namespace sta::search
             {
                 const VertexId from = graph.edges()[e].from;
                 const delaycalc::EdgeTiming &timing = delays.edge(e);
-                switch (network.edge_kind(e))
+                const ClockEdge kind = network.edge_kind(e);
+                switch (kind)
                 {
                 case ClockEdge::none:
                     break;
                 case ClockEdge::combinational:
+                case ClockEdge::preset_clear:
                     for (const Arrival &a : at(from))
                         for (int mm : {early, late})
                             for (int i : {rise, fall})
@@ -194,8 +196,9 @@ namespace sta::search
                     {
                         if (!valid(c) || !point(c).clock_path)
                             continue;
+                        // (No clock goes through a preset or clear arc as one.)
                         const int next = network.point(c.clock, v);
-                        if (next < 0 || network.points(c.clock)[static_cast<std::size_t>(next)].clock_path)
+                        if (kind == ClockEdge::combinational && (next < 0 || network.points(c.clock)[static_cast<std::size_t>(next)].clock_path))
                             continue;
                         const delaycalc::Transitions t = network.transitions(e);
                         for (int mm : {early, late})
