@@ -39,6 +39,9 @@ namespace sta::search
                 pin(p);
     }
 
+    /// @brief Whether `v` is a register's or latch's output: a clock launches data there.
+    bool launch_output(const graph::TimingGraph &graph, graph::VertexId v);
+
     /// @brief A set of objects paths go from, through or to.
     struct PointSet
     {
@@ -46,12 +49,17 @@ namespace sta::search
         std::vector<std::uint8_t> vertices;
         /// @brief By clock: bit `edge` for its edges. Empty: none.
         std::vector<std::uint8_t> clocks;
+        /// @brief By vertex, like `vertices`: registers' and latches' outputs named
+        /// as pins, not by their cell. As a start they mean the paths launched
+        /// through them, from the clock pin on.
+        std::vector<std::uint8_t> outputs;
 
         /// @brief Resolved objects (pins, ports, cells for all their pins, nets
         /// for theirs, clocks), at one transition or both.
         static PointSet of(const ClockNetwork &network, const sdc::CompiledTargets &targets, le::StaRiseFall rf = le::StaRiseFall::BOTH);
 
         bool has(graph::VertexId v, int rf) const { return !vertices.empty() && (vertices[v] & (1u << rf)); }
+        bool has_output(graph::VertexId v, int rf) const { return !outputs.empty() && (outputs[v] & (1u << rf)); }
         bool has_clock(int clock, int edge) const { return !clocks.empty() && clock >= 0 && (clocks[static_cast<std::size_t>(clock)] & (1u << edge)); }
     };
 }
