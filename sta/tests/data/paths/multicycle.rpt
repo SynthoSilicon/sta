@@ -1,0 +1,67 @@
+sta_paths -to r3/D -check both
+Design reg2reg, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Path 0
+============================================================
+Start:    r1/CK
+End:      r3/D
+Clocks:   clk rise to clk rise
+Check:    setup
+Slack:    1.685 ns
+Scenario: default
+Group:    clk
+Status:   pass
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+0.105   0.000   0.105   rise                  DFFR_X1    r1/CK -> Q
+0.048   0.000   0.153   fall                  NAND2_X1   g1/A -> Z
+0.063   0.000   0.216   rise                  AOI21_X1   g2/A1 -> Z
+        0.000   0.216   rise                  DFFR_X1    r3/D
+============================================================
+
+Slack
+============================================================
+   2.000   2 periods of clk
+  -0.216   data path
+  -0.020   clock skew: 0.080 at end, 0.100 at start
+  -0.020   clock uncertainty
+  -0.059   setup time of end
+   1.685   slack
+============================================================
+
+Path 1
+============================================================
+Start:    r1/CK
+End:      r3/D
+Clocks:   clk rise to clk rise
+Check:    hold
+Slack:    -0.887 ns
+Scenario: default
+Group:    clk
+Status:   fail
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+0.092   0.000   0.092   fall                  DFFR_X1    r1/CK -> Q
+0.066   0.000   0.158   rise                  AOI21_X1   g2/B -> Z
+        0.000   0.158   rise                  DFFR_X1    r3/D
+============================================================
+
+Slack
+============================================================
+  -1.000   one period of clk
+   0.158   data path
+  -0.020   clock skew: 0.100 at end, 0.080 at start
+  -0.020   clock uncertainty
+  -0.005   hold time of end
+  -0.887   slack
+============================================================
+

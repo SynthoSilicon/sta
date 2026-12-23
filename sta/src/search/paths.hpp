@@ -56,6 +56,8 @@ namespace sta::search
         /// @brief After the launch edge, and after the point before.
         double arrival = 0;
         double incr = 0;
+        /// @brief The ideal network latency in `incr`, of a clock's master.
+        double network_latency = 0;
         /// @brief The derate in `incr`, of the edge's delay.
         double derate = 1;
         /// @brief Canonical, the worst at the pin.

@@ -56,7 +56,7 @@ namespace
 
     TEST(CommandNames, NamesOutsideStaFail)
     {
-        EXPECT_NE(check_command_name("report_paths", generated), std::nullopt);
+        EXPECT_NE(check_command_name("paths", generated), std::nullopt);
     }
 
     TEST(CommandNames, EveryProblemIsListed)

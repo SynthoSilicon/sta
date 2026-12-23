@@ -511,8 +511,8 @@ proc sta_paths {args} {
     return
 }
 register_command_help sta_paths \
-    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-layout value\] \[-split_nets\] \[-split_nets\] \[-columns\] \[-capacitance\] \[-columns\] \[-split_by\] \[-split_by\] \[-digits n\] \[-scenarios list\] \[-wide\] \[-file value\] \[-append\]" \
-    "Prints the worst timing paths of the active scenarios, worst first, after bringing timing up to date: by default the one worst setup path over all scenarios and path groups. Times and capacitances are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
+    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-scenarios list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-split_by list\] \[-with_clocks\] \[-with_master_clocks\] \[-split_nets\] \[-columns list\] \[-list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints the worst timing paths of the active scenarios, worst first, after bringing timing up to date: by default the one worst setup path over all scenarios and path groups. Times and loads are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
     {
         {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
         {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
@@ -523,24 +523,21 @@ register_command_help sta_paths \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {max (setup, the default), min (hold) or min_max}}}
-        {-group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
-        {-count {type int required 0 description {The most paths in each list: one list, unless -split_by or -split_by (default: -per_endpoint)}}}
-        {-per_endpoint {type int required 0 description {The most paths per endpoint in a list (default 1)}}}
+        {-check {type str required 0 description {setup (the default), hold or both}}}
+        {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most paths, or with -split_by the most in each part (default: -per_endpoint)}}}
+        {-per_endpoint {type int required 0 description {The most paths to one endpoint (default 1)}}}
         {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_below {type double required 0 description {Only slack below this}}}
         {-slack_above {type double required 0 description {Only slack above this}}}
-        {-layout {type str required 0 description {full (default), with_clocks, with_master_clocks, short, end or summary}}}
-        {-split_nets {type flag required 0 description {A line for each input pin too}}}
-        {-split_nets {type flag required 0 description {A line for each net, with its fanout}}}
-        {-columns {type flag required 0 description {The Trans column}}}
-        {-capacitance {type flag required 0 description {The Fanout and Cap columns}}}
-        {-columns {type flag required 0 description {The Derate column}}}
-        {-split_by {type flag required 0 description {A list for each path group, instead of one over all of them}}}
-        {-split_by {type flag required 0 description {A list for each scenario, instead of one over all of them}}}
+        {-split_by {type str required 0 description {group, scenario or both: count and order the paths of each on their own}}}
+        {-with_clocks {type flag required 0 description {Also the clocks' ways to the start and the end}}}
+        {-with_master_clocks {type flag required 0 description {The same, with a generated clock's way from its master's source}}}
+        {-split_nets {type flag required 0 description {A row for each net, apart from the cells}}}
+        {-columns {type str required 0 description {More columns: any of slew, load and derate (which splits the nets too)}}}
+        {-list {type flag required 0 description {One line per path}}}
         {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
-        {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-wide {type flag required 0 description {Keep long names on their row's line}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
