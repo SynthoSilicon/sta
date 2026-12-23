@@ -14,6 +14,7 @@
 
 #include "graph/timing_graph.hpp"
 #include "search/arrivals.hpp"
+#include "search/crpr.hpp"
 #include "search/relations.hpp"
 #include "util/error.hpp"
 
@@ -71,12 +72,22 @@ namespace sta::search
         double derate = 1;
         double arrival = 0;
         double required = 0;
+        /// @brief The clock reconvergence pessimism in `required` taken out again. It
+        /// depends on the path: 0 but for one path's check (find_paths()).
+        double credit = 0;
+        /// @brief The launching and the capturing edge are one and the same.
+        bool same_edge = false;
         /// @brief The set_max_delay or set_min_delay whose value `relation` is.
         std::optional<le::StaExceptionId> delay;
         /// @brief Its -ignore_clock_latency: neither clock's latency counts.
         bool no_latency = false;
 
         double slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
+        void add_credit(double more)
+        {
+            credit += more;
+            required += mm == delaycalc::late ? more : -more;
+        }
     };
 
     /// @brief An endpoint's worst slack in one path group.
@@ -110,8 +121,10 @@ namespace sta::search
         bool hold = true;
         /// @brief clock_lcm_limit.
         int edge_limit = 1000;
-        /// @brief crpr_enabled: only to say that it isn't done yet.
+        /// @brief crpr_enabled, crpr_mode any and crpr_refine_threshold.
         bool crpr = false;
+        bool crpr_any_transition = false;
+        double crpr_threshold = 0;
     };
 
     class Slacks
@@ -129,14 +142,17 @@ namespace sta::search
 
         /// @brief The required time of arrivals().at(v)[i], after its launch
         /// edge: the latest a late arrival may be, or the earliest an early one.
-        /// NaN where nothing constrains it.
+        /// NaN where nothing constrains it. Clock reconvergence pessimism is still
+        /// in it and in slack(): what paths get back differs from path to path.
         double required(graph::VertexId v, std::size_t i, int mm, int rf) const { return required_[in_.arrivals->first(v) + i].v[mm][rf]; }
         /// @brief A vertex's worst slack over its arrivals; NaN for none.
         double slack(graph::VertexId v, int mm, int rf) const;
         double slack(graph::VertexId v, int mm) const;
 
         /// @brief Each endpoint's worst slack per analysis and path group, by
-        /// endpoint, then analysis, then group.
+        /// endpoint, then analysis, then group. Without clock reconvergence
+        /// pessimism where that slack is below crpr_threshold or may be the worst of
+        /// its analysis and group; others may have some left.
         const std::vector<EndpointSlack> &endpoints() const { return endpoints_; }
         /// @brief Of one path group; or of them all (-1), where an endpoint
         /// counts once, with its worst.
@@ -152,6 +168,23 @@ namespace sta::search
 
         /// @brief Every check of a vertex's arrivals, in a fixed order.
         void for_each_check(graph::VertexId v, const std::function<void(const Check &)> &fn) const;
+
+        /// @brief What clock reconvergence pessimism removal gives back to the
+        /// paths of one check, by where they start.
+        class Credits
+        {
+        public:
+            Credits(const Slacks &slacks, const Check &check);
+            /// @brief False when no path of the check gets any.
+            bool any() const { return crpr_ != nullptr; }
+            /// @brief For a path that starts by `start`, never negative.
+            double of(const Fanin &start);
+
+        private:
+            const Crpr *crpr_ = nullptr;
+            bool late_ = false, same_edge_ = false;
+            Crpr::Way capture_, launch_;
+        };
 
     private:
         friend class SlackBuilder;
@@ -197,6 +230,8 @@ namespace sta::search
         void each_check(graph::VertexId v, Fn fn) const;
 
         SlackInputs in_;
+        // Null with crpr_enabled off, or when there is nothing to give back.
+        std::shared_ptr<const Crpr> crpr_;
         // Those that meet at a check: pair_of_[pair_index()] is the pair's
         // place in pairs_ (graph::none: they never meet).
         std::vector<std::uint32_t> pair_of_;

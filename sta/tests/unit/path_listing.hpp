@@ -7,6 +7,7 @@
 #include "search/paths.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -44,6 +45,8 @@ namespace sta::test
     {
         using Clocks::Clocks;
         std::shared_ptr<const Slacks> timed;
+        // crpr_enabled, and crpr_mode any: what the listing's slack has.
+        bool crpr = true, any_transition = false;
 
         const Slacks &slacks()
         {
@@ -116,6 +119,62 @@ namespace sta::test
             return out;
         }
 
+        // One pin on a clock's whole way from the first clock's source: the
+        // way's own arrival, and the late one less the early one there (unset
+        // past a divider).
+        struct OnWay
+        {
+            VertexId v;
+            int clock, edge, rf;
+            double arrival, spread;
+        };
+        std::vector<OnWay> whole_way(int clock, VertexId v, int mm, int edge, int rf) const
+        {
+            const auto &clocks = timed->arrivals().clocks();
+            const auto &network = clocks.network();
+            std::vector<OnWay> out;
+            auto add = [&](int c, int point, VertexId at, int e, int r, double arrival)
+            {
+                const double spread = point < 0 ? std::nan("") : clocks.raw(c, point, late, e, r) - clocks.raw(c, point, early, e, r);
+                out.push_back({at, point < 0 ? -1 - c : c, e, r, arrival, spread});
+            };
+            const auto way = clocks.way(clock, network.point(clock, v), mm, edge, rf);
+            const VertexId first = network.points(clock)[static_cast<std::size_t>(way.front().point)].vertex;
+            if (const int k = clocks.source_index(clock, first); k >= 0)
+            {
+                const auto master = clocks.source_way(clock, static_cast<std::size_t>(k), mm, edge);
+                for (std::size_t i = 0; i + 1 < master.steps.size(); ++i)
+                    add(master.steps[i].clock, master.steps[i].point, master.steps[i].vertex, master.steps[i].clock_edge, master.steps[i].rf, master.steps[i].arrival);
+            }
+            for (const auto &s : way)
+                add(clock, s.point, network.points(clock)[static_cast<std::size_t>(s.point)].vertex, edge, s.rf, clocks.raw(clock, s.point, mm, edge, s.rf));
+            return out;
+        }
+        // What clock reconvergence pessimism removal gives one path back (but for
+        // -dynamic latency and an ideal clock's own latency at one same pin).
+        double credit(const Whole &w) const
+        {
+            const Check &c = w.check;
+            if (!w.launched || c.clock < 0 || c.clock_vertex == sta::graph::none || c.no_latency)
+                return 0;
+            const Tag tag = Arrivals::tag(c.launch);
+            const auto launch = whole_way(tag.clock, w.points.front().v, c.mm, tag.edge, w.points.front().rf);
+            const auto capture = whole_way(c.clock, c.clock_vertex, 1 - c.mm, c.clock_edge, c.clock_rf);
+            double out = 0;
+            // The last that counts stays.
+            for (const OnWay &a : launch)
+                for (const OnWay &b : capture)
+                {
+                    if (a.v != b.v || a.clock != b.clock || (a.rf != b.rf && !any_transition))
+                        continue;
+                    if (a.rf == b.rf && a.edge == b.edge)
+                        out = std::max(0.0, c.mm == late ? a.arrival - b.arrival : b.arrival - a.arrival);
+                    else if (a.clock >= 0)
+                        out = std::max(0.0, std::min(a.spread, b.spread));
+                }
+            return out;
+        }
+
         std::vector<Whole> all() const
         {
             std::vector<Whole> out;
@@ -126,6 +185,8 @@ namespace sta::test
                                           for (Whole w : to(v, c.launch, c.mm, c.rf))
                                           {
                                               w.check = c;
+                                              if (crpr)
+                                                  w.check.add_credit(credit(w));
                                               out.push_back(std::move(w));
                                           }
                                       });

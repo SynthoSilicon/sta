@@ -696,6 +696,8 @@ namespace sta::report
                     lines.emplace_back(-sign * outside, "input delay");
                 if (((tag.clock >= 0 || c.clock >= 0) && !c.no_latency) || some(launch) || some(c.clock_arrival))
                     lines.emplace_back(sign * (c.clock_arrival - launch), std::format("clock skew: {} at end, {} at start", value(c.clock_arrival), value(launch)));
+                if (some(c.credit))
+                    lines.emplace_back(c.credit, "credit for the shared clock path");
                 if (some(c.uncertainty))
                     lines.emplace_back(-c.uncertainty, "clock uncertainty");
                 if (c.kind != CheckKind::output)

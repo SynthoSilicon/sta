@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,derates,exceptions,mode_arcs,paths,relations,slacks}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,mode_arcs,paths,relations,slacks}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -57,3 +57,11 @@ Derates (STA-110, plan §5.9.1): `ClockArrivals::derates()` is the scenario's `s
 required times or paths takes `ClockArrivals::clock_delay()` (a clock's network) or `data_delay()`
 (from the launching clock pin on), never the raw delay, or a way traced back won't match its arrival.
 A new input to the factors needs a case in `derates_test.cpp`'s `FollowEachDependency`.
+
+CRPR (STA-066, plan §5.8.8): `search::Crpr` (`src/search/crpr.hpp`) gives what a launching and a
+capturing clock's ways share. The credit belongs to a path, not to an arrival:
+`Slacks::Credits(slacks, check).of(start)` is the only way to get it, `Check::credit` is set only on a
+path's own check, and `required()` and `slack(vertex)` have none. `endpoints()` are exact below
+`crpr_threshold` and for each group's worst; `find_paths()` always. `path_listing.hpp` works the credit
+out again from whole ways: a change to the rules goes in both. A new input needs a case in
+`crpr_test.cpp`'s `FollowsEachDependency`.

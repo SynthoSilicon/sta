@@ -8,6 +8,7 @@
 #include <queue>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 
 namespace sta::search
 {
@@ -103,10 +104,35 @@ namespace sta::search
                 std::vector<Way> ways;
                 std::size_t way;
             };
+            // An arrival on some path to a root.
+            struct StateHash
+            {
+                std::size_t operator()(const std::tuple<VertexId, TagId, int, int> &s) const
+                {
+                    const auto &[v, tag, rf, matched] = s;
+                    std::size_t h = v;
+                    for (const std::uint64_t x : {static_cast<std::uint64_t>(tag), static_cast<std::uint64_t>(4 * matched + rf)})
+                        h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 32;
+                    return h;
+                }
+            };
+            using Arrived = std::unordered_map<std::tuple<VertexId, TagId, int, int>, double, StateHash>;
+            struct Root
+            {
+                Check check;
+                // Checks of one kind at another clock pin: a path has its tightest.
+                std::vector<Check> others;
+                // What each start gets back, by check; empty for none.
+                std::vector<Slacks::Credits> credits;
+                // The worst arrivals behind the root, less what their paths get back.
+                Arrived arrived;
+            };
             struct Endpoint
             {
                 VertexId vertex;
-                std::vector<Check> roots;
+                std::vector<Root> roots;
+                // Its paths' slack has their credit; until then it is a lower bound.
+                bool credited = false;
                 std::priority_queue<Candidate, std::vector<Candidate>, std::greater<>> next;
                 std::vector<Candidate> taken;
                 std::set<std::vector<VertexId>> pins;
@@ -123,6 +149,7 @@ namespace sta::search
                 void done()
                 {
                     next = {};
+                    roots = {};
                     taken = {};
                     pins = {};
                 }
@@ -191,8 +218,9 @@ namespace sta::search
 
             // Calls fn(fanin, matched before v, matched at v) for every way into
             // `v` that the query lets through, but for data without the arrival.
+            // `mm`, `rf`: only for these arrivals (-1: all).
             template <typename Fn>
-            void each_way(VertexId v, Fn fn) const
+            void each_way(VertexId v, Fn fn, int mm = -1, int rf = -1) const
             {
                 data_.for_each_fanin(v,
                                      [&](const Fanin &f)
@@ -212,7 +240,8 @@ namespace sta::search
                                          const VertexId start = start_of(f, v);
                                          const int k = start == v || !at_start ? 0 : meet(0, start, f.from_rf);
                                          fn(f, k, meet(k, v, f.rf));
-                                     });
+                                     },
+                                     mm, rf);
             }
 
             double ideal(VertexId v, int mm, int rf) const
@@ -273,48 +302,134 @@ namespace sta::search
                                            // Of a cell's checks of one kind (one per
                                            // condition), a path meets the tightest.
                                            auto key = [](const Check &c) { return std::tuple(c.launch, c.rf, c.kind, c.clock, c.clock_edge); };
-                                           std::vector<Check> &roots = list.back().roots;
-                                           const auto same = std::ranges::find(roots, key(root), key);
+                                           std::vector<Root> &roots = list.back().roots;
+                                           const auto same = std::ranges::find_if(roots, [&](const Root &r) { return key(r.check) == key(root); });
                                            if (same == roots.end())
-                                               roots.push_back(root);
-                                           else if (root.slack() < same->slack())
-                                               *same = root;
+                                           {
+                                               roots.push_back({.check = root});
+                                               return;
+                                           }
+                                           if (root.slack() < same->check.slack())
+                                               std::swap(same->check, root);
+                                           // The looser one can be the tighter with credit.
+                                           if (root.clock_vertex != same->check.clock_vertex || root.clock_rf != same->check.clock_rf)
+                                               same->others.push_back(root);
                                        });
             }
 
             // Every way into a state, in a fixed order, and the best one's place.
-            std::pair<std::vector<Way>, std::size_t> ways(const State &s)
+            std::pair<std::vector<Way>, std::size_t> ways(Root &root, const State &s)
             {
                 std::vector<Way> out;
                 std::size_t best = 0;
-                const double worst = arrival(s);
+                const double worst = arrival(root, s);
                 each_way(s.v,
                          [&](const Fanin &f, int before, int here)
                          {
-                             if (f.tag != s.tag || f.mm != s.mm || f.rf != s.rf || here != s.matched)
+                             if (f.tag != s.tag || here != s.matched)
                                  return;
-                             const double from = f.kind == Fanin::Kind::data ? arrival({f.from, f.from_tag, f.mm, f.from_rf, before}) : f.before;
+                             const double from = f.kind == Fanin::Kind::data ? arrival(root, {f.from, f.from_tag, f.mm, f.from_rf, before}) : credited(root, f);
                              if (!is_set(from))
                                  return;
                              out.push_back({f, before, std::abs(worst - (from + f.delay + ideal(s.v, s.mm, s.rf)))});
                              if (out.back().penalty < out[best].penalty)
                                  best = out.size() - 1;
-                         });
+                         },
+                         s.mm, s.rf);
                 return {std::move(out), best};
             }
 
+            // An arrival on a path to `root`, with the credit of the worst.
+            double arrival(const Root &root, const State &s)
+            {
+                if (root.credits.empty())
+                    return arrival(s);
+                const auto it = root.arrived.find({s.v, s.tag, s.rf, s.matched});
+                return it == root.arrived.end() ? unset : it->second;
+            }
+            // What a path that starts by `f` gets back, against the root's first
+            // check; and which of the checks is its tightest.
+            static std::pair<double, std::size_t> credit(Root &root, const Fanin &f)
+            {
+                std::pair<double, std::size_t> best{root.credits.empty() ? 0.0 : root.credits[0].of(f), 0};
+                for (std::size_t i = 1; i < root.credits.size(); ++i)
+                {
+                    const double looser = std::abs(root.others[i - 1].required - root.check.required);
+                    best = std::min(best, {looser + root.credits[i].of(f), i});
+                }
+                return best;
+            }
+            static double credited(Root &root, const Fanin &f) { return f.before + (f.mm == late ? -1 : 1) * credit(root, f).first; }
+
+            // Works out the root's `arrived`: finds every state behind it, then goes
+            // forward over them by level. Its check gets the worst path's arrival and credit.
+            void give_back(Root &root)
+            {
+                std::vector<Slacks::Credits> credits;
+                credits.emplace_back(slacks_, root.check);
+                for (const Check &other : root.others)
+                    credits.emplace_back(slacks_, other);
+                if (std::ranges::none_of(credits, &Slacks::Credits::any))
+                    return;
+                root.credits = std::move(credits);
+                struct Into
+                {
+                    State state;
+                    std::vector<std::pair<State, double>> data; // a state before it, and the delay from there
+                    double starts = unset;
+                };
+                std::vector<Into> found;
+                auto reach = [&](const State &s)
+                {
+                    if (root.arrived.try_emplace({s.v, s.tag, s.rf, s.matched}, unset).second)
+                        found.push_back({s, {}, unset});
+                };
+                reach({root.check.endpoint, root.check.launch, root.check.mm, root.check.rf, through_});
+                for (std::size_t i = 0; i < found.size(); ++i)
+                {
+                    const State s = found[i].state;
+                    each_way(s.v,
+                             [&](const Fanin &f, int before, int here)
+                             {
+                                 if (f.tag != s.tag || here != s.matched)
+                                     return;
+                                 const double delay = f.delay + ideal(s.v, s.mm, s.rf);
+                                 if (f.kind != Fanin::Kind::data)
+                                 {
+                                     merge(found[i].starts, credited(root, f) + delay, s.mm);
+                                     return;
+                                 }
+                                 const State from{f.from, f.from_tag, f.mm, f.from_rf, before};
+                                 if (!is_set(arrival(from)))
+                                     return;
+                                 reach(from);
+                                 found[i].data.emplace_back(from, delay);
+                             },
+                             s.mm, s.rf);
+                }
+                std::ranges::stable_sort(found, {}, [&](const Into &x) { return graph_.level(x.state.v); });
+                for (const Into &x : found)
+                {
+                    double worst = x.starts;
+                    for (const auto &[from, delay] : x.data)
+                        merge(worst, arrival(root, from) + delay, x.state.mm);
+                    root.arrived[{x.state.v, x.state.tag, x.state.rf, x.state.matched}] = worst;
+                }
+                root.check.arrival = arrival(root, {root.check.endpoint, root.check.launch, root.check.mm, root.check.rf, through_});
+            }
+
             // The steps of a candidate, from the endpoint back.
-            std::vector<Step> steps(const Endpoint &e, const Candidate &c)
+            std::vector<Step> steps(Endpoint &e, const Candidate &c)
             {
                 std::vector<const Candidate *> turns;
                 for (const Candidate *p = &c; p->parent != graph::none; p = &e.taken[p->parent])
                     turns.push_back(p);
-                const Check &root = e.roots[c.root];
-                State state{e.vertex, root.launch, root.mm, root.rf, through_};
+                Root &root = e.roots[c.root];
+                State state{e.vertex, root.check.launch, root.check.mm, root.check.rf, through_};
                 std::vector<Step> out;
                 while (true)
                 {
-                    auto [all, way] = ways(state);
+                    auto [all, way] = ways(root, state);
                     if (!turns.empty() && turns.back()->step == out.size())
                     {
                         way = turns.back()->way;
@@ -335,10 +450,10 @@ namespace sta::search
                 std::priority_queue<Entry, std::vector<Entry>, std::greater<>> heap;
                 for (std::size_t i = 0; i < endpoints.size(); ++i)
                 {
-                    Endpoint &e = endpoints[i];
-                    for (std::uint32_t r = 0; r < e.roots.size(); ++r)
-                        e.push({.slack = e.roots[r].slack(), .order = 0, .root = r});
-                    heap.push({e.next.top().slack, i});
+                    double worst = std::numeric_limits<double>::infinity();
+                    for (const Root &r : endpoints[i].roots)
+                        worst = std::min(worst, r.check.slack());
+                    heap.push({worst, i});
                 }
                 const std::size_t first = out.size();
                 while (!heap.empty() && out.size() - first < query_.max_paths)
@@ -348,6 +463,17 @@ namespace sta::search
                         break;
                     heap.pop();
                     Endpoint &e = endpoints[i];
+                    if (!e.credited)
+                    {
+                        e.credited = true;
+                        for (std::uint32_t r = 0; r < e.roots.size(); ++r)
+                        {
+                            give_back(e.roots[r]);
+                            e.push({.slack = e.roots[r].check.slack(), .order = 0, .root = r});
+                        }
+                        heap.push({e.next.top().slack, i});
+                        continue;
+                    }
                     const Candidate c = e.next.top();
                     e.next.pop();
                     const std::vector<Step> back = steps(e, c);
@@ -371,7 +497,7 @@ namespace sta::search
                             if (w != back[s].way)
                             {
                                 const double penalty = c.penalty + back[s].ways[w].penalty;
-                                e.push({.slack = e.roots[c.root].slack() + penalty,
+                                e.push({.slack = e.roots[c.root].check.slack() + penalty,
                                         .order = 0,
                                         .root = c.root,
                                         .parent = taken,
@@ -468,12 +594,16 @@ namespace sta::search
                 return out;
             }
 
-            TimingPath path(const Check &root, const std::vector<Step> &back) const
+            TimingPath path(Root &from, const std::vector<Step> &back) const
             {
-                TimingPath out;
-                out.check = root;
                 const State &first = back.back().state;
                 const Fanin &start = back.back().ways[back.back().way].fanin;
+                const std::size_t tightest = credit(from, start).second;
+                const Check &root = tightest == 0 ? from.check : from.others[tightest - 1];
+                TimingPath out;
+                out.check = root;
+                if (!from.credits.empty())
+                    out.check.add_credit(from.credits[tightest].of(start));
                 const Tag tag = Arrivals::tag(root.launch);
                 out.start = start.kind;
                 double arrival = 0;

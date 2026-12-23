@@ -1882,7 +1882,7 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   delays. `Engine::clock_network(view, mode)` and `clock_arrivals(view, scenario)` cache them.
 - Arrivals are kept relative to the clock's own edge, per (early/late, clock edge,
   transition), so a multiplied or multi-pulse waveform needs no more storage. No predecessors
-  are kept (§5.8.8's come with STA-066).
+  are kept here (§5.8.8 has them).
 - Every clock is traced first, since where a clock goes doesn't depend on its waveform; then
   masters are found, ranked, and waveforms derived rank by rank. Each clock has one
   master, so a cycle is a chain that comes back to itself.
@@ -1902,8 +1902,8 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
 - `all_registers -clock/-rise_clock/-fall_clock` builds a
   network from the constraints as they stand, on the engine's timing graph.
-- Case analysis and disabled arcs come first (§5.8.3's `ModeArcs`). Left to others: `-dynamic`
-  latency (STA-066).
+- Case analysis and disabled arcs come first (§5.8.3's `ModeArcs`). `-dynamic` latency only
+  matters to CRPR (§5.8.8).
 
 #### 5.8.3 Arrivals (STA-061)
 
@@ -2099,6 +2099,23 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   path-based CPPR methods from the TAU 2014 contest (UI-Timer, OpenTimer; §12). WNS and
   TNS use refined values.
 
+How STA-066 builds it (`src/search/crpr.hpp`; what users see is in `COMMANDS.md`, "Clock
+reconvergence pessimism"):
+- `search::Crpr` keeps each clock point's worst predecessor, early and late, and each generated
+  clock's way from its master. `credit(late way, early way)` compares two whole ways. It is null, and
+  costs nothing, when no clock is anywhere later than it is early.
+- Step 2 and 3 above don't list paths: `SlackBuilder::exact()` searches back from the endpoint in
+  the order of slack without credit and passes each arrival once per capturing pin, so many paths
+  through the same pins cost no more than one. After the endpoints below the threshold it
+  refines the next worst of each group until the group's worst can't change: WNS is exact also when met.
+- Path enumeration needs exact bounds: an endpoint waits in the heap with its slack without credit, and
+  when its turn comes `give_back()` works out the arrivals behind it again with the credit in each start.
+- Required times and `Slacks::slack(vertex)` keep the pessimism, as one pin is on paths with
+  different credits.
+- `check_latches()` uses arrivals without credit: it may refuse a latch that CRPR shows doesn't borrow
+  (STA-064).
+- SDC says nothing about any of this: the rules in `COMMANDS.md` are STA's choices.
+
 #### 5.8.9 DRV and `check_timing` (STA-068)
 
 - **DRV:** max transition (the smallest of Liberty pin `max_transition`,
@@ -2144,7 +2161,7 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   - `-distinct_routes` and `-slack_above` skip paths, which can be many: an endpoint is
     given up on after 10000, with a warning (STA-SRC-026).
   - Clock ways stop at the clock's own source: through a generated clock's master is for
-    STA-070 (`-with_master_clocks`). Derate, delta, sigma and CRPR fields come with
+    STA-070 (`-with_master_clocks`). Delta and sigma fields come with
     the issues that compute them, unconstrained paths with STA-071.
 - **`sta_update_timing`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
@@ -2627,7 +2644,8 @@ Options: `-from/-rise_from/-fall_from`, `-through/-rise_through/-fall_through`
   delay in columns of their own. `-split_nets` gives each net a row.
 - With `-with_clocks`, the start and the end clock path. Cells of both are marked `shared`.
 - The slack, as signed amounts that add up to it: the time between the clock edges, the data path,
-  input and output delays, clock skew, uncertainty and the check.
+  input and output delays, clock skew, the credit for the shared clock path, uncertainty and
+  the check.
 
 Rules:
 

@@ -8,7 +8,7 @@ Start:    r1/CK
 End:      r3/D
 Clocks:   clk rise to clk rise
 Check:    setup
-Slack:    0.696 ns
+Slack:    0.716 ns
 Scenario: default
 Group:    clk
 Status:   pass
@@ -45,8 +45,9 @@ Slack
    1.000   one period of clk
   -0.210   data path
   -0.020   clock skew: 0.330 at end, 0.350 at start
+   0.020   credit for the shared clock path
   -0.020   clock uncertainty
   -0.054   setup time of end
-   0.696   slack
+   0.716   slack
 =================================================================
 

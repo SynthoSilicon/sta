@@ -93,6 +93,9 @@ namespace sta::search
         std::vector<double> waveform;
         bool generated = false;
         bool combinational = false;
+        /// @brief Its edges, or its master's, are moved from the source edges they
+        /// come from (-edge_shift).
+        bool shifted = false;
         /// @brief Its master, as an index into clocks(); -1 for none.
         int master = -1;
         /// @brief Its -source pin's vertex.
@@ -108,6 +111,9 @@ namespace sta::search
         /// virtual clock. NaN where not set: 0, or for a generated clock
         /// what its master's network gives.
         std::vector<Cases> source_latency;
+        /// @brief How much of each source_latency is set_clock_latency
+        /// -dynamic: it differs from cycle to cycle. 0 where not set.
+        std::vector<Cases> source_dynamic;
         /// @brief set_clock_latency on the clock (0 where not set): the
         /// ideal network latency, by the transition at the sink.
         Cases network_latency{};
