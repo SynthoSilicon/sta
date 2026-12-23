@@ -21,7 +21,8 @@ namespace sta::search
     struct PathQuery
     {
         /// @brief A startpoint (a register's clock pin, an input, a clock's
-        /// source for the clock as data) or launching clock edge in it.
+        /// source for the clock as data) or launching clock edge in it, or an
+        /// output of the register that launches the path, which leaves through it.
         std::optional<PointSet> from;
         /// @brief Each in order: a pin of the data path (or its startpoint).
         std::vector<PointSet> through;
