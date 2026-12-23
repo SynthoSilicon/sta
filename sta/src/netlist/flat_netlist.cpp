@@ -184,6 +184,11 @@ namespace sta::netlist
                 uf_.add();
                 slot_hier_.push_back(hier);
             }
+            // Nets the netlist joins, as Verilog's assign does.
+            for (le::NetId net : nets_of(out_.hier_[hier].schematic).nets)
+                if (const le::NetData *data = root_.get_net(net); data && root_.get_net(data->joined_to))
+                    if (const Index other = slot(hier, data->joined_to); other != none)
+                        uf_.unite(slot(hier, net), other);
         }
 
         // The slot of `net` in occurrence `hier`; none for an unset or foreign net.
@@ -390,10 +395,13 @@ namespace sta::netlist
             }
             for (FlatNet &net : out_.nets_)
             {
-                // The highest-level segment names it (the first such in slot order).
+                // The highest-level segment names it, a port's net before
+                // another (then the first such in slot order).
+                const auto rank = [&](const std::pair<Index, le::NetId> &segment)
+                { return std::pair(out_.hier_[segment.first].depth, root_.get_net_ports(segment.second).empty()); };
                 std::size_t named = 0;
                 for (std::size_t i = 1; i < net.segments.size(); ++i)
-                    if (out_.hier_[net.segments[i].first].depth < out_.hier_[net.segments[named].first].depth)
+                    if (rank(net.segments[i]) < rank(net.segments[named]))
                         named = i;
                 net.hier = net.segments[named].first;
                 net.net = net.segments[named].second;

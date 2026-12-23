@@ -98,8 +98,9 @@ namespace sta::netlist
         bool loads() const;
     };
 
-    /// @brief Nets merged across hierarchy: named after the highest-level
-    /// segment, with the other segments' names as aliases.
+    /// @brief Nets merged across hierarchy and by Verilog's assigns: named
+    /// after the highest-level segment, a port's net first, with the other
+    /// segments' names as aliases.
     struct FlatNet
     {
         std::string name;

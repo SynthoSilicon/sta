@@ -156,233 +156,92 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
 
 ### Adding a feature
 
-Each entry says what to add where; the full reference has the details.
+What to add where, and the traps. Before writing any of these, read its
+section of the full SDK reference (in quotes): this list isn't enough to
+write one from.
 
-**C++ (making a script extension compiled).** Add `cmake =
-"le_extension.cmake"` to `[contents]` and a `le_extension.cmake` calling
-`le_add_extension(sta CORE_SOURCES src/sta.cpp CORE_INCLUDE include
-TESTS tests/sta_test.cpp)`, all paths inside this directory. A core
-source defines `void le_ext_sta_register(le::ext::Registry &registry)`
-with the `static_assert` above, and registers overlays, settings and
-mutation listeners. Third-party libraries go in `LINK`. Public headers go under
-`include/sta/`.
-
-**Parallelism.** Use oneTBB (`#include <oneapi/tbb/parallel_for.h>`)
-through `LINK le::tbb`, not your own threads: it is the TBB Layout Engine
-runs on, so `set_max_concurrency` caps your loops too.
-
-**Database classes.** `schema_ext.py` (`schema = "schema_ext.py"` in
-`[contents]`) defines `VERSION = "0.1.0"` and `extend(schema)`, appending
-`codegen.schema.Klass`es with `Field`s. Every field `create_<type>` takes
-needs an `example` that differs from its default (the build fails
-without). `default=` (a str, bool, number, physical quantity in SI or enum
-value name; not on a `dbu` field) is what an omitted `create_<type>` flag
-gives, and makes the flag optional; an `is_optional=True` field without
-one is left unset, so read it with `value_or`. `index=True` on a `str` field makes it a name, unique in the
-database and the object's Tcl id; with `unique_per_parent=True` too, it's
-unique among its parent's children instead, and the id is `sta_item:NAME`
-in the current Layout/Abstract/Schematic, else `sta_item:PARENT/NAME`
-under any named parent (nesting: `sta_item:LIB/GROUP/NAME`).
-`has_current_access=True` on a class gives it `current_<type>` and lets
-its children's `sta_item:NAME` resolve within the current one (and their
-`get_<type>s` default to its children); on a root-level class (no parent)
-its own `get_<type>s` still lists every object. Each class gets `<Type>Id`/`<Type>Data`/
-`<Type>Changes`, parent/child navigation, delete cascades, undo, `.led`
-storage, the Properties panel, generated Tcl `get_`/`create_`/`update_`/
-`delete_<type>` commands, and generated tests. `persistent=False` keeps a
-class out of `.led` files (session only, no version bump). For imported
-or computed data, `undoable=False` keeps a class out of undo history
-(validated and reported to listeners, unlike `unrecorded_root()`; its
-parents and children must match), `tcl_create`/`tcl_update`/`tcl_delete
-= False` drop a generated Tcl command, `read_only=True` drops a field's
-update flag, `registry.add_create_check<Data>`/`add_update_check`/
-`add_delete_check` add your own validation, and
-`view.create_<type>_batch(items)` makes many objects as one edit (one
-`ChangeOp::BULK` change-log entry).
-`shared_array=True` on a list of float/double/unsigned int/dbu (or a
-physical quantity type) stores an
-immutable, reference-counted `le::SharedArray<T>`: copies share it, a copy
-kept after the view closes is safe to read without the lock and never
-changes (an update stores a new array). Use it when many objects hold the
-same values (a lookup table used by every cell), when code keeps the array
-after its view closes, or for write-once, read-many data. Sharing, not
-length, gives the gain: it isn't automatic, so build one
-`le::SharedArray<T>` and pass that same value to every `create_<type>`
-(each `std::vector` or Tcl list makes its own copy). Each object holding
-its own array saves only ~8 bytes over a plain list and builds ~5% slower;
-1M objects sharing 1000 tables of 32 doubles take 8 bytes each instead of
-280 and copy 20x faster. Changing one element copies the whole array, so
-keep plain lists for data edited element by element. After adding,
-changing or removing a persistent class or field:
-- before the version's snapshot is committed or released: delete
-  `schema_history/<VERSION>.json` and rebuild to re-record it;
-- after: bump `VERSION`, run `le makemigration`, review the migration in
-  `migrations/`, rebuild, and commit `schema_ext.py`, the new
-  `schema_history/` snapshot and the migration together. Add a golden
-  `.led` file for the new version (the full template's
-  `WriteGoldenFileForThisSchemaVersion` and
-  `EverySchemaVersionsGoldenFileStillLoads` tests show how).
-
-**Geometry, and drawing it.** A class owns Shapes with `Field(name="shapes",
-type="Shape", is_list=True, is_child=True, owner=True)`; create them with
-`view.build_shape(le::ShapeOwner::sta_marker(id))` or `create_shape
--sta_marker <token>`. Give a class with a `Layout` parent `render=Render(
-purpose=Purpose(name="STA_MARKER", label="staMarker", description=...,
-has_selectable_objects=True))` to draw its shapes in the Layout view on
-its own Layers-panel row; `tiled=True` for many objects per layout,
-`per_layer=True` to draw by layer, `label_field="name"`, and
-`outline_color`/`fill_color`/`fill_pattern` for its look. A click selects
-the object whole (`le::RenderedObject`); Edit mode's Move and Delete act
-on it. `render=` needs no schema version bump.
-
-**Tcl commands.** Three layers, all named `sta_...`:
-1. C++ in `TCL_SOURCES`, taking and returning plain C types (`int`,
-   `double`, `bool`, `const char *`) and status codes, never throwing; get
-   the session with `le::ext::tcl_session()` (`<le/extension_tcl.hpp>`).
-2. SWIG declarations in `TCL_SWIG` (`tcl/sta.i`).
-3. A proc in a `tcl_procs` file that parses flags, calls the C++, raises
-   Tcl errors, and right after its definition calls
-   `register_command_help <name> <usage> <description> <options>`, which
-   gives it `help`, `man`, completion, and all-or-nothing rollback when it
-   fails.
-
-Take objects as core-style tokens (`layer:M1`, `net:VDD`, `sta_marker:a`)
-and resolve them with `view.resolve_token<le::NetId>(token)`. A netlist
-token below the current Schematic names one placement (`pin:u2/u1/A`):
-when that matters (timing, per-placement results), resolve it with
-`view.resolve_occurrence_token(token)`, which also gives the
-`le::Occurrence` (the Instances walked), and pass that occurrence to
-`view.properties`/`view.property`/`view.format_token` so what it
-references is named in the same placement. Netlist objects have a
-`full_name` (`u2/u1/A`), filterable per placement
-(`get_instances ** -filter {.full_name =~ */ICG*}`). To store a
-per-placement reference, give the field `occurrence=True` (a netlist
-class; stored as `le::OccurrenceOf<le::PinId>`, read back as the token it
-was set with); `is_list=True` on a reference field stores a list of them
-(Tcl takes a list of tokens). Both are `-filter`/property-path hops
-(what a path reaches past one is named in the occurrence it stores:
-`.pins.instance.full_name`) and `-of` axes (`get_sta_probes -of
-pin:u2/u1/A`), and are saved in `.led` files. To find every object that references
-another (a Net's probes), give the plain reference `inverse="sta_probes"`:
-Root keeps `get_net_sta_probes(net)` current; change the field only
-through `update_`. A command
-SWIG can't express goes in `le_ext_sta_init_tcl(Tcl_Interp *)` with
-`TCL_INIT`. A script extension writes only the proc layer, calling
-existing Tcl commands.
-
-**Connectivity.** One electrical net is a Net in each placement it passes
-through. Don't flatten the design yourself: `view.connectivity(top)`
-gives a shared, immutable `le::FlatConnectivity` (merged nets with their
-leaf pins, top ports and canonical segment; leaf and hierarchical
-occurrences), from Schematics plus cells' Terminals, never Placements;
-dense indices with lookups to and from
-occurrences, readable after the view ends. It is patched in place as each
-write ends, unless someone still holds it: then the next read copies the
-whole thing first (hundreds of ms and the snapshot's memory again at a
-million cells). To avoid that copy:
-- Fetch it when you need it and let the `shared_ptr` go before anything
-  writes. Never keep it in extension state (`data<T>()`), a member, or a
-  lambda's capture; fetching again is cheap.
-- Inside a write, call `connectivity(top)` on that `WriteView` (it
-  includes the view's own edits so far) in an inner scope that ends
-  before the view, `write(label)` or transaction does.
-- Don't keep one fetched through a `ReadView` while you then write, and drop it
-  before a mutation listener returns.
-- To follow changes between refreshes, keep `version()` (a number) and
-  your own arrays by its indices, not the snapshot: indices are stable
-  until a rebuild, and the next snapshot's `changes_since(version)` says
-  what changed (`all` after a rebuild: start again).
-
-`{.leaf_designs = {...}}` stops at Designs that have a netlist (a
-macro). Name a net by its canonical segment wherever two tools must
-agree. In Tcl: `get_pins -leaf -of net:...`, `get_nets -connected -of
-net:...`, `.canonical_net`, `.segments`.
-
-**GUI.** `GUI_SOURCES` define `void le_ext_sta_register_gui(
-le::ext::GuiRegistry &registry)`, drawing with Dear ImGui: `add_window`
-(dock `LEFT`/`RIGHT`/`BOTTOM`/`CENTER`), `add_menu_item` (Extensions →
-sta), `add_toolbar_button` (per interaction mode, with a `le::Icon`),
-`add_key_binding` (keys Layout Engine uses are refused), `add_font`, and
-`add_settings_panel`. An `ExtGuiContext` is valid for one call: `read()`
-never waits (an invalid view while an edit runs, so draw from
-`data<T>()`), and changes go through `ctx.run_tcl_command("sta_...")`, so
-they're in the console history and one undo step.
-
-**Computed properties.** A value that changes too often to store is
-computed when read: `registry.add_property<le::InstanceId>({.name =
-"sta_...", .unit, .description}, [](const le::ext::ReadView &view,
-le::InstanceId id) -> le::ext::ComputedValue {...})` in the register
-function. `get_properties`, `report_properties`, the Properties panel and
-`-filter {.sta_... > 2}` show it (on the object itself, not after a hop).
-Return `std::monostate{}` for no value. The name starts with `sta_` on a
-class you don't own (refused otherwise). The getter runs on every read,
-on the reading thread under its lock: only read, keep it cheap, and cache
-expensive results in your state (updated by a mutation listener). To read
-that state, take a context first: `[](le::ext::ExtensionContext &ctx, const
-le::ext::ReadView &view, le::InstanceId id)`, and use
-`ctx.with_data<T>()`; `ctx.read()`, `ctx.write()`, `ctx.transaction()` and
-`ctx.current_*()` deadlock there. For a value that differs between the
-places a netlist object appears in the hierarchy (`pin:u1/a/Y` and
-`pin:u2/a/Y` are one `PinId`), also take `const le::Occurrence &occurrence`
-last: the Instances its token walks from the current Schematic. Never
-open a view inside a `with_data<T>()` callback on that state: a reader
-waiting for the state holds the lock the view waits for.
-
-**Modes.** An interactive tool (drag a region, click to place) is a mode:
-`Registry::add_mode({.name = "sta_...", .description})` in the core sources
-names it for `set_mode`/`get_mode`, and `GuiRegistry::add_mode` with the
-same name adds its button in the mode column and `on_press`/`on_drag`/
-`on_release`/`on_cancel`/`on_hover` handlers, each given a `ModeEvent`
-(dbu and micron points, the press's start, `is_click`, modifiers), and a
-`.cursor` (`ImGuiMouseCursor`; a handler changes it with
-`context.set_cursor`/`reset_cursor`). While
-it's current the core leaves the view's left button to you; edit through
-`run_tcl_command`, preview through an overlay over `with_data<T>()`, and
-land a Placement where core Move would with
-`read().snap_placement(id, wanted)`.
-Toolbar buttons and key bindings take `.mode = "sta_..."` to appear only
-in it. Your own icons: `GUI_ICONS gui/icons.svg` in `le_extension.cmake`
-(`<symbol id="cad-name">` paths, like the core sheet) generates
-`sta/icons.hpp`; `sta::icons::icon(Icon::Name)` goes wherever an
-icon is taken.
-
-**Overlays.** `registry.add_overlay(draw)` from the core sources, with
-`<le/extension_overlay.hpp>`: Blend2D drawing on the design view through
-`OverlayContext` (`canvas()`, `to_pixel()` for every point, `scale()`,
-`visible_area()`, `root()`). It runs on the render thread under a shared
-lock on every mouse move: read only, quickly, no `read()`/`write()`. When
-only your own state changed, call `request_redraw()` on an
-`ExtensionContext` or `ExtGuiContext` to redraw.
-
-**Settings.** `registry.add_settings({...})`: a format `version` and
-`save`/`load` callbacks over `nlohmann::json`, kept in `settings.json`
-under `"extensions": {"sta": ...}`; `load` gets the version it was
-saved at, so migrate older ones there. Edit them in a
-`GuiRegistry::add_settings_panel` section.
-
-**Reacting to changes.** `registry.add_mutation_listener(fn)` is called
-after every database change (Tcl, GUI, another extension, undo), with no
-lock held: `event.changes` (`le::ChangeLogEntry`s) or `event.everything`.
-Edits made in it join the change's undo step. With `event.replay` (undo
-or redo), update only your `data<T>()` state; don't edit.
-
-**Selection, the view, files and reports.** The views also select and
-deselect, open and fit views, add rulers, read and write LEF/DEF/Verilog/
-`.led` files, and create report tables (`le::ReportTable`, for the
-Reports panel and CSV, session only) for a check's results.
-
-**Resources.** Data files listed in `resources` install under
-`ext/sta/` in a bundle, at the same relative paths. `LICENSE` and
-`NOTICE` files (any suffix) at the top of the extension go along without being listed.
-
-**Dependencies.** Another extension goes in `[dependencies]` with a
-version constraint; it loads first and must be in the same project. Its
-core library is linked into yours for you (no `LINK`): include its public
-headers (`#include <dep_ext/...>`, from its `CORE_INCLUDE`) and call its
-C++ API. Reach its per-session state with `ctx.other("dep_ext")` (an
-`std::expected` context on the same session: `->with_data<T>(...)`),
-preferably through that API; its thread rules for that state still apply.
-Two extensions can't depend on each other.
+- **C++** ("`le_extension.cmake`", "Registration"): add
+  `cmake = "le_extension.cmake"` to `[contents]`, and call
+  `le_add_extension(sta CORE_SOURCES src/sta.cpp CORE_INCLUDE include
+  TESTS tests/sta_test.cpp)`, all paths inside this directory. A core source
+  defines `void le_ext_sta_register(le::ext::Registry &registry)` with
+  the `static_assert` above. Public headers go under `include/sta/`,
+  third-party libraries in `LINK`.
+- **Parallelism:** oneTBB through `LINK le::tbb`, never your own threads, so
+  `set_max_concurrency` caps your loops too.
+- **Database classes** ("Database classes"): `schema = "schema_ext.py"` in
+  `[contents]`, defining `VERSION` and `extend(schema)`. Every field
+  `create_<type>` takes needs an `example` that differs from its default, or
+  the build fails. For imported or computed data use `persistent=False` and
+  `undoable=False`; `registry.add_create_check`/`add_update_check`/
+  `add_delete_check` add your own validation; `view.create_<type>_batch`
+  makes many objects as one edit; `shared_array=True` stores a numeric table
+  many objects share. After adding, changing or removing a persistent class
+  or field:
+  - before the version's snapshot is committed or released: delete
+    `schema_history/<VERSION>.json` and rebuild to re-record it;
+  - after: bump `VERSION`, run `le makemigration`, review the migration in
+    `migrations/`, rebuild, and commit `schema_ext.py`, the new
+    `schema_history/` snapshot, the migration and a golden `.led` file for
+    the new version together. Never delete or regenerate an earlier
+    version's.
+- **Geometry, and drawing it** ("Database classes": owning shapes, drawing
+  them): a class owns Shapes through an `owner=True` child list, and
+  `render=Render(...)` draws them in the Layout view.
+- **Tcl commands** ("Tcl commands"): C++ in `TCL_SOURCES` taking and
+  returning plain C types and never throwing, SWIG declarations in
+  `TCL_SWIG`, and a proc in a `tcl_procs` file that calls
+  `register_command_help` right after its definition (help, completion, and
+  all-or-nothing rollback). What SWIG can't express goes in
+  `le_ext_sta_init_tcl` with `TCL_INIT`. A script extension writes only
+  the proc.
+- **Object tokens and occurrences** ("Tcl commands"): take objects as tokens
+  (`layer:M1`, `sta_marker:a`) and use `view.resolve_token<le::NetId>(token)`.
+  A Schematic is stored once per Design, so `pin:u1/a/Y` and `pin:u2/a/Y` are
+  one `PinId`: when the placement matters, use
+  `view.resolve_occurrence_token(token)`, pass its `le::Occurrence` on, and
+  store it in an `occurrence=True` field. `inverse="sta_probes"` on a
+  reference keeps the list of objects that name a target; change that field
+  only through `update_`.
+- **Connectivity** ("Connectivity across hierarchy"): never flatten the
+  design yourself; `view.connectivity(top)` gives a shared
+  `le::FlatConnectivity`. Let the `shared_ptr` go before anything writes, and
+  never keep it in `data<T>()`, a member or a capture: one still held makes
+  the next read copy the whole snapshot. Keep `version()` and ask
+  `changes_since(version)` instead.
+- **GUI** ("GUI", "Modes", "Your own icons"): `GUI_SOURCES` define
+  `void le_ext_sta_register_gui(le::ext::GuiRegistry &registry)`:
+  `add_window`, `add_menu_item`, `add_toolbar_button`, `add_key_binding`,
+  `add_font`, `add_settings_panel`, and `add_mode` for an interactive tool
+  (also named in the core sources with `Registry::add_mode`); `GUI_ICONS` for
+  your own icons. `read()` never waits, and gives an invalid view while an
+  edit runs, so draw from `with_data<T>()`; change the design only with
+  `ctx.run_tcl_command("sta_...")`.
+- **Computed properties** ("Computed properties"): `registry.add_property`,
+  for a value that changes too often to store. Its name starts with `sta_` on
+  a class you don't own. The getter runs on every read under the reader's
+  lock: only read, keep it cheap, and use the view it's given
+  (`ctx.read()`, `ctx.write()`, `ctx.transaction()` and `ctx.current_*()`
+  deadlock there). Never open a view inside a `with_data<T>()` callback on
+  state a getter reads.
+- **Overlays** ("Drawing on the design view"): `registry.add_overlay`. It runs
+  on the render thread, under a shared lock, on every mouse move: read only,
+  quickly, no `read()`/`write()`. Call `request_redraw()` when only your own
+  state changed.
+- **Settings** ("GUI": settings): `registry.add_settings`, versioned; `load`
+  migrates older ones.
+- **Reacting to changes** ("Being told when the database changes"):
+  `registry.add_mutation_listener`, called after every change with no lock
+  held. With `event.replay` (undo or redo) update only your own state; don't
+  edit.
+- **Selection, the view, files and reports** ("Selection, the design view,
+  rulers and files"): members of the views, `le::ReportTable` included.
+- **Resources:** data files listed in `resources` install under
+  `ext/sta/` in a bundle, with any `LICENSE` and `NOTICE` files.
+- **Dependencies** ("The manifest"): another extension in `[dependencies]`
+  loads first and its core library is linked for you. Include its public
+  headers, and reach its state with `ctx.other("dep_ext")`, preferably
+  through its own API.
 
 ### Tests
 
