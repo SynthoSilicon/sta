@@ -43,16 +43,18 @@ A corner lists its libraries by name: `liberty_read` returns the libraries it re
 and `update_sta_corner sta_corner:slow -library_names {...}` lists them (or
 `-early_library_names`/`-late_library_names`).
 
-A corner reads parasitics from the RC corners it names (`get_rc_corners` lists them):
+A corner reads parasitics from the RC corner it names (`get_rc_corners` lists them),
+usually one for both early and late analysis:
 
 ```
-update_sta_corner sta_corner:slow -rc_corner_early cbest -rc_corner_late cworst
+create_sta_corner -name slow -library_names {lib_ss} -rc_corner cworst
 ```
 
-Without `-rc_corner_late`, late analysis uses the early one. With neither, the only RC
-corner is used; when there are several, name one, or timing fails (`STA-SCN-010`). To
-use several without defining a scenario, make the default corner yourself:
-`create_sta_corner -name default -rc_corner_early cbest -rc_corner_late cworst`.
+When they differ, give `-rc_corner_early` and `-rc_corner_late` instead (with only the
+early one, late analysis uses it too); giving either with `-rc_corner` is an error
+(`STA-SCN-011`). With none of them, the only RC corner is used; when there are several,
+name one, or timing fails (`STA-SCN-010`). To use several without defining a scenario,
+make the default corner yourself: `create_sta_corner -name default -rc_corner cworst`.
 
 `create_sta_mode -name m`, `sta_read_sdc -mode m` or `sta_sdc_eval -mode m` makes a
 mode. A corner defaults to process 1 and 25 C at the libraries' own voltage; a scenario
