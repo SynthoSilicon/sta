@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -58,14 +59,14 @@ namespace sta::report
                     s.flags.push_back({.name = flag, .type = T::objects, .repeatable = true});
                 for (const char *flag : {"-group", "-scenarios"})
                     s.flags.push_back({.name = flag, .type = T::list});
-                for (const char *flag : {"-delay_type", "-path_type", "-sort_by"})
+                for (const char *flag : {"-delay_type", "-path_type"})
                     s.flags.push_back({.name = flag, .type = T::string});
                 for (const char *flag : {"-max_paths", "-nworst", "-significant_digits"})
                     s.flags.push_back({.name = flag, .type = T::integer});
                 // In the report's units, which depend on -scenarios.
                 for (const char *flag : {"-slack_lesser_than", "-slack_greater_than"})
                     s.flags.push_back({.name = flag, .type = T::real});
-                for (const char *flag : {"-unique_pins", "-input_pins", "-nets", "-transition_time", "-capacitance", "-derate", "-nosplit"})
+                for (const char *flag : {"-unique_pins", "-input_pins", "-nets", "-transition_time", "-capacitance", "-derate", "-nosplit", "-per_group", "-per_scenario"})
                     s.flags.push_back({.name = flag, .type = T::flag});
                 for (const Later &l : later)
                     s.flags.push_back({.name = l.flag, .type = l.type});
@@ -91,7 +92,8 @@ namespace sta::report
             bool setup = true, hold = false;
             std::size_t max_paths = 1, nworst = 1;
             bool unique_pins = false;
-            bool by_slack = false;
+            // The lists the paths are in, besides one per analysis.
+            bool per_group = false, per_scenario = false;
             int digits = 3;
             bool input_pins = false, nets = false, transition = false, capacitance = false, derate = false, nosplit = false;
             std::optional<double> lesser, greater;
@@ -133,10 +135,8 @@ namespace sta::report
                 return std::unexpected(delay.error());
             out.setup = *delay & 1;
             out.hold = *delay & 2;
-            const auto sort = choice<bool>(args, "-sort_by", {{"group", false}, {"slack", true}});
-            if (!sort)
-                return std::unexpected(sort.error());
-            out.by_slack = *sort;
+            out.per_group = args.has("-per_group");
+            out.per_scenario = args.has("-per_scenario");
             for (const char *flag : {"-max_paths", "-nworst"})
                 if (args.has(flag) && args.integer(flag) < 1)
                     return fail("STA-RPT-001", std::format("{} {}: expected 1 or more", flag, args.integer(flag)));
@@ -349,12 +349,13 @@ namespace sta::report
             const Scenario *scenario;
             TimingPath path;
         };
-        // Paths printed together: of one analysis, and unless sorted by slack
-        // one path group.
+        // Paths printed together, worst first: of one analysis; with -per_group
+        // of one path group, and with -per_scenario of one scenario.
         struct Section
         {
+            const Scenario *scenario; // null: all of them
             int mm;
-            std::string group;
+            std::string group; // empty: all of them
             std::vector<Reported> paths;
         };
 
@@ -460,9 +461,10 @@ namespace sta::report
                 if (!end)
                     columns.push_back({.title = "Startpoint", .left = true, .min_width = 24});
                 columns.push_back({.title = "Endpoint", .left = true, .min_width = 24});
-                if (s_.by_slack)
+                if (!s_.per_group)
                     columns.push_back({.title = "Path Group", .left = true});
-                if (many_)
+                const bool scenarios = many_ && !section.scenario;
+                if (scenarios)
                     columns.push_back({.title = "Scenario", .left = true});
                 if (end)
                 {
@@ -479,9 +481,9 @@ namespace sta::report
                     if (!end)
                         cells.push_back(t.pin(p.points.front().vertex) + " " + letter(p.points.front().rf));
                     cells.push_back(t.pin(p.check.endpoint) + " " + letter(p.check.rf));
-                    if (s_.by_slack)
+                    if (!s_.per_group)
                         cells.push_back(r.scenario->slacks->group_name(p.check.group));
-                    if (many_)
+                    if (scenarios)
                         cells.push_back(r.scenario->name);
                     if (end)
                     {
@@ -492,8 +494,10 @@ namespace sta::report
                     table.row(std::move(cells));
                 }
                 std::string out = section.mm == late ? "Path Type:  max (GBA)\n" : "Path Type:  min (GBA)\n";
-                if (!s_.by_slack)
+                if (s_.per_group)
                     out = std::format("Path Group: {}\n", section.group) + out;
+                if (many_ && section.scenario)
+                    out = std::format("Scenario:   {}\n", section.scenario->name) + out;
                 return out + "\n" + table.text() + "\n\n";
             }
 
@@ -819,7 +823,8 @@ namespace sta::report
         if (parsed->has("-group") && groups.empty())
             return fail("STA-RPT-001", "-group is empty");
 
-        // The worst of each scenario, then the worst of those together.
+        // The worst of each scenario and group, then the worst of those in each
+        // list the report has: the limits count per list.
         std::vector<Section> sections;
         for (const Scenario &scenario : scenarios)
         {
@@ -846,15 +851,17 @@ namespace sta::report
                 continue;
             for (TimingPath &p : search::find_paths(slacks, q, &engine.executor(), &engine.messages()))
             {
-                const std::string group = slacks.group_name(p.check.group);
-                auto at = std::ranges::find_if(sections, [&](const Section &x) { return x.mm == p.check.mm && x.group == group; });
+                const std::string group = s->per_group ? slacks.group_name(p.check.group) : std::string();
+                const Scenario *own = s->per_scenario ? &scenario : nullptr;
+                auto at = std::ranges::find_if(sections, [&](const Section &x) { return x.scenario == own && x.mm == p.check.mm && x.group == group; });
                 if (at == sections.end())
-                    at = sections.insert(at, {p.check.mm, group, {}});
+                    at = sections.insert(at, {own, p.check.mm, group, {}});
                 at->paths.push_back({&scenario, std::move(p)});
             }
         }
-        // Setup first; groups in the order they came up.
-        std::ranges::stable_sort(sections, [](const Section &a, const Section &b) { return a.mm > b.mm; });
+        // Scenario by scenario if asked; setup first; groups in the order they came up.
+        std::ranges::stable_sort(sections, [](const Section &a, const Section &b)
+                                 { return a.scenario == b.scenario ? a.mm > b.mm : std::less<>()(a.scenario, b.scenario); });
         const auto worse = [](const Reported &a, const Reported &b) { return a.path.slack() < b.path.slack(); };
         for (Section &section : sections)
         {
@@ -876,21 +883,6 @@ namespace sta::report
             }
             section.paths = std::move(kept);
         }
-        if (s->by_slack)
-        {
-            std::vector<Section> merged;
-            for (Section &section : sections)
-            {
-                if (merged.empty() || merged.back().mm != section.mm)
-                    merged.push_back({section.mm, {}, {}});
-                for (Reported &r : section.paths)
-                    merged.back().paths.push_back(std::move(r));
-            }
-            for (Section &section : merged)
-                std::ranges::stable_sort(section.paths, worse);
-            sections = std::move(merged);
-        }
-
         util::UserUnits units;
         units.set_scale(Quantity::time, time);
         units.set_scale(Quantity::capacitance, capacitance);
@@ -906,14 +898,24 @@ namespace sta::report
         if (sections.empty())
             return out + "No constrained path matches.\n";
         const Printer printer(*s, time, capacitance, (options.transition_upper_pct - options.transition_lower_pct) / 100, scenarios.size() > 1);
+        // A scenario with nothing to list says so in its place.
+        auto next = scenarios.begin();
+        const auto empty_until = [&](const Scenario *scenario)
+        {
+            for (; s->per_scenario && next != scenarios.end() && &*next != scenario; ++next)
+                if (std::ranges::none_of(sections, [&](const Section &x) { return x.scenario == &*next; }))
+                    out += std::format("Scenario:   {}\nNo constrained path matches.\n\n\n", next->name);
+        };
         for (const Section &section : sections)
         {
+            empty_until(section.scenario);
             if (s->type == PathType::end || s->type == PathType::summary)
                 out += printer.lines(section);
             else
                 for (const Reported &r : section.paths)
                     out += printer.full(r);
         }
+        empty_until(nullptr);
         return out;
     }
 }

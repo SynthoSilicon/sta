@@ -1,6 +1,6 @@
 ****************************************
 Report   : timing
-Options  : -path_type end -max_paths 10 -delay_type min_max
+Options  : -path_type end -max_paths 10 -delay_type min_max -per_group
 Design   : reg2reg
 Scenario : default
 Units    : time ns, capacitance pF

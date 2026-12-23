@@ -1,6 +1,6 @@
 ****************************************
 Report   : timing
-Options  : -path_type full_clock_expanded -from sta_clock:default/div2 -delay_type min_max
+Options  : -path_type full_clock_expanded -per_group -from sta_clock:default/div2 -delay_type min_max
 Design   : multiclock
 Scenario : default
 Units    : time ns, capacitance pF

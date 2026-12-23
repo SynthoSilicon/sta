@@ -1,6 +1,6 @@
 ****************************************
 Report   : timing
-Options  : -path_type full_clock -delay_type min_max
+Options  : -path_type full_clock -per_group -delay_type min_max
 Design   : reg2reg
 Scenario : default
 Units    : time ns, capacitance pF

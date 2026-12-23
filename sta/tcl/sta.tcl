@@ -548,8 +548,8 @@ proc sta_report_timing {args} {
     return
 }
 register_command_help sta_report_timing \
-    "sta_report_timing \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-delay_type value\] \[-group list\] \[-max_paths n\] \[-nworst n\] \[-unique_pins\] \[-slack_lesser_than time\] \[-slack_greater_than time\] \[-path_type value\] \[-input_pins\] \[-nets\] \[-transition_time\] \[-capacitance\] \[-derate\] \[-sort_by value\] \[-significant_digits n\] \[-scenarios list\] \[-nosplit\] \[-file value\] \[-append\]" \
-    "Prints the worst timing paths of the active scenarios, worst first in each path group, after bringing timing up to date: by default one setup path per group. With several scenarios, the worst paths of all of them together. Times and capacitances are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
+    "sta_report_timing \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-delay_type value\] \[-group list\] \[-max_paths n\] \[-nworst n\] \[-unique_pins\] \[-slack_lesser_than time\] \[-slack_greater_than time\] \[-path_type value\] \[-input_pins\] \[-nets\] \[-transition_time\] \[-capacitance\] \[-derate\] \[-per_group\] \[-per_scenario\] \[-significant_digits n\] \[-scenarios list\] \[-nosplit\] \[-file value\] \[-append\]" \
+    "Prints the worst timing paths of the active scenarios, worst first, after bringing timing up to date: by default the one worst setup path over all scenarios and path groups. Times and capacitances are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
     {
         {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
         {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
@@ -562,8 +562,8 @@ register_command_help sta_report_timing \
         {-fall_to {type str required 0 description {The same, falling}}}
         {-delay_type {type str required 0 description {max (setup, the default), min (hold) or min_max}}}
         {-group {type str required 0 description {Only these path groups: clock names, **async_default**, **clock_gating_default**}}}
-        {-max_paths {type int required 0 description {The most paths per path group and delay type (default: -nworst)}}}
-        {-nworst {type int required 0 description {The most paths per endpoint (default 1)}}}
+        {-max_paths {type int required 0 description {The most paths in each list: one list, unless -per_group or -per_scenario (default: -nworst)}}}
+        {-nworst {type int required 0 description {The most paths per endpoint in a list (default 1)}}}
         {-unique_pins {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_lesser_than {type double required 0 description {Only slack below this}}}
         {-slack_greater_than {type double required 0 description {Only slack above this}}}
@@ -573,7 +573,8 @@ register_command_help sta_report_timing \
         {-transition_time {type flag required 0 description {The Trans column}}}
         {-capacitance {type flag required 0 description {The Fanout and Cap columns}}}
         {-derate {type flag required 0 description {The Derate column}}}
-        {-sort_by {type str required 0 description {group (default) or slack}}}
+        {-per_group {type flag required 0 description {A list for each path group, instead of one over all of them}}}
+        {-per_scenario {type flag required 0 description {A list for each scenario, instead of one over all of them}}}
         {-significant_digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-nosplit {type flag required 0 description {Keep long names on their row's line}}}

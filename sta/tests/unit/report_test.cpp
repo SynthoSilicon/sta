@@ -14,9 +14,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <regex>
+#include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -93,17 +96,17 @@ namespace
     };
     const std::vector<Golden> goldens{
         {"full", false, {}},
-        {"full_clock", false, {"-path_type", "full_clock", "-delay_type", "min_max"}},
-        {"full_clock_expanded", true, {"-path_type", "full_clock_expanded", "-from", "sta_clock:default/div2", "-delay_type", "min_max"}},
+        {"full_clock", false, {"-path_type", "full_clock", "-per_group", "-delay_type", "min_max"}},
+        {"full_clock_expanded", true, {"-path_type", "full_clock_expanded", "-per_group", "-from", "sta_clock:default/div2", "-delay_type", "min_max"}},
         {"short", false, {"-path_type", "short"}},
-        {"end", false, {"-path_type", "end", "-max_paths", "10", "-delay_type", "min_max"}},
-        {"summary", true, {"-path_type", "summary", "-max_paths", "4", "-nworst", "2", "-sort_by", "slack"}},
+        {"end", false, {"-path_type", "end", "-max_paths", "10", "-delay_type", "min_max", "-per_group"}},
+        {"summary", true, {"-path_type", "summary", "-max_paths", "4", "-nworst", "2"}},
         {"input_pins", false, {"-input_pins", "-to", "r3/D"}},
         {"nets", false, {"-nets", "-to", "r3/D"}},
         {"transition_time", false, {"-transition_time", "-to", "r3/D"}},
         {"capacitance", false, {"-capacitance", "-to", "r3/D"}},
         {"derate", false, {"-derate", "-to", "r3/D"}},
-        {"every_column", false, {"-path_type", "full_clock", "-input_pins", "-nets", "-transition_time", "-capacitance", "-derate", "-significant_digits", "5"}},
+        {"every_column", false, {"-path_type", "full_clock", "-input_pins", "-nets", "-transition_time", "-capacitance", "-derate", "-significant_digits", "5", "-per_group"}},
         {"async", false, {"-group", "**async_default**", "-delay_type", "min_max", "-from", "rst_n"}},
         {"output", false, {"-to", "out", "-delay_type", "min_max"}},
     };
@@ -227,7 +230,7 @@ endmodule
         for (const char *type : {"full", "full_clock", "full_clock_expanded", "short"})
             for (const bool pins : {false, true})
             {
-                std::vector<std::string> args{"-path_type", type, "-delay_type", "min_max", "-max_paths", "40", "-nworst", "4", "-significant_digits", "9"};
+                std::vector<std::string> args{"-path_type", type, "-delay_type", "min_max", "-max_paths", "40", "-nworst", "4", "-significant_digits", "9", "-per_group"};
                 if (pins)
                     args.insert(args.end(), {"-input_pins", "-nets"});
                 std::istringstream text(f.report(args));
@@ -347,7 +350,7 @@ TEST(ReportTiming, Filters)
     constrain_reg2reg(f);
     auto paths = [&](std::vector<std::string> args)
     {
-        args.insert(args.end(), {"-path_type", "summary", "-max_paths", "100", "-nworst", "100"});
+        args.insert(args.end(), {"-path_type", "summary", "-per_group", "-max_paths", "100", "-nworst", "100"});
         const std::string text = f.report(args);
         std::size_t n = 0;
         std::istringstream lines(text);
@@ -376,10 +379,13 @@ TEST(ReportTiming, Filters)
     EXPECT_EQ(paths({"-through", "g2/Z", "-through", "g1/Z"}), 0u);
     EXPECT_EQ(paths({"-group", "clk"}) + paths({"-group", "**async_default**"}), all);
     EXPECT_LT(paths({"-unique_pins"}), all);
-    // An abbreviated option, and one path per group unless asked.
-    EXPECT_EQ(count(f.report({}), "slack ("), 2u);
-    EXPECT_EQ(count(f.report({"-max", "3"}), "slack ("), 5u); // the asynchronous group has two endpoints
-    EXPECT_EQ(count(f.report({"-nworst", "2"}), "Startpoint:"), 4u);
+    // An abbreviated option, and one path, or one per group, unless asked.
+    EXPECT_EQ(count(f.report({}), "slack ("), 1u);
+    EXPECT_EQ(count(f.report({"-per_group"}), "slack ("), 2u);
+    EXPECT_EQ(count(f.report({"-max", "3"}), "slack ("), 3u);
+    EXPECT_EQ(count(f.report({"-max", "3", "-per_group"}), "slack ("), 5u); // the asynchronous group has two endpoints
+    EXPECT_EQ(count(f.report({"-nworst", "2"}), "Startpoint:"), 2u);
+    EXPECT_EQ(count(f.report({"-nworst", "2", "-per_group"}), "Startpoint:"), 4u);
     EXPECT_NE(f.report({"-from", "r3/CK", "-to", "r1/D"}).find("No constrained path matches."), std::string::npos);
 }
 
@@ -393,7 +399,6 @@ TEST(ReportTiming, Refuses)
     EXPECT_TRUE(f.refused({"-paths", "x"}).starts_with("STA-RPT-002"));
     for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{{"-path_type", "long"},
                                                                                      {"-delay_type", "typ"},
-                                                                                     {"-sort_by", "name"},
                                                                                      {"-max_paths", "0"},
                                                                                      {"-nworst", "-1"},
                                                                                      {"-significant_digits", "16"},
@@ -447,7 +452,7 @@ TEST(ReportTiming, Scenarios)
         f.mode = data.mode;
     }
     f.sdc({"create_clock -name quick -period 0.5 [get_ports clk]", "create_clock -name clk -period 0.4 -add [get_ports clk]"});
-    const std::string all = f.report({"-path_type", "end", "-max_paths", "50", "-nworst", "50"});
+    const std::string all = f.report({"-path_type", "end", "-max_paths", "50", "-nworst", "50", "-per_group"});
     EXPECT_NE(all.find("Scenario : default second"), std::string::npos);
     EXPECT_NE(all.find(" default "), std::string::npos);
     EXPECT_NE(all.find("Path Group: quick"), std::string::npos);
@@ -476,11 +481,106 @@ TEST(ReportTiming, Scenarios)
     const std::string fast = f.report({"-from", "sta_clock:fast/clk", "-max_paths", "50", "-nworst", "9", "-path_type", "end"});
     EXPECT_GT(count(fast, " second "), 0u);
     EXPECT_EQ(count(fast, " default "), 1u) << fast; // the header's
-    // Sorted by slack: groups together, each line with its own.
-    const std::string sorted = f.report({"-path_type", "summary", "-sort_by", "slack", "-max_paths", "3"});
+    // One list of all groups, each line with its own.
+    const std::string sorted = f.report({"-path_type", "summary", "-max_paths", "50", "-nworst", "50"});
     EXPECT_EQ(count(sorted, "Path Type:"), 1u);
     EXPECT_TRUE(std::regex_search(sorted, std::regex("Path Group +Scenario +Slack"))) << sorted;
     EXPECT_NE(sorted.find("quick"), std::string::npos);
+}
+
+// -per_scenario: each scenario's own lists, each as if it were reported alone.
+TEST(ReportTiming, PerScenario)
+{
+    Reports f("reg2reg");
+    constrain_reg2reg(f);
+    {
+        le::ext::WriteView view = f.session.write("second");
+        auto data = *view.root().get_sta_scenario(f.scenario);
+        data.name = "second";
+        data.mode = *sta::model::ensure_mode(view, "fast");
+        ASSERT_TRUE(view.create_sta_scenario(data));
+        f.mode = data.mode;
+    }
+    f.sdc({"create_clock -name clk -period 0.4 [get_ports clk]"});
+    const auto body = [&](const std::vector<std::string> &args)
+    {
+        const std::string text = f.report(args);
+        return text.substr(text.find("****\n\n") + 6);
+    };
+    const auto without = [](std::string text, const std::string &what)
+    {
+        for (std::size_t at; (at = text.find(what)) != std::string::npos;)
+            text.erase(at, what.size());
+        return text;
+    };
+    for (const char *type : {"full", "end", "summary"})
+        for (const bool per_group : {false, true})
+        {
+            SCOPED_TRACE(std::format("{} {}", type, per_group));
+            std::vector<std::string> args{"-path_type", type, "-max_paths", "3", "-nworst", "2", "-delay_type", "min_max"};
+            if (per_group)
+                args.push_back("-per_group");
+            auto with = [&](std::initializer_list<std::string> more)
+            {
+                auto all = args;
+                all.insert(all.end(), more);
+                return body(all);
+            };
+            const std::string each = with({"-per_scenario"});
+            const std::string first = with({"-scenarios", "default"}), second = with({"-scenarios", "second"});
+            EXPECT_LT(each.find("Scenario:   default"), each.find("Scenario:   second"));
+            EXPECT_EQ(without(without(each, "Scenario:   default\n"), "Scenario:   second\n"), first + second);
+            // Alone it changes nothing; together the limits are for both.
+            EXPECT_EQ(with({"-scenarios", "default", "-per_scenario"}), first);
+            EXPECT_NE(with({}), each);
+        }
+    // Together is one list over all scenarios and groups, worst first.
+    std::istringstream lines(f.report({"-path_type", "summary", "-max_paths", "20", "-nworst", "2", "-significant_digits", "6"}));
+    std::vector<double> slacks;
+    std::set<std::string> from;
+    std::smatch m;
+    for (std::string line; std::getline(lines, line);)
+        if (std::regex_search(line, m, std::regex(R"( (default|second) +(-?\d+\.\d{6})$)")))
+        {
+            from.insert(m[1]);
+            slacks.push_back(std::stod(m[2]));
+        }
+    EXPECT_EQ(from.size(), 2u);
+    EXPECT_GT(slacks.size(), 10u);
+    EXPECT_TRUE(std::ranges::is_sorted(slacks));
+    // The limits count in each list: the worst path overall, or of each scenario.
+    auto only = [&](std::vector<std::string> args)
+    {
+        args.insert(args.end(), {"-significant_digits", "6"});
+        const std::string text = f.report(args);
+        std::vector<double> out;
+        const std::regex slack(R"(slack \(\w+\) +(-?\d+\.\d+))");
+        for (std::sregex_iterator it(text.begin(), text.end(), slack), end; it != end; ++it)
+            out.push_back(std::stod((*it)[1]));
+        return out;
+    };
+    const auto grouped = only({"-max_paths", "1", "-per_group"}), overall = only({"-max_paths", "1"});
+    EXPECT_EQ(grouped.size(), 2u); // clk, **async_default**
+    ASSERT_EQ(overall.size(), 1u);
+    EXPECT_EQ(overall[0], std::ranges::min(grouped));
+    EXPECT_EQ(only({"-max_paths", "1", "-per_scenario", "-per_group"}).size(), 3u); // the second has no reset paths
+    const auto each = only({"-max_paths", "1", "-per_scenario"});
+    ASSERT_EQ(each.size(), 2u);
+    EXPECT_EQ(std::ranges::min(each), overall[0]);
+    EXPECT_EQ(only({"-max_paths", "1", "-delay_type", "min_max"}).size(), 2u);
+    EXPECT_EQ(only({"-max_paths", "7", "-nworst", "7"}).size(), 7u);
+    // The N worst of everything, whichever group and scenario they are in.
+    const auto most = only({"-max_paths", "400", "-nworst", "400"}), few = only({"-max_paths", "9", "-nworst", "400"});
+    ASSERT_GT(most.size(), 20u);
+    EXPECT_TRUE(std::ranges::equal(few, std::span(most).first(9)));
+    // A scenario with nothing to list says so, first or last.
+    for (const char *clock : {"sta_clock:default/clk", "sta_clock:fast/clk"})
+    {
+        const std::string one = f.report({"-per_scenario", "-from", clock});
+        const std::string other = clock == std::string("sta_clock:fast/clk") ? "default" : "second";
+        EXPECT_NE(one.find("Scenario:   " + other + "\nNo constrained path matches.\n"), std::string::npos) << one;
+        EXPECT_EQ(count(one, "No constrained path matches."), 1u);
+    }
 }
 
 // A scenario only analysed for setup has no hold paths to report.
@@ -488,12 +588,12 @@ TEST(ReportTiming, ScenarioAnalyses)
 {
     Reports f("reg2reg");
     constrain_reg2reg(f);
-    EXPECT_EQ(count(f.report({"-delay_type", "min_max"}), "Startpoint:"), 4u);
+    EXPECT_EQ(count(f.report({"-delay_type", "min_max", "-per_group"}), "Startpoint:"), 4u);
     {
         le::ext::WriteView view = f.session.write("setup only");
         ASSERT_TRUE(view.update_sta_scenario(f.scenario, {.hold = false}));
     }
-    const std::string both = f.report({"-delay_type", "min_max"});
+    const std::string both = f.report({"-delay_type", "min_max", "-per_group"});
     EXPECT_EQ(count(both, "Startpoint:"), 2u);
     EXPECT_EQ(count(both, "Path Type:  max"), 2u);
     EXPECT_NE(f.report({"-delay_type", "min"}).find("No constrained path matches."), std::string::npos);

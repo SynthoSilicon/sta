@@ -1,6 +1,6 @@
 ****************************************
 Report   : timing
-Options  : -path_type full_clock -input_pins -nets -transition_time -capacitance -derate -significant_digits 5
+Options  : -path_type full_clock -input_pins -nets -transition_time -capacitance -derate -significant_digits 5 -per_group
 Design   : reg2reg
 Scenario : default
 Units    : time ns, capacitance pF

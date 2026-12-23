@@ -1,6 +1,6 @@
 ****************************************
 Report   : timing
-Options  : -path_type summary -max_paths 4 -nworst 2 -sort_by slack
+Options  : -path_type summary -max_paths 4 -nworst 2
 Design   : multiclock
 Scenario : default
 Units    : time ns, capacitance pF
@@ -16,11 +16,5 @@ rm/CK (DFF_X1) r          rb/D (DFF_X1) r           clk_b           0.069
 rm/CK (DFF_X1) r          rb/D (DFF_X1) f           clk_b           0.070
 div/Q (DFF_X1) r          div/D (DFF_X1) f          clk_a           0.835
 div/Q (DFF_X1) f          div/D (DFF_X1) r          clk_a           0.848
-d (in) f                  ra/D (DFF_X1) f           clk_a           0.855
-d (in) r                  ra/D (DFF_X1) r           clk_a           0.860
-ra/CK (DFF_X1) r          rm/D (DFF_X1) r           div2            1.023
-ra/CK (DFF_X1) r          rm/D (DFF_X1) f           div2            1.030
-rb/CK (DFF_X1) r          out (out) r               clk_b           1.163
-rb/CK (DFF_X1) r          out (out) f               clk_b           1.182
 
 

@@ -114,12 +114,12 @@ sta_report_timing [-help]
     [-slack_lesser_than time] [-slack_greater_than time]
     [-path_type full|full_clock|full_clock_expanded|short|end|summary]
     [-input_pins] [-nets] [-transition_time] [-capacitance] [-derate]
-    [-sort_by group|slack] [-significant_digits n] [-nosplit]
+    [-per_group] [-per_scenario] [-significant_digits n] [-nosplit]
     [-file name [-append]]
 ```
 
-Brings timing up to date and prints the worst paths of the active scenarios. By default
-that is the worst setup path of each path group. Returns nothing. Where `sta_update_timing`
+Brings timing up to date and prints the worst paths of the active scenarios, worst first. By
+default that is the one worst setup path over all of them. Returns nothing. Where `sta_update_timing`
 gives an error instead of slack, so does this.
 
 **Which paths**
@@ -131,8 +131,8 @@ gives an error instead of slack, so does this.
 | `-delay_type` | `max` (setup and recovery, the default), `min` (hold and removal) or `min_max`. A scenario that is off for setup or hold has no such paths. |
 | `-group` | Only these path groups: the capturing clock's name, or `**async_default**` for recovery and removal, `**clock_gating_default**` for clock gating cells. |
 | `-scenarios` | Only these active scenarios. |
-| `-max_paths` | The most paths in each path group, for each delay type. Default: `-nworst`. |
-| `-nworst` | The most paths to each endpoint. Default 1. |
+| `-max_paths` | The most paths in each list (below); by default there is one list. Default: `-nworst`. |
+| `-nworst` | The most paths to each endpoint in a list. Default 1. |
 | `-unique_pins` | Of paths over the same pins with other transitions, only the worst. |
 | `-slack_lesser_than`, `-slack_greater_than` | Only paths with slack below or above this. |
 
@@ -143,9 +143,19 @@ itself, an input port, or the launching clock. `-to` takes endpoints: a data pin
 an output port, or the capturing clock. A hierarchical cell there means the cells in it. An
 object that doesn't exist is an error (`STA-RPT-003`), not an empty report.
 
-With several scenarios, the paths are the worst of all of them together: `-max_paths` and
-`-nworst` count over them all, path groups of the same name are one, and each path says which
-scenario it is from.
+The paths are one list over all the active scenarios and path groups, ordered by slack, and each
+says which scenario and group it is from. `-per_group` and `-per_scenario` split it into lists
+of their own. `-max_paths` and `-nworst` count in each list:
+
+| | `-max_paths N` gives |
+|---|---|
+| (neither) | the N worst paths of all |
+| `-per_group` | N per path group, over all scenarios; groups of the same name are one |
+| `-per_scenario` | N per scenario, over all its path groups |
+| both | N per path group in each scenario |
+
+Setup and hold paths (`-delay_type min_max`) are always lists of their own. With `-per_scenario`, a
+scenario with no paths to list says so.
 
 **What is shown**
 
@@ -171,7 +181,7 @@ is the one before it plus its `Incr`. `r` or `f` after `Path` is the pin's trans
 after `Incr` says that the delay goes over a net with RC. `slack (MET)` is zero or more. A
 violation too small for the digits shown says "increase significant digits".
 
-`-sort_by slack` lists the groups together, worst first. `-significant_digits` (0 to 15) is by
+`-significant_digits` (0 to 15) is by
 default the option `report_significant_digits`. A name too long for its column has a line of
 its own, unless `-nosplit`. `-file` writes the report to a file instead of printing it, and
 `-append` adds it to the end of that file; when the command fails, the file is left as it was.
@@ -188,7 +198,8 @@ Not yet: `-crosstalk_delta`, `-variation`, `-pba_mode` and `-paths` are errors
 sta_report_timing
 sta_report_timing -delay_type min -max_paths 10 -slack_lesser_than 0
 sta_report_timing -from [get_ports in*] -to u_core/r1 -path_type full_clock -nets -capacitance
-sta_report_timing -path_type summary -max_paths 100 -sort_by slack -file worst.rpt
+sta_report_timing -path_type summary -max_paths 100 -file worst.rpt
+sta_report_timing -path_type summary -max_paths 10 -per_group -per_scenario
 ```
 
 ## Netlist
