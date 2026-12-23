@@ -1,0 +1,224 @@
+#include "report/delay_calculation.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <format>
+#include <iterator>
+#include <set>
+
+namespace sta::report
+{
+    namespace
+    {
+        using namespace delaycalc;
+        using graph::EdgeId;
+        using graph::VertexId;
+        using netlist::Index;
+        using Unit = le::PropertyValue::Unit;
+
+        std::string lower(std::string_view text)
+        {
+            std::string out(text);
+            std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return out;
+        }
+
+        std::string_view rf_name(int rf) { return rf == rise ? "rise" : "fall"; }
+
+        class Writer
+        {
+        public:
+            Writer(const DelayCalc &delays, const DelayCalculationOptions &options)
+                : d_(delays), o_(options), graph_(delays.graph()), n_(graph_.netlist()), mm_(options.min_max)
+            {
+            }
+
+            void edge(EdgeId e)
+            {
+                const graph::Edge &edge = graph_.edges()[e];
+                if (edge.kind == graph::EdgeKind::net)
+                    net(e, edge);
+                else
+                    cell(e, edge);
+            }
+
+            std::string text() && { return std::move(out_); }
+
+        private:
+            const DelayCalc &d_;
+            const DelayCalculationOptions &o_;
+            const graph::TimingGraph &graph_;
+            const netlist::FlatNetlist &n_;
+            int mm_;
+            std::string out_;
+
+            template <typename... Args>
+            void line(std::format_string<Args...> format, Args &&...args)
+            {
+                std::format_to(std::back_inserter(out_), format, std::forward<Args>(args)...);
+                out_ += '\n';
+            }
+
+            std::string value(double si, Unit unit) const
+            {
+                const double scale = *o_.units.scale(unit);
+                const auto quantity = std::ranges::find(le::kUserUnitQuantities, unit, &le::UserUnitQuantity::unit);
+                return std::format("{:.{}f} {}", si / scale, o_.digits, le::format_user_unit(*quantity, scale));
+            }
+            std::string time(double s) const { return value(s, Unit::TIME); }
+            std::string cap(double f) const { return value(f, Unit::CAPACITANCE); }
+            std::string ohms(double r) const { return value(r, Unit::RESISTANCE); }
+
+            // A canonical slew as reports show it.
+            std::string transition(double canonical, int rf) const
+            {
+                const Thresholds &m = d_.transition_measure();
+                return std::format("{} ({:g}-{:g}%)", time(m.to_table(canonical, rf)), m.lower[rf] * 100, m.upper[rf] * 100);
+            }
+
+            std::string net_name(VertexId v) const
+            {
+                const Index net = n_.pins()[graph_.vertices()[v].pin].net;
+                return net == netlist::none ? "(unconnected)" : n_.nets()[net].name;
+            }
+
+            void table(std::string_view what, const liberty::CompiledTable &table, const liberty::TableArgs &args)
+            {
+                line("    {} table {}: {}", what, lower(le::to_string(table.kind())), time(table.lookup(args)));
+                for (std::size_t i = 0; i < table.dimensions() && i < 3; ++i)
+                {
+                    const auto axis = table.axis(i);
+                    const double x = table_argument(table.variable(i), args);
+                    const Unit unit = args_unit(table.variable(i));
+                    if (axis.size() < 2)
+                    {
+                        line("      {} {}: the table doesn't depend on it", lower(le::to_string(table.variable(i))), value(x, unit));
+                        continue;
+                    }
+                    const std::size_t high = std::clamp<std::size_t>(static_cast<std::size_t>(std::ranges::upper_bound(axis, x) - axis.begin()), 1,
+                                                                     axis.size() - 1);
+                    line("      {} {} between {} and {}{}", lower(le::to_string(table.variable(i))), value(x, unit), value(axis[high - 1], unit),
+                         value(axis[high], unit), x < axis.front() || x > axis.back() ? " (extrapolated)" : "");
+                }
+            }
+
+            static Unit args_unit(le::LibertyTableVariable variable)
+            {
+                using V = le::LibertyTableVariable;
+                return variable == V::TOTAL_OUTPUT_NET_CAPACITANCE || variable == V::RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE ? Unit::CAPACITANCE
+                                                                                                                         : Unit::TIME;
+            }
+
+            void cell(EdgeId e, const graph::Edge &edge)
+            {
+                const Index inst = n_.pins()[graph_.vertices()[edge.from].pin].instance;
+                const liberty::CompiledArc *arc = d_.arc(e, mm_);
+                line("Cell arc: {}", n_.instances()[inst].name);
+                if (!arc)
+                {
+                    line("  This arc is off: the corner's libraries don't have it");
+                    return;
+                }
+                line("  {}, {}{}{}", lower(le::to_string(arc->timing_type)), lower(le::to_string(arc->timing_sense)), arc->when.empty() ? "" : ", when ",
+                     arc->when);
+                const Thresholds &th = d_.thresholds(mm_, inst);
+                bool any = false;
+                for (int out_rf : {rise, fall})
+                    for (int in_rf : {rise, fall})
+                        if (d_.edge(e).has(mm_, in_rf, out_rf))
+                        {
+                            any = true;
+                            cell_case(e, edge, *arc, th, in_rf, out_rf);
+                        }
+                if (!any)
+                    line("  No transition is timed through this arc");
+            }
+
+            void cell_case(EdgeId e, const graph::Edge &edge, const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf)
+            {
+                using K = le::LibertyTableKind;
+                const double in_slew = d_.slew(edge.from, mm_, in_rf);
+                const parasitics::PiModel load = d_.driver_load(edge.to, mm_, out_rf);
+                const auto r = arc_delay(arc, th, in_rf, out_rf, in_slew, load);
+                line("  {} {} -> {} {}", n_.pin_name(graph_.vertices()[edge.from].pin), rf_name(in_rf), n_.pin_name(graph_.vertices()[edge.to].pin),
+                     rf_name(out_rf));
+                line("    Input transition: {}", transition(in_slew, in_rf));
+                if (load.r > 0 && load.c_far > 0)
+                {
+                    line("    Load of net {}: {} in all, as a pi model: {} near, {}, {} far", net_name(edge.to), cap(load.total()), cap(load.c_near),
+                         ohms(load.r), cap(load.c_far));
+                    line("    Effective capacitance for the delay: {} ({} passes)", cap(r->ceff_delay), r->iterations_delay);
+                    line("    Effective capacitance for the transition: {} ({} passes)", cap(r->ceff_slew), r->iterations_slew);
+                    if (!r->converged)
+                        line("    It didn't settle: the last value is used (STA-DLY-007)");
+                }
+                else
+                    line("    Load of net {}: {}, no wire resistance", net_name(edge.to), cap(load.total()));
+                liberty::TableArgs args;
+                args.input_transition = th.to_table(in_slew, in_rf);
+                args.output_load = r->ceff_delay;
+                table("Delay", *arc.table(out_rf == rise ? K::CELL_RISE : K::CELL_FALL), args);
+                if (const auto *slew = arc.table(out_rf == rise ? K::RISE_TRANSITION : K::FALL_TRANSITION))
+                {
+                    args.output_load = r->ceff_slew;
+                    table("Transition", *slew, args);
+                    line("    Driver resistance: {}", ohms(driver_resistance(arc, th, in_rf, out_rf, in_slew, r->ceff_slew)));
+                }
+                line("    Delay: {}", time(d_.edge(e).delay[mm_][in_rf][out_rf]));
+                line("    Output transition: {}", transition(d_.edge(e).slew[mm_][in_rf][out_rf], out_rf));
+            }
+
+            void net(EdgeId e, const graph::Edge &edge)
+            {
+                const Index net = n_.pins()[graph_.vertices()[edge.from].pin].net;
+                line("Net arc: {}", n_.nets()[net].name);
+                bool any = false;
+                for (int rf : {rise, fall})
+                {
+                    if (!d_.edge(e).has(mm_, rf, rf))
+                        continue;
+                    any = true;
+                    line("  {} -> {} {}", n_.pin_name(graph_.vertices()[edge.from].pin), n_.pin_name(graph_.vertices()[edge.to].pin), rf_name(rf));
+                    line("    Driver transition: {}", transition(d_.slew(edge.from, mm_, rf), rf));
+                    if (d_.ideal(net))
+                        line("    An ideal net: no wire delay");
+                    else if (const WireMoments *m = d_.wire(e, mm_, rf))
+                    {
+                        const WireModel w = d_.options().elmore ? WireModel::elmore(m->m1) : WireModel::of(*m);
+                        line("    Elmore delay: {}", time(m->m1));
+                        std::string taus;
+                        for (int i = 0; i < w.poles; ++i)
+                            taus += (i ? ", " : ", time constants ") + time(w.tau[i]);
+                        line("    Wire response: {}{}", wire_fit_name(w.fit), taus);
+                    }
+                    else
+                        line("    Wire: {}, no resistance", cap(d_.wire_capacitance(net, mm_, rf)));
+                    line("    Delay: {}", time(d_.edge(e).delay[mm_][rf][rf]));
+                    line("    Load transition: {}", transition(d_.edge(e).slew[mm_][rf][rf], rf));
+                }
+                if (!any)
+                    line("  No transition is timed through this arc");
+            }
+        };
+    }
+
+    Result<std::string> delay_calculation(const DelayCalc &delays, Index from, Index to, const DelayCalculationOptions &options)
+    {
+        const graph::TimingGraph &graph = delays.graph();
+        Writer writer(delays, options);
+        bool any = false;
+        for (const VertexId u : std::set<VertexId>{graph.vertex(from, false), graph.vertex(from, true)})
+            graph.for_each_out(u,
+                               [&](EdgeId e)
+                               {
+                                   if (graph.vertices()[graph.edges()[e].to].pin != to)
+                                       return;
+                                   any = true;
+                                   writer.edge(e);
+                               });
+        if (!any)
+            return fail("STA-DLY-008", std::format("no arc goes from {} to {}: name a cell's input and output pin, or a net's driver and load",
+                                                   graph.netlist().pin_name(from), graph.netlist().pin_name(to)));
+        return std::move(writer).text();
+    }
+}

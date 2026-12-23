@@ -16,3 +16,6 @@ changed since. The numerics are `src/parasitics/network.hpp` (`moments`: tree
 recursions, or dense Cholesky / Jacobi-preconditioned CG on loops; `admittance`;
 `pi_model`), plain arrays in, so test them without a database. Tests write RC with
 `le::ext::ParasiticsBuilder` (`tests/unit/parasitics_test.cpp`'s mock extractor).
+`moments` gives three per node; pass it `caps` to include the pins' capacitances
+(`ground_caps` plus them). A `reduced_only()` net (SPEF `*R_NET`) has no resistors or node
+capacitances: only `reduced`, already scaled, and any couplings.
