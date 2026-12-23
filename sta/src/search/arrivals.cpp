@@ -125,18 +125,79 @@ namespace sta::search
         return out;
     }
 
-    template <typename Fn>
-    void Arrivals::each_fanin(VertexId v, Fn fn) const
+    template <typename Intern, typename Fn>
+    void Arrivals::each_fanin(VertexId v, Intern intern, Fn fn) const
     {
         const ClockNetwork &network = clocks_->network();
         const graph::TimingGraph &graph = network.graph();
         const delaycalc::DelayCalc &delays = *clocks_->delays_ptr();
         auto valid = [&](const ClockNetwork::At &at) { return network.clocks()[static_cast<std::size_t>(at.clock)].valid; };
         auto point = [&](const ClockNetwork::At &at) -> const ClockPoint & { return network.points(at.clock)[static_cast<std::size_t>(at.point)]; };
-        auto give = [&](const Fanin &f)
+        const Exceptions &exceptions = *exceptions_;
+        const bool plain = exceptions.empty(), passes = exceptions.passes(v);
+        // With what its paths have matched at `v` in its tag, unless they are false.
+        auto tagged = [&](Fanin f, Tag tag, const PathState &state)
         {
-            if (is_set(f.before) && is_set(f.delay))
+            if (exceptions.all_false(state, f.mm))
+                return;
+            tag.state = intern(state);
+            if (tag.state == graph::none)
+                return;
+            f.tag = id(tag);
+            fn(f);
+        };
+        // Data from an arrival before.
+        auto data = [&](Fanin f)
+        {
+            if (!is_set(f.before) || !is_set(f.delay))
+                return;
+            f.from_tag = f.tag;
+            if (!passes)
+            {
                 fn(f);
+                return;
+            }
+            const Tag tag = Arrivals::tag(f.tag);
+            PathState state = states_[tag.state];
+            exceptions.advance(state, tag.clock, tag.edge, v, f.rf);
+            tagged(f, tag, state);
+        };
+        // A start: at `v`, or at the pin before it. `bare`: `before` without the
+        // clock's latency; NaN where that isn't told apart.
+        auto give = [&](Fanin f, double bare = unset, double bare_external = 0)
+        {
+            if (!is_set(f.before) || !is_set(f.delay))
+                return;
+            if (plain)
+            {
+                fn(f);
+                return;
+            }
+            const Tag tag = Arrivals::tag(f.tag);
+            const VertexId at = f.from == graph::none ? v : f.from;
+            VertexId source = graph::none;
+            int source_rf = 0;
+            // A clock that leaves its network as data also starts at its source.
+            if (f.kind == Fanin::Kind::clock &&
+                std::ranges::any_of(network.clocks()[static_cast<std::size_t>(tag.clock)].sources, [&](VertexId s) { return exceptions.starts_at(s); }))
+                if (const auto way = clocks_->way(tag.clock, f.point, f.mm, tag.edge, f.from_rf); !way.empty())
+                {
+                    source = network.points(tag.clock)[static_cast<std::size_t>(way.front().point)].vertex;
+                    source_rf = way.front().rf;
+                }
+            PathState state = exceptions.start(tag.clock, tag.edge, at, f.from_rf, source, source_rf);
+            if (at != v)
+                exceptions.advance(state, tag.clock, tag.edge, v, f.rf);
+            tagged(f, tag, state);
+            if (tag.clock >= 0 && is_set(bare) && exceptions.may_ignore_latency(state, tag.clock, tag.edge, f.mm))
+            {
+                Tag without = tag;
+                without.no_latency = true;
+                f.before = bare;
+                f.reference = 0;
+                f.external = bare_external;
+                tagged(f, without, state);
+            }
         };
         if (defines_clock(v))
         {
@@ -181,7 +242,7 @@ namespace sta::search
                         for (int mm : {early, late})
                             for (int i : {rise, fall})
                                 for (int o : {rise, fall})
-                                    give({.kind = Fanin::Kind::data,
+                                    data({.kind = Fanin::Kind::data,
                                           .tag = a.tag,
                                           .mm = mm,
                                           .rf = o,
@@ -235,7 +296,8 @@ namespace sta::search
                                                   .from = from,
                                                   .point = c.point,
                                                   .before = clocks_->arrival(c.clock, c.point, mm, ce, i),
-                                                  .delay = timing.delay[mm][i][o]});
+                                                  .delay = timing.delay[mm][i][o]},
+                                                 0.0);
                     break;
                 }
             });
@@ -250,10 +312,46 @@ namespace sta::search
                               .from_rf = rf,
                               .before = a.v[mm][rf],
                               .reference = a.reference[mm][rf],
-                              .external = a.external[mm][rf]});
+                              .external = a.external[mm][rf]},
+                             a.bare[mm][rf], a.bare_external[mm][rf]);
     }
 
-    void Arrivals::for_each_fanin(VertexId v, const std::function<void(const Fanin &)> &fn) const { each_fanin(v, fn); }
+    std::uint32_t Arrivals::find_state(const PathState &state) const
+    {
+        if (state.empty())
+            return 0;
+        const auto it = state_numbers_.find(state);
+        return it == state_numbers_.end() ? graph::none : it->second;
+    }
+
+    void Arrivals::for_each_fanin(VertexId v, const std::function<void(const Fanin &)> &fn) const
+    {
+        each_fanin(v, [&](const PathState &state) { return find_state(state); }, fn);
+    }
+
+    TagId Arrivals::next(TagId id, VertexId v, int rf) const
+    {
+        if (!exceptions_->passes(v))
+            return id;
+        Tag to = tag(id);
+        PathState state = states_[to.state];
+        exceptions_->advance(state, to.clock, to.edge, v, rf);
+        to.state = find_state(state);
+        return to.state == graph::none ? no_tag : Arrivals::id(to);
+    }
+
+    namespace
+    {
+        // Numbers states while a level is computed in parallel: those known
+        // before it by their number, new ones by the ones after, per chunk.
+        // The chunks' new states are numbered in chunk order once it is
+        // done, so numbers don't depend on the threads.
+        struct NewStates
+        {
+            std::map<PathState, std::uint32_t> numbers;
+            std::vector<const PathState *> list;
+        };
+    }
 
     class DataBuilder
     {
@@ -268,7 +366,8 @@ namespace sta::search
         {
             if (auto read = read_input_delays(); !read)
                 return read;
-            if (options_.unconstrained)
+            out_.exceptions_ = Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); });
+            if (options_.unconstrained || out_.exceptions_->has_delays())
                 start_unconstrained();
             read_stops();
             read_ideal_latencies();
@@ -283,13 +382,14 @@ namespace sta::search
                 // in chunk order once the level is done.
                 const auto vs = graph_.level_vertices(level);
                 std::vector<std::vector<Arrival>> parts(util::Executor::chunk_count(vs.size(), grain));
+                std::vector<NewStates> states(parts.size());
                 auto body = [&](std::size_t begin, std::size_t end)
                 {
                     std::vector<Arrival> here;
                     for (std::size_t i = begin; i < end; ++i)
                     {
                         here.clear();
-                        vertex(vs[i], here);
+                        vertex(vs[i], here, states[i / grain]);
                         out_.count_[vs[i]] = static_cast<std::uint32_t>(here.size());
                         std::vector<Arrival> &part = parts[i / grain];
                         part.insert(part.end(), here.begin(), here.end());
@@ -299,6 +399,7 @@ namespace sta::search
                     executor->parallel_for(vs.size(), grain, body);
                 else
                     body(0, vs.size());
+                number_states(vs, grain, parts, states);
                 std::size_t first = out_.arrivals_.size();
                 for (VertexId v : vs)
                 {
@@ -361,8 +462,13 @@ namespace sta::search
             std::vector<Arrivals::Start> &starts = out_.starts_[v];
             auto it = std::ranges::find(starts, tag, &Arrivals::Start::tag);
             if (it == starts.end())
-                it = starts.insert(it, {tag, {{unset, unset}, {unset, unset}}, {}, {}});
-            const double value = external + reference + drive;
+                it = starts.insert(it, {tag, {{unset, unset}, {unset, unset}}, {}, {}, {{unset, unset}, {unset, unset}}, {}});
+            const double value = external + reference + drive, bare = external + drive;
+            if (const double old = it->bare[mm][rf]; !is_set(old) || (mm == late ? bare > old : bare < old))
+            {
+                it->bare[mm][rf] = bare;
+                it->bare_external[mm][rf] = external;
+            }
             if (const double old = it->v[mm][rf]; is_set(old) && !(mm == late ? value > old : value < old))
                 return;
             it->v[mm][rf] = value;
@@ -425,17 +531,31 @@ namespace sta::search
             return {};
         }
 
+        // Inputs without an input delay, and with a set_max_delay or
+        // set_min_delay in the mode the cases (-rise, -min, ...) one leaves out.
         void start_unconstrained()
         {
+            const bool delays = out_.exceptions_->has_delays();
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
             {
                 const graph::Vertex &vertex = graph_.vertices()[v];
                 const netlist::FlatPin &pin = n_.pins()[vertex.pin];
-                if (!vertex.drives || out_.starts_.contains(v) || network_.is_clock_source(v) || !(pin.is_port() || n_.instances()[pin.instance].black_box()))
+                if (!vertex.drives || network_.is_clock_source(v) || !(pin.is_port() || n_.instances()[pin.instance].black_box()))
                     continue;
+                bool given[2][2] = {{false, false}, {false, false}};
+                if (const auto it = out_.starts_.find(v); it != out_.starts_.end())
+                {
+                    if (!delays)
+                        continue;
+                    for (const Arrivals::Start &s : it->second)
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                                given[mm][rf] |= is_set(s.v[mm][rf]);
+                }
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        start(v, 0, mm, rf, 0, 0, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
+                        if (!given[mm][rf])
+                            start(v, 0, mm, rf, 0, 0, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
             }
         }
 
@@ -496,11 +616,54 @@ namespace sta::search
 
         bool valid(int clock) const { return network_.clocks()[static_cast<std::size_t>(clock)].valid; }
 
-        void vertex(VertexId v, std::vector<Arrival> &out)
+        void vertex(VertexId v, std::vector<Arrival> &out, NewStates &states)
         {
             Gather gather(out);
-            out_.each_fanin(v, [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay); });
+            out_.each_fanin(
+                v,
+                [&](const PathState &state)
+                {
+                    if (const std::uint32_t known = out_.find_state(state); known != graph::none)
+                        return known;
+                    const auto [it, added] = states.numbers.try_emplace(state, static_cast<std::uint32_t>(out_.states_.size() + states.list.size()));
+                    if (added)
+                        states.list.push_back(&it->first);
+                    return it->second;
+                },
+                [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay); });
             finish(v, out);
+        }
+
+        // Gives a level's new states their numbers, in its arrivals too.
+        void number_states(std::span<const VertexId> vs, std::size_t grain, std::vector<std::vector<Arrival>> &parts, const std::vector<NewStates> &states)
+        {
+            const std::size_t known = out_.states_.size();
+            for (std::size_t p = 0; p < parts.size(); ++p)
+            {
+                if (states[p].list.empty())
+                    continue;
+                std::vector<std::uint32_t> numbers;
+                for (const PathState *state : states[p].list)
+                {
+                    const auto [it, added] = out_.state_numbers_.try_emplace(*state, static_cast<std::uint32_t>(out_.states_.size()));
+                    if (added)
+                        out_.states_.push_back(*state);
+                    numbers.push_back(it->second);
+                }
+                auto at = parts[p].begin();
+                for (std::size_t i = p * grain; i < std::min(vs.size(), (p + 1) * grain); ++i)
+                {
+                    const auto end = at + out_.count_[vs[i]];
+                    for (auto a = at; a != end; ++a)
+                        if (Tag tag = Arrivals::tag(a->tag); tag.state >= known)
+                        {
+                            tag.state = numbers[tag.state - known];
+                            a->tag = Arrivals::id(tag);
+                        }
+                    std::ranges::sort(at, end, {}, &Arrival::tag);
+                    at = end;
+                }
+            }
         }
 
         void finish(VertexId v, std::vector<Arrival> &out)
@@ -543,16 +706,21 @@ namespace sta::search
         return out;
     }
 
+    // The low half is the clock's, 0 for none; then no_latency, then the state.
     Tag Arrivals::tag(TagId id)
     {
-        if (id == 0)
-            return {};
-        return {static_cast<int>((id - 1) / 4), static_cast<int>((id - 1) & 1), ((id - 1) & 2) != 0};
+        Tag out;
+        if (const auto clock = static_cast<std::uint32_t>(id); clock != 0)
+            out = {static_cast<int>((clock - 1) / 4), static_cast<int>((clock - 1) & 1), ((clock - 1) & 2) != 0};
+        out.no_latency = (id >> 32) & 1;
+        out.state = static_cast<std::uint32_t>(id >> 33);
+        return out;
     }
 
     TagId Arrivals::id(const Tag &tag)
     {
-        return tag.clock < 0 ? 0 : 1 + 4 * static_cast<TagId>(tag.clock) + (tag.clock_as_data ? 2 : 0) + static_cast<TagId>(tag.edge);
+        const TagId clock = tag.clock < 0 ? 0 : 1 + 4 * static_cast<TagId>(tag.clock) + (tag.clock_as_data ? 2 : 0) + static_cast<TagId>(tag.edge);
+        return clock | TagId{tag.no_latency} << 32 | TagId{tag.state} << 33;
     }
 
     bool Arrivals::defines_clock(graph::VertexId v) const

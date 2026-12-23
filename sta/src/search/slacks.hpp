@@ -7,7 +7,8 @@
 // Times are after the launching clock's edge, like Arrivals: a check's
 // required time is the relation between the two clocks' edges (relations.hpp)
 // plus the capturing clock's arrival, less (hold: plus) the library's or the
-// output delay's value and the uncertainty.
+// output delay's value and the uncertainty. The mode's exceptions (exceptions.hpp)
+// leave checks out, move the edges, or put a delay in the relation's place.
 //
 // Immutable once run: share it.
 
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,7 +48,8 @@ namespace sta::search
         TagId launch = 0;
         /// @brief The data's transition at the endpoint.
         int rf = 0;
-        /// @brief The capturing clock, and which of its edges.
+        /// @brief The capturing clock, and which of its edges; -1 for none: only
+        /// a set_max_delay or set_min_delay times the path.
         int clock = -1;
         int clock_edge = 0;
         /// @brief Its pin and the transition there; none for an output delay.
@@ -67,6 +70,10 @@ namespace sta::search
         double value = 0;
         double arrival = 0;
         double required = 0;
+        /// @brief The set_max_delay or set_min_delay whose value `relation` is.
+        std::optional<le::StaExceptionId> delay;
+        /// @brief Its -ignore_clock_latency: neither clock's latency counts.
+        bool no_latency = false;
 
         double slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
     };
@@ -111,8 +118,8 @@ namespace sta::search
     public:
         /// @brief `root` is read while it runs (the constraint objects); nothing
         /// is kept from it. Errors: what would make the slack wrong because STA
-        /// doesn't time it yet (exceptions and derates, STA-SRC-019; paths
-        /// through open latches, STA-SRC-020), and an output delay relative to
+        /// doesn't time it yet (derates and some set_max_delay and
+        /// set_min_delay, STA-SRC-019; paths through open latches, STA-SRC-020), and an output delay relative to
         /// nothing (STA-SRC-014, -015).
         static Result<std::shared_ptr<const Slacks>> run(const le::Root &root, SlackInputs inputs, util::Executor *executor, util::MessageLog *messages);
 
@@ -135,8 +142,8 @@ namespace sta::search
         SlackSummary summary(int mm, int group = -1) const;
 
         /// @brief Path groups: each clock's (its index), for the paths it
-        /// captures, then those below.
-        int group_count() const { return clock_count() + 3; }
+        /// captures, then those below, then group_path's.
+        int group_count() const { return clock_count() + 3 + static_cast<int>(in_.arrivals->exceptions().groups().size()); }
         int async_group() const { return clock_count(); }
         int clock_gating_group() const { return clock_count() + 1; }
         int default_group() const { return clock_count() + 2; }
@@ -154,14 +161,17 @@ namespace sta::search
         // A launching clock edge against a capturing one.
         struct Pair
         {
+            // The exceptions that match on the edges alone.
+            std::vector<std::uint32_t> exceptions;
             // Not between clocks set_clock_groups keeps apart.
             bool timed = true;
             Relation relation;
-            // set_clock_uncertainty -from/-to (NaN: none) and set_clock_jitter.
-            double between[2];
+            // set_clock_uncertainty -from/-to (NaN: none) and set_clock_jitter
+            // (which an edge doesn't have against itself).
+            double between[2] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
             double jitter[2] = {0, 0};
         };
-        // An output delay on a vertex: what `required` is relative to, and
+        // An output delay on a vertex (clock -1: none): what `required` is relative to, and
         // its value (NaN for a case not given), [early/late][data transition].
         struct Output
         {
@@ -173,10 +183,11 @@ namespace sta::search
         };
 
         int clock_count() const { return static_cast<int>(in_.arrivals->clocks().network().clocks().size()); }
+        // A clock of -1 has a place too.
         std::size_t pair_index(int clock, int edge, int to_clock, int to_edge) const
         {
-            const std::size_t n = 2 * static_cast<std::size_t>(clock_count());
-            return (2 * static_cast<std::size_t>(clock) + static_cast<std::size_t>(edge)) * n + 2 * static_cast<std::size_t>(to_clock) +
+            const std::size_t n = 2 * static_cast<std::size_t>(clock_count() + 1);
+            return (2 * static_cast<std::size_t>(clock + 1) + static_cast<std::size_t>(edge)) * n + 2 * static_cast<std::size_t>(to_clock + 1) +
                    static_cast<std::size_t>(to_edge);
         }
         template <typename Fn>

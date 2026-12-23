@@ -2,8 +2,8 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,mode_arcs,paths,relations,slacks}_test.cpp"
-  - "sta/tests/unit/search_fixture.hpp"
+  - "sta/tests/unit/{arrivals,exceptions,mode_arcs,paths,relations,slacks}_test.cpp"
+  - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
 # Search: disabled arcs, clocks, arrivals, slack
@@ -25,14 +25,16 @@ clock pins; `raw()` doesn't, for data branching off the network. Follow clocks w
 generated waveform is worked out. In an SDC command, `context.graph()` is the timing graph.
 
 Arrivals (STA-061): `engine->arrivals(view, scenario)` is the scenario's `search::Arrivals`:
-`at(vertex)` gives one `Arrival` per tag (clock, its edge, clock used as data), relative to
-the clock's edge like clock arrivals. Tests share `tests/unit/search_fixture.hpp`.
+`at(vertex)` gives one `Arrival` per tag (clock, its edge, clock used as data, exception
+state, `no_latency`), relative to the clock's edge like clock arrivals. Clock -1 is data no clock
+launched, kept only when a max or min delay may time it.
+ Tests share `tests/unit/search_fixture.hpp`.
 
 Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Slacks`:
 `required()` beside each arrival, `slack(vertex, mm)`, `endpoints()` and `summary()` per path
 group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
 wrong number, when something STA doesn't apply yet would change it: whoever adds
-exceptions, derates or borrowing takes theirs out of `SlackBuilder::check_applied()` or
+derates or borrowing takes theirs out of `SlackBuilder::check_applied()` or
 `check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
 only in `relations.hpp`.
 
@@ -43,3 +45,10 @@ pin, `source_way()` a generated clock's way from its master; a change to how clo
 source latencies merge has to change them too. A start's `reference` and `external` are kept beside
 its arrival (`Arrivals::Start`), so reports can print them apart. `tests/unit/paths_test.cpp`
 compares with a listing of every path.
+
+Exceptions (STA-063, plan §5.8.5): `Arrivals::exceptions()` is the mode's `search::Exceptions`
+(`src/search/exceptions.hpp`). A tag's state says which exceptions its paths are matching;
+`Arrivals::next(tag, v, rf)` is the tag after `v`, and anything that follows arrivals over an edge
+must use it (or `Fanin::from_tag` going back). `effect()` gives what applies at an endpoint.
+Two states are equal only as numbers of one `Arrivals`. `tests/unit/exceptions_test.cpp` applies the
+same exceptions to a listing of every path (`path_listing.hpp`): add a new rule to both.

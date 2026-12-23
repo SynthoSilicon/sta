@@ -1,9 +1,11 @@
 #pragma once
 // Timing exceptions (plan §5.4.6, STA-034): which of two exceptions that
 // match the same path wins. SDC doesn't define it; this is STA's rule, which
-// path tracing (STA-063) applies.
+// search::Exceptions applies to paths.
 
 #include <le/extension.hpp>
+
+#include <vector>
 
 namespace sta::sdc
 {
@@ -28,6 +30,10 @@ namespace sta::sdc
     /// @brief Whether `a` takes precedence over `b` on a path both match: the
     /// higher kind, then the more specific, then the later command.
     bool overrides(const ExceptionShape &a, const ExceptionShape &b);
+
+    /// @brief A stored exception's point sets: -from, each -through in order,
+    /// -to. CompiledConstraint::points has them in the same order.
+    std::vector<const le::StaExceptionPointData *> exception_points(const le::Root &root, le::StaExceptionId id);
 
     /// @brief The shape of a stored exception.
     ExceptionShape shape(const le::Root &root, le::StaExceptionId id);
