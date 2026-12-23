@@ -36,12 +36,10 @@ le_add_extension(sta
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
-        src/sdc/filter.cpp
         src/sdc/general.cpp
         src/sdc/io.cpp
         src/sdc/exceptions.cpp
         src/sdc/conditions.cpp
-        src/sdc/remove.cpp
         src/sdc/writer.cpp
         src/sdc/compiled.cpp
         src/sdc/objects.cpp
@@ -76,6 +74,7 @@ le_add_extension(sta
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp
         tests/unit/sdc_objects_test.cpp
+        tests/unit/sdc_only_test.cpp
         tests/unit/sdc_clocks_test.cpp
         tests/unit/sdc_io_test.cpp
         tests/unit/sdc_exceptions_test.cpp

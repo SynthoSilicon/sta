@@ -169,60 +169,6 @@ namespace sta::sdc
             return kind != ObjectKind::lib && kind != ObjectKind::lib_cell && kind != ObjectKind::lib_pin && kind != ObjectKind::clock;
         }
 
-        std::string last_part(const std::string &name)
-        {
-            const std::size_t slash = name.rfind('/');
-            return slash == std::string::npos ? name : name.substr(slash + 1);
-        }
-
-        std::string direction_name(netlist::PinDirection direction)
-        {
-            switch (direction)
-            {
-            case netlist::PinDirection::input:
-                return "in";
-            case netlist::PinDirection::output:
-                return "out";
-            case netlist::PinDirection::inout:
-                return "inout";
-            case netlist::PinDirection::internal:
-                return "internal";
-            case netlist::PinDirection::unknown:
-                break;
-            }
-            return "unknown";
-        }
-
-        std::string direction_name(le::LibertyPinDirection direction)
-        {
-            switch (direction)
-            {
-            case le::LibertyPinDirection::INPUT:
-                return "in";
-            case le::LibertyPinDirection::OUTPUT:
-                return "out";
-            case le::LibertyPinDirection::INOUT:
-                return "inout";
-            case le::LibertyPinDirection::INTERNAL:
-                return "internal";
-            }
-            return "unknown";
-        }
-
-        const liberty::CompiledCell *leaf_cell(const SdcContext &context, Index instance)
-        {
-            return netlist_of(context).instances()[instance].cell;
-        }
-
-        const liberty::CompiledPin *leaf_lib_pin(const SdcContext &context, Index pin)
-        {
-            const auto &p = netlist_of(context).pins()[pin];
-            if (p.is_port() || p.lib_pin < 0)
-                return nullptr;
-            const liberty::CompiledCell *cell = leaf_cell(context, p.instance);
-            return cell ? &cell->pins[static_cast<std::size_t>(p.lib_pin)] : nullptr;
-        }
-
         bool is_register(const liberty::CompiledCell &cell) { return cell.register_class != le::LibertyRegisterClass::NONE && !cell.is_clock_gate; }
         bool is_latch(const liberty::CompiledCell &cell)
         {
@@ -284,84 +230,6 @@ namespace sta::sdc
             // A latch's D->Q arc is combinational; its D is constrained by setup.
             return roles;
         }
-
-        // Cell attributes shared by leaf instances and library cells.
-        std::optional<AttrValue> cell_attribute(const liberty::CompiledCell &cell, std::string_view name, bool &known)
-        {
-            known = true;
-            if (name == "area")
-                return cell.area;
-            if (name == "dont_use")
-                return cell.dont_use;
-            if (name == "is_sequential")
-                return cell.register_class != le::LibertyRegisterClass::NONE;
-            if (name == "is_register")
-                return is_register(cell);
-            if (name == "is_latch")
-                return is_latch(cell);
-            if (name == "is_clock_gating")
-                return cell.is_clock_gate;
-            if (name == "is_level_shifter")
-                return cell.is_level_shifter;
-            if (name == "is_isolation_cell")
-                return cell.is_isolation_cell;
-            if (name == "is_retention_cell")
-                return cell.is_retention_cell;
-            if (name == "is_always_on")
-                return cell.always_on;
-            known = false;
-            return std::nullopt;
-        }
-
-        constexpr std::string_view cell_flag_names[] = {"dont_use",          "is_sequential",     "is_register",       "is_latch",
-                                                        "is_clock_gating",   "is_level_shifter",  "is_isolation_cell", "is_retention_cell",
-                                                        "is_always_on"};
-
-        Result<std::optional<AttrValue>> unknown_attribute(ObjectKind kind, std::string_view name)
-        {
-            return fail("STA-SDC-026", std::format("a {} has no attribute {}", class_name(kind), name));
-        }
-    }
-
-    std::vector<std::string> attribute_names(ObjectKind kind)
-    {
-        std::vector<std::string> out{"full_name", "name", "object_class"};
-        auto add = [&](std::initializer_list<std::string_view> names) {
-            for (std::string_view n : names)
-                out.emplace_back(n);
-        };
-        switch (kind)
-        {
-        case ObjectKind::cell:
-        case ObjectKind::hier_cell:
-            add({"ref_name", "lib_cell", "library", "is_hierarchical", "is_black_box", "area"});
-            for (std::string_view n : cell_flag_names)
-                out.emplace_back(n);
-            break;
-        case ObjectKind::pin:
-        case ObjectKind::hier_pin:
-            add({"direction", "pin_direction", "is_port", "is_hierarchical", "is_clock", "lib_pin_name", "cell_name", "net_name"});
-            break;
-        case ObjectKind::port:
-            add({"direction", "pin_direction", "is_port", "is_hierarchical", "net_name"});
-            break;
-        case ObjectKind::net:
-        case ObjectKind::lib:
-            break;
-        case ObjectKind::lib_cell:
-            add({"area", "library"});
-            for (std::string_view n : cell_flag_names)
-                out.emplace_back(n);
-            break;
-        case ObjectKind::lib_pin:
-            add({"direction", "pin_direction", "is_clock", "library", "lib_cell"});
-            break;
-        case ObjectKind::clock:
-            add({"period", "is_generated", "is_virtual"});
-            break;
-        }
-        std::ranges::sort(out);
-        return out;
     }
 
     std::string token(const SdcContext &context, const ObjectRef &ref)
@@ -633,7 +501,7 @@ namespace sta::sdc
         }
     }
 
-    Result<std::vector<ObjectRef>> objects(SdcContext &context, const std::vector<std::string> &words, KindSet allowed, bool quiet)
+    Result<std::vector<ObjectRef>> objects(SdcContext &context, const std::vector<std::string> &words, KindSet allowed)
     {
         std::vector<ObjectRef> out;
         for (const std::string &word : words)
@@ -642,7 +510,7 @@ namespace sta::sdc
             if (word.find_first_of(" \t\n{") != std::string::npos)
                 if (auto inner = util::split_tcl_list(word); inner && (inner->size() != 1 || inner->front() != word))
                 {
-                    auto nested = objects(context, *inner, allowed, quiet);
+                    auto nested = objects(context, *inner, allowed);
                     if (!nested)
                         return nested;
                     out.insert(out.end(), nested->begin(), nested->end());
@@ -660,187 +528,12 @@ namespace sta::sdc
             }
             std::vector<ObjectRef> found = lookup(context, word, allowed);
             if (found.empty())
-            {
-                if (quiet)
-                {
-                    context.report("STA-SDC-025", util::Severity::warning, std::format("no {} named {}", kinds_text(allowed), word));
-                    continue;
-                }
                 return fail("STA-SDC-025", std::format("no {} named {}", kinds_text(allowed), word));
-            }
             if (found.size() > 1 && class_name(found[0].kind) != class_name(found[1].kind))
                 context.report("STA-SDC-024", util::Severity::warning,
                                std::format("{} names a {} and a {}; using the {}", word, class_name(found[0].kind), class_name(found[1].kind),
                                            class_name(found[0].kind)));
             out.push_back(found[0]);
-        }
-        return out;
-    }
-
-    Result<std::optional<AttrValue>> attribute(const SdcContext &context, const ObjectRef &ref, std::string_view name)
-    {
-        using Value = std::optional<AttrValue>;
-        if (name == "full_name")
-            return Value(full_name(context, ref));
-        if (name == "name")
-        {
-            const std::string raw = raw_name(context, ref);
-            return Value(last_part(raw));
-        }
-        if (name == "object_class")
-            return Value(std::string(class_name(ref.kind)));
-
-        bool known = false;
-        switch (ref.kind)
-        {
-        case ObjectKind::cell:
-        {
-            const auto &inst = netlist_of(context).instances()[ref.a];
-            if (name == "is_hierarchical")
-                return Value(false);
-            if (name == "is_black_box")
-                return Value(inst.black_box());
-            if (name == "ref_name")
-            {
-                if (inst.cell)
-                    return Value(inst.cell->name);
-                const le::DesignData *design = context.root().get_design(inst.design);
-                return design ? Value(design->name) : Value();
-            }
-            if (name == "lib_cell")
-                return inst.cell ? Value(inst.cell->name) : Value();
-            if (name == "library")
-                return inst.cell ? Value(netlist_of(context).libraries().libraries()[static_cast<std::size_t>(inst.library)]->name()) : Value();
-            if (inst.cell)
-            {
-                auto value = cell_attribute(*inst.cell, name, known);
-                if (known)
-                    return value;
-            }
-            else
-            {
-                if (name == "area")
-                    return Value();
-                for (std::string_view flag : cell_flag_names)
-                    if (flag == name)
-                        return Value(false);
-            }
-            break;
-        }
-        case ObjectKind::hier_cell:
-        {
-            const auto &h = netlist_of(context).hier_instances()[ref.a];
-            if (name == "is_hierarchical")
-                return Value(true);
-            if (name == "is_black_box")
-                return Value(false);
-            if (name == "ref_name")
-            {
-                const le::DesignData *design = context.root().get_design(h.design);
-                return design ? Value(design->name) : Value();
-            }
-            if (name == "lib_cell" || name == "library" || name == "area")
-                return Value();
-            for (std::string_view flag : cell_flag_names)
-                if (flag == name)
-                    return Value(false);
-            break;
-        }
-        case ObjectKind::pin:
-        case ObjectKind::port:
-        {
-            const FlatNetlist &n = netlist_of(context);
-            const auto &p = n.pins()[ref.a];
-            if (name == "direction" || name == "pin_direction")
-                return Value(direction_name(p.direction));
-            if (name == "is_port")
-                return Value(p.is_port());
-            if (name == "is_hierarchical")
-                return Value(false);
-            if (name == "net_name")
-                return p.net == none ? Value() : Value(show(segment_name(context, p.net, segment_at(n, p.net, p.is_port() ? 0 : n.instances()[p.instance].hier_parent)), separator(context)));
-            if (ref.kind == ObjectKind::pin)
-            {
-                const liberty::CompiledPin *lib_pin = leaf_lib_pin(context, ref.a);
-                if (name == "is_clock")
-                    return Value(lib_pin && lib_pin->is_clock);
-                if (name == "lib_pin_name")
-                    return lib_pin ? Value(lib_pin->name) : Value();
-                if (name == "cell_name")
-                    return Value(show(n.instances()[p.instance].name, separator(context)));
-            }
-            break;
-        }
-        case ObjectKind::hier_pin:
-        {
-            const FlatNetlist &n = netlist_of(context);
-            const auto &hp = n.hier_pins()[ref.a];
-            if (name == "direction" || name == "pin_direction" || name == "lib_pin_name")
-                return Value();
-            if (name == "is_port" || name == "is_clock")
-                return Value(false);
-            if (name == "is_hierarchical")
-                return Value(true);
-            if (name == "cell_name")
-                return Value(show(n.hier_instances()[hp.hier_instance].name, separator(context)));
-            if (name == "net_name")
-                return hp.net == none ? Value()
-                                      : Value(show(segment_name(context, hp.net, segment_at(n, hp.net, n.hier_instances()[hp.hier_instance].parent)), separator(context)));
-            break;
-        }
-        case ObjectKind::net:
-        case ObjectKind::lib:
-            break;
-        case ObjectKind::lib_cell:
-        {
-            const auto &lib = *context.libraries()->libraries()[ref.a];
-            if (name == "library")
-                return Value(lib.name());
-            auto value = cell_attribute(lib.cells()[ref.b], name, known);
-            if (known)
-                return value;
-            break;
-        }
-        case ObjectKind::clock:
-        {
-            const le::StaClockData &clock = clock_data(context, ref.a);
-            if (name == "period")
-                return Value(clock.period / context.mode_data().time_unit);
-            if (name == "is_generated")
-                return Value(clock.generated);
-            if (name == "is_virtual")
-                return Value(clock.source_pins.empty() && clock.source_ports.empty() && clock.source_objects.empty());
-            break;
-        }
-        case ObjectKind::lib_pin:
-        {
-            const auto &lib = *context.libraries()->libraries()[ref.a];
-            const auto &cell = lib.cells()[ref.b];
-            const auto &pin = cell.pins[ref.c];
-            if (name == "direction" || name == "pin_direction")
-                return Value(direction_name(pin.direction));
-            if (name == "is_clock")
-                return Value(pin.is_clock);
-            if (name == "library")
-                return Value(lib.name());
-            if (name == "lib_cell")
-                return Value(cell.name);
-            break;
-        }
-        }
-        return unknown_attribute(ref.kind, name);
-    }
-
-    Result<std::vector<ObjectRef>> apply_filter(const SdcContext &context, std::vector<ObjectRef> refs, const Filter &filter)
-    {
-        std::vector<ObjectRef> out;
-        for (const ObjectRef &ref : refs)
-        {
-            auto pass = filter.matches([&](std::string_view name) { return attribute(context, ref, name); });
-            if (!pass)
-                return std::unexpected(pass.error());
-            if (*pass)
-                out.push_back(ref);
         }
         return out;
     }
@@ -914,8 +607,6 @@ namespace sta::sdc
             bool hierarchical = false;
             bool regexp = false;
             bool nocase = false;
-            bool exact = false;
-            bool quiet = false;
             char sep = '/';
         };
 
@@ -926,8 +617,6 @@ namespace sta::sdc
             q.hierarchical = args.has("-hierarchical");
             q.regexp = args.has("-regexp");
             q.nocase = args.has("-nocase");
-            q.exact = args.has("-exact");
-            q.quiet = args.has("-quiet");
             q.sep = separator(context);
             if (args.has("-hsc") && !args.text("-hsc").empty())
                 q.sep = args.text("-hsc")[0];
@@ -935,13 +624,6 @@ namespace sta::sdc
         }
 
         bool has_glob(std::string_view text) { return text.find_first_of("*?[") != std::string_view::npos; }
-
-        std::string lower(std::string_view text)
-        {
-            std::string out(text);
-            std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            return out;
-        }
 
         // A compiled pattern: tests a name relative to the search root.
         class Matcher
@@ -955,19 +637,16 @@ namespace sta::sdc
                     std::ranges::replace(text, q.sep, '/');
                 m.text_ = text;
                 m.slashes_ = std::ranges::count(text, '/');
-                if (!q.exact)
-                {
-                    auto pattern = util::Pattern::make(text, q.regexp, q.nocase);
-                    if (!pattern)
-                        return fail("STA-SDC-005", std::format("{}: {}", q.command, pattern.error().text));
-                    m.pattern_ = std::move(*pattern);
-                }
+                auto pattern = util::Pattern::make(text, q.regexp, q.nocase);
+                if (!pattern)
+                    return fail("STA-SDC-005", std::format("{}: {}", q.command, pattern.error().text));
+                m.pattern_ = std::move(*pattern);
                 return m;
             }
 
             const std::string &text() const { return text_; }
             /// @brief A plain name, looked up by hash: no glob, no regexp, no -hierarchical.
-            bool literal() const { return !q_.regexp && !q_.hierarchical && !q_.nocase && (q_.exact || !has_glob(text_)); }
+            bool literal() const { return !q_.regexp && !q_.hierarchical && !q_.nocase && !has_glob(text_); }
 
             bool matches(std::string_view relative) const
             {
@@ -988,8 +667,6 @@ namespace sta::sdc
         private:
             bool matches_one(std::string_view name) const
             {
-                if (q_.exact)
-                    return q_.nocase ? lower(name) == lower(text_) : name == text_;
                 if (name == text_)
                     return true; // a bus bit `d[3]` is a name, not a character class
                 if (!q_.regexp && std::ranges::count(name, '/') != slashes_)
@@ -1017,13 +694,12 @@ namespace sta::sdc
             return out;
         }
 
-        Candidates pin_candidates(const SdcContext &context, bool leaf_only)
+        Candidates pin_candidates(const SdcContext &context)
         {
             const FlatNetlist &n = netlist_of(context);
             Candidates out;
-            if (!leaf_only)
-                for (std::size_t i = 0; i < n.hier_pins().size(); ++i)
-                    out.emplace_back(n.hier_pins()[i].name, ObjectRef{ObjectKind::hier_pin, static_cast<std::uint32_t>(i)});
+            for (std::size_t i = 0; i < n.hier_pins().size(); ++i)
+                out.emplace_back(n.hier_pins()[i].name, ObjectRef{ObjectKind::hier_pin, static_cast<std::uint32_t>(i)});
             for (std::size_t i = 0; i < n.pins().size(); ++i)
                 if (!n.pins()[i].is_port())
                     out.emplace_back(n.pin_name(static_cast<Index>(i)), ObjectRef{ObjectKind::pin, static_cast<std::uint32_t>(i)});
@@ -1059,7 +735,7 @@ namespace sta::sdc
         // Matches patterns against netlist candidates under current_instance
         // (ports: always the top's).
         Result<std::vector<ObjectRef>> match_netlist(SdcContext &context, const Query &q, const std::vector<std::string> &patterns,
-                                                     ObjectKind kind, bool leaf_only)
+                                                     ObjectKind kind)
         {
             const FlatNetlist &n = netlist_of(context);
             const std::string current = kind == ObjectKind::port ? std::string() : context.mode_data().current_instance;
@@ -1099,7 +775,7 @@ namespace sta::sdc
                         {
                             if (Index p = n.find_pin(full); p != none && !n.pins()[p].is_port())
                                 add_unique(out, seen, {ObjectKind::pin, p});
-                            else if (Index h = n.find_hier_pin(full); h != none && !leaf_only)
+                            else if (Index h = n.find_hier_pin(full); h != none)
                                 add_unique(out, seen, {ObjectKind::hier_pin, h});
                         }
                         break;
@@ -1128,7 +804,7 @@ namespace sta::sdc
                             candidates = cell_candidates(context);
                             break;
                         case ObjectKind::pin:
-                            candidates = pin_candidates(context, leaf_only);
+                            candidates = pin_candidates(context);
                             break;
                         case ObjectKind::port:
                             candidates = port_candidates(context);
@@ -1146,7 +822,7 @@ namespace sta::sdc
                             add_unique(out, seen, ref);
                     }
                 }
-                if (out.size() == before && !q.quiet)
+                if (out.size() == before)
                     context.report("STA-SDC-028", util::Severity::warning, std::format("{}: nothing matches {}", q.command, text));
             }
             return out;
@@ -1197,15 +873,14 @@ namespace sta::sdc
                                            {ObjectKind::lib_pin, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(j), static_cast<std::uint32_t>(k)});
                     }
                 }
-                if (out.size() == before && !q.quiet)
+                if (out.size() == before)
                     context.report("STA-SDC-028", util::Severity::warning, std::format("{}: nothing matches {}", q.command, text));
             }
             return out;
         }
 
-        // -of_objects: what each given object leads to, of class `kind`.
-        Result<std::vector<ObjectRef>> of_objects(SdcContext &context, const Query &q, const std::vector<std::string> &words, ObjectKind kind,
-                                                  bool leaf_only)
+        // -of_objects: the cells, pins or nets (`kind`) each given object leads to.
+        Result<std::vector<ObjectRef>> of_objects(SdcContext &context, const std::vector<std::string> &words, ObjectKind kind)
         {
             KindSet allowed;
             switch (kind)
@@ -1216,25 +891,13 @@ namespace sta::sdc
             case ObjectKind::pin:
                 allowed = {ObjectKind::cell, ObjectKind::net};
                 break;
-            case ObjectKind::port:
-                allowed = {ObjectKind::net};
-                break;
             case ObjectKind::net:
                 allowed = {ObjectKind::cell, ObjectKind::pin, ObjectKind::port};
-                break;
-            case ObjectKind::lib:
-                allowed = {ObjectKind::lib_cell};
-                break;
-            case ObjectKind::lib_cell:
-                allowed = {ObjectKind::cell, ObjectKind::lib_pin};
-                break;
-            case ObjectKind::lib_pin:
-                allowed = {ObjectKind::pin, ObjectKind::lib_cell};
                 break;
             default:
                 break;
             }
-            auto given = objects(context, words, allowed, q.quiet);
+            auto given = objects(context, words, allowed);
             if (!given)
                 return std::unexpected(given.error());
             std::vector<ObjectRef> out;
@@ -1246,12 +909,10 @@ namespace sta::sdc
                     const bool port = n->pins()[p].is_port();
                     if (kind == ObjectKind::pin && !port)
                         add_unique(out, seen, {ObjectKind::pin, p});
-                    else if (kind == ObjectKind::port && port)
-                        add_unique(out, seen, {ObjectKind::port, p});
                     else if (kind == ObjectKind::cell && !port)
                         add_unique(out, seen, {ObjectKind::cell, n->pins()[p].instance});
                 }
-                if (kind == ObjectKind::pin && !leaf_only)
+                if (kind == ObjectKind::pin)
                     for (std::size_t h = 0; h < n->hier_pins().size(); ++h)
                         if (n->hier_pins()[h].net == net)
                             add_unique(out, seen, {ObjectKind::hier_pin, static_cast<std::uint32_t>(h)});
@@ -1263,14 +924,6 @@ namespace sta::sdc
                 case ObjectKind::cell:
                 {
                     const auto &inst = n->instances()[ref.a];
-                    if (kind == ObjectKind::lib_cell)
-                    {
-                        if (inst.cell)
-                            add_unique(out, seen,
-                                       {ObjectKind::lib_cell, static_cast<std::uint32_t>(inst.library),
-                                        static_cast<std::uint32_t>(inst.cell - n->libraries().libraries()[static_cast<std::size_t>(inst.library)]->cells().data())});
-                        break;
-                    }
                     for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
                         if (kind == ObjectKind::pin)
                             add_unique(out, seen, {ObjectKind::pin, p});
@@ -1284,7 +937,7 @@ namespace sta::sdc
                         const auto &hp = n->hier_pins()[h];
                         if (hp.hier_instance != ref.a)
                             continue;
-                        if (kind == ObjectKind::pin && !leaf_only)
+                        if (kind == ObjectKind::pin)
                             add_unique(out, seen, {ObjectKind::hier_pin, static_cast<std::uint32_t>(h)});
                         else if (kind == ObjectKind::net && hp.net != none)
                             add_unique(out, seen, {ObjectKind::net, hp.net, segment_at(*n, hp.net, n->hier_instances()[ref.a].parent)});
@@ -1298,14 +951,6 @@ namespace sta::sdc
                         add_unique(out, seen, {ObjectKind::cell, p.instance});
                     else if (kind == ObjectKind::net && p.net != none)
                         add_unique(out, seen, {ObjectKind::net, p.net, segment_at(*n, p.net, p.is_port() ? 0 : n->instances()[p.instance].hier_parent)});
-                    else if (kind == ObjectKind::lib_pin && !p.is_port() && p.lib_pin >= 0 && n->instances()[p.instance].cell)
-                    {
-                        const auto &inst = n->instances()[p.instance];
-                        const auto &lib = *n->libraries().libraries()[static_cast<std::size_t>(inst.library)];
-                        add_unique(out, seen,
-                                   {ObjectKind::lib_pin, static_cast<std::uint32_t>(inst.library), static_cast<std::uint32_t>(inst.cell - lib.cells().data()),
-                                    static_cast<std::uint32_t>(p.lib_pin)});
-                    }
                     break;
                 }
                 case ObjectKind::hier_pin:
@@ -1320,62 +965,26 @@ namespace sta::sdc
                 case ObjectKind::net:
                     net_pins(ref.a);
                     break;
-                case ObjectKind::lib_cell:
-                    if (kind == ObjectKind::lib)
-                        add_unique(out, seen, {ObjectKind::lib, ref.a});
-                    else
-                        for (std::size_t k = 0; k < context.libraries()->libraries()[ref.a]->cells()[ref.b].pins.size(); ++k)
-                            add_unique(out, seen, {ObjectKind::lib_pin, ref.a, ref.b, static_cast<std::uint32_t>(k)});
-                    break;
-                case ObjectKind::lib_pin:
-                    add_unique(out, seen, {ObjectKind::lib_cell, ref.a, ref.b});
-                    break;
-                case ObjectKind::lib:
+                default:
                     break;
                 }
             }
             return out;
         }
 
-        std::vector<FlagSpec> query_flags(bool hierarchy)
-        {
-            std::vector<FlagSpec> flags{{.name = "-regexp"},
-                                        {.name = "-nocase"},
-                                        {.name = "-exact", .extension = true},
-                                        {.name = "-quiet", .extension = true},
-                                        {.name = "-filter", .type = ArgType::string, .extension = true},
-                                        {.name = "-of_objects", .type = ArgType::objects}};
-            if (hierarchy)
-            {
-                flags.push_back({.name = "-hierarchical"});
-                flags.push_back({.name = "-hsc", .type = ArgType::string});
-            }
-            return flags;
-        }
-
-        ArgSpec query_spec(bool hierarchy, std::vector<FlagSpec> extra = {})
+        ArgSpec query_spec(bool hierarchy)
         {
             ArgSpec spec;
-            spec.flags = query_flags(hierarchy);
-            spec.flags.insert(spec.flags.end(), extra.begin(), extra.end());
-            spec.positionals = {{.name = "patterns", .type = ArgType::list, .rest = true}};
-            spec.exclusive = {{"-of_objects", "patterns"}, {"-regexp", "-exact"}};
-            return spec;
-        }
-
-        Result<std::string> finish(SdcContext &context, const ParsedArgs &args, std::vector<ObjectRef> refs)
-        {
-            if (args.has("-filter"))
+            spec.flags = {{.name = "-regexp"}, {.name = "-nocase"}};
+            if (hierarchy)
             {
-                auto filter = Filter::parse(args.text("-filter"));
-                if (!filter)
-                    return std::unexpected(filter.error());
-                auto kept = apply_filter(context, std::move(refs), *filter);
-                if (!kept)
-                    return std::unexpected(kept.error());
-                refs = std::move(*kept);
+                spec.flags.push_back({.name = "-of_objects", .type = ArgType::objects});
+                spec.flags.push_back({.name = "-hierarchical"});
+                spec.flags.push_back({.name = "-hsc", .type = ArgType::string});
+                spec.exclusive = {{"-of_objects", "patterns"}};
             }
-            return token_list(context, refs);
+            spec.positionals = {{.name = "patterns", .type = ArgType::list, .rest = true}};
+            return spec;
         }
 
         Handler query_handler(std::string command, ObjectKind kind)
@@ -1390,98 +999,37 @@ namespace sta::sdc
                 else if (auto n = need_netlist(context, command); !n)
                     return std::unexpected(n.error());
                 const Query q = query_options(args, context, command);
-                const bool leaf_only = args.has("-leaf");
                 Result<std::vector<ObjectRef>> refs;
                 if (args.has("-of_objects"))
-                    refs = of_objects(context, q, args.list("-of_objects"), kind, leaf_only);
+                    refs = of_objects(context, args.list("-of_objects"), kind);
                 else
                 {
                     std::vector<std::string> patterns = args.list("patterns");
                     if (patterns.empty())
                         patterns = {"*"};
-                    refs = library ? match_library(context, q, patterns, kind) : match_netlist(context, q, patterns, kind, leaf_only);
+                    refs = library ? match_library(context, q, patterns, kind) : match_netlist(context, q, patterns, kind);
                 }
                 if (!refs)
                     return std::unexpected(refs.error());
-                return finish(context, args, std::move(*refs));
+                return token_list(context, *refs);
             };
         }
 
-        Result<std::string> all_ports(const ParsedArgs &args, SdcContext &context, bool inputs, std::string_view command)
+        Result<std::string> all_ports(SdcContext &context, bool inputs, std::string_view command)
         {
             auto n = need_netlist(context, command);
             if (!n)
                 return std::unexpected(n.error());
-            // -no_clocks: leave out ports a clock is defined on.
-            std::set<le::PortId> clock_ports;
-            if (args.has("-no_clocks"))
-                for (le::StaClockId id : context.root().get_sta_mode_clocks(context.mode()))
-                    for (le::PortId port : context.root().get_sta_clock(id)->source_ports)
-                        clock_ports.insert(port);
             std::vector<ObjectRef> refs;
             for (Index p : (*n)->ports())
             {
                 const auto direction = (*n)->pins()[p].direction;
                 const bool wanted = direction == netlist::PinDirection::inout ||
                                     direction == (inputs ? netlist::PinDirection::input : netlist::PinDirection::output);
-                if (wanted && !clock_ports.contains((*n)->pins()[p].port))
+                if (wanted)
                     refs.push_back({ObjectKind::port, p});
             }
-            return finish(context, args, std::move(refs));
-        }
-
-        // get_clocks -of_objects: the clocks that reach the pins and ports, any
-        // pin of the nets, or a clock pin of the cells.
-        Result<std::string> clocks_of_objects(const ParsedArgs &args, SdcContext &context)
-        {
-            auto netlist = need_netlist(context, "get_clocks -of_objects");
-            if (!netlist)
-                return std::unexpected(netlist.error());
-            auto given = objects(context, args.list("-of_objects"), {ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::cell},
-                                 args.has("-quiet"));
-            if (!given)
-                return std::unexpected(given.error());
-            const FlatNetlist &n = **netlist;
-            const auto network = clock_network(context);
-            const graph::TimingGraph &graph = network->graph();
-            std::set<le::StaClockId> found;
-            auto add = [&](Index pin, bool sinks_only) {
-                for (const graph::VertexId v : {graph.vertex(pin, false), graph.vertex(pin, true)})
-                    for (const search::ClockNetwork::At &at : network->at(v))
-                        if (!sinks_only || network->points(at.clock)[static_cast<std::size_t>(at.point)].sink)
-                            found.insert(network->clocks()[static_cast<std::size_t>(at.clock)].id);
-            };
-            auto add_net = [&](Index net) {
-                if (net != none)
-                    for (Index p : n.nets()[net].pins)
-                        add(p, false);
-            };
-            for (const ObjectRef &ref : *given)
-                switch (ref.kind)
-                {
-                case ObjectKind::pin:
-                case ObjectKind::port:
-                    add(ref.a, false);
-                    break;
-                case ObjectKind::net:
-                    add_net(ref.a);
-                    break;
-                case ObjectKind::hier_pin:
-                    add_net(n.hier_pins()[ref.a].net);
-                    break;
-                case ObjectKind::cell:
-                    for (Index p = n.instances()[ref.a].first_pin; p < n.instances()[ref.a].first_pin + n.instances()[ref.a].pin_count; ++p)
-                        add(p, true);
-                    break;
-                default: // a hierarchical cell has no clock pin of its own
-                    break;
-                }
-            std::vector<ObjectRef> refs;
-            const auto clocks = context.root().get_sta_mode_clocks(context.mode());
-            for (std::size_t i = 0; i < clocks.size(); ++i)
-                if (found.contains(clocks[i]))
-                    refs.push_back({ObjectKind::clock, static_cast<std::uint32_t>(i)});
-            return finish(context, args, std::move(refs));
+            return token_list(context, refs);
         }
 
         // all_registers -clock, -rise_clock, -fall_clock: the instances one of
@@ -1522,8 +1070,6 @@ namespace sta::sdc
 
         Result<std::string> get_clocks(const ParsedArgs &args, SdcContext &context)
         {
-            if (args.has("-of_objects"))
-                return clocks_of_objects(args, context);
             const auto clocks = context.root().get_sta_mode_clocks(context.mode());
             std::vector<ObjectRef> refs;
             std::set<ObjectRef> seen;
@@ -1542,19 +1088,19 @@ namespace sta::sdc
                 for (std::size_t i = 0; i < clocks.size(); ++i)
                     if (matcher->matches(context.root().get_sta_clock(clocks[i])->name))
                         add_unique(refs, seen, {ObjectKind::clock, static_cast<std::uint32_t>(i)});
-                if (refs.size() == before && !q.quiet)
+                if (refs.size() == before)
                     context.report("STA-SDC-028", util::Severity::warning, std::format("get_clocks: nothing matches {}", text));
             }
-            return finish(context, args, std::move(refs));
+            return token_list(context, refs);
         }
 
-        Result<std::string> all_clocks(const ParsedArgs &args, SdcContext &context)
+        Result<std::string> all_clocks(const ParsedArgs &, SdcContext &context)
         {
             std::vector<ObjectRef> refs;
             const auto clocks = context.root().get_sta_mode_clocks(context.mode());
             for (std::size_t i = 0; i < clocks.size(); ++i)
                 refs.push_back({ObjectKind::clock, static_cast<std::uint32_t>(i)});
-            return finish(context, args, std::move(refs));
+            return token_list(context, refs);
         }
 
         Result<std::string> all_registers(const ParsedArgs &args, SdcContext &context)
@@ -1608,70 +1154,14 @@ namespace sta::sdc
                         refs.push_back({ObjectKind::pin, p});
                 }
             }
-            return finish(context, args, std::move(refs));
-        }
-
-        Result<std::string> get_object_name(const ParsedArgs &args, SdcContext &context)
-        {
-            KindSet all{ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
-            auto refs = objects(context, args.list("objects"), all);
-            if (!refs)
-                return std::unexpected(refs.error());
-            std::vector<std::string> names;
-            for (const ObjectRef &ref : *refs)
-                names.push_back(full_name(context, ref));
-            return util::join_tcl_list(names);
-        }
-
-        Result<std::string> get_attribute(const ParsedArgs &args, SdcContext &context)
-        {
-            KindSet all{ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
-            auto refs = objects(context, args.list("objects"), all);
-            if (!refs)
-                return std::unexpected(refs.error());
-            std::vector<std::string> values;
-            const std::string name = args.text("attribute");
-            for (const ObjectRef &ref : *refs)
-            {
-                auto value = attribute(context, ref, name);
-                if (!value)
-                {
-                    if (args.has("-quiet"))
-                    {
-                        values.emplace_back();
-                        continue;
-                    }
-                    return std::unexpected(value.error());
-                }
-                values.push_back(*value ? format_attr(**value) : std::string());
-            }
-            if (values.size() == 1)
-                return values.front();
-            return util::join_tcl_list(values);
-        }
-
-        Result<std::string> filter_collection(const ParsedArgs &args, SdcContext &context)
-        {
-            KindSet all{ObjectKind::clock, ObjectKind::cell, ObjectKind::pin, ObjectKind::port, ObjectKind::net, ObjectKind::lib, ObjectKind::lib_cell, ObjectKind::lib_pin};
-            auto refs = objects(context, args.list("objects"), all);
-            if (!refs)
-                return std::unexpected(refs.error());
-            auto filter = Filter::parse(args.text("expression"));
-            if (!filter)
-                return std::unexpected(filter.error());
-            auto kept = apply_filter(context, std::move(*refs), *filter);
-            if (!kept)
-                return std::unexpected(kept.error());
-            return token_list(context, *kept);
+            return token_list(context, refs);
         }
     }
 
     void register_objects(CommandTable &table)
     {
         table.add({.name = "get_cells", .spec = query_spec(true), .handler = query_handler("get_cells", ObjectKind::cell)});
-        table.add({.name = "get_pins",
-                   .spec = query_spec(true, {{.name = "-leaf", .extension = true}}),
-                   .handler = query_handler("get_pins", ObjectKind::pin)});
+        table.add({.name = "get_pins", .spec = query_spec(true), .handler = query_handler("get_pins", ObjectKind::pin)});
         table.add({.name = "get_nets", .spec = query_spec(true), .handler = query_handler("get_nets", ObjectKind::net)});
         table.add({.name = "get_ports", .spec = query_spec(false), .handler = query_handler("get_ports", ObjectKind::port)});
         table.add({.name = "get_libs", .spec = query_spec(false), .handler = query_handler("get_libs", ObjectKind::lib)});
@@ -1679,14 +1169,9 @@ namespace sta::sdc
         table.add({.name = "get_lib_pins", .spec = query_spec(false), .handler = query_handler("get_lib_pins", ObjectKind::lib_pin)});
 
         table.add({.name = "get_clocks", .spec = query_spec(false), .handler = get_clocks});
-        table.add({.name = "all_clocks", .spec = {.flags = {{.name = "-filter", .type = ArgType::string, .extension = true}}}, .handler = all_clocks});
-        const ArgSpec port_spec{.flags = {{.name = "-filter", .type = ArgType::string, .extension = true}}};
-        table.add({.name = "all_inputs",
-                   .spec = {.flags = {{.name = "-no_clocks"}, {.name = "-filter", .type = ArgType::string, .extension = true}}},
-                   .handler = [](const ParsedArgs &args, SdcContext &context) { return all_ports(args, context, true, "all_inputs"); }});
-        table.add({.name = "all_outputs",
-                   .spec = port_spec,
-                   .handler = [](const ParsedArgs &args, SdcContext &context) { return all_ports(args, context, false, "all_outputs"); }});
+        table.add({.name = "all_clocks", .handler = all_clocks});
+        table.add({.name = "all_inputs", .handler = [](const ParsedArgs &, SdcContext &context) { return all_ports(context, true, "all_inputs"); }});
+        table.add({.name = "all_outputs", .handler = [](const ParsedArgs &, SdcContext &context) { return all_ports(context, false, "all_outputs"); }});
         table.add({.name = "all_registers",
                    .spec = {.flags = {{.name = "-cells"},
                                       {.name = "-data_pins"},
@@ -1695,30 +1180,12 @@ namespace sta::sdc
                                       {.name = "-output_pins"},
                                       {.name = "-level_sensitive"},
                                       {.name = "-edge_triggered"},
-                                      {.name = "-master_slave", .extension = true},
+                                      {.name = "-master_slave"},
                                       {.name = "-clock", .type = ArgType::objects},
                                       {.name = "-rise_clock", .type = ArgType::objects},
-                                      {.name = "-fall_clock", .type = ArgType::objects},
-                                      {.name = "-filter", .type = ArgType::string, .extension = true}},
+                                      {.name = "-fall_clock", .type = ArgType::objects}},
                             .exclusive = {{"-clock", "-rise_clock", "-fall_clock"}, {"-level_sensitive", "-edge_triggered"}, {"-cells", "-data_pins"}, {"-cells", "-clock_pins"},
                                           {"-cells", "-async_pins"}, {"-cells", "-output_pins"}}},
                    .handler = all_registers});
-
-        table.add({.name = "get_object_name",
-                   .spec = {.positionals = {{.name = "objects", .type = ArgType::objects, .required = true}}},
-                   .handler = get_object_name});
-        table.add({.name = "query_objects",
-                   .spec = {.flags = {{.name = "-verbose"}}, .positionals = {{.name = "objects", .type = ArgType::objects, .required = true}}},
-                   .handler = get_object_name});
-        table.add({.name = "get_attribute",
-                   .spec = {.flags = {{.name = "-quiet"}, {.name = "-class", .type = ArgType::string}},
-                            .positionals = {{.name = "objects", .type = ArgType::objects, .required = true},
-                                            {.name = "attribute", .required = true}}},
-                   .handler = get_attribute});
-        table.add({.name = "filter_collection",
-                   .spec = {.flags = {{.name = "-regexp"}, {.name = "-nocase"}},
-                            .positionals = {{.name = "objects", .type = ArgType::objects, .required = true},
-                                            {.name = "expression", .required = true}}},
-                   .handler = filter_collection});
     }
 }

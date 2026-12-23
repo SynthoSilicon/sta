@@ -232,7 +232,8 @@ TEST(Slacks, OutputDelays)
     EXPECT_EQ(worst(*s, "q", late).clock_edge, fall);
 
     // Only the cases given are checked, and the worst of several counts.
-    f.sdc({"set_output_delay -max -rise 1 -clock clk [get_ports q]", "remove_output_delay -min [get_ports q]", "remove_output_delay -fall [get_ports q]"});
+    STA_DELETE(f, io_delay, io_delays, on("q"));
+    f.sdc({"set_output_delay -max -rise 1 -clock clk [get_ports q]"});
     s = f.slacks();
     ASSERT_EQ(checks(*s, "q").size(), 1u);
     EXPECT_EQ(checks(*s, "q")[0].rf, rise);

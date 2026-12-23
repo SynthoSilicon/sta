@@ -195,7 +195,7 @@ TEST(ModeArcs, TiesAndClears)
     EXPECT_NE(passes(f.arcs(), "r3/RN", "r3/Q"), 0);
     f.sdc({"set_case_analysis 1 [get_ports rst_n]"});
     EXPECT_EQ(passes(f.arcs(), "r3/RN", "r3/Q"), 0);
-    f.sdc({"remove_case_analysis [get_ports rst_n]"});
+    STA_DELETE(f, case_analysis, case_analyses, on("rst_n"));
     option("false");
     EXPECT_EQ(passes(f.arcs(), "r3/RN", "r3/Q"), 0);
 }
