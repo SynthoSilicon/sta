@@ -2020,7 +2020,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- **No wrong numbers:** until STA-063, STA-064 and STA-110, a mode with exceptions or derates,
+- **No wrong numbers:** until STA-064 and STA-110, a mode with derates,
   or with data borrowing through a latch, gets an error instead of slack. A latch's setup edge is
   the first closing edge after the launch; which cycle a same-phase latch pair belongs to is
   STA-064's to settle, and always shows as borrowing until then.
@@ -2038,6 +2038,30 @@ worked out"):
   relation; max/min delay replaces it.
 - Only exceptions with `-from` pins or `-through` create states, to limit tags. A test
   matrix covers every exception type × point kind × rf qualifier × priority pair.
+
+How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `COMMANDS.md`,
+"Timing exceptions and path groups"):
+- **States:** a tag has a state number, and `Arrivals` the table of states: which
+  exceptions its paths matched the `-from` of and how many `-through` sets they met. Numbers are
+  given out per level in vertex order, so they don't depend on the thread count. Exceptions
+  with only clocks and a `-to` have no state: `effect()` looks them up at the endpoint. False
+  paths that no longer differ share a state, and paths false wherever they end are dropped on
+  their way.
+- **Relations:** a multicycle moves the relation found once per pair of clock edges
+  (`relations.hpp`, `moved()`). Hold follows the setup multicycle that wins; `-hold` is
+  chosen on its own. Without `-setup`/`-hold`: setup N, hold 0.
+- **Max/min delays** replace the relation only. `-ignore_clock_latency` needs launch
+  arrivals without latency, so arrivals that may meet one are kept twice (`Tag::no_latency`).
+  With a delay in the mode, inputs without an input delay start at 0 and checks or output ports without a clock
+  are endpoints with clock -1, in `**default**`, for the paths a delay matches.
+- **`set_clock_groups`** wins over every exception, a delay included.
+- **`group_path`** takes a path out of `**async_default**` and `**clock_gating_default**` too.
+- **Hierarchy:** a hierarchical pin in `-through` stands for the loads on its other side; a hierarchical cell in
+  `-from`/`-to` for the leaf cells in it.
+- **Left out, as errors:** cutting paths at a `-from`/`-to` pin in their middle (max/min delay), and
+  `-probe`. For the other kinds such a pin is ignored with a warning.
+- **To check against PrimeTime:** a multicycle without `-setup`/`-hold`, uncertainty with max/min
+  delays, inputs without an input delay, and `group_path` against the two default groups.
 
 #### 5.8.6 Latches and time borrowing (STA-064)
 

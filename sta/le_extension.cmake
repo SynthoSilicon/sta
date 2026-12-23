@@ -24,7 +24,9 @@ le_add_extension(sta
         src/search/arrivals.cpp
         src/search/clock_arrivals.cpp
         src/search/clock_network.cpp
+        src/search/exceptions.cpp
         src/search/mode_arcs.cpp
+        src/search/point_set.cpp
         src/search/relations.cpp
         src/search/slacks.cpp
         src/search/paths.cpp
@@ -65,6 +67,7 @@ le_add_extension(sta
         tests/unit/relations_test.cpp
         tests/unit/slacks_test.cpp
         tests/unit/paths_test.cpp
+        tests/unit/exceptions_test.cpp
         tests/unit/report_test.cpp
         tests/unit/parasitics_test.cpp
         tests/unit/graph_test.cpp

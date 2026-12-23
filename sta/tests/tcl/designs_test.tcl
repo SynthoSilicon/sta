@@ -99,13 +99,6 @@ foreach {design leaves} $designs {
         sta_set_active_scenarios $design
         set before [reported STA-SRC-018]
         set slacks [reported STA-SRC-025]
-        if {$design eq "hier"} {
-            # Its set_false_path isn't applied yet (STA-063): no slack.
-            expect_error "$design's exception" {*scenario hier*STA-SRC-019*set_false_path (1)*} { sta_update_timing }
-            expect "$design has no slack" [reported STA-SRC-025] $slacks
-            delete_sta_exception [get_sta_exceptions -of sta_mode:hier]
-            set before [reported STA-SRC-018]
-        }
         expect "$design times" [sta_update_timing] ""
         expect "$design has slack" [expr {[reported STA-SRC-025] - $slacks}] 1
         expect "$design is reported" [expr {[reported STA-SRC-018] - $before}] 1

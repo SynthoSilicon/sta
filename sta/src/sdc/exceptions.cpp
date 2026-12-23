@@ -2,7 +2,7 @@
 // set_false_path, set_multicycle_path, set_max_delay, set_min_delay,
 // group_path and reset_path. Each exception is a StaException with one
 // StaExceptionPoint per -from, -through (in order) and -to set. What they do
-// to paths is STA-063's; which wins is exception_priority below.
+// to paths is search::Exceptions'; which wins is exception_priority below.
 
 #include "sdc/command_table.hpp"
 #include "sdc/constraint_util.hpp"
@@ -43,6 +43,18 @@ namespace sta::sdc
         if (const int sa = specificity(a), sb = specificity(b); sa != sb)
             return sa > sb;
         return a.sequence > b.sequence;
+    }
+
+    std::vector<const le::StaExceptionPointData *> exception_points(const le::Root &root, le::StaExceptionId id)
+    {
+        std::vector<const le::StaExceptionPointData *> out;
+        for (const auto point_id : root.get_sta_exception_points(id))
+            if (const auto *point = root.get_sta_exception_point(point_id))
+                out.push_back(point);
+        std::ranges::stable_sort(out, {}, [](const auto *p) {
+            return std::pair{p->role == le::StaPointRole::FROM ? 0 : p->role == le::StaPointRole::THROUGH ? 1 : 2, p->through_index};
+        });
+        return out;
     }
 
     ExceptionShape shape(const le::Root &root, le::StaExceptionId id)

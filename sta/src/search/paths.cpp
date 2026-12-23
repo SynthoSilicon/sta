@@ -230,7 +230,7 @@ namespace sta::search
                                  const Arrival *a = data_.find(v, f.tag);
                                  if (!a || !is_set(a->v[f.mm][f.rf]))
                                      return;
-                                 const double from = f.kind == Fanin::Kind::data ? arrival({f.from, f.tag, f.mm, f.from_rf, before}) : f.before;
+                                 const double from = f.kind == Fanin::Kind::data ? arrival({f.from, f.from_tag, f.mm, f.from_rf, before}) : f.before;
                                  merge(value(v, a, here).v[f.mm][f.rf], from + f.delay + ideal(v, f.mm, f.rf), f.mm);
                              });
                 };
@@ -289,7 +289,7 @@ namespace sta::search
                          {
                              if (f.tag != s.tag || f.mm != s.mm || f.rf != s.rf || here != s.matched)
                                  return;
-                             const double from = f.kind == Fanin::Kind::data ? arrival({f.from, f.tag, f.mm, f.from_rf, before}) : f.before;
+                             const double from = f.kind == Fanin::Kind::data ? arrival({f.from, f.from_tag, f.mm, f.from_rf, before}) : f.before;
                              if (!is_set(from))
                                  return;
                              out.push_back({f, before, std::abs(worst - (from + f.delay + ideal(s.v, s.mm, s.rf)))});
@@ -320,7 +320,7 @@ namespace sta::search
                     out.push_back({state, std::move(all), way});
                     if (next.fanin.kind != Fanin::Kind::data)
                         return out;
-                    state = {next.fanin.from, state.tag, state.mm, next.fanin.from_rf, next.matched};
+                    state = {next.fanin.from, next.fanin.from_tag, state.mm, next.fanin.from_rf, next.matched};
                 }
             }
 
@@ -480,7 +480,7 @@ namespace sta::search
                     out.input_reference = start.reference;
                     out.input_external = start.external;
                 }
-                else
+                else if (!tag.no_latency)
                 {
                     out.launch_clock = clock_way(tag.clock, start.point, first.mm, tag.edge, start.from_rf, start.before);
                     out.launch_origin = origin(tag.clock, out.launch_clock, first.mm, tag.edge);
@@ -495,7 +495,7 @@ namespace sta::search
                     arrival = next;
                 }
                 out.check.arrival = arrival;
-                if (root.clock_vertex != graph::none)
+                if (root.clock_vertex != graph::none && root.clock >= 0 && !root.no_latency)
                 {
                     out.capture_clock = clock_way(root.clock, clocks_.network().point(root.clock, root.clock_vertex), 1 - root.mm, root.clock_edge, root.clock_rf,
                                                   root.clock_arrival);
@@ -504,35 +504,6 @@ namespace sta::search
                 return out;
             }
         };
-    }
-
-    PointSet PointSet::of(const ClockNetwork &network, const sdc::CompiledTargets &targets, le::StaRiseFall rf)
-    {
-        const std::uint8_t mask = rf == le::StaRiseFall::BOTH ? 3 : rf == le::StaRiseFall::RISE ? 1u << rise : 1u << fall;
-        const graph::TimingGraph &graph = network.graph();
-        const netlist::FlatNetlist &n = graph.netlist();
-        PointSet out;
-        auto pin = [&](Index p)
-        {
-            out.vertices.resize(graph.vertices().size());
-            out.vertices[graph.vertex(p, false)] |= mask;
-            out.vertices[graph.vertex(p, true)] |= mask;
-        };
-        for (Index p : targets.pins)
-            pin(p);
-        for (Index i : targets.instances)
-            for (Index k = 0; k < n.instances()[i].pin_count; ++k)
-                pin(n.instances()[i].first_pin + k);
-        for (Index net : targets.nets)
-            for (Index p : n.nets()[net].pins)
-                pin(p);
-        for (const std::string &name : targets.clocks)
-            if (const int c = network.clock(name); c >= 0)
-            {
-                out.clocks.resize(network.clocks().size());
-                out.clocks[static_cast<std::size_t>(c)] |= mask;
-            }
-        return out;
     }
 
     std::vector<TimingPath> find_paths(const Slacks &slacks, const PathQuery &query, util::Executor *executor, util::MessageLog *messages)
