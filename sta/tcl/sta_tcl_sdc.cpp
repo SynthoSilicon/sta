@@ -73,7 +73,9 @@ int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, 
     }
     if (!result)
     {
-        if (continue_on_error)
+        // A command that isn't SDC's stops the file whatever was asked: the
+        // file isn't SDC, and what the command would have done is missing.
+        if (continue_on_error && result.error().id != "STA-SDC-001")
         {
             engine->messages().report("STA-SDC-017", sta::util::Severity::warning,
                                       std::format("{} (skipped)", sta::model::describe(result.error())), source);

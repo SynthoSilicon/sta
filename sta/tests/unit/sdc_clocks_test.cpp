@@ -2,61 +2,15 @@
 // generated clocks, inconsistent options from the command and from
 // update_sta_clock, replacement of effective constraints, get_clocks.
 
-#include "design_fixture.hpp"
 #include "model/constraints.hpp"
-#include "model/mode.hpp"
-#include "sdc/command_table.hpp"
-#include "sdc/objects.hpp"
-#include "util/tcl_list.hpp"
+#include "sdc_fixture.hpp"
 
 #include <gtest/gtest.h>
 
 namespace
 {
-    struct Fixture : sta::test::DesignFixture
+    struct Fixture : sta::test::SdcFixture
     {
-        std::shared_ptr<const sta::netlist::FlatNetlist> netlist;
-        le::StaModeId mode;
-        sta::util::MessageLog log;
-
-        Fixture() : DesignFixture("hier")
-        {
-            netlist = *link();
-            le::ext::WriteView view = session.write("mode");
-            mode = *sta::model::ensure_mode(view, "default");
-        }
-
-        sta::Result<std::string> run(std::string_view text, std::string_view version = {})
-        {
-            std::string cmdline(text);
-            for (std::size_t open = cmdline.find('['); open != std::string::npos; open = cmdline.find('[', open + 1))
-            {
-                const std::string_view rest = std::string_view(cmdline).substr(open + 1);
-                if (!rest.starts_with("get_") && !rest.starts_with("all_"))
-                    continue;
-                const std::size_t close = cmdline.find(']', open);
-                auto inner = run(cmdline.substr(open + 1, close - open - 1));
-                if (!inner)
-                    return inner;
-                cmdline.replace(open, close - open + 1, "{" + *inner + "}");
-            }
-            le::ext::WriteView view = session.write(cmdline);
-            sta::sdc::SdcContext context(view, mode, netlist, &log, "t.sdc:1");
-            context.set_libraries(libraries);
-            if (!version.empty())
-                context.set_sdc_version(std::string(version));
-            auto result = sta::sdc::exec(sta::sdc::sdc_commands(), context, std::string_view(cmdline));
-            if (!result)
-                view.fail();
-            return result;
-        }
-
-        std::string error(std::string_view cmdline)
-        {
-            auto result = run(cmdline);
-            return result ? "" : result.error().id;
-        }
-
         std::vector<le::StaClockData> clocks()
         {
             le::ext::ReadView view = session.read();
@@ -111,8 +65,8 @@ TEST(SdcClocks, CreateClock)
     EXPECT_EQ(f.error("create_clock -period 4"), "STA-SDC-033");
     ASSERT_TRUE(f.run("create_clock -name vclk -period 4"));
     EXPECT_EQ(f.clock("vclk").waveform, (std::vector<double>{0, 2 * ns}));
-    EXPECT_EQ(*f.run("get_attribute [get_clocks vclk] is_virtual"), "true");
-    EXPECT_EQ(*f.run("get_attribute [get_clocks vclk] period"), "4");
+    EXPECT_DOUBLE_EQ(f.clock("vclk").period, 4 * ns);
+    EXPECT_TRUE(f.clock("vclk").source_objects.empty());
     // Inconsistent waveforms and periods.
     EXPECT_EQ(f.error("create_clock -name a -period 0"), "STA-SDC-030");
     EXPECT_EQ(f.error("create_clock -name a -period 10 -waveform {0 5 7}"), "STA-SDC-030");
@@ -350,11 +304,10 @@ TEST(SdcClocks, GetClocks)
     Fixture f;
     ASSERT_TRUE(f.run("create_clock -period 10 [get_ports clk]"));
     ASSERT_TRUE(f.run("create_clock -name vclk -period 5"));
-    EXPECT_EQ(*f.run("get_object_name [get_clocks]"), "clk vclk");
-    EXPECT_EQ(*f.run("get_object_name [get_clocks v*]"), "vclk");
-    EXPECT_EQ(*f.run("get_object_name [get_clocks -filter {period < 8}]"), "vclk");
-    EXPECT_EQ(*f.run("get_object_name [all_clocks]"), "clk vclk");
-    EXPECT_EQ(*f.run("get_object_name [all_inputs -no_clocks]"), "d");
+    using Names = std::vector<std::string>;
+    EXPECT_EQ(f.names("get_clocks"), (Names{"clk", "vclk"}));
+    EXPECT_EQ(f.names("get_clocks v*"), Names{"vclk"});
+    EXPECT_EQ(f.names("all_clocks"), (Names{"clk", "vclk"}));
     EXPECT_EQ(*f.run("get_clocks nope"), "");
     EXPECT_EQ(f.count("STA-SDC-028"), 1u);
     // Clocks come first for an argument that takes them.

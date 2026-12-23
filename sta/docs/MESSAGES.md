@@ -54,7 +54,7 @@ liberty extension's `LIB-<nnn>` messages
 
 | Id | Severity | When | What to do |
 |---|---|---|---|
-| `STA-SDC-001` | error | A command in an SDC file that STA doesn't know. | Remove it, or use `-continue_on_error` to skip it. |
+| `STA-SDC-001` | error | A command in an SDC file that isn't SDC's. It stops the file, also with `-continue_on_error`. | Remove it. `COMMANDS.md` lists SDC's commands. |
 | `STA-SDC-002` | error | An option the command doesn't have. | See `COMMANDS.md` for its options. |
 | `STA-SDC-003` | error | An abbreviated option that is the prefix of more than one option (they are listed). | Write more of it. |
 | `STA-SDC-004` | error | An option given without its value. | Give the value. |
@@ -70,18 +70,15 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-014` | error | `current_design` names no design, or one other than the linked one. | Name the linked design, or link another (`sta_link -top`). |
 | `STA-SDC-015` | error | `current_instance` names no hierarchical instance, goes above the top, or no design is linked. | Fix the path, or `sta_link` first. |
 | `STA-SDC-016` | error | `sta_read_sdc` failed: the file and line, then the error. Nothing the file did is kept. | Fix that line, or read with `-continue_on_error`. |
-| `STA-SDC-017` | warning | With `-continue_on_error`, a failing command was skipped (its error follows). | Fix it if it matters. |
+| `STA-SDC-017` | warning | With `-continue_on_error`, an SDC command that failed was skipped (its error follows). | Fix it if it matters. |
 | `STA-SDC-018` | error | No such mode, or a mode that can't be made or updated. | Check the mode's name. |
 | `STA-SDC-019` | error | `sta_read_sdc` can't read the file. | Check the path. |
-| `STA-SDC-020` | info | A synthesis-only command was accepted and ignored. | None. |
 | `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_link`, or `liberty_read`. |
-| `STA-SDC-022` | error | A malformed `-filter` expression, or a value that can't be compared with the attribute (a number with text, a boolean with `<`). | Fix the expression (grammar in `COMMANDS.md`). |
 | `STA-SDC-023` | error | A token that names nothing in the linked design or the loaded libraries. | Check the object; tokens come from the `get_*` commands. |
 | `STA-SDC-024` | warning | A bare name matches objects of two classes; the first in the lookup order (ports, pins, cells, nets, library objects) is used. | Use a `get_*` command to say which. |
-| `STA-SDC-025` | error | A bare name matches no object of the classes the argument takes (a warning, skipped, with `-quiet`). | Check the name and the current instance. |
-| `STA-SDC-026` | error | An attribute the object's class doesn't have. | See the attribute table in `COMMANDS.md`. |
-| `STA-SDC-027` | error | An object of a class the argument doesn't take (`get_ports -of_objects` a cell). | Give objects of the classes listed. |
-| `STA-SDC-028` | warning | A `get_*` pattern matched nothing. | Check the pattern, or add `-quiet`. |
+| `STA-SDC-025` | error | A bare name matches no object of the classes the argument takes. | Check the name and the current instance. |
+| `STA-SDC-027` | error | An object of a class the argument doesn't take (`get_cells -of_objects` a port). | Give objects of the classes listed. |
+| `STA-SDC-028` | warning | A `get_*` pattern matched nothing. | Check the pattern. |
 | `STA-SDC-030` | error | A clock's period isn't positive, or its waveform has an odd number of edges, edges that don't increase, or doesn't fit in one period. | Fix `-period` or `-waveform`. |
 | `STA-SDC-031` | error | A generated clock without exactly one of `-divide_by`, `-multiply_by` and `-edges`, or with `-duty_cycle` without `-multiply_by`, `-edge_shift` without `-edges` or of another length, or bad edges. | Fix the options. |
 | `STA-SDC-032` | error | A generated clock without one master pin (`-source`), or with more than one `-master_clock`. | Give one `-source` pin or port. |
@@ -91,7 +88,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-036` | error | `set_clock_uncertainty` with only one of `-from`/`-to`, with both objects and `-from`/`-to`, or with neither. | Use one form. |
 | `STA-SDC-037` | error | `set_clock_groups` without a kind, without a non-empty group, or with `-allow_paths` not asynchronous. | Fix the options. |
 | `STA-SDC-038` | error | A negative transition, pulse width or borrowing limit, a derate that isn't positive (without `-increment`), or `set_clock_jitter` without `-cycle` or `-duty_cycle`. | Fix the value. |
-| `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or with `-type data` and anything but `-stop_propagation`; or `set_clock_sense -clock`. | Fix the options. |
+| `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or with `-type data` and anything but `-stop_propagation`. | Fix the options. |
 | `STA-SDC-040` | error | The database refused a constraint for another reason (the text says why). | Report it if unexpected. |
 | `STA-SDC-041` | error | `set_input_delay`/`set_output_delay` with `-clock_fall` or `-level_sensitive` but no `-clock`, more than one `-clock`, or a `-reference_pin` that isn't a pin. | Fix the options. |
 | `STA-SDC-042` | error | `set_driving_cell` without `-lib_cell`, with a cell no loaded library has, a `-pin` that isn't an output (or none given for a cell with several outputs), or a `-from_pin` with no arc to it. | Check the cell's pins (`liberty_report`). |
@@ -100,13 +97,13 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-045` | warning | An option STA records (and writes back) but doesn't apply yet. | None, or leave it out. |
 | `STA-SDC-046` | error | `set_case_analysis` with a value other than 0, 1, zero, one, rising, falling. | Fix the value. |
 | `STA-SDC-050` | error | A timing exception or `group_path` without any `-from`, `-through` or `-to`. | Give the paths it applies to. |
-| `STA-SDC-051` | error | `group_path` without `-name` or `-default`, with both, with a name starting `**`, or `-default` with `-weight`/`-critical_range`. | Fix the options. |
+| `STA-SDC-051` | error | `group_path` without `-name` or `-default`, with both, with a name starting `**`, or `-default` with `-weight`. | Fix the options. |
 | `STA-SDC-052` | error | An operating condition, wire load model, selection group or library that no loaded library has. | Check the name, or read the library first. |
 | `STA-SDC-053` | error | A bad value or combination for the operating-condition, wire-load, voltage-area, level-shifter or power commands (the text says which). | Fix the options. |
 | `STA-SDC-054` | info | `set_min_porosity`, dropped from SDC 2.2, was ignored. | None. |
 | `STA-SDC-055` | error | `sta_write_sdc` couldn't write its file. | Check the path and permissions. |
 | `STA-SDC-056` | error | `create_generated_clock` without `-master_clock`, and several clocks are defined on its `-source` pin. Nothing is changed. | Choose one with `-master_clock`. |
-| `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or `remove_generated_clock` first to replace it. |
+| `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or delete the first (`delete_sta_clock`) to replace it. |
 | `STA-SDC-058` | error | `set_timing_derate` with an empty list of objects, as from a `[get_cells ...]` that found nothing. Without a list it would be the whole design's derate. | Fix the pattern, or leave the objects out to derate the design. |
 
 ## SCN: Scenarios

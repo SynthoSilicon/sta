@@ -1,4 +1,4 @@
-// sta_write_sdc, the remove/reset commands, compiled constraints and the
+// sta_write_sdc, compiled constraints and the
 // invalidation table (STA-036, plan §5.4.7, §5.4.4, §5.12.1).
 
 #include "engine/engine.hpp"
@@ -143,87 +143,39 @@ TEST(SdcWriter, UnitsAndEdits)
     EXPECT_EQ(write(g), text);
 }
 
-TEST(SdcWriter, RemoveCommands)
+// Fields that hold settings SDC has no option for aren't written.
+TEST(SdcWriter, WritesOnlySdc)
+{
+    SdcFixture f;
+    ASSERT_TRUE(f.run("group_path -name g -weight 2 -to q1"));
+    ASSERT_TRUE(f.run("set_false_path -to q1"));
+    const std::string before = write(f);
+    {
+        le::ext::WriteView view = f.session.write("edit");
+        le::StaPathGroupChanges group;
+        group.critical_range = 1e-10;
+        ASSERT_TRUE(view.update_sta_path_group(view.root().get_sta_mode_path_groups(f.mode).front(), group));
+        le::StaExceptionChanges exception;
+        exception.reset_path = true;
+        ASSERT_TRUE(view.update_sta_exception(view.root().get_sta_mode_exceptions(f.mode).back(), exception));
+    }
+    EXPECT_EQ(write(f), before);
+    SdcFixture g;
+    read(g, before);
+    EXPECT_EQ(write(g), before);
+}
+
+TEST(SdcWriter, DeletedClock)
 {
     SdcFixture f;
     ASSERT_TRUE(f.run("create_clock -name clk -period 1 [get_ports clk]"));
     ASSERT_TRUE(f.run("create_clock -name v -period 2"));
-    ASSERT_TRUE(f.run("set_input_delay 0.1 -clock clk [get_ports {d clk}]"));
-    // The named port leaves the delay; the other keeps it.
-    auto removed = f.run("remove_input_delay [get_ports d]");
-    ASSERT_TRUE(removed);
-    EXPECT_EQ(*removed, "1");
-    auto delays = STA_ALL(f, io_delay, io_delays);
-    ASSERT_EQ(delays.size(), 1u);
-    EXPECT_EQ(delays[0].objects, std::vector<std::string>{"clk"});
-    // -max removes only the max cases.
-    ASSERT_TRUE(f.run("remove_input_delay -max clk"));
-    delays = STA_ALL(f, io_delay, io_delays);
-    ASSERT_EQ(delays.size(), 1u);
-    EXPECT_EQ(delays[0].min_max, le::StaMinMax::MIN);
-    EXPECT_EQ(delays[0].sequence, 3);  // kept
-
-    ASSERT_TRUE(f.run("set_clock_latency 0.1 [get_clocks {clk v}]"));
-    ASSERT_TRUE(f.run("set_clock_latency -source 0.2 [get_clocks clk]"));
-    ASSERT_TRUE(f.run("remove_clock_latency [get_clocks clk]"));  // not the source latency
-    auto latencies = STA_ALL(f, clock_latency, clock_latencies);
-    ASSERT_EQ(latencies.size(), 2u);
-    EXPECT_EQ(latencies[0].clocks, std::vector<std::string>{"clk"});
-    EXPECT_TRUE(latencies[0].source_latency);
-    EXPECT_EQ(latencies[1].clocks, std::vector<std::string>{"v"});
-
-    ASSERT_TRUE(f.run("set_clock_groups -name g1 -asynchronous -group clk -group v"));
-    ASSERT_TRUE(f.run("remove_clock_groups -asynchronous -name g1"));
-    EXPECT_TRUE(STA_ALL(f, clock_groups, clock_groups).empty());
-    ASSERT_TRUE(f.run("set_case_analysis 1 [get_ports d]"));
-    ASSERT_TRUE(f.run("remove_case_analysis d"));
-    EXPECT_TRUE(STA_ALL(f, case_analysis, case_analyses).empty());
-    ASSERT_TRUE(f.run("set_disable_timing -from A -to Z u_out"));
-    ASSERT_TRUE(f.run("remove_disable_timing u_out"));  // -from/-to must match
-    EXPECT_EQ(STA_ALL(f, disable_timing, disabled_timings).size(), 1u);
-    ASSERT_TRUE(f.run("remove_disable_timing -from A -to Z u_out"));
-    EXPECT_TRUE(STA_ALL(f, disable_timing, disabled_timings).empty());
-    ASSERT_TRUE(f.run("set_timing_derate 1.1"));
-    ASSERT_TRUE(f.run("reset_timing_derate"));
-    EXPECT_TRUE(STA_ALL(f, derate, derates).empty());
-    ASSERT_TRUE(f.run("set_data_check -from u_out/A -to u_mid1/u_leaf/u_ff/D 0.1"));
-    ASSERT_TRUE(f.run("remove_data_check -from u_out/A -to u_mid1/u_leaf/u_ff/D"));
-    EXPECT_TRUE(STA_ALL(f, data_check, data_checks).empty());
-    ASSERT_TRUE(f.run("set_driving_cell -lib_cell BUF_X1 d"));
-    ASSERT_TRUE(f.run("remove_driving_cell d"));
-    EXPECT_TRUE(STA_ALL(f, driving_cell, driving_cells).empty());
-
-    ASSERT_TRUE(f.run("create_generated_clock -name g -source clk -divide_by 2 u_mid1/u_leaf/u_ff/Q"));
-    ASSERT_TRUE(f.run("remove_generated_clock clk"));  // not generated: kept
-    EXPECT_EQ(STA_ALL(f, clock, clocks).size(), 3u);
-    ASSERT_TRUE(f.run("remove_generated_clock -all"));
-    EXPECT_EQ(STA_ALL(f, clock, clocks).size(), 2u);
-    ASSERT_TRUE(f.run("remove_clock v"));
-    EXPECT_EQ(STA_ALL(f, clock, clocks).size(), 1u);
-    EXPECT_EQ(f.error("remove_clock"), "STA-SDC-006");
-    EXPECT_EQ(f.error("remove_clock_groups -asynchronous"), "STA-SDC-006");
-}
-
-TEST(SdcWriter, RemoveClockMatchesDelete)
-{
-    SdcFixture a, b;
-    for (SdcFixture *f : {&a, &b})
-    {
-        ASSERT_TRUE(f->run("create_clock -name clk -period 1 [get_ports clk]"));
-        ASSERT_TRUE(f->run("create_clock -name v -period 2"));
-        ASSERT_TRUE(f->run("set_input_delay 0.1 -clock clk [get_ports d]"));
-    }
-    ASSERT_TRUE(a.run("remove_clock [get_clocks v]"));
-    {
-        le::ext::WriteView view = b.session.write("delete");
-        const auto ids = view.root().get_sta_mode_clocks(b.mode);
-        ASSERT_TRUE(view.delete_sta_clock(ids[1]));
-    }
-    const auto ca = compile(a), cb = compile(b);
-    EXPECT_TRUE(ca.same_as(cb));
-    ASSERT_EQ(ca.clocks().size(), 1u);
-    EXPECT_EQ(ca.clocks()[0].name, "clk");
-    EXPECT_EQ(ca.clocks()[0].sources.size(), 1u);
+    ASSERT_TRUE(f.run("set_input_delay 0.1 -clock clk [get_ports d]"));
+    STA_DELETE(f, clock, clocks, sta::test::named("v"));
+    const auto compiled = compile(f);
+    ASSERT_EQ(compiled.clocks().size(), 1u);
+    EXPECT_EQ(compiled.clocks()[0].name, "clk");
+    EXPECT_EQ(compiled.clocks()[0].sources.size(), 1u);
 }
 
 TEST(SdcWriter, CompiledPatchMatchesCompile)

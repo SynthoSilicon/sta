@@ -106,7 +106,7 @@ namespace sta::sdc
 
         Result<std::string> set_driving_cell(const ParsedArgs &args, SdcContext &context)
         {
-            std::string cell_name = args.has("-lib_cell") ? args.text("-lib_cell") : args.text("-cell");
+            std::string cell_name = args.text("-lib_cell");
             if (cell_name.empty())
                 return fail("STA-SDC-042", "set_driving_cell: -lib_cell is required");
             std::string library = args.text("-library");
@@ -518,12 +518,12 @@ namespace sta::sdc
         }
         {
             auto f = flags({"-rise", "-fall", "-min", "-max", "-dont_scale", "-no_design_rule", "-clock_fall"});
-            for (const char *name : {"-lib_cell", "-cell", "-library", "-pin", "-from_pin"})
+            for (const char *name : {"-lib_cell", "-library", "-pin", "-from_pin"})
                 f.push_back({.name = name, .type = ArgType::string});
             f.push_back({.name = "-input_transition_rise", .type = ArgType::real, .unit = util::Quantity::time});
             f.push_back({.name = "-input_transition_fall", .type = ArgType::real, .unit = util::Quantity::time});
             f.push_back({.name = "-clock", .type = ArgType::objects});
-            table.add({.name = "set_driving_cell", .spec = {.flags = f, .positionals = {objects_arg("ports")}, .exclusive = {{"-lib_cell", "-cell"}}},
+            table.add({.name = "set_driving_cell", .spec = {.flags = f, .positionals = {objects_arg("ports")}},
                        .handler = set_driving_cell});
         }
         table.add({.name = "set_drive",

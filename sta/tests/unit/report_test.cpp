@@ -249,7 +249,8 @@ endmodule
          [](Reports &f)
          {
              constrain_multiclock(f);
-             f.sdc({"remove_propagated_clock [all_clocks]", "set_clock_latency 0.3 [all_clocks]", "set_drive 1 [get_ports clk_a]",
+             STA_DELETE(f, propagated_clock, propagated_clocks, all_objects);
+             f.sdc({"set_clock_latency 0.3 [all_clocks]", "set_drive 1 [get_ports clk_a]",
                     "set_input_delay 0.1 -clock div2 [get_ports d]"});
          }},
         {"multiclock", "",

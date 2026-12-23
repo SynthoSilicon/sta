@@ -1,5 +1,5 @@
 // SDC timing exceptions and path groups (STA-034, plan §5.4.6): the priority
-// table, point sets with their order, replacement, group_path, reset_path.
+// table, point sets with their order, replacement, group_path.
 
 #include "sdc/exceptions.hpp"
 #include "sdc_fixture.hpp"
@@ -140,12 +140,10 @@ TEST(SdcExceptions, GroupPath)
     ASSERT_EQ(groups.size(), 1u);
     EXPECT_EQ(groups[0].name, "inputs");
     EXPECT_DOUBLE_EQ(groups[0].weight, 1.0);  // defaults
-    EXPECT_DOUBLE_EQ(groups[0].critical_range, 0.0);
-    ASSERT_TRUE(f.run("group_path -name inputs -weight 3 -critical_range 0.2 -to q1"));
+    ASSERT_TRUE(f.run("group_path -name inputs -weight 3 -to q1"));
     groups = STA_ALL(f, path_group, path_groups);
     ASSERT_EQ(groups.size(), 1u);
     EXPECT_DOUBLE_EQ(groups[0].weight, 3.0);
-    EXPECT_DOUBLE_EQ(groups[0].critical_range, 0.2e-9);
     auto all = STA_ALL(f, exception, exceptions);
     ASSERT_EQ(all.size(), 2u);
     EXPECT_EQ(all[0].group, "inputs");
@@ -161,42 +159,6 @@ TEST(SdcExceptions, GroupPath)
     EXPECT_EQ(f.error("group_path -name **default** -to q1"), "STA-SDC-051");
     EXPECT_EQ(f.error("group_path -name a"), "STA-SDC-050");
     EXPECT_EQ(f.error("group_path -name a -weight -1 -to q1"), "STA-SDC-038");
-}
-
-TEST(SdcExceptions, ResetPath)
-{
-    SdcFixture f;
-    ASSERT_TRUE(f.run("set_false_path -from d -to q1"));
-    ASSERT_TRUE(f.run("set_false_path -from d -to q2"));
-    ASSERT_TRUE(f.run("set_multicycle_path 2 -from d -to q2"));
-    ASSERT_TRUE(f.run("group_path -name g -from d"));
-    // -setup narrows a both-checks exception to hold.
-    auto removed = f.run("reset_path -setup -from d -to q2");
-    ASSERT_TRUE(removed);
-    EXPECT_EQ(*removed, "2");
-    auto all = STA_ALL(f, exception, exceptions);
-    ASSERT_EQ(all.size(), 4u);
-    EXPECT_EQ(all[1].setup_hold, le::StaSetupHold::HOLD);
-    // Only -from given: every exception from d, but never a group path.
-    ASSERT_TRUE(f.run("reset_path -from d"));
-    all = STA_ALL(f, exception, exceptions);
-    ASSERT_EQ(all.size(), 1u);
-    EXPECT_EQ(all[0].kind, Kind::GROUP_PATH);
-    // -reset_path resets the paths' earlier exceptions for its check: a max
-    // delay is a setup check, so the false path keeps hold.
-    ASSERT_TRUE(f.run("set_false_path -from d -to q1"));
-    ASSERT_TRUE(f.run("set_max_delay 3 -reset_path -from d -to q1"));
-    all = STA_ALL(f, exception, exceptions);
-    ASSERT_EQ(all.size(), 3u);
-    EXPECT_EQ(all[1].kind, Kind::FALSE_PATH);
-    EXPECT_EQ(all[1].setup_hold, le::StaSetupHold::HOLD);
-    EXPECT_EQ(all[2].kind, Kind::MAX_DELAY);
-    EXPECT_TRUE(all[2].reset_path);
-    ASSERT_TRUE(f.run("set_false_path -reset_path -from d -to q1"));
-    all = STA_ALL(f, exception, exceptions);
-    ASSERT_EQ(all.size(), 2u);
-    EXPECT_EQ(all[1].kind, Kind::FALSE_PATH);
-    EXPECT_EQ(all[1].setup_hold, le::StaSetupHold::BOTH);
 }
 
 TEST(SdcExceptions, DeleteAndUndoKeepPoints)

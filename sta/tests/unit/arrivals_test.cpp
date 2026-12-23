@@ -423,7 +423,7 @@ TEST(Arrivals, IdealLatency)
     expect_near(at(*a, "v", "u1/A", late, rise), 1.2 * ns);
     expect_near(at(*a, "v", "in", late, rise), 1 * ns);
     EXPECT_EQ(f.reported("STA-SRC-017"), 1u);
-    // Two on the way add up (issue #132 is to check it in PrimeTime).
+    // Two on the way add up.
     f.sdc({"set_ideal_latency 0.3 [get_ports in]"});
     const auto b = f.data();
     expect_near(at(*b, "v", "in", late, rise), 1.3 * ns);
