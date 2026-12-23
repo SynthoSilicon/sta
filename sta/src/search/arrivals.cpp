@@ -232,7 +232,6 @@ namespace sta::search
             [&](EdgeId e)
             {
                 const VertexId from = graph.edges()[e].from;
-                const delaycalc::EdgeTiming &timing = delays.edge(e);
                 const ClockEdge kind = network.edge_kind(e);
                 switch (kind)
                 {
@@ -252,7 +251,7 @@ namespace sta::search
                                           .edge = e,
                                           .from = from,
                                           .before = a.v[mm][i],
-                                          .delay = timing.delay[mm][i][o]});
+                                          .delay = clocks_->data_delay(e, mm, i, o)});
                     // A clock leaving its network at this edge: from here on it is
                     // data, with computed delays even when the clock is ideal.
                     for (const ClockNetwork::At &c : network.at(from))
@@ -278,7 +277,7 @@ namespace sta::search
                                                   .from = from,
                                                   .point = c.point,
                                                   .before = clocks_->raw(c.clock, c.point, mm, ce, i),
-                                                  .delay = timing.delay[mm][i][o]});
+                                                  .delay = clocks_->data_delay(e, mm, i, o)});
                     }
                     break;
                 case ClockEdge::sequential:
@@ -298,7 +297,7 @@ namespace sta::search
                                                   .from = from,
                                                   .point = c.point,
                                                   .before = clocks_->arrival(c.clock, c.point, mm, ce, i),
-                                                  .delay = timing.delay[mm][i][o]},
+                                                  .delay = clocks_->data_delay(e, mm, i, o)},
                                                  0.0);
                     break;
                 }

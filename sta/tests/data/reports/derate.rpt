@@ -19,8 +19,10 @@ clock clk (rise edge)                           0.000      0.000
 clock network delay (propagated)                0.100      0.100
 r1/CK (DFFR_X1)                                 0.000      0.100 r
 r1/Q (DFFR_X1)                         1.000    0.105      0.205 r
+g1/A (NAND2_X1)                        1.000    0.000      0.205 r
 g1/Z (NAND2_X1)                        1.000    0.048      0.253 f
-g2/Z (AOI21_X1)                        1.000    0.063 &    0.316 r
+g2/A1 (AOI21_X1)                       1.000    0.000 &    0.253 f
+g2/Z (AOI21_X1)                        1.000    0.063      0.316 r
 r3/D (DFFR_X1)                         1.000    0.000      0.316 r
 data arrival time                                          0.316
 
@@ -28,7 +30,7 @@ clock clk (rise edge)                           1.000      1.000
 clock network delay (propagated)                0.080      1.080
 r3/CK (DFFR_X1)                                 0.000      1.080 r
 clock uncertainty                              -0.020      1.060
-library setup time                             -0.059      1.001
+library setup time                     1.000   -0.059      1.001
 data required time                                         1.001
 ------------------------------------------------------------------
 data required time                                         1.001

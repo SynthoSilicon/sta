@@ -418,6 +418,11 @@ namespace sta::sdc
                                             setup_hold(d.setup_hold), clock_flag(d.clock), value(d.value, Q::time)));
             });
             STA_EACH(derates, derate, {
+                // Its objects are gone: without any it would be the design's.
+                const auto gone = [&](const auto &refs) { return std::ranges::all_of(occurrence_names(refs), &std::string::empty); };
+                if (!d.objects.empty() && std::ranges::find(d.objects, "[current_design]") == d.objects.end() && d.lib_cells.empty() && gone(d.cells) &&
+                    gone(d.nets) && gone(d.pins))
+                    return;
                 add(d.sequence,
                     std::format("set_timing_derate{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{} {}{}", early_late(d.early_late), rf(d.rf), flag(d.cell_delay, " -cell_delay"),
                                 flag(d.net_delay, " -net_delay"), flag(d.cell_check, " -cell_check"), flag(d.clock, " -clock"), flag(d.data, " -data"),

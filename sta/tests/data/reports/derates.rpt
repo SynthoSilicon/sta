@@ -1,0 +1,82 @@
+****************************************
+Report   : timing
+Options  : -derate -path_type full_clock -to r3/D -delay_type min_max
+Design   : reg2reg
+Scenario : default
+Units    : time ns, capacitance pF
+Version  : sta 0.1.0
+Date     : 2026-01-02 03:04:05
+****************************************
+
+Startpoint: r1 (rising edge-triggered flip-flop clocked by clk)
+Endpoint:   r3 (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type:  max (GBA)
+
+Point                                 Derate     Incr       Path
+------------------------------------------------------------------
+clock clk (rise edge)                           0.000      0.000
+clock source latency                            0.050      0.050
+clk (in)                                        0.000      0.050 r
+ckb/A (CKBUF_X1)                       1.000    0.000      0.050 r
+ckb/Z (CKBUF_X1)                       1.100    0.055      0.105 r
+r1/CK (DFFR_X1)                        1.000    0.000      0.105 r
+r1/Q (DFFR_X1)                         1.100    0.116      0.221 r
+g1/A (NAND2_X1)                        1.000    0.000      0.221 r
+g1/Z (NAND2_X1)                        1.100    0.053      0.274 f
+g2/A1 (AOI21_X1)                       1.000    0.000 &    0.274 f
+g2/Z (AOI21_X1)                        1.100    0.069      0.343 r
+r3/D (DFFR_X1)                         1.000    0.000      0.343 r
+data arrival time                                          0.343
+
+clock clk (rise edge)                           1.000      1.000
+clock source latency                            0.030      1.030
+clk (in)                                        0.000      1.030 r
+ckb/A (CKBUF_X1)                       1.000    0.000      1.030 r
+ckb/Z (CKBUF_X1)                       1.000    0.050      1.080 r
+r3/CK (DFFR_X1)                        1.000    0.000      1.080 r
+clock uncertainty                              -0.020      1.060
+library setup time                     1.100   -0.064      0.996
+data required time                                         0.996
+------------------------------------------------------------------
+data required time                                         0.996
+data arrival time                                         -0.343
+------------------------------------------------------------------
+slack (MET)                                                0.653
+
+
+Startpoint: r1 (rising edge-triggered flip-flop clocked by clk)
+Endpoint:   r3 (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type:  min (GBA)
+
+Point                                 Derate     Incr       Path
+------------------------------------------------------------------
+clock clk (rise edge)                           0.000      0.000
+clock source latency                            0.030      0.030
+clk (in)                                        0.000      0.030 r
+ckb/A (CKBUF_X1)                       1.000    0.000      0.030 r
+ckb/Z (CKBUF_X1)                       1.000    0.050      0.080 r
+r1/CK (DFFR_X1)                        1.000    0.000      0.080 r
+r1/Q (DFFR_X1)                         1.000    0.092      0.172 f
+g2/B (AOI21_X1)                        1.000    0.000      0.172 f
+g2/Z (AOI21_X1)                        1.000    0.066      0.238 r
+r3/D (DFFR_X1)                         1.000    0.000      0.238 r
+data arrival time                                          0.238
+
+clock clk (rise edge)                           0.000      0.000
+clock source latency                            0.050      0.050
+clk (in)                                        0.000      0.050 r
+ckb/A (CKBUF_X1)                       1.000    0.000      0.050 r
+ckb/Z (CKBUF_X1)                       1.100    0.055      0.105 r
+r3/CK (DFFR_X1)                        1.000    0.000      0.105 r
+clock uncertainty                               0.020      0.125
+library hold time                      1.000    0.005      0.130
+data required time                                         0.130
+------------------------------------------------------------------
+data required time                                         0.130
+data arrival time                                         -0.238
+------------------------------------------------------------------
+slack (MET)                                                0.108
+
+

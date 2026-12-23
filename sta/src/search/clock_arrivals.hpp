@@ -2,12 +2,13 @@
 // Clock arrivals of one scenario (plan §5.8.2, STA-060): when each clock's
 // edges get to each pin of its network, early and late. An arrival is the
 // time after the clock's own edge: source latency, plus the network's part
-// (computed delays where the clock is propagated, set_clock_latency at the
+// (computed, derated delays where the clock is propagated, set_clock_latency at the
 // clock pins of an ideal one). Add the edge's time (Clock::waveform) for an
 // absolute time.
 
 #include "delaycalc/delay_calc.hpp"
 #include "search/clock_network.hpp"
+#include "search/derates.hpp"
 #include "util/parallel.hpp"
 
 #include <memory>
@@ -26,11 +27,17 @@ namespace sta::search
     {
     public:
         static std::shared_ptr<const ClockArrivals> run(std::shared_ptr<const ClockNetwork> network,
-                                                        std::shared_ptr<const delaycalc::DelayCalc> delays, util::Executor *executor);
+                                                        std::shared_ptr<const delaycalc::DelayCalc> delays,
+                                                        std::shared_ptr<const Derates> derates, util::Executor *executor);
 
         const ClockNetwork &network() const { return *network_; }
         const std::shared_ptr<const ClockNetwork> &network_ptr() const { return network_; }
         const std::shared_ptr<const delaycalc::DelayCalc> &delays_ptr() const { return delays_; }
+        const Derates &derates() const { return *derates_; }
+        const std::shared_ptr<const Derates> &derates_ptr() const { return derates_; }
+        /// @brief An arc's derated delay on a clock's way, and on a data path.
+        double clock_delay(graph::EdgeId e, int mm, int in, int out) const { return derates_->delay(*delays_, e, mm, in, out, PathUse::clock); }
+        double data_delay(graph::EdgeId e, int mm, int in, int out) const { return derates_->delay(*delays_, e, mm, in, out, PathUse::data); }
 
         /// @brief A clock's arrival at one of its points: at an ideal
         /// clock's sink it includes the network latency. NaN for a clock with no
@@ -84,6 +91,7 @@ namespace sta::search
         friend class ArrivalBuilder;
         std::shared_ptr<const ClockNetwork> network_;
         std::shared_ptr<const delaycalc::DelayCalc> delays_;
+        std::shared_ptr<const Derates> derates_;
         std::vector<std::vector<ClockArrival>> raw_;
         std::vector<std::vector<Cases>> source_latency_;
     };

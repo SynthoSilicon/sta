@@ -1067,7 +1067,7 @@ TEST(Exceptions, SavedAndReopened)
     EXPECT_EQ(x, y);
 }
 
-// Slack with many exceptions: STA_BENCH=1 to run it.
+// Slack with many exceptions, and with derates: STA_BENCH=1 to run it.
 TEST(Exceptions, BenchManyExceptions)
 {
     if (!std::getenv("STA_BENCH"))
@@ -1101,6 +1101,8 @@ TEST(Exceptions, BenchManyExceptions)
     auto time = [&](const char *what)
     {
         const le::ext::ReadView view = f.session.read();
+        ASSERT_TRUE(f.engine->delay_calc(view, f.scenario));
+        const auto start = std::chrono::steady_clock::now();
         ASSERT_TRUE(f.engine->clock_arrivals(view, f.scenario));
         const auto t0 = std::chrono::steady_clock::now();
         const auto data = f.engine->arrivals(view, f.scenario);
@@ -1114,10 +1116,16 @@ TEST(Exceptions, BenchManyExceptions)
             most = std::max(most, (*data)->at(v).size());
             all += (*data)->at(v).size();
         }
-        std::cout << std::format("{:40} arrivals {:8.1f} ms  slack {:8.1f} ms  {} arrivals, at most {} at a pin\n", what,
+        std::cout << std::format("{:40} clocks {:8.1f} ms  arrivals {:8.1f} ms  slack {:8.1f} ms  {} arrivals, at most {} at a pin\n", what,
+                                 std::chrono::duration<double, std::milli>(t0 - start).count(),
                                  std::chrono::duration<double, std::milli>(t1 - t0).count(), std::chrono::duration<double, std::milli>(t2 - t1).count(), all, most);
     };
     time("no exceptions");
+    f.sdc({"set_timing_derate -late 1.05", "set_timing_derate -early 0.95"});
+    time("derates of the design");
+    f.sdc({"set_timing_derate -late 1.1 [get_cells g*]"});
+    time("and of 61440 cells");
+    f.undo(3);
     int made = 0;
     auto add = [&](int count, auto command)
     {

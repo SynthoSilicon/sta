@@ -95,7 +95,8 @@ namespace sta::search
             int point = -1;
             int group;
             double arrival;
-            double value[2]; // by the data's transition; NaN: no such check
+            double value[2]; // by the data's transition, derated; NaN: no such check
+            double derate[2] = {1, 1};
         };
     }
 
@@ -137,6 +138,8 @@ namespace sta::search
                                                                        .constrained_transition = thresholds.to_table(delays.slew(v, mm, rf), rf)})
                                                 .value
                                           : unset;
+                    out.derate[rf] = clocks.derates().check_factor(arc.instance, mm, rf);
+                    out.value[rf] *= out.derate[rf];
                 }
                 const auto group_of = [&](int own)
                 {
@@ -266,6 +269,7 @@ namespace sta::search
                                            .clock_arrival = no_latency ? 0.0 : c.arrival,
                                            .uncertainty = uncertainty + (same ? 0.0 : pair.jitter[mm]),
                                            .value = c.value[rf],
+                                           .derate = c.derate[rf],
                                            .arrival = arrivals[i].v[mm][rf],
                                            .no_latency = no_latency};
                                  if (effect.delay)
@@ -359,8 +363,8 @@ namespace sta::search
         {
             const Exceptions &exceptions = data_.exceptions();
             std::string what = exceptions.unsupported();
-            if (const std::size_t derates = sdc_.of(le::ChangeKlass::StaDerate).size())
-                what += std::format("{}set_timing_derate ({})", what.empty() ? "" : ", ", derates);
+            if (const std::string &derates = clocks_.derates().unsupported(); !derates.empty())
+                what += (what.empty() ? "" : ", ") + derates;
             if (!what.empty())
                 return fail("STA-SRC-019", std::format("slack isn't worked out: the mode has constraints STA doesn't apply yet, so it would be wrong: {}", what));
             if (!exceptions.ignored().empty())
@@ -667,7 +671,6 @@ namespace sta::search
         bool borrows(EdgeId e, const ClockNetwork::At &at, int opening)
         {
             const graph::Edge &edge = graph_.edges()[e];
-            const delaycalc::EdgeTiming &timing = clocks_.delays_ptr()->edge(e);
             const ClockPoint &point = network_.points(at.clock)[static_cast<std::size_t>(at.point)];
             const Cases *ideal = data_.ideal_latency(edge.to);
             const Clock &c = clock(at.clock);
@@ -680,7 +683,7 @@ namespace sta::search
                                    {
                                        if (graph_.edges()[enable].from != point.vertex || network_.edge_kind(enable) != ClockEdge::sequential)
                                            return;
-                                       const double t = clocks_.arrival(at.clock, at.point, late, opens, opening) + clocks_.delays_ptr()->edge(enable).delay[late][opening][o] +
+                                       const double t = clocks_.arrival(at.clock, at.point, late, opens, opening) + clocks_.data_delay(enable, late, opening, o) +
                                                         (ideal ? (*ideal)[late][o] : 0.0);
                                        if (is_set(t) && !(worst >= t))
                                            worst = t;
@@ -716,7 +719,7 @@ namespace sta::search
                             }
                             for (int o : {rise, fall})
                             {
-                                const double through = a.v[late][i] + timing.delay[late][i][o] + (ideal ? (*ideal)[late][o] : 0.0) - opened - later;
+                                const double through = a.v[late][i] + clocks_.data_delay(e, late, i, o) + (ideal ? (*ideal)[late][o] : 0.0) - opened - later;
                                 if (is_set(through) && !(through <= launched(opens, o)))
                                     return true;
                             }
@@ -775,7 +778,6 @@ namespace sta::search
                                     const ClockEdge kind = network_.edge_kind(e);
                                     if ((kind != ClockEdge::combinational && kind != ClockEdge::preset_clear) || data_.defines_clock(to))
                                         return;
-                                    const delaycalc::EdgeTiming &timing = clocks_.delays_ptr()->edge(e);
                                     const Cases *ideal = data_.ideal_latency(to);
                                     for (std::size_t i = 0; i < arrivals.size(); ++i)
                                         for (int out : {rise, fall})
@@ -789,7 +791,7 @@ namespace sta::search
                                                 for (int in : {rise, fall})
                                                     if (is_set(arrivals[i].v[mm][in]))
                                                         tighten(required[i].v[mm][in],
-                                                                there.v[mm][out] - timing.delay[mm][in][out] - (ideal ? (*ideal)[mm][out] : 0.0), mm);
+                                                                there.v[mm][out] - clocks_.data_delay(e, mm, in, out) - (ideal ? (*ideal)[mm][out] : 0.0), mm);
                                         }
                                 });
         }

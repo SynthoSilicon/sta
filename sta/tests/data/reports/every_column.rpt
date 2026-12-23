@@ -64,7 +64,7 @@ ckb/Z (CKBUF_X1)                                       0.06020  1.00000   0.0500
 ck1 (net)                                  3  0.00540
 r1/CK (DFFR_X1)                                        0.06020  1.00000   0.00000     1.08004 r
 clock uncertainty                                                        -0.02000     1.06005
-library recovery time                                                    -0.04717     1.01288
+library recovery time                                           1.00000  -0.04717     1.01288
 data required time                                                                    1.01288
 -----------------------------------------------------------------------------------------------
 data required time                                                                    1.01288
