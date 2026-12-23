@@ -2095,6 +2095,23 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   mean/sigma, annotated flags) + launch/capture clock data + CRPR + uncertainty + check
   value + required + slack + scenario + GBA/PBA flag. This is the engine's form, used by
   reports without touching the database.
+- How STA-067 builds it (`src/search/paths.hpp`; one scenario at a time, reports merge scenarios):
+  - `find_paths(slacks, query)` starts from an endpoint's checks and walks back over
+    `Arrivals::for_each_fanin`, the same list the arrivals are merged from, so the bounds
+    are exact. A path taken gives one new candidate per way it didn't take before its own
+    deviation: every path comes up once. A heap of endpoints per path group and analysis
+    gives slack order; ties go by endpoint.
+  - `-from` and `-through` need their own bounds: one pass over the design keeps the worst
+    arrival per tag among the paths that match `-from` and have met the first k `-through`
+    sets (met greedily, so a path has one k at each pin; one pin may meet several). `-to` and
+    `-group` only choose checks.
+  - `-from` matches a register's clock pin, an input, a clock's port when the clock is
+    used as data, or the launching clock's edge; `-to` the endpoint or the capturing clock's edge.
+  - `-distinct_routes` and `-slack_above` skip paths, which can be many: an endpoint is
+    given up on after 10000, with a warning (STA-SRC-026).
+  - Clock ways stop at the clock's own source: through a generated clock's master is for
+    STA-070 (`with_master_clocks`). Derate, delta, sigma and CRPR fields come with
+    the issues that compute them, unconstrained paths with STA-070.
 - **`sta_update_timing`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
   returns its token:

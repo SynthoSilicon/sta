@@ -176,3 +176,4 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-023` | warning | `set_clock_uncertainty` on a pin no clock gets to; it is ignored. | Set it on a pin of the clock's network, or on the clock. |
 | `STA-SRC-024` | info | `crpr_enabled` is on, but STA doesn't remove clock reconvergence pessimism yet: slack with propagated clocks is the same as or worse than the real one. | None needed. |
 | `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
+| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |

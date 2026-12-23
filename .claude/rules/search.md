@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,mode_arcs,relations,slacks}_test.cpp"
+  - "sta/tests/unit/{arrivals,mode_arcs,paths,relations,slacks}_test.cpp"
   - "sta/tests/unit/search_fixture.hpp"
 ---
 
@@ -35,3 +35,9 @@ wrong number, when something STA doesn't apply yet would change it: whoever adds
 exceptions, derates or borrowing takes theirs out of `SlackBuilder::check_applied()` or
 `check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
 only in `relations.hpp`.
+
+Paths (STA-067): `find_paths(slacks, query)` in `src/search/paths.hpp` lists the worst paths per
+endpoint and path group. It walks back over `Arrivals::for_each_fanin()`: a new way for data to
+arrive goes there, never only into the arrivals. `ClockArrivals::way()` is a clock's way to a
+pin; a change to how clock arrivals merge has to change it too. `tests/unit/paths_test.cpp`
+compares with a listing of every path.

@@ -125,6 +125,126 @@ namespace sta::search
         return out;
     }
 
+    template <typename Fn>
+    void Arrivals::each_fanin(VertexId v, Fn fn) const
+    {
+        const ClockNetwork &network = clocks_->network();
+        const graph::TimingGraph &graph = network.graph();
+        const delaycalc::DelayCalc &delays = *clocks_->delays_ptr();
+        auto valid = [&](const ClockNetwork::At &at) { return network.clocks()[static_cast<std::size_t>(at.clock)].valid; };
+        auto point = [&](const ClockNetwork::At &at) -> const ClockPoint & { return network.points(at.clock)[static_cast<std::size_t>(at.point)]; };
+        auto give = [&](const Fanin &f)
+        {
+            if (is_set(f.before) && is_set(f.delay))
+                fn(f);
+        };
+        if (defines_clock(v))
+        {
+            // A clock that leads to no clock pin is data from its source on.
+            const Index pin = graph.vertices()[v].pin;
+            for (const ClockNetwork::At &at : network.at(v))
+            {
+                const ClockPoint &p = point(at);
+                const Clock &clock = network.clocks()[static_cast<std::size_t>(at.clock)];
+                if (!clock.valid || p.clock_path || !p.source)
+                    continue;
+                // An ideal clock's arrival leaves out the port's drive.
+                const bool driven = !clock.generated && !p.propagated && graph.netlist().pins()[pin].is_port();
+                for (int mm : {early, late})
+                    for (int ce : {rise, fall})
+                        for (int rf : {rise, fall})
+                            give({.kind = Fanin::Kind::source,
+                                  .tag = id({at.clock, ce, true}),
+                                  .mm = mm,
+                                  .rf = rf,
+                                  .from_rf = rf,
+                                  .point = at.point,
+                                  .before = clocks_->raw(at.clock, at.point, mm, ce, rf),
+                                  .delay = driven ? delays.drive_delay(pin, clock.name, ce == fall, mm, rf) : 0.0});
+            }
+            return;
+        }
+        graph.for_each_in(
+            v,
+            [&](EdgeId e)
+            {
+                const VertexId from = graph.edges()[e].from;
+                const delaycalc::EdgeTiming &timing = delays.edge(e);
+                switch (network.edge_kind(e))
+                {
+                case ClockEdge::none:
+                    break;
+                case ClockEdge::combinational:
+                    for (const Arrival &a : at(from))
+                        for (int mm : {early, late})
+                            for (int i : {rise, fall})
+                                for (int o : {rise, fall})
+                                    give({.kind = Fanin::Kind::data,
+                                          .tag = a.tag,
+                                          .mm = mm,
+                                          .rf = o,
+                                          .from_rf = i,
+                                          .edge = e,
+                                          .from = from,
+                                          .before = a.v[mm][i],
+                                          .delay = timing.delay[mm][i][o]});
+                    // A clock leaving its network at this edge: from here on it is
+                    // data, with computed delays even when the clock is ideal.
+                    for (const ClockNetwork::At &c : network.at(from))
+                    {
+                        if (!valid(c) || !point(c).clock_path)
+                            continue;
+                        const int next = network.point(c.clock, v);
+                        if (next < 0 || network.points(c.clock)[static_cast<std::size_t>(next)].clock_path)
+                            continue;
+                        const delaycalc::Transitions t = network.transitions(e);
+                        for (int mm : {early, late})
+                            for (int ce : {rise, fall})
+                                for (int i : {rise, fall})
+                                    for (int o : {rise, fall})
+                                        if (t.has[i][o])
+                                            give({.kind = Fanin::Kind::clock,
+                                                  .tag = id({c.clock, ce, true}),
+                                                  .mm = mm,
+                                                  .rf = o,
+                                                  .from_rf = i,
+                                                  .edge = e,
+                                                  .from = from,
+                                                  .point = c.point,
+                                                  .before = clocks_->raw(c.clock, c.point, mm, ce, i),
+                                                  .delay = timing.delay[mm][i][o]});
+                    }
+                    break;
+                case ClockEdge::sequential:
+                    // A register's or latch's clock to output.
+                    for (const ClockNetwork::At &c : network.at(from))
+                        if (valid(c))
+                            for (int mm : {early, late})
+                                for (int ce : {rise, fall})
+                                    for (int i : {rise, fall})
+                                        for (int o : {rise, fall})
+                                            give({.kind = Fanin::Kind::launch,
+                                                  .tag = id({c.clock, ce, false}),
+                                                  .mm = mm,
+                                                  .rf = o,
+                                                  .from_rf = i,
+                                                  .edge = e,
+                                                  .from = from,
+                                                  .point = c.point,
+                                                  .before = clocks_->arrival(c.clock, c.point, mm, ce, i),
+                                                  .delay = timing.delay[mm][i][o]});
+                    break;
+                }
+            });
+        if (const auto start = starts_.find(v); start != starts_.end())
+            for (const Arrival &a : start->second)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        give({.kind = Fanin::Kind::start, .tag = a.tag, .mm = mm, .rf = rf, .from_rf = rf, .before = a.v[mm][rf]});
+    }
+
+    void Arrivals::for_each_fanin(VertexId v, const std::function<void(const Fanin &)> &fn) const { each_fanin(v, fn); }
+
     class DataBuilder
     {
     public:
@@ -195,8 +315,6 @@ namespace sta::search
         const netlist::FlatNetlist &n_;
         const sdc::CompiledSdc &sdc_;
 
-        // Arrivals that start at a vertex.
-        std::unordered_map<VertexId, std::vector<Arrival>> starts_;
         // set_sense -type data -stop_propagation at a vertex.
         struct Stop
         {
@@ -264,7 +382,7 @@ namespace sta::search
                         on_clocks.push_back(n_.pin_name(pin));
                         continue;
                     }
-                    Gather start(starts_[v]);
+                    Gather start(out_.starts_[v]);
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
                             if (applies(d->min_max, mm) && applies(d->rf, rf))
@@ -289,9 +407,9 @@ namespace sta::search
             {
                 const graph::Vertex &vertex = graph_.vertices()[v];
                 const netlist::FlatPin &pin = n_.pins()[vertex.pin];
-                if (!vertex.drives || starts_.contains(v) || network_.is_clock_source(v) || !(pin.is_port() || n_.instances()[pin.instance].black_box()))
+                if (!vertex.drives || out_.starts_.contains(v) || network_.is_clock_source(v) || !(pin.is_port() || n_.instances()[pin.instance].black_box()))
                     continue;
-                Gather start(starts_[v]);
+                Gather start(out_.starts_[v]);
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
                         start(0, mm, rf, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
@@ -354,105 +472,12 @@ namespace sta::search
         }
 
         bool valid(int clock) const { return network_.clocks()[static_cast<std::size_t>(clock)].valid; }
-        const ClockPoint &point(const ClockNetwork::At &at) const { return network_.points(at.clock)[static_cast<std::size_t>(at.point)]; }
 
         void vertex(VertexId v, std::vector<Arrival> &out)
         {
             Gather gather(out);
-            if (out_.defines_clock(v))
-                clock_source(v, gather);
-            else
-            {
-                graph_.for_each_in(v,
-                                   [&](EdgeId e)
-                                   {
-                                       switch (network_.edge_kind(e))
-                                       {
-                                       case ClockEdge::none:
-                                           break;
-                                       case ClockEdge::combinational:
-                                           data(e, gather);
-                                           clock_as_data(e, gather);
-                                           break;
-                                       case ClockEdge::sequential:
-                                           launch(e, gather);
-                                           break;
-                                       }
-                                   });
-                if (const auto start = starts_.find(v); start != starts_.end())
-                    for (const Arrival &a : start->second)
-                        for (int mm : {early, late})
-                            for (int rf : {rise, fall})
-                                gather(a.tag, mm, rf, a.v[mm][rf]);
-            }
+            out_.each_fanin(v, [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay); });
             finish(v, out);
-        }
-
-        void data(EdgeId e, Gather &gather) const
-        {
-            const delaycalc::EdgeTiming &timing = delays_.edge(e);
-            for (const Arrival &a : out_.at(graph_.edges()[e].from))
-                for (int mm : {early, late})
-                    for (int i : {rise, fall})
-                        for (int o : {rise, fall})
-                            gather(a.tag, mm, o, a.v[mm][i] + timing.delay[mm][i][o]);
-        }
-
-        // A clock leaving its network at this edge: from here on it is data,
-        // with computed delays even when the clock is ideal.
-        void clock_as_data(EdgeId e, Gather &gather) const
-        {
-            const graph::Edge &edge = graph_.edges()[e];
-            const delaycalc::EdgeTiming &timing = delays_.edge(e);
-            const delaycalc::Transitions t = network_.transitions(e);
-            for (const ClockNetwork::At &at : network_.at(edge.from))
-            {
-                if (!valid(at.clock) || !point(at).clock_path)
-                    continue;
-                const int next = network_.point(at.clock, edge.to);
-                if (next < 0 || network_.points(at.clock)[static_cast<std::size_t>(next)].clock_path)
-                    continue;
-                for (int mm : {early, late})
-                    for (int ce : {rise, fall})
-                        for (int i : {rise, fall})
-                            for (int o : {rise, fall})
-                                if (t.has[i][o])
-                                    gather(Arrivals::id({at.clock, ce, true}), mm, o, clocks_.raw(at.clock, at.point, mm, ce, i) + timing.delay[mm][i][o]);
-            }
-        }
-
-        // A clock that leads to no clock pin is data from its source on.
-        void clock_source(VertexId v, Gather &gather) const
-        {
-            const Index pin = graph_.vertices()[v].pin;
-            for (const ClockNetwork::At &at : network_.at(v))
-            {
-                const ClockPoint &p = point(at);
-                const Clock &clock = network_.clocks()[static_cast<std::size_t>(at.clock)];
-                if (!clock.valid || p.clock_path || !p.source)
-                    continue;
-                // An ideal clock's arrival leaves out the port's drive.
-                const bool driven = !clock.generated && !p.propagated && n_.pins()[pin].is_port();
-                for (int mm : {early, late})
-                    for (int ce : {rise, fall})
-                        for (int rf : {rise, fall})
-                            gather(Arrivals::id({at.clock, ce, true}), mm, rf,
-                                   clocks_.raw(at.clock, at.point, mm, ce, rf) + (driven ? delays_.drive_delay(pin, clock.name, ce == fall, mm, rf) : 0.0));
-            }
-        }
-
-        // A register's or latch's clock to output.
-        void launch(EdgeId e, Gather &gather) const
-        {
-            const delaycalc::EdgeTiming &timing = delays_.edge(e);
-            for (const ClockNetwork::At &at : network_.at(graph_.edges()[e].from))
-                if (valid(at.clock))
-                    for (int mm : {early, late})
-                        for (int ce : {rise, fall})
-                            for (int i : {rise, fall})
-                                for (int o : {rise, fall})
-                                    gather(Arrivals::id({at.clock, ce, false}), mm, o,
-                                           clocks_.arrival(at.clock, at.point, mm, ce, i) + timing.delay[mm][i][o]);
         }
 
         void finish(VertexId v, std::vector<Arrival> &out)

@@ -14,6 +14,7 @@
 #include <le/extension.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -42,6 +43,32 @@ namespace sta::search
     {
         TagId tag = 0;
         double v[2][2];
+    };
+
+    /// @brief One way to an arrival at a vertex: `before + delay` (plus the
+    /// vertex's ideal_latency()) is a value merged into it.
+    struct Fanin
+    {
+        enum class Kind : std::uint8_t
+        {
+            start,  ///< an input delay, or an unconstrained start: it starts here
+            data,   ///< the arrival at `from`, through `edge`
+            launch, ///< a clock at a register's or latch's clock pin `from`
+            clock,  ///< a clock leaving its network at `from`: data from here on
+            source, ///< a clock that is data from its source, here, on
+        };
+        Kind kind = Kind::data;
+        TagId tag = 0;
+        int mm = 0;
+        /// @brief The transition here, and at `from`.
+        int rf = 0;
+        int from_rf = 0;
+        graph::EdgeId edge = graph::none;
+        graph::VertexId from = graph::none;
+        /// @brief The clock's point at `from` (launch, clock) or here (source).
+        int point = -1;
+        double before = 0;
+        double delay = 0;
     };
 
     struct ArrivalOptions
@@ -87,6 +114,11 @@ namespace sta::search
             return it == ideal_latency_.end() ? nullptr : &it->second;
         }
 
+        /// @brief Every way to the arrivals at a vertex, in a fixed order: the
+        /// arrivals are the worst of them, where at(v) has them (set_sense and
+        /// constants take some away).
+        void for_each_fanin(graph::VertexId v, const std::function<void(const Fanin &)> &fn) const;
+
         static Tag tag(TagId id);
         static TagId id(const Tag &tag);
 
@@ -95,11 +127,16 @@ namespace sta::search
 
     private:
         friend class DataBuilder;
+        template <typename Fn>
+        void each_fanin(graph::VertexId v, Fn fn) const;
+
         std::shared_ptr<const ClockArrivals> clocks_;
         std::vector<std::size_t> first_;
         std::vector<std::uint32_t> count_;
         std::vector<Arrival> arrivals_;
         std::unordered_map<graph::VertexId, Cases> ideal_latency_;
+        // Arrivals that start at a vertex.
+        std::unordered_map<graph::VertexId, std::vector<Arrival>> starts_;
         std::size_t reached_ = 0;
     };
 
