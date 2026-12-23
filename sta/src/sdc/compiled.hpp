@@ -23,6 +23,9 @@ namespace sta::sdc
         std::vector<netlist::Index> instances;  ///< flat leaf instances
         std::vector<netlist::Index> nets;       ///< flat nets
         std::vector<std::string> clocks;
+        /// @brief Of a derate, the hierarchical cells it names (indices into
+        /// hier_instances()).
+        std::vector<netlist::Index> blocks_named;
         /// @brief An exception's -from or -to names hierarchical cells:
         /// `instances` has the leaf cells in them.
         bool blocks = false;

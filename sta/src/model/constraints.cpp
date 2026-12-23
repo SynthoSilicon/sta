@@ -3,6 +3,7 @@
 #include "model/analysis.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace sta::model
@@ -20,6 +21,9 @@ namespace sta::model
         {
             return std::ranges::adjacent_find(values, [](auto a, auto b) { return !(a < b); }) == values.end();
         }
+
+        // An increment is added to a derate, so it may be negative.
+        bool valid_derate(double value, bool increment) { return std::isfinite(value) && (increment || value > 0); }
     }
 
     namespace
@@ -216,10 +220,10 @@ namespace sta::model
                            : message(Error{"STA-SDC-038", "a path group's weight and critical range can't be negative"});
             });
         registry.add_create_check<le::StaDerateData>([](const le::Root &, const le::StaDerateData &d) {
-            return d.value > 0 ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
+            return valid_derate(d.value, d.increment) ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
         });
         registry.add_update_check<le::StaDerateData, le::StaDerateChanges>([](const le::Root &, const le::StaDerateData &d, const le::StaDerateChanges &x) {
-            return x.value.value_or(d.value) > 0 ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
+            return valid_derate(x.value.value_or(d.value), x.increment.value_or(d.increment)) ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});
         });
         registry.add_create_check<le::StaClockJitterData>([](const le::Root &, const le::StaClockJitterData &d) { return message(check_jitter(d)); });
         registry.add_update_check<le::StaClockJitterData, le::StaClockJitterChanges>(

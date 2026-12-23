@@ -111,7 +111,7 @@ slack. "How slack is worked out" below says what is compared with what.
 
 It gives no slack, but an error, when the number would be wrong because STA doesn't
 apply something yet:
-- a mode with `set_timing_derate` (`STA-SRC-019`; coming with STA-110), or with a
+- a mode with a `set_timing_derate` option STA can't apply (`STA-SRC-019`; "Timing derates" below), or with a
   `set_max_delay` or `set_min_delay` STA can't honour: one with `-probe`, or whose `-from` or
   `-to` names a pin where paths don't start or end;
 - data going on through a latch while it is open (`STA-SRC-020`; STA-064).
@@ -428,6 +428,7 @@ SDC leaves some of this to the tool; these are STA's choices.
 - **`set_clock_jitter`** adds to that between edges of the one clock: `-cycle` for
   edges of the same kind whole cycles apart (so not to the hold check of an edge against
   itself), `-duty_cycle` for a rising edge against a falling one.
+- **`set_timing_derate`** scales delays and checks: see "Timing derates".
 - **`set_clock_groups`**: clocks in different groups aren't timed against each other, unless
   `-asynchronous` with `-allow_paths`. A single `-group` is apart from every other clock. A
   generated clock isn't in its master's group unless you name it.
@@ -490,7 +491,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_logic_zero`, `set_logic_one`, `set_logic_dc` | ports or pins: case values 0, 1, and don't-care |
 | `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
-| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (recorded, not applied: `STA-SDC-045`). A derate with the same options and objects replaces the old |
+| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
 
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
@@ -523,6 +524,42 @@ How delay calculation uses these (plan §5.7.2):
   thresholds and `slew_derate_from_library`. Ports' delay thresholds are 50 %.
 - **Wire-load settings.** `set_wire_load_*` are recorded and written back, but timing
   doesn't use them: STA has no wire-load models (`STA-DLY-003`).
+
+### Timing derates
+
+`set_timing_derate` multiplies delays and library checks. SDC defines the options but not what
+they mean together, so these are STA's choices:
+
+- **What is derated.** `-cell_delay`: cell arcs; `-net_delay`: nets; `-cell_check`: setup, hold,
+  recovery and removal times. With none of them, cell and net delays, not checks.
+- **Early and late.** `-late` scales the latest arrivals and setup and recovery times, `-early` the
+  earliest arrivals and hold and removal times; neither means both. So a setup check has late launch
+  and data delays against an early capturing clock.
+- **Clock and data.** `-clock` is the clock's network up to the register's clock pin, dividers of a generated
+  clock included; `-data` everything from there on, starting with the register's own clock-to-output
+  delay. A clock that leaves its network as data counts as data from there. Neither means both.
+- **`-rise` and `-fall`** are the transition at the end of the arc, or of the data at a check.
+- **Which one wins.** For a cell: its own derate, then its library cell's, the innermost hierarchical cell's
+  around it, the next one's out, and the design's. For a net: its own, then the hierarchical cells' it is
+  inside of (a net that leaves a block isn't inside it), then the design's. Among equals the later command
+  wins. Each case (early or late, transition, clock or data, kind) is settled on its own: a cell's
+  `-late -clock` derate leaves its data delays to the design's.
+- **`-increment`** adds to the derate that wins (1 when there is none). Every increment that covers the
+  object counts: a cell's, its library cell's, its blocks' and the design's.
+- **Library cells** are matched by the corner's own library. When no derate names the cell in that library,
+  one that names the same cell in another library counts.
+- **`-static`** is every delay without crosstalk, so all of today's. `-dynamic` alone is crosstalk's
+  deltas, which STA doesn't work out yet: it changes nothing.
+- **Not derated:** latencies, uncertainty, input and output delays, `set_ideal_latency`, `set_max_delay` values, and the
+  drive of an input port (`set_drive`, `set_driving_cell`). Negative numbers are multiplied like others.
+- `sta_report_delay_calculation` shows delays before derates; `sta_paths -columns` shows the factors.
+
+STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, for:
+- `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`,
+  `-pocvm_coefficient_scale_factor` and `-pocvm_subtract_sigma_factor_from_nominal`;
+- derates on pins, `-net_delay` alone on leaf or library cells, and `-cell_delay` or `-cell_check` on nets;
+- `-cell_check` with only one of `-clock` and `-data`;
+- increments that bring a derate to 0 or less.
 
 ### Timing exceptions and path groups
 
@@ -706,7 +743,7 @@ scenario with no paths to list says so.
 | `-split_nets` | A line for each net, with its fanout. |
 | `-columns` | `Trans`: the transition time at the pin, between the thresholds of `transition_lower_pct` and `transition_upper_pct`. |
 | `-capacitance` | `Fanout` and `Cap`: what the pin drives, wire and pins. |
-| `-columns` | `Derate`: always 1 for now, as derates aren't applied yet. |
+| `-columns` | `Derate`: the factor in each delay and library check (`set_timing_derate`). Also shows each input pin, as `-split_nets` does: a net and a cell can have different derates. With `-layout short`, a line of several delays shows none. |
 
 `Incr` is what a line adds and `Path` the time so far, from the clock's time zero; each `Path`
 is the one before it plus its `Incr`. `r` or `f` after `Path` is the pin's transition, and `&`

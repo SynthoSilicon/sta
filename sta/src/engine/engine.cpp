@@ -340,7 +340,19 @@ namespace sta
             if (const auto &cached = clock_arrivals_[scenario.index]; cached && cached->network_ptr() == *network && cached->delays_ptr() == *delays)
                 return cached;
         }
-        auto built = search::ClockArrivals::run(*network, *delays, &executor_);
+        const le::StaCornerId corner = view.root().get_sta_scenario(scenario)->corner;
+        std::shared_ptr<const graph::CornerBinding> binding[2];
+        for (bool late : {false, true})
+        {
+            auto bound = corner_binding(view, corner, late);
+            if (!bound)
+                return std::unexpected(bound.error());
+            binding[late] = *bound;
+        }
+        // Kept with the arrivals: the delays are new after any database change, so
+        // after one to a derate, what it names, or the corner's libraries.
+        auto derates = search::Derates::build(view.root(), *(*network)->sdc_ptr(), (*network)->graph_ptr(), binding, &messages_);
+        auto built = search::ClockArrivals::run(*network, *delays, std::move(derates), &executor_);
         std::lock_guard lock(clock_mutex_);
         return clock_arrivals_[scenario.index] = std::move(built);
     }
