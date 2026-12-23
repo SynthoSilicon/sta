@@ -644,6 +644,82 @@ TEST(Paths, ClockWays)
     }
 }
 
+// A generated clock's way from its first master: connected, and as late as
+// its source latency.
+TEST(Paths, GeneratedClockWays)
+{
+    const std::string ripple = R"(
+module ripple2 (clk, d, q);
+  input clk, d;
+  output q;
+  wire k, q1, b1, q2, n1, n2;
+  CKBUF_X1 c (.A(clk), .Z(k));
+  DFF_X1 f1 (.D(n1), .CK(k), .Q(q1));
+  INV_X1 i1 (.A(q1), .Z(n1));
+  CKBUF_X1 c1 (.A(q1), .Z(b1));
+  DFF_X1 f2 (.D(n2), .CK(b1), .Q(q2));
+  INV_X1 i2 (.A(q2), .Z(n2));
+  DFF_X1 r (.D(d), .CK(q2), .Q(q));
+endmodule
+)";
+    Paths f("ripple2", ripple);
+    f.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_clock_latency -source 0.1 clk", "set_drive 1 [get_ports clk]",
+           "create_generated_clock -name div2 -source [get_ports clk] -divide_by 2 [get_pins f1/Q]",
+           "create_generated_clock -name div4 -source [get_pins c1/A] -master_clock div2 -divide_by 2 [get_pins f2/Q]", "set_propagated_clock [all_clocks]"});
+    f.slacks(); // for name()
+    auto names = [&](const char *clock, int mm, int edge)
+    {
+        const auto a = f.arrivals();
+        const auto &network = a->network();
+        const int c = network.clock(clock);
+        const auto way = a->source_way(c, 0, mm, edge);
+        std::string out;
+        for (std::size_t i = 0; i < way.steps.size(); ++i)
+        {
+            const auto &s = way.steps[i];
+            out += (i ? " " : "") + f.name(s.vertex) + (s.rf == rise ? ":r" : ":f");
+            if (i && s.edge != sta::graph::none)
+            {
+                EXPECT_EQ(network.graph().edges()[s.edge].from, way.steps[i - 1].vertex);
+                EXPECT_EQ(network.graph().edges()[s.edge].to, s.vertex);
+            }
+            EXPECT_GE(s.arrival, i ? way.steps[i - 1].arrival : way.latency);
+        }
+        if (!way.steps.empty())
+        {
+            EXPECT_EQ(way.steps.back().arrival, a->source_latency(c, 0, mm, edge));
+        }
+        return out;
+    };
+    for (int mm : {early, late})
+    {
+        EXPECT_EQ(names("clk", mm, rise), "");
+        EXPECT_EQ(names("div2", mm, rise), "clk:r c/A:r c/Z:r f1/CK:r f1/Q:r");
+        EXPECT_EQ(names("div2", mm, fall), "clk:r c/A:r c/Z:r f1/CK:r f1/Q:f");
+        EXPECT_EQ(names("div4", mm, fall), "clk:r c/A:r c/Z:r f1/CK:r f1/Q:r c1/A:r c1/Z:r f2/CK:r f2/Q:f");
+    }
+    expect_near(f.arrivals()->source_way(f.network()->clock("div4"), 0, late, rise).latency, 0.1 * ns);
+    // A latency of its own replaces the way, for the cases it sets.
+    f.sdc({"set_clock_latency -source -late 0.9 div2"});
+    EXPECT_EQ(names("div2", late, rise), "");
+    EXPECT_EQ(names("div2", early, rise), "clk:r c/A:r c/Z:r f1/CK:r f1/Q:r");
+    EXPECT_EQ(names("div4", late, rise), "f1/Q:r c1/A:r c1/Z:r f2/CK:r f2/Q:r");
+    expect_near(f.arrivals()->source_way(f.network()->clock("div4"), 0, late, rise).latency, 0.9 * ns);
+
+    // Ideal clocks: no delays but the network latency at the divider's pin.
+    Paths g("multiclock");
+    g.sdc({"create_clock -name clk_a -period 1 [get_ports clk_a]", "set_clock_latency 0.4 clk_a", "set_clock_latency -source 0.1 clk_a",
+           "create_generated_clock -name div2 -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]"});
+    g.slacks();
+    const auto a = g.arrivals();
+    const auto way = a->source_way(a->network().clock("div2"), 0, late, rise);
+    ASSERT_EQ(way.steps.size(), 3u);
+    EXPECT_EQ(g.name(way.steps[1].vertex), "div/CK");
+    expect_near(way.steps[0].arrival, 0.1 * ns);
+    expect_near(way.steps[1].arrival, 0.5 * ns);
+    expect_near(way.steps[2].arrival, 0.5 * ns);
+}
+
 // Constants and data stops cut paths off: none goes through them.
 TEST(Paths, LeavesOutWhatIsCutOff)
 {
@@ -674,6 +750,7 @@ module starts (clk, a, q);
 endmodule
 )");
     f.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports a]"});
+    double reference = 0, external = 0; // the parts of the last start read
     auto start = [&]
     {
         const Slacks &s = f.slacks();
@@ -692,14 +769,26 @@ endmodule
                                                }
                                            });
         EXPECT_EQ(f.timed->arrivals().find(p.vertex, found.front().check.launch)->v[late][p.rf], p.arrival);
+        reference = found.front().input_reference;
+        external = found.front().input_external;
+        EXPECT_LE(reference + external, p.arrival + 1e-20); // the rest is the drive
         return p.arrival;
     };
-    auto changes = [&](const char *command, double by)
+    enum class Part
+    {
+        reference,
+        external,
+        drive,
+    };
+    auto changes = [&](const char *command, double by, Part part)
     {
         SCOPED_TRACE(command);
-        const double before = start();
+        const double before = start(), reference_before = reference, external_before = external;
         f.sdc({command});
         const double after = start();
+        // The whole change is in the one part.
+        EXPECT_NEAR(reference - reference_before, part == Part::reference ? after - before : 0, 1e-20);
+        EXPECT_NEAR(external - external_before, part == Part::external ? after - before : 0, 1e-20);
         if (by > 0)
         {
             EXPECT_NEAR(after - before, by * ns, 1e-20);
@@ -710,20 +799,22 @@ endmodule
         }
         ASSERT_TRUE(f.session.write().undo());
         EXPECT_EQ(start(), before);
+        EXPECT_EQ(reference, reference_before);
+        EXPECT_EQ(external, external_before);
         ASSERT_TRUE(f.session.write().redo());
         EXPECT_EQ(start(), after);
         ASSERT_TRUE(f.session.write().undo());
         EXPECT_EQ(start(), before);
     };
-    changes("set_input_delay 0.25 -clock clk [get_ports a]", 0.15);
-    changes("set_drive 1 [get_ports a]", 0);
-    changes("set_driving_cell -lib_cell INV_X1 [get_ports a]", 0);
-    changes("set_clock_latency -source 0.05 clk", 0.05);
-    changes("set_clock_latency 0.04 clk", 0.04);
+    changes("set_input_delay 0.25 -clock clk [get_ports a]", 0.15, Part::external);
+    changes("set_drive 1 [get_ports a]", 0, Part::drive);
+    changes("set_driving_cell -lib_cell INV_X1 [get_ports a]", 0, Part::drive);
+    changes("set_clock_latency -source 0.05 clk", 0.05, Part::reference);
+    changes("set_clock_latency 0.04 clk", 0.04, Part::reference);
     // Relative to a pin the clock's delays get to.
     f.sdc({"set_propagated_clock clk", "set_input_delay 0.1 -clock clk -reference_pin [get_pins c/Z] [get_ports a]"});
     EXPECT_GT(start(), 0.1 * ns);
-    changes("set_load 0.05 [get_nets k]", 0);
+    changes("set_load 0.05 [get_nets k]", 0, Part::reference);
     // With no clock: unconstrained starts, on and off.
     f.sdc({"old_undo_input_delay [get_ports a]"});
     auto unconstrained = [&](const char *value)

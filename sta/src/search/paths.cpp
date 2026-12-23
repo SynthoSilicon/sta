@@ -415,6 +415,8 @@ namespace sta::search
                     out.capacitance = delays_.load(v, mm, rf);
                     out.fanout = delays_.fanout(net);
                 }
+                if (edge != graph::none && graph_.edges()[edge].kind == graph::EdgeKind::net)
+                    out.rc = delays_.has_rc(graph_.netlist().pins()[vertex.pin].net, mm);
                 return out;
             }
 
@@ -433,6 +435,32 @@ namespace sta::search
                 return out;
             }
 
+            ClockOrigin origin(int clock, const std::vector<PathPoint> &way, int mm, int edge) const
+            {
+                ClockOrigin out;
+                if (way.empty())
+                    return out;
+                const ClockNetwork &network = clocks_.network();
+                for (const PathPoint &p : way)
+                    out.propagated |= network.points(clock)[static_cast<std::size_t>(network.point(clock, p.vertex))].propagated;
+                const int source = clocks_.source_index(clock, way.front().vertex);
+                if (source < 0)
+                {
+                    out.latency = way.front().arrival;
+                    return out;
+                }
+                out.latency = clocks_.source_latency(clock, static_cast<std::size_t>(source), mm, edge);
+                const auto master = clocks_.source_way(clock, static_cast<std::size_t>(source), mm, edge);
+                out.master_latency = master.latency;
+                double before = 0;
+                for (const ClockArrivals::SourceStep &s : master.steps)
+                {
+                    out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before));
+                    before = s.arrival;
+                }
+                return out;
+            }
+
             TimingPath path(const Check &root, const std::vector<Step> &back) const
             {
                 TimingPath out;
@@ -447,8 +475,16 @@ namespace sta::search
                     out.points.push_back(point(start.from, first.mm, start.from_rf, graph::none, start.before, 0));
                     arrival = start.before;
                 }
-                if (start.kind != Fanin::Kind::start)
+                if (start.kind == Fanin::Kind::start)
+                {
+                    out.input_reference = start.reference;
+                    out.input_external = start.external;
+                }
+                else
+                {
                     out.launch_clock = clock_way(tag.clock, start.point, first.mm, tag.edge, start.from_rf, start.before);
+                    out.launch_origin = origin(tag.clock, out.launch_clock, first.mm, tag.edge);
+                }
                 for (auto s = back.rbegin(); s != back.rend(); ++s)
                 {
                     const Fanin &f = s->ways[s->way].fanin;
@@ -460,8 +496,11 @@ namespace sta::search
                 }
                 out.check.arrival = arrival;
                 if (root.clock_vertex != graph::none)
+                {
                     out.capture_clock = clock_way(root.clock, clocks_.network().point(root.clock, root.clock_vertex), 1 - root.mm, root.clock_edge, root.clock_rf,
                                                   root.clock_arrival);
+                    out.capture_origin = origin(root.clock, out.capture_clock, 1 - root.mm, root.clock_edge);
+                }
                 return out;
             }
         };

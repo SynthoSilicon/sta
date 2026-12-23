@@ -52,6 +52,14 @@ namespace sta::model
         return units;
     }
 
+    double shown_unit(util::Quantity quantity, const le::StaModeData &mode, const le::UserUnits &session)
+    {
+        const double set = mode_units(mode).scale(quantity);
+        if (set != util::UserUnits().scale(quantity))
+            return set;
+        return quantity == util::Quantity::capacitance ? session.capacitance : session.time;
+    }
+
     std::optional<Error> check_mode(const le::StaModeData &mode)
     {
         if (mode.name.empty())

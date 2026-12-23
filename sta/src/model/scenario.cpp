@@ -62,6 +62,31 @@ namespace sta::model
         return root.search_sta_scenario([](const le::Root &, le::StaScenarioId, const le::StaScenarioData &d) { return d.active; });
     }
 
+    Result<std::vector<le::StaScenarioId>> timed_scenarios(const le::Root &root, const std::vector<std::string> &names)
+    {
+        std::vector<le::StaScenarioId> active = active_scenarios(root);
+        if (names.empty())
+        {
+            if (active.empty())
+                return fail("STA-SCN-009", "no scenario is active: use sta_set_active_scenarios");
+            return active;
+        }
+        std::vector<le::StaScenarioId> out;
+        for (const std::string &name : names)
+        {
+            constexpr std::string_view prefix = "sta_scenario:";
+            const std::string_view plain = name.starts_with(prefix) ? std::string_view(name).substr(prefix.size()) : std::string_view(name);
+            const auto id = find_scenario(root, plain);
+            if (!id)
+                return fail("STA-SCN-005", std::format("there is no scenario {}", plain));
+            if (std::ranges::find(active, *id) == active.end())
+                return fail("STA-SCN-009", std::format("scenario {} isn't active: use sta_set_active_scenarios", plain));
+            if (std::ranges::find(out, *id) == out.end())
+                out.push_back(*id);
+        }
+        return out;
+    }
+
     Result<std::vector<le::StaScenarioId>> ensure_scenarios(le::ext::WriteView &view)
     {
         if (auto existing = scenarios(view.root()); !existing.empty())
