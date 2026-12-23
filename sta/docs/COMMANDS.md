@@ -93,8 +93,9 @@ slack. "How slack is worked out" below says what is compared with what.
 
 It gives no slack, but an error, when the number would be wrong because STA doesn't
 apply something yet:
-- a mode with `set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay` or
-  `set_timing_derate` (`STA-SRC-019`; coming with STA-063 and STA-110);
+- a mode with `set_timing_derate` (`STA-SRC-019`; coming with STA-110), or with a
+  `set_max_delay` or `set_min_delay` STA can't honour: one with `-probe`, or whose `-from` or
+  `-to` names a pin where paths don't start or end;
 - data going on through a latch while it is open (`STA-SRC-020`; STA-064).
 
 Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): `set_data_check`,
@@ -417,8 +418,13 @@ SDC leaves some of this to the tool; these are STA's choices.
   `STA-SRC-020`.
 - **Path groups.** A path is in its capturing clock's group; recovery and removal checks
   are in `**async_default**`, and integrated clock-gating cells' checks in
-  `**clock_gating_default**`. `group_path` isn't applied yet (`STA-SRC-022`).
-- **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack.
+  `**clock_gating_default**`. `group_path` moves the paths it matches to its own group, also
+  out of those two; `-name` with a clock's name is that clock's group, and `-default` is
+  `**default**`, where paths without a capturing clock are.
+- **Timing exceptions** (`set_false_path`, `set_multicycle_path`, `set_max_delay`,
+  `set_min_delay`): see "Timing exceptions and path groups".
+- **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack, unless a
+  `set_max_delay` or `set_min_delay` matches the path.
 - **Pessimism.** The part of a propagated clock's path that launch and capture share counts late
   for one and early for the other: `crpr_enabled` isn't applied yet (`STA-SRC-024`), so
   real slack is the same or better.
@@ -521,10 +527,39 @@ replaces an earlier one.
 `-reset_path` (an extension) runs `reset_path` with the new exception's points (and
 its check, for max/min delay) before storing it.
 
-**Priority** (STA's rule; SDC has none), applied by path tracing (STA-063): false path
+**Priority** (STA's rule; SDC has none): false path
 over max/min delay over multicycle; group paths are separate. Within a kind the more
 specific wins, scored from-pin 16, to-pin 8, through 4, from-clock 2, to-clock 1; then
-the later command.
+the later command. Clocks that `set_clock_groups` keeps apart stay apart, whatever an
+exception says.
+
+**Which paths match.** `-from` names a launching clock or where paths start: a register's or latch's clock
+pin, an input port, or a cell for its registers. A register's or latch's output pin is accepted too, and means the paths
+its clock pin launches through that output; it is as specific as the clock pin. `-to` names a capturing clock or where they end:
+a data pin with a check, an output port, or a cell. `-through` sets must be met in
+order. `-rise_from` and the like mean the transition at that object, for a clock its edge;
+plain `-rise` and `-fall` mean the data's transition at the endpoint. A hierarchical cell in
+`-from` or `-to` means the cells in it, and a hierarchical pin in `-through` the paths that
+cross the block's boundary there.
+
+A `set_false_path`, `set_multicycle_path` or `group_path` object where no path starts or ends is
+ignored, with a warning that says what to name instead (`STA-SRC-027`). In a `set_max_delay` or `set_min_delay` it
+is an error (`STA-SRC-019`): elsewhere such a command cuts paths in two at that pin, which STA
+doesn't do. A `set_max_delay` from a register's output is accepted, with the launching clock's latency
+and the register's own delay counted: the slack is never better than if the path started at the output.
+For `set_min_delay` the same would hide violations, so that is an error.
+
+**What they do**
+- **`set_multicycle_path N -setup`** moves the capture edge N - 1 periods of the capturing clock
+  later; with `-start`, the launch edge that many launching periods earlier. The hold check
+  follows it. **`N -hold`** moves the hold check back by N launching periods; with `-end`,
+  capturing ones. Without `-setup` or `-hold` it means N for setup and 0 for hold.
+- **`set_max_delay`** and **`set_min_delay`** take the place of the time between the clocks'
+  edges. Setup and hold times, input and output delays, clock latency and uncertainty count as
+  before. With `-ignore_clock_latency` neither clock's latency does.
+- They need no clock at either end. An input without an input delay starts at 0, an output
+  without an output delay has none to subtract (nor do the cases a delay with `-rise` or `-max`, say, leaves out), and a register no clock reaches still has its
+  setup and hold times.
 
 ### Operating conditions, wire load, multi-voltage, power and area
 

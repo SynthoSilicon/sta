@@ -615,22 +615,16 @@ TEST(Slacks, RefusesWhatItDoesntApply)
     Timed f("stage", stage);
     f.sdc({clock5});
     const double base = slack(*f.slacks(), "r2/D", late);
-    for (const char *command : {"set_false_path -to [get_pins r2/D]", "set_multicycle_path 2 -to [get_pins r2/D]", "set_max_delay 1 -to [get_pins r2/D]",
-                                "set_min_delay 1 -to [get_pins r2/D]", "set_timing_derate -late 1.1"})
-    {
-        f.sdc({command});
-        const std::string text = f.refused();
-        const std::string name(std::string_view(command).substr(0, std::string_view(command).find(' ')));
-        EXPECT_TRUE(text.starts_with("STA-SRC-019") && text.contains(name + " (1)")) << command << ": " << text;
-        f.undo();
-        expect_near(slack(*f.slacks(), "r2/D", late), base);
-    }
-    // A path group only changes where a path is listed.
+    f.sdc({"set_timing_derate -late 1.1"});
+    const std::string text = f.refused();
+    EXPECT_TRUE(text.starts_with("STA-SRC-019") && text.contains("set_timing_derate (1)")) << text;
+    f.undo();
+    expect_near(slack(*f.slacks(), "r2/D", late), base);
     f.engine->messages().take_output();
-    f.sdc({"group_path -name mine -to [get_pins r2/D]", "set_min_pulse_width 0.1 clk"});
+    f.sdc({"set_min_pulse_width 0.1 clk"});
     expect_near(slack(*f.slacks(), "r2/D", late), base);
     const std::string said = f.message("STA-SRC-022");
-    EXPECT_TRUE(said.contains("group_path (1") && said.contains("set_min_pulse_width (1)")) << said;
+    EXPECT_TRUE(said.contains("set_min_pulse_width (1)")) << said;
 }
 
 TEST(Slacks, Latches)
@@ -913,7 +907,7 @@ TEST(Slacks, FollowsEachDependency)
                 ASSERT_TRUE(view.update_sta_scenario(f.scenario, {.mode = *sta::model::ensure_mode(view, "empty")}));
             });
     // What makes it an error comes and goes.
-    f.sdc({"set_false_path -to [get_pins r2/D]"});
+    f.sdc({"set_timing_derate -late 1.1"});
     EXPECT_NE(f.refused(), "");
     f.undo();
     EXPECT_TRUE(see() == base);

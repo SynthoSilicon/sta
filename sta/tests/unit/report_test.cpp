@@ -129,6 +129,7 @@ namespace
         bool multiclock;
         std::vector<std::string> args;
         bool wires = false;
+        const char *sdc = nullptr;
     };
     const std::vector<Golden> goldens{
         {"full", false, {}},
@@ -146,6 +147,10 @@ namespace
         {"async", false, {"-group", "**async_default**", "-delay_type", "min_max", "-from", "rst_n"}},
         {"output", false, {"-to", "out", "-delay_type", "min_max"}},
         {"wires", false, {"-path_type", "full_clock", "-input_pins", "-transition_time", "-capacitance"}, true},
+        {"multicycle", false, {"-to", "r3/D", "-delay_type", "min_max"}, false, "set_multicycle_path 2 -to [get_pins r3/D]"},
+        {"max_delay", true, {"-path_type", "full_clock", "-to", "out"}, false, "set_max_delay 0.7 -to [get_ports out]"},
+        {"max_delay_no_latency", true, {"-path_type", "full_clock", "-to", "out"}, false, "set_max_delay 0.7 -ignore_clock_latency -to [get_ports out]"},
+        {"path_group", false, {"-group", "mine"}, false, "group_path -name mine -to [get_pins r3/D]"},
     };
     std::filesystem::path golden_file(const Golden &g) { return data_dir / "reports" / (std::string(g.name) + ".rpt"); }
 
@@ -153,6 +158,8 @@ namespace
     {
         Reports f(g.multiclock ? "multiclock" : "reg2reg");
         g.multiclock ? constrain_multiclock(f) : g.wires ? constrain_wires(f) : constrain_reg2reg(f);
+        if (g.sdc)
+            f.sdc({g.sdc});
         return f.report(g.args);
     }
 }
@@ -258,6 +265,21 @@ endmodule
              constrain_wires(f);
              f.option("timing_enable_preset_clear_arcs", "true");
          }},
+        // Delays and multicycles between launch edges that aren't at 0.
+        {"multiclock", "",
+         [](Reports &f)
+         {
+             constrain_multiclock(f);
+             f.sdc({"set_max_delay 0.7 -from [get_clocks clk_a]", "set_min_delay 0.1 -to [get_ports out]",
+                    "set_max_delay 0.6 -ignore_clock_latency -from [get_cells ra]", "set_multicycle_path 2 -from [get_clocks div2]"});
+         }},
+        // Delays without a clock at either end.
+        {"reg2reg", "",
+         [](Reports &f)
+         {
+             f.sdc({"set_max_delay 1 -to [get_ports out]", "set_max_delay 0.8 -to [get_pins r1/D]", "set_min_delay 0.1 -to [get_pins r1/D]",
+                    "set_output_delay 0.1 [get_ports out]"});
+         }},
         // Clocks that are data from their ports on, one edge or the other.
         {"asdata", as_data,
          [](Reports &f)
@@ -283,16 +305,18 @@ endmodule
                 const std::regex both(R"(^.*?\s(-?\d+\.\d{9})(?: &)?\s+(-?\d+\.\d{9})(?: [rf])?$)"), alone(R"(^data (?:arrival|required) time\s+(-?\d+\.\d{9})$)");
                 std::string line;
                 double at = 0;
-                bool open = false;
+                bool open = false, arriving = false;
                 const std::size_t before = lines;
                 std::smatch m;
                 while (std::getline(text, line))
                 {
-                    if (line.starts_with("clock ") && line.contains(" edge)"))
+                    if (line.starts_with("Point "))
                     {
                         at = 0;
-                        open = true;
+                        open = arriving = true;
                     }
+                    if (line.starts_with("clock ") && line.contains(" edge)"))
+                        at = 0;
                     if (!open)
                         continue;
                     if (std::regex_match(line, m, both))
@@ -304,7 +328,10 @@ endmodule
                     else if (std::regex_match(line, m, alone))
                     {
                         EXPECT_NEAR(at, std::stod(m[1]), 2e-8) << type << ": " << line;
-                        open = false;
+                        // The required time comes next, then the sums.
+                        at = 0;
+                        open = arriving;
+                        arriving = false;
                     }
                 }
                 EXPECT_FALSE(open);
@@ -492,7 +519,7 @@ TEST(ReportTiming, Refuses)
     EXPECT_TRUE(f.refused({"extra"}).starts_with("STA-SDC-008"));
     EXPECT_TRUE(f.refused({"-scenarios", "nope"}).starts_with("STA-SCN-005"));
     // An error the slack gives names its scenario.
-    f.sdc({"set_false_path -to [get_ports out]"});
+    f.sdc({"set_timing_derate -late 1.1"});
     EXPECT_TRUE(f.refused({}).starts_with("STA-SRC-019 scenario default: ")) << f.refused({});
 }
 

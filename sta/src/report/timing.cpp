@@ -383,12 +383,17 @@ namespace sta::report
                 Table table(columns(), s_.nosplit);
                 const search::Tag tag = search::Arrivals::tag(c.launch);
                 const double launch = c.launch_edge;
-                clock_line(table, t, tag.clock, tag.edge, launch);
+                // Without a clock there are no lines for it, nor for its latency
+                // where -ignore_clock_latency leaves that out.
+                if (tag.clock >= 0)
+                    clock_line(table, t, tag.clock, tag.edge, launch);
                 std::size_t first = 0;
                 if (p.start == Fanin::Kind::start)
                 {
-                    latency_line(table, t.clock(tag.clock).propagated, p.input_reference, launch + p.input_reference);
-                    line(table, "input external delay", p.input_external, launch + p.input_reference + p.input_external);
+                    if (tag.clock >= 0 && !tag.no_latency)
+                        latency_line(table, t.clock(tag.clock).propagated, p.input_reference, launch + p.input_reference);
+                    if (tag.clock >= 0 || p.input_external != 0)
+                        line(table, "input external delay", p.input_external, launch + p.input_reference + p.input_external);
                     // The rest of the arrival, the port's drive, is the port's own.
                     PathPoint port = p.points.front();
                     port.incr -= p.input_reference + p.input_external;
@@ -396,12 +401,12 @@ namespace sta::report
                     walk.point(port, true);
                     first = 1;
                 }
-                else if (p.start != Fanin::Kind::source && expand(p.launch_origin))
+                else if (!p.launch_clock.empty() && p.start != Fanin::Kind::source && expand(p.launch_origin))
                 {
                     clock_way(table, t, p.launch_clock, p.launch_origin, c.mm, launch);
                     first = 1; // the last pin of the clock's way
                 }
-                else
+                else if (!p.launch_clock.empty())
                     latency_line(table, p.launch_origin.propagated, p.launch_clock.back().arrival, launch + p.launch_clock.back().arrival);
                 {
                     Walk walk{*this, table, t, c.mm, launch};
@@ -409,7 +414,7 @@ namespace sta::report
                     {
                         PathPoint x = p.points[i];
                         // The clock's own latency has its lines above.
-                        if (i == 0)
+                        if (i == 0 && !p.launch_clock.empty())
                             x.incr -= p.launch_clock.back().arrival;
                         if (s_.type != PathType::short_path || i == 0 || i + 1 == p.points.size())
                             walk.point(x, i == 0 || i + 1 == p.points.size());
@@ -421,8 +426,18 @@ namespace sta::report
                 table.blank();
 
                 const double capture = launch + c.relation;
-                clock_line(table, t, c.clock, c.clock_edge, capture);
-                if (!p.capture_clock.empty() && expand(p.capture_origin))
+                if (c.delay)
+                {
+                    // From the launch edge on, not from a capture edge.
+                    if (launch != 0)
+                        clock_line(table, t, tag.clock, tag.edge, launch);
+                    line(table, c.mm == late ? "max_delay" : "min_delay", c.relation, capture);
+                }
+                else
+                    clock_line(table, t, c.clock, c.clock_edge, capture);
+                if (c.clock < 0 || c.no_latency)
+                    ; // no latency counts
+                else if (!p.capture_clock.empty() && expand(p.capture_origin))
                     clock_way(table, t, p.capture_clock, p.capture_origin, 1 - c.mm, capture);
                 else
                 {
@@ -441,7 +456,9 @@ namespace sta::report
                 if (c.uncertainty != 0)
                     line(table, "clock uncertainty", sign * c.uncertainty, required += sign * c.uncertainty);
                 const double value = c.kind == CheckKind::output ? -c.value : sign * c.value;
-                line(table, t.check_name(c), value, required += value);
+                required += value;
+                if (c.clock >= 0 || c.kind != CheckKind::output || value != 0)
+                    line(table, t.check_name(c), value, required);
                 line(table, "data required time", std::nullopt, launch + c.required);
                 table.rule();
                 line(table, "data required time", std::nullopt, launch + c.required);
@@ -542,6 +559,7 @@ namespace sta::report
                     const netlist::FlatPin &p = flat(v);
                     return p.is_port() ? name(v) : n_.instances()[p.instance].name;
                 }
+                static std::string clocked(const std::string &by) { return by.empty() ? " without a clock" : " clocked by " + by; }
                 static std::string register_kind(const liberty::CompiledCell *cell, int rf, bool opening)
                 {
                     using R = le::LibertyRegisterClass;
@@ -572,7 +590,8 @@ namespace sta::report
                 }
                 std::string start_kind(const TimingPath &p) const
                 {
-                    const std::string &by = clock(search::Arrivals::tag(p.check.launch).clock).name;
+                    const int launch = search::Arrivals::tag(p.check.launch).clock;
+                    const std::string by = launch >= 0 ? clock(launch).name : "";
                     const PathPoint &first = p.points.front();
                     switch (p.start)
                     {
@@ -585,21 +604,21 @@ namespace sta::report
                     case Fanin::Kind::data:
                         break;
                     }
-                    return std::format("{} clocked by {}", flat(first.vertex).is_port() ? "input port" : "internal startpoint", by);
+                    return (flat(first.vertex).is_port() ? "input port" : "internal startpoint") + clocked(by);
                 }
                 std::string endpoint(const TimingPath &p) const { return p.check.kind == CheckKind::output ? name(p.check.endpoint) : place(p.check.endpoint); }
                 std::string end_kind(const TimingPath &p) const
                 {
                     const search::Check &c = p.check;
-                    const std::string &by = clock(c.clock).name;
+                    const std::string by = c.clock >= 0 ? clock(c.clock).name : "";
                     const char *edge = c.clock_rf == rise ? "rising" : "falling";
                     if (c.kind == CheckKind::output)
-                        return std::format("{} clocked by {}", flat(c.endpoint).is_port() ? "output port" : "internal endpoint", by);
+                        return (flat(c.endpoint).is_port() ? "output port" : "internal endpoint") + clocked(by);
                     if (c.kind == CheckKind::recovery || c.kind == CheckKind::removal)
-                        return std::format("{} check against {} edge of clock {}", c.kind == CheckKind::recovery ? "recovery" : "removal", edge, by);
+                        return std::format("{} check against {} edge{}", c.kind == CheckKind::recovery ? "recovery" : "removal", edge, by.empty() ? "" : " of clock " + by);
                     if (cell(c.endpoint)->is_clock_gate)
-                        return std::format("{} clock gating check of clock {}", edge, by);
-                    return std::format("{} clocked by {}", register_kind(cell(c.endpoint), c.clock_rf, false), by);
+                        return std::format("{} clock gating check{}", edge, by.empty() ? "" : " of clock " + by);
+                    return register_kind(cell(c.endpoint), c.clock_rf, false) + clocked(by);
                 }
                 std::string check_name(const search::Check &c) const
                 {
@@ -817,7 +836,7 @@ namespace sta::report
         for (std::string name : parsed->list("-group"))
         {
             if (!known.contains(name))
-                return fail("STA-RPT-004", std::format("-group: there is no path group {} (group_path isn't applied yet)", name));
+                return fail("STA-RPT-004", std::format("-group: there is no path group {}", name));
             groups.insert(std::move(name));
         }
         if (parsed->has("-group") && groups.empty())

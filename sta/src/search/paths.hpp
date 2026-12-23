@@ -5,6 +5,7 @@
 // a pin exactly, so the search only looks at paths it returns, and at those the
 // query makes it skip.
 
+#include "search/point_set.hpp"
 #include "search/slacks.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
@@ -17,22 +18,6 @@
 
 namespace sta::search
 {
-    /// @brief A set of objects paths go from, through or to.
-    struct PointSet
-    {
-        /// @brief By vertex: bit `rf` for the transitions there. Empty: none.
-        std::vector<std::uint8_t> vertices;
-        /// @brief By clock: bit `edge` for its edges. Empty: none.
-        std::vector<std::uint8_t> clocks;
-
-        /// @brief Resolved objects (pins, ports, cells for all their pins, nets
-        /// for theirs, clocks), at one transition or both.
-        static PointSet of(const ClockNetwork &network, const sdc::CompiledTargets &targets, le::StaRiseFall rf = le::StaRiseFall::BOTH);
-
-        bool has(graph::VertexId v, int rf) const { return !vertices.empty() && (vertices[v] & (1u << rf)); }
-        bool has_clock(int clock, int edge) const { return !clocks.empty() && clock >= 0 && (clocks[static_cast<std::size_t>(clock)] & (1u << edge)); }
-    };
-
     struct PathQuery
     {
         /// @brief A startpoint (a register's clock pin, an input, a clock's
@@ -107,7 +92,7 @@ namespace sta::search
         /// capturing one's to the check's clock pin: the worst way through
         /// their own networks (one of them, where several tie); a generated
         /// clock's way from its master is in the origin. Empty for none (an input or
-        /// output delay).
+        /// output delay, no clock, or a delay that ignores clock latency).
         std::vector<PathPoint> launch_clock;
         std::vector<PathPoint> capture_clock;
         ClockOrigin launch_origin;

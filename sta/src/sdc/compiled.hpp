@@ -23,6 +23,9 @@ namespace sta::sdc
         std::vector<netlist::Index> instances;  ///< flat leaf instances
         std::vector<netlist::Index> nets;       ///< flat nets
         std::vector<std::string> clocks;
+        /// @brief An exception's -from or -to names hierarchical cells:
+        /// `instances` has the leaf cells in them.
+        bool blocks = false;
         /// @brief Design-wide (`[current_design]`).
         bool design = false;
         /// @brief Some reference didn't resolve (deleted, or no netlist).
