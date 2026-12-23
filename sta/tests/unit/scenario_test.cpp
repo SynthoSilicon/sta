@@ -45,7 +45,7 @@ TEST(Scenario, DefaultsMatchTheSchema)
     EXPECT_EQ(c.process, 1.0);
     EXPECT_FALSE(c.voltage);
     EXPECT_EQ(c.temperature, 25.0);
-    EXPECT_FALSE(c.rc_corner_early || c.rc_corner_late);
+    EXPECT_FALSE(c.rc_corner || c.rc_corner_early || c.rc_corner_late);
     EXPECT_TRUE(c.library_names.empty());
     const auto s = sta::model::default_scenario("s", {}, {});
     EXPECT_TRUE(s.setup && s.hold && s.drv && s.active);

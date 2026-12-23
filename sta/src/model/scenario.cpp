@@ -30,15 +30,42 @@ namespace sta::model
         return root.get_sta_corner(id) ? std::optional(id) : std::nullopt;
     }
 
+    namespace
+    {
+        // Every RC corner's name, separated by spaces.
+        std::string rc_corner_names(const le::Root &root)
+        {
+            std::string out;
+            for (const le::RcCornerId id : root.get_rc_corner_ids())
+                if (const le::RcCornerData *d = root.get_rc_corner(id))
+                    out += (out.empty() ? "" : " ") + d->name;
+            return out;
+        }
+
+        // The RC corner name a corner gives for early or late analysis: its
+        // rc_corner, or else that side's own (an unset late one is the early one).
+        const std::optional<std::string> &rc_corner_name(const le::StaCornerData &corner, bool late)
+        {
+            if (corner.rc_corner)
+                return corner.rc_corner;
+            return late && corner.rc_corner_late ? corner.rc_corner_late : corner.rc_corner_early;
+        }
+    }
+
     Result<std::optional<le::RcCornerId>> rc_corner(const le::Root &root, const le::StaCornerData &corner, bool late)
     {
-        std::optional<std::string> name = late && corner.rc_corner_late ? corner.rc_corner_late : corner.rc_corner_early;
+        const std::optional<std::string> &name = rc_corner_name(corner, late);
         const auto &ids = root.get_rc_corner_ids();
         if (!name)
         {
+            if (ids.empty())
+                return std::optional<le::RcCornerId>{};
             if (ids.size() == 1)
                 return std::optional(ids.front());
-            return std::optional<le::RcCornerId>{};
+            // With only the late one named, the early one is what's missing.
+            return fail("STA-SCN-010", std::format("corner {} doesn't set {}, and there are {} RC corners to choose from: {}", corner.name,
+                                                   corner.rc_corner_late ? "rc_corner_early" : "rc_corner (or rc_corner_early and rc_corner_late)",
+                                                   ids.size(), rc_corner_names(root)));
         }
         for (le::RcCornerId id : ids)
             if (const le::RcCornerData *d = root.get_rc_corner(id); d && d->name == *name)
@@ -148,6 +175,21 @@ namespace sta::model
         return out;
     }
 
+    namespace
+    {
+        // What rc_corner() gives, for the report.
+        std::string describe_rc_corner(const le::Root &root, const le::StaCornerData &corner, bool late)
+        {
+            const std::optional<std::string> &name = rc_corner_name(corner, late);
+            const auto found = rc_corner(root, corner, late);
+            if (!found)
+                return name ? *name + " (doesn't exist)" : std::format("ambiguous ({})", rc_corner_names(root));
+            if (!*found)
+                return "none";
+            return name ? *name : root.get_rc_corner(**found)->name + " (the only one)";
+        }
+    }
+
     std::string report_scenarios(const le::Root &root)
     {
         std::string out = std::format("{:<16} {:<12} {:<12} {:<6} {}\n", "Scenario", "Mode", "Corner", "Active", "Analyses");
@@ -169,8 +211,9 @@ namespace sta::model
             std::string libs;
             for (const std::string &name : c.library_names)
                 libs += (libs.empty() ? "" : " ") + name;
-            out += std::format("corner {}: libraries {}; process {}, voltage {}, temperature {} C\n", c.name, libs.empty() ? "(all loaded)" : libs,
-                               c.process, c.voltage ? std::format("{} V", *c.voltage) : std::string("the libraries'"), c.temperature);
+            out += std::format("corner {}: libraries {}; process {}, voltage {}, temperature {} C; RC corners early {}, late {}\n",
+                               c.name, libs.empty() ? "(all loaded)" : libs, c.process, c.voltage ? std::format("{} V", *c.voltage) : std::string("the libraries'"), c.temperature,
+                               describe_rc_corner(root, c, false), describe_rc_corner(root, c, true));
         }
         return out;
     }
@@ -192,7 +235,21 @@ namespace sta::model
         {
             if (d.process < 0 || d.voltage.value_or(0) < 0)
                 return message("STA-SCN-002", std::format("corner {}: process and voltage can't be negative", d.name));
+            if (d.rc_corner && (d.rc_corner_early || d.rc_corner_late))
+                return message("STA-SCN-011", std::format("corner {}: rc_corner is for both early and late analysis, so it can't be set "
+                                                          "with {}; unset one of them",
+                                                          d.name, d.rc_corner_early ? "rc_corner_early" : "rc_corner_late"));
             return std::nullopt;
+        }
+
+        // An optional field after an update that may set or clear it.
+        template <typename T>
+        void set(std::optional<T> &field, const std::optional<T> &change, bool clear)
+        {
+            if (clear)
+                field.reset();
+            else if (change)
+                field = change;
         }
 
         template <typename T>
@@ -217,10 +274,10 @@ namespace sta::model
         registry.add_update_check<le::StaCornerData, le::StaCornerChanges>([](const le::Root &, const le::StaCornerData &d, const le::StaCornerChanges &x) {
             le::StaCornerData n = d;
             set(n.process, x.process);
-            if (x.clear_voltage)
-                n.voltage.reset();
-            else if (x.voltage)
-                n.voltage = x.voltage;
+            set(n.voltage, x.voltage, x.clear_voltage);
+            set(n.rc_corner, x.rc_corner, x.clear_rc_corner);
+            set(n.rc_corner_early, x.rc_corner_early, x.clear_rc_corner_early);
+            set(n.rc_corner_late, x.rc_corner_late, x.clear_rc_corner_late);
             return check_corner(n);
         });
         registry.add_create_check<le::StaSupplyVoltageData>([](const le::Root &, const le::StaSupplyVoltageData &d) -> std::optional<std::string> {

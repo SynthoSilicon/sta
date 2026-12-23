@@ -65,7 +65,8 @@ makes the `default` corner and scenario.
 | `process` | double | Process factor; default 1 |
 | `voltage` | voltage | Nominal voltage; unset (`{}`, the default): the libraries' own. `update_sta_corner -voltage {}` unsets it |
 | `temperature` | double | Celsius; default 25 |
-| `rc_corner_early`, `rc_corner_late` | string | The core `RcCorner`s it reads parasitics from, by name (STA-041); unset: the only one, and early for late |
+| `rc_corner` | string | The core `RcCorner` it reads parasitics from, by name (STA-041), for early and late analysis. Unset, with no `rc_corner_early` either: the only one; with several, timing fails (`STA-SCN-010`) |
+| `rc_corner_early`, `rc_corner_late` | string | One for each instead, when they differ; late unset: the early one. Not with `rc_corner` (`STA-SCN-011`) |
 | `supply_voltages` | StaSupplyVoltage list | Its per-supply voltages |
 
 A corner's process, voltage and supply voltages can't be negative (`STA-SCN-002`); one

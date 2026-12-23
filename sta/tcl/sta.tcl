@@ -463,7 +463,7 @@ proc sta_report_scenarios {args} {
 }
 register_command_help sta_report_scenarios \
     "sta_report_scenarios \[-help\]" \
-    "Prints each scenario (mode, corner, whether it is active, its analyses), then each corner's libraries and PVT. Docs: COMMANDS.md." \
+    "Prints each scenario (mode, corner, whether it is active, its analyses), then each corner's libraries, PVT and RC corners. Docs: COMMANDS.md." \
     {
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
