@@ -57,6 +57,26 @@ namespace sta::sdc
                 return out;
             }
 
+            // A derate's: a hierarchical cell stays one, as a cell's own derate
+            // comes before its block's.
+            CompiledTargets derated(const le::StaDerateData &d) const
+            {
+                CompiledTargets out;
+                nets(d.nets, out);
+                for (const auto &ref : d.cells)
+                {
+                    const netlist::Index leaf = netlist && ref.id.valid() ? netlist->instance(ref) : netlist::none;
+                    if (const netlist::Index hier = leaf == netlist::none ? hier_cell(ref) : netlist::none; hier != netlist::none)
+                        out.blocks_named.push_back(hier);
+                    else
+                        add(leaf, out.instances, out);
+                }
+                out.design = std::ranges::find(d.objects, "[current_design]") != d.objects.end();
+                for (auto *list : {&out.instances, &out.nets, &out.blocks_named})
+                    std::ranges::sort(*list);
+                return out;
+            }
+
             // An exception's point set. Paths go through a hierarchical pin
             // to the loads on its other side, and through a hierarchical cell by
             // its pins; -from and -to a hierarchical cell are the cells in it.
@@ -281,7 +301,6 @@ namespace sta::sdc
             STA_GENERIC(StaDrvLimit, drv_limit)
             STA_GENERIC(StaCaseAnalysis, case_analysis)
             STA_GENERIC(StaDisableTiming, disable_timing)
-            STA_GENERIC(StaDerate, derate)
             STA_GENERIC(StaOperatingConditions, operating_conditions)
             STA_GENERIC(StaWireLoadSetting, wire_load_setting)
             STA_GENERIC(StaVoltageArea, voltage_area)
@@ -306,6 +325,10 @@ namespace sta::sdc
                 std::ranges::sort(t.pins);
                 put(*d, std::move(t));
             }
+            return;
+        case le::ChangeKlass::StaDerate:
+            if (const auto *d = root.get_sta_derate(le::StaDerateId{index, generation}))
+                put(*d, resolve.derated(*d));
             return;
         case le::ChangeKlass::StaDataCheck:
             if (const auto *d = root.get_sta_data_check(le::StaDataCheckId{index, generation}))

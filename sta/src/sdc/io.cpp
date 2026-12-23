@@ -10,6 +10,7 @@
 #include "sdc/objects.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace sta::sdc
@@ -431,14 +432,19 @@ namespace sta::sdc
         Result<std::string> set_timing_derate(const ParsedArgs &args, SdcContext &context)
         {
             const double value = args.number("derate");
-            if (!(value > 0))
-                return fail("STA-SDC-038", "set_timing_derate: the derate must be positive");
+            if (!std::isfinite(value) || (!args.has("-increment") && value <= 0))
+                return fail("STA-SDC-038", "set_timing_derate: the derate must be positive (with -increment, any number)");
             bool design = false;
             auto refs = objects_or_design(context, args, "objects", {K::cell, K::net, K::pin, K::lib_cell}, design);
             if (!refs)
                 return std::unexpected(refs.error());
+            // Without objects it would be the design's.
+            if (!design && refs->empty())
+                return fail("STA-SDC-058", "set_timing_derate: the list of objects is empty");
             le::StaDerateData d{};
             set_targets(d, targets(context, *refs));
+            if (design && !refs->empty())
+                d.objects.insert(d.objects.begin(), "[current_design]");
             d.value = value;
             d.early_late = args.has("-early") == args.has("-late") ? le::StaEarlyLate::BOTH
                            : args.has("-early")                    ? le::StaEarlyLate::EARLY

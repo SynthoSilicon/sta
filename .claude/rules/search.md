@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,exceptions,mode_arcs,paths,relations,slacks}_test.cpp"
+  - "sta/tests/unit/{arrivals,derates,exceptions,mode_arcs,paths,relations,slacks}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -34,8 +34,7 @@ Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Sla
 `required()` beside each arrival, `slack(vertex, mm)`, `endpoints()` and `summary()` per path
 group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
 wrong number, when something STA doesn't apply yet would change it: whoever adds
-derates or borrowing takes theirs out of `SlackBuilder::check_applied()` or
-`check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
+borrowing takes it out of `SlackBuilder::check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
 only in `relations.hpp`.
 
 Paths (STA-067): `find_paths(slacks, query)` in `src/search/paths.hpp` lists the worst paths per
@@ -52,3 +51,9 @@ Exceptions (STA-063, plan §5.8.5): `Arrivals::exceptions()` is the mode's `sear
 must use it (or `Fanin::from_tag` going back). `effect()` gives what applies at an endpoint.
 Two states are equal only as numbers of one `Arrivals`. `tests/unit/exceptions_test.cpp` applies the
 same exceptions to a listing of every path (`path_listing.hpp`): add a new rule to both.
+
+Derates (STA-110, plan §5.9.1): `ClockArrivals::derates()` is the scenario's `search::Derates`
+(`src/search/derates.hpp`). `DelayCalc::edge()` has none in it: anything that adds up arrivals,
+required times or paths takes `ClockArrivals::clock_delay()` (a clock's network) or `data_delay()`
+(from the launching clock pin on), never the raw delay, or a way traced back won't match its arrival.
+A new input to the factors needs a case in `derates_test.cpp`'s `FollowEachDependency`.

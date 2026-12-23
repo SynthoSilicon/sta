@@ -2026,8 +2026,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- **No wrong numbers:** until STA-064 and STA-110, a mode with derates,
-  or with data borrowing through a latch, gets an error instead of slack. A latch's setup edge is
+- **No wrong numbers:** until STA-064, a mode with data borrowing through a latch gets an error instead of slack. A latch's setup edge is
   the first closing edge after the launch; which cycle a same-phase latch pair belongs to is
   STA-064's to settle, and always shows as borrowing until then.
 - Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
@@ -2206,13 +2205,26 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   instances, nets, or pins; SDC 2.2 adds `-min_period`, `-min_pulse_width`, the
   `-aocvm_`/`-pocvm_` guardbands and scale factors (§5.9.2–5.9.3), and
   `-pocvm_subtract_sigma_factor_from_nominal` (recorded, not applied; §5.4.5).
-- Precedence: instance > lib cell > design for cells; net > design for nets. A
-  `-increment` derate is added to the base (multiplier `1 + Σincrements`) rather than
-  replacing it.
+- Precedence: instance > lib cell > innermost block > outer blocks > design for cells;
+  net > blocks > design for nets; per case (early/late, transition, clock/data, kind). Every
+  `-increment` derate that covers the object is added to the base (multiplier
+  `base + Σincrements`) rather than replacing it.
 - `-dynamic` applies to SI deltas only; `-static` to the rest. Cell-check derates scale
   setup/hold values.
 - Applied delay = base × derate (+ incremental annotation, §5.7.8) + SI delta ×
   dynamic derate. The report's `Derate` column shows the factor used.
+
+How STA-110 builds it (`src/search/derates.hpp`; what users see is in `COMMANDS.md`, "Timing
+derates"):
+- `search::Derates` is per scenario (the mode's derates and the corner's libraries) and holds
+  only factors: `DelayCalc` stays without them, as one arc can be on clock and on data paths.
+  Everything that adds delays up takes them from `ClockArrivals::clock_delay()` or `data_delay()`.
+- Clock arrivals are kept early and late, each with its own derates, all along the network: that
+  is what CRPR (STA-066) takes the difference of at the common point.
+- Refused with STA-SRC-019: the options of checks and analyses STA doesn't do (`-min_period`,
+  `-min_pulse_width`: STA-065; `-aocvm_guardband`: STA-111; `-pocvm_*`: STA-112), and combinations
+  without a clear meaning. Whoever adds one of those takes it out of `DerateBuilder::read()`.
+  `-dynamic` alone is skipped in `apply()` until STA-122 has deltas to scale.
 
 #### 5.9.2 AOCV (STA-111)
 

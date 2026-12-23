@@ -79,7 +79,7 @@ namespace sta::test
                 const VertexId from = graph.edges()[e].from;
                 for (int i : {rise, fall})
                 {
-                    const double delay = clocks.delays_ptr()->edge(e).delay[mm][i][rf] + (ideal ? (*ideal)[mm][rf] : 0.0);
+                    const double delay = clocks.data_delay(e, mm, i, rf) + (ideal ? (*ideal)[mm][rf] : 0.0);
                     if (!is_set(delay))
                         continue;
                     const int point = t.clock < 0 ? -1 : network.point(t.clock, from);

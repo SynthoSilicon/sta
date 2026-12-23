@@ -71,14 +71,13 @@ namespace sta::search
         // in an ideal network.
         void pass(const ClockArrival &from, EdgeId e, bool computed, ClockArrival &to) const
         {
-            const delaycalc::EdgeTiming &timing = delays_.edge(e);
             const delaycalc::Transitions t = network_.transitions(e);
             for (int mm : {early, late})
                 for (int edge : {rise, fall})
                     for (int i : {rise, fall})
                         for (int o : {rise, fall})
                             if (t.has[i][o])
-                                merge(to.v[mm][edge][o], from.v[mm][edge][i] + (computed ? timing.delay[mm][i][o] : 0.0), mm);
+                                merge(to.v[mm][edge][o], from.v[mm][edge][i] + (computed ? out_.clock_delay(e, mm, i, o) : 0.0), mm);
         }
 
         static void keep(ClockArrival &a, const ClockPoint &p)
@@ -331,7 +330,7 @@ namespace sta::search
                                            {
                                                for (int i : {rise, fall})
                                                    if (!found && t.has[i][step.rf] &&
-                                                       a.v[mm][from][i] + (computed ? delays_.edge(e).delay[mm][i][step.rf] : 0.0) == step.arrival)
+                                                       a.v[mm][from][i] + (computed ? out_.clock_delay(e, mm, i, step.rf) : 0.0) == step.arrival)
                                                    {
                                                        found = true;
                                                        step.edge = e;
@@ -388,11 +387,13 @@ namespace sta::search
     };
 
     std::shared_ptr<const ClockArrivals> ClockArrivals::run(std::shared_ptr<const ClockNetwork> network,
-                                                            std::shared_ptr<const delaycalc::DelayCalc> delays, util::Executor *executor)
+                                                            std::shared_ptr<const delaycalc::DelayCalc> delays,
+                                                            std::shared_ptr<const Derates> derates, util::Executor *executor)
     {
         auto out = std::make_shared<ClockArrivals>();
         out->network_ = std::move(network);
         out->delays_ = std::move(delays);
+        out->derates_ = std::move(derates);
         ArrivalBuilder(*out).run(executor);
         return out;
     }
@@ -426,7 +427,7 @@ namespace sta::search
                                   const bool computed = points[static_cast<std::size_t>(u)].propagated;
                                   for (int i : {rise, fall})
                                       if (from < 0 && t.has[i][here.rf] &&
-                                          raw(clock, u, mm, edge, i) + (computed ? delays_->edge(e).delay[mm][i][here.rf] : 0.0) == value)
+                                          raw(clock, u, mm, edge, i) + (computed ? clock_delay(e, mm, i, here.rf) : 0.0) == value)
                                       {
                                           from = u;
                                           from_rf = i;
