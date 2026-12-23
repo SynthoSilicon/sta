@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "7dd7fa9b6e171916",
+  "fingerprint": "65430183d02fea10",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -3315,6 +3315,13 @@
             "kind": "scalar",
             "type": "double",
             "default": 25.0
+          },
+          {
+            "name": "rc_corner",
+            "kind": "scalar",
+            "type": "str",
+            "optional": true,
+            "presence": true
           },
           {
             "name": "rc_corner_early",

@@ -87,6 +87,37 @@ set report [sta_report_scenarios_cmd; sta_last_result_cmd]
 expect "report scenario" [regexp {test_fast\s+test\s+fast\s+yes\s+setup drv} $report] 1
 expect "report corner" [regexp {corner slow: libraries sta_tt_0p9v; process 1, voltage the libraries', temperature 125 C} $report] 1
 
+# The RC corners each corner is timed with.
+proc corner_line {name} {
+    regexp -line "^corner $name: .*; (RC corners .*)$" [sta_report_scenarios_cmd; sta_last_result_cmd] -> line
+    return $line
+}
+expect "no RC corners" [corner_line slow] {RC corners early none, late none}
+create_rc_corner -name cbest
+expect "the only RC corner" [corner_line slow] {RC corners early cbest (the only one), late cbest (the only one)}
+create_rc_corner -name cworst
+expect "several" [corner_line slow] {RC corners early ambiguous (cbest cworst), late ambiguous (cbest cworst)}
+update_sta_corner sta_corner:slow -rc_corner_late cworst
+expect "late only" [corner_line slow] {RC corners early ambiguous (cbest cworst), late cworst}
+update_sta_corner sta_corner:slow -rc_corner_early cbest
+expect "both" [corner_line slow] {RC corners early cbest, late cworst}
+update_sta_corner sta_corner:slow -rc_corner_late {}
+expect "early for late" [corner_line slow] {RC corners early cbest, late cbest}
+update_sta_corner sta_corner:slow -rc_corner_late nope
+expect "missing" [corner_line slow] {RC corners early cbest, late nope (doesn't exist)}
+
+# -rc_corner: one for early and late, not with one for a side.
+create_sta_corner -name both -rc_corner cworst
+expect "one for both" [corner_line both] {RC corners early cworst, late cworst}
+expect "its property" [get_properties sta_corner:both .rc_corner] cworst
+expect_error "create with early" {*STA-SCN-011*} { create_sta_corner -name bad -rc_corner cworst -rc_corner_early cbest }
+expect_error "create with late" {*STA-SCN-011*} { create_sta_corner -name bad -rc_corner cworst -rc_corner_late cbest }
+expect_error "update with late" {*STA-SCN-011*} { update_sta_corner sta_corner:both -rc_corner_late cbest }
+expect "unchanged" [corner_line both] {RC corners early cworst, late cworst}
+update_sta_corner sta_corner:both -rc_corner {} -rc_corner_early cbest -rc_corner_late cworst
+expect "split" [corner_line both] {RC corners early cbest, late cworst}
+delete_sta_corner sta_corner:both
+
 delete_sta_scenario sta_scenario:func_slow
 delete_sta_corner sta_corner:slow
 expect "deleted" [llength [get_sta_corners]] 1
