@@ -29,7 +29,7 @@ namespace sta::parasitics
 
     double NetRc::total_capacitance(double coupling_factor) const
     {
-        double total = 0;
+        double total = reduced_only() ? reduced->total() : 0;
         for (double c : ground_caps(coupling_factor))
             total += c;
         return total;
@@ -37,12 +37,18 @@ namespace sta::parasitics
 
     Result<Moments> NetRc::moments(std::uint32_t driver, double coupling_factor, const MomentOptions &options) const
     {
-        const std::vector<double> caps = ground_caps(coupling_factor);
+        return moments(driver, ground_caps(coupling_factor), options);
+    }
+
+    Result<Moments> NetRc::moments(std::uint32_t driver, std::span<const double> caps, const MomentOptions &options) const
+    {
         return parasitics::moments(node_count, {.a = res_a, .b = res_b, .ohms = res_ohms, .scale = scales.r}, caps, driver, options);
     }
 
     Result<PiModel> NetRc::pi(std::uint32_t driver, double coupling_factor) const
     {
+        if (reduced_only())
+            return *reduced;
         {
             std::lock_guard lock(mutex_);
             for (const auto &[d, factor, model] : pi_cache_)
@@ -50,7 +56,7 @@ namespace sta::parasitics
                     return model;
         }
         const std::vector<double> caps = ground_caps(coupling_factor);
-        auto m = parasitics::moments(node_count, {.a = res_a, .b = res_b, .ohms = res_ohms, .scale = scales.r}, caps, driver);
+        auto m = moments(driver, caps);
         if (!m)
             return std::unexpected(m.error());
         const PiModel model = pi_model(admittance(*m, caps));

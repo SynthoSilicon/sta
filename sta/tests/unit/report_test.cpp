@@ -12,6 +12,8 @@
 #include "report/timing.hpp"
 #include "report/version.hpp"
 
+#include <le/parasitics.hpp>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -88,11 +90,45 @@ namespace
                "set_output_delay 0.2 -clock clk_b [get_ports out]", "set_load 0.01 [get_ports out]"});
     }
 
+    // RC along a net: from its driver to each load in turn, `ohms` and 2 fF
+    // apart.
+    void wire(Reports &f, le::RcCornerId corner, const std::string &net, double ohms, const std::vector<std::string> &pins)
+    {
+        le::ext::WriteView view = f.session.write("extract");
+        le::ext::ParasiticsBuilder rc;
+        for (std::size_t i = 0; i < pins.size(); ++i)
+        {
+            const std::uint32_t node = rc.add_node();
+            const sta::netlist::Index pin = f.netlist->find_pin(pins[i]);
+            ASSERT_NE(pin, sta::netlist::none) << pins[i];
+            if (f.netlist->pins()[pin].is_port())
+                rc.add_port(node, le::OccurrenceOf<le::PortId>{f.netlist->pins()[pin].port, {}});
+            else
+                rc.add_pin(node, f.netlist->pin_occurrence(pin));
+            rc.add_capacitor(node, 2e-15);
+            if (i > 0)
+                rc.add_resistor(node - 1, node, ohms);
+        }
+        const auto id = rc.create(view, corner, f.netlist->net_occurrence(f.netlist->find_net(net)), "mock");
+        ASSERT_TRUE(id) << id.error();
+    }
+    void constrain_wires(Reports &f)
+    {
+        constrain_reg2reg(f);
+        const auto corner = f.session.write("corner").create_rc_corner({.name = "typ"});
+        ASSERT_TRUE(corner) << corner.error();
+        wire(f, *corner, "ck1", 300, {"ckb/Z", "r1/CK", "r2/CK", "r3/CK"});
+        wire(f, *corner, "q1", 2000, {"r1/Q", "g1/A", "g2/B"});
+        wire(f, *corner, "n2", 1000, {"g2/Z", "r3/D"});
+        wire(f, *corner, "out", 1000, {"r3/Q", "out"});
+    }
+
     struct Golden
     {
         const char *name;
         bool multiclock;
         std::vector<std::string> args;
+        bool wires = false;
     };
     const std::vector<Golden> goldens{
         {"full", false, {}},
@@ -109,13 +145,14 @@ namespace
         {"every_column", false, {"-path_type", "full_clock", "-input_pins", "-nets", "-transition_time", "-capacitance", "-derate", "-significant_digits", "5", "-per_group"}},
         {"async", false, {"-group", "**async_default**", "-delay_type", "min_max", "-from", "rst_n"}},
         {"output", false, {"-to", "out", "-delay_type", "min_max"}},
+        {"wires", false, {"-path_type", "full_clock", "-input_pins", "-transition_time", "-capacitance"}, true},
     };
     std::filesystem::path golden_file(const Golden &g) { return data_dir / "reports" / (std::string(g.name) + ".rpt"); }
 
     std::string make(const Golden &g)
     {
         Reports f(g.multiclock ? "multiclock" : "reg2reg");
-        g.multiclock ? constrain_multiclock(f) : constrain_reg2reg(f);
+        g.multiclock ? constrain_multiclock(f) : g.wires ? constrain_wires(f) : constrain_reg2reg(f);
         return f.report(g.args);
     }
 }
@@ -197,6 +234,7 @@ endmodule
 )";
     const Case cases[] = {
         {"reg2reg", "", constrain_reg2reg},
+        {"reg2reg", "", constrain_wires},
         {"multiclock", "", constrain_multiclock},
         // Ideal clocks, a driven clock port, input delays from pins.
         {"multiclock", "",
@@ -271,21 +309,49 @@ endmodule
 
 TEST(ReportTiming, SlackIsTheEngines)
 {
-    Reports f("reg2reg");
-    constrain_reg2reg(f);
-    le::ext::ReadView view = f.session.read();
-    const auto slacks = *f.engine->slacks(view, f.scenario);
-    for (const int mm : {early, late})
+    double before[2] = {};
+    for (const auto constrain : {constrain_reg2reg, constrain_wires})
     {
-        const auto text = sta::report::report_timing(*f.engine, view, std::vector<std::string>{"-delay_type", mm == late ? "max" : "min", "-significant_digits", "9"}, "");
-        ASSERT_TRUE(text);
-        std::smatch m;
-        double worst = 1e9;
-        std::string rest = *text;
-        for (; std::regex_search(rest, m, std::regex(R"(slack \(\w+\)\s+(-?\d+\.\d+))")); rest = m.suffix().str())
-            worst = std::min(worst, std::stod(m[1]));
-        EXPECT_NEAR(worst * ns, slacks->summary(mm).worst, 1e-18);
+        Reports f("reg2reg");
+        constrain(f);
+        le::ext::ReadView view = f.session.read();
+        const auto slacks = *f.engine->slacks(view, f.scenario);
+        for (const int mm : {early, late})
+        {
+            const auto text = sta::report::report_timing(*f.engine, view, std::vector<std::string>{"-delay_type", mm == late ? "max" : "min", "-significant_digits", "9"}, "");
+            ASSERT_TRUE(text);
+            std::smatch m;
+            ASSERT_TRUE(std::regex_search(*text, m, std::regex(R"(slack \(\w+\)\s+(-?\d+\.\d+))")));
+            const double worst = std::stod(m[1]);
+            EXPECT_NEAR(worst * ns, slacks->summary(mm).worst, 1e-18);
+            // Wire resistance changes it.
+            EXPECT_GT(std::abs(worst - before[mm]), 1e-3);
+            before[mm] = worst;
+        }
     }
+}
+
+// The report prints the wire's delay and the load's own transition.
+TEST(ReportTiming, WireResistance)
+{
+    Reports f("reg2reg");
+    constrain_wires(f);
+    le::ext::ReadView view = f.session.read();
+    const auto text = sta::report::report_timing(*f.engine, view, std::vector<std::string>{"-input_pins", "-transition_time", "-significant_digits", "9", "-to", "r3/D"}, "");
+    ASSERT_TRUE(text);
+    const auto delays = *f.engine->delay_calc(view, f.scenario);
+    const auto &graph = delays->graph();
+    std::smatch m;
+    // Transition, Incr and which way, at the end of n2.
+    ASSERT_TRUE(std::regex_search(*text, m, std::regex(R"(\nr3/D \(DFFR_X1\) +(\d+\.\d+) +(\d+\.\d+) & +\d+\.\d+ ([rf])\n)"))) << *text;
+    const int rf = m[3] == "r" ? rise : fall;
+    const auto from = graph.vertex(graph.netlist().find_pin("g2/Z"), true), to = graph.vertex(graph.netlist().find_pin("r3/D"), false);
+    double delay = 0;
+    graph.for_each_out(from, [&](sta::graph::EdgeId e) { if (graph.edges()[e].to == to) delay = delays->edge(e).delay[late][rf][rf]; });
+    EXPECT_GT(delay, 0);
+    EXPECT_NEAR(std::stod(m[2]) * ns, delay, 1e-18);
+    EXPECT_NEAR(std::stod(m[1]) * ns, delays->slew(to, late, rf) * 0.8, 1e-18); // 10 to 90 %
+    EXPECT_GT(delays->slew(to, late, rf), delays->slew(from, late, rf));
 }
 
 TEST(ReportTiming, Violations)

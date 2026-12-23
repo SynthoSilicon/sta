@@ -66,6 +66,9 @@ namespace sta::delaycalc
     };
 
     Lookup lookup(const liberty::CompiledTable &table, const liberty::TableArgs &args);
+    /// @brief The one of `args` a table variable names (0 for one delay
+    /// calculation has no value for).
+    double table_argument(le::LibertyTableVariable variable, const liberty::TableArgs &args);
 
     /// @brief Which (input transition, output transition) pairs an arc
     /// has: by its timing_sense, restricted by its timing_type (rising_edge:

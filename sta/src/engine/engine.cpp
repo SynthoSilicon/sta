@@ -137,6 +137,7 @@ namespace sta
                 for (netlist::Index pin : c->targets.pins)
                     in.starts.push_back(in.graph->vertex(pin, true));
         const auto libs = libraries(root);
+        in.library_owner = libs;
         if (auto chosen = model::corner_libraries(*corner, *libs, true))
             in.libraries = *chosen;
         const le::StaAnalysisData options = model::options(root);
@@ -145,6 +146,7 @@ namespace sta
         in.options.disable_tristate = options.timing_disable_tristate_arcs;
         in.options.transition_lower = options.transition_lower_pct / 100.0;
         in.options.transition_upper = options.transition_upper_pct / 100.0;
+        in.options.elmore = options.wire_delay_model == le::StaWireDelayModel::ELMORE;
         std::uint64_t seen = 0;
         {
             std::lock_guard lock(delay_mutex_);
@@ -157,8 +159,10 @@ namespace sta
                                                  mode->name));
         }
         auto result = delaycalc::DelayCalc::run(root, in, &executor_, &messages_);
+        if (!result)
+            return result;
         std::lock_guard lock(delay_mutex_);
-        delays_[scenario.index] = {seen, scenario.generation, result};
+        delays_[scenario.index] = {seen, scenario.generation, *result};
         return result;
     }
 
