@@ -280,21 +280,23 @@ namespace sta
         auto sdc = compiled_sdc(view, mode);
         if (!sdc)
             return search::ModeGraph{};
+        const bool preset_clear = model::options(view.root()).timing_enable_preset_clear_arcs;
         {
             std::lock_guard lock(clock_mutex_);
-            if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc)
+            if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc && it->second.preset_clear == preset_clear)
                 return it->second.result;
         }
-        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, &messages_);
+        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, &messages_, preset_clear);
         std::lock_guard lock(clock_mutex_);
         ModeCache &cache = modes_[mode.index];
         // Most constraint edits change no arc: keep the graph then.
         if (cache.base == *timing && cache.result.arcs->same_as(*arcs))
         {
             cache.sdc = std::move(sdc);
+            cache.preset_clear = preset_clear;
             return cache.result;
         }
-        cache = {*timing, std::move(sdc), search::mode_graph(*timing, std::move(arcs))};
+        cache = {*timing, std::move(sdc), preset_clear, search::mode_graph(*timing, std::move(arcs))};
         if (cache.result.graph != *timing)
             cache.result.graph->report_loops(messages_);
         else if (loops_reported_ != *timing)

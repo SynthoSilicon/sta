@@ -138,9 +138,10 @@ namespace sta::search
     /// @brief How an edge passes a clock on.
     enum class ClockEdge : std::uint8_t
     {
-        none,          ///< it doesn't (a check, a latch's D -> Q, preset, clear, a broken loop)
+        none,          ///< it doesn't (a check, a latch's D -> Q, a broken loop)
         combinational, ///< a net, or a combinational or three-state arc
         sequential,    ///< a register's clock to output
+        preset_clear,  ///< it doesn't, but data passes (timing_enable_preset_clear_arcs)
     };
 
     class ClockNetwork
