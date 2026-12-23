@@ -267,4 +267,43 @@ namespace sta::search
         const ClockPoint &p = network_->points(clock)[static_cast<std::size_t>(point)];
         return raw(clock, point, mm, edge, rf) + (p.sink && !p.propagated ? p.latency[mm][rf] : 0.0);
     }
+
+    std::vector<ClockArrivals::Step> ClockArrivals::way(int clock, int point, int mm, int edge, int rf) const
+    {
+        const auto points = network_->points(clock);
+        const graph::TimingGraph &graph = network_->graph();
+        std::vector<Step> out;
+        while (is_set(raw(clock, point, mm, edge, rf)))
+        {
+            Step &here = out.emplace_back(Step{point, rf, graph::none});
+            const ClockPoint &p = points[static_cast<std::size_t>(point)];
+            if (p.source || p.restart)
+                break;
+            const double value = raw(clock, point, mm, edge, rf);
+            int from = -1, from_rf = 0;
+            graph.for_each_in(p.vertex,
+                              [&](EdgeId e)
+                              {
+                                  const int u = network_->point(clock, graph.edges()[e].from);
+                                  if (from >= 0 || u < 0 || network_->edge_kind(e) != ClockEdge::combinational)
+                                      return;
+                                  const delaycalc::Transitions t = network_->transitions(e);
+                                  const bool computed = points[static_cast<std::size_t>(u)].propagated;
+                                  for (int i : {rise, fall})
+                                      if (from < 0 && t.has[i][here.rf] &&
+                                          raw(clock, u, mm, edge, i) + (computed ? delays_->edge(e).delay[mm][i][here.rf] : 0.0) == value)
+                                      {
+                                          from = u;
+                                          from_rf = i;
+                                          here.edge = e;
+                                      }
+                              });
+            if (from < 0)
+                break;
+            point = from;
+            rf = from_rf;
+        }
+        std::ranges::reverse(out);
+        return out;
+    }
 }
