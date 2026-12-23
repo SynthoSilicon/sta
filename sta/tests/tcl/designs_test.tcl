@@ -1,6 +1,23 @@
 # STA-005: every test design reads with the synthetic library's cells.v (the
 # liberty extension's test data) through read_verilog -netlist and links, with
-# every instance resolved.
+# every instance resolved; with its SDC, sta_update_timing times it (STA-061)
+# and reports its slack (STA-062).
+
+proc expect_error {what pattern script} {
+    if {![catch {uplevel 1 $script} message]} {
+        error "$what: no error"
+    }
+    if {![string match $pattern $message]} {
+        error "$what: expected an error matching \"$pattern\", got \"$message\""
+    }
+}
+
+proc reported {id} {
+    if {[regexp "$id\\s+\\S+\\s+(\\d+)" [sta_report_messages_cmd] -> n]} {
+        return $n
+    }
+    return 0
+}
 
 proc expect {what actual expected} {
     if {$actual ne $expected} {
@@ -62,6 +79,8 @@ set designs {
     mv 6
     loop 3
 }
+liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+create_sta_corner -name typical
 foreach {design leaves} $designs {
     set verilog [file join $data verilog $design.v]
     if {![file exists [file join $data sdc $design.sdc]]} {
@@ -70,7 +89,58 @@ foreach {design leaves} $designs {
     expect "read_verilog $design" [read_verilog -netlist -library d_$design $cells_v $verilog] 0
     link
     expect "$design leaf instances" [leaf_count design:$design] $leaves
+    # mv's supplies need UPF; its libraries are the multi-voltage ones.
+    if {$design ne "mv"} {
+        # Short names are the current schematic's; leaf_count moved it.
+        current_schematic [get_schematics -of design:$design]
+        sta_link -top design:$design
+        sta_read_sdc -mode $design [file join $data sdc $design.sdc]
+        create_sta_scenario -name $design -mode sta_mode:$design -corner sta_corner:typical
+        sta_set_active_scenarios $design
+        set before [reported STA-SRC-018]
+        set slacks [reported STA-SRC-025]
+        if {$design eq "hier"} {
+            # Its set_false_path isn't applied yet (STA-063): no slack.
+            expect_error "$design's exception" {*scenario hier*STA-SRC-019*set_false_path (1)*} { sta_update_timing }
+            expect "$design has no slack" [reported STA-SRC-025] $slacks
+            delete_sta_exception [get_sta_exceptions -of sta_mode:hier]
+            set before [reported STA-SRC-018]
+        }
+        expect "$design times" [sta_update_timing] ""
+        expect "$design has slack" [expr {[reported STA-SRC-025] - $slacks}] 1
+        expect "$design is reported" [expr {[reported STA-SRC-018] - $before}] 1
+        expect "$design has no input delay left out" [reported STA-SRC-014] 0
+    }
     delete_library library:d_$design
 }
+
+# sta_update_timing's options and errors.
+read_verilog -netlist -library d_chain $cells_v [file join $data verilog chain.v]
+link
+sta_link -top design:chain
+expect "-full" [sta_update_timing -full] ""
+expect_error "inactive" {*STA-SCN-009*chain*isn't active*} { sta_update_timing -scenarios chain }
+sta_set_active_scenarios {chain reg2reg}
+set before [reported STA-SRC-018]
+sta_update_timing -scenarios {sta_scenario:chain chain}
+expect "one scenario, once" [expr {[reported STA-SRC-018] - $before}] 1
+expect_error "unknown scenario" {*STA-SCN-005*nope*} { sta_update_timing -scenarios nope }
+expect_error "empty list" {*-scenarios is empty*} { sta_update_timing -scenarios {} }
+expect_error "no list" {*-scenarios needs*} { sta_update_timing -scenarios }
+expect_error "bad argument" {*unexpected argument -fast*} { sta_update_timing -fast }
+expect "help" [string match "*-scenarios*" [man sta_update_timing]] 1
+sta_set_active_scenarios {}
+expect_error "none active" {*STA-SCN-009*} { sta_update_timing }
+
+# With no scenario the default one is made, and one undo takes it away; not
+# when the update fails.
+foreach scenario [get_sta_scenarios] { delete_sta_scenario $scenario }
+sta_update_timing
+expect "default scenario" [get_sta_scenarios] sta_scenario:default
+undo
+expect "undone" [get_sta_scenarios] {}
+delete_library library:d_chain
+expect_error "nothing to time" {*STA-LNK-001*} { sta_update_timing }
+expect "rolled back" [get_sta_scenarios] {}
 
 puts "sta designs Tcl test passed"

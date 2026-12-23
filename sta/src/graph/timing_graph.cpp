@@ -356,20 +356,10 @@ namespace sta::graph
                 });
                 edges_[chosen].loop_break = true;
                 loop_breaks_.push_back(LoopBreak{.edge = chosen, .vertices = component});
-                if (messages)
-                {
-                    std::string pins;
-                    for (std::size_t i = 0; i < component.size() && i < 10; ++i)
-                        pins += (i ? ", " : "") + netlist_->pin_name(vertices_[component[i]].pin);
-                    if (component.size() > 10)
-                        pins += ", ...";
-                    messages->report("STA-GRF-005", util::Severity::warning,
-                                     std::format("combinational loop through {} pins ({}) broken at {} -> {}", component.size(), pins,
-                                                 netlist_->pin_name(vertices_[edges_[chosen].from].pin),
-                                                 netlist_->pin_name(vertices_[edges_[chosen].to].pin)));
-                }
             }
         }
+        if (messages)
+            report_loops(*messages);
 
         // Kahn: a vertex's level is the longest path to it from a source.
         std::vector<std::uint32_t> pending(vertices_.size(), 0);
@@ -398,6 +388,22 @@ namespace sta::graph
             levels = std::max(levels, l + 1);
         make_csr(levels, vertices_.size(), [&](std::uint32_t v) { return level_[v]; }, level_offsets_, level_vertices_,
                  [](std::uint32_t) { return true; });
+    }
+
+    void TimingGraph::report_loops(util::MessageLog &messages) const
+    {
+        for (const LoopBreak &loop : loop_breaks_)
+        {
+            std::string pins;
+            for (std::size_t i = 0; i < loop.vertices.size() && i < 10; ++i)
+                pins += (i ? ", " : "") + netlist_->pin_name(vertices_[loop.vertices[i]].pin);
+            if (loop.vertices.size() > 10)
+                pins += ", ...";
+            messages.report("STA-GRF-005", util::Severity::warning,
+                            std::format("combinational loop through {} pins ({}) broken at {} -> {}", loop.vertices.size(), pins,
+                                        netlist_->pin_name(vertices_[edges_[loop.edge].from].pin),
+                                        netlist_->pin_name(vertices_[edges_[loop.edge].to].pin)));
+        }
     }
 
     std::span<const VertexId> TimingGraph::level_vertices(std::uint32_t level) const
@@ -464,8 +470,12 @@ namespace sta::graph
                     return it->second;
                 auto pin_name = [](const liberty::CompiledCell &owner, int pin) { return pin >= 0 ? owner.pins[pin].name : std::string(); };
                 using Key = std::tuple<std::string, std::string, le::LibertyTimingType, std::string, le::LibertyTimingSense>;
+                // A check's timing_sense means nothing, and libraries differ on it.
                 auto key = [&](const liberty::CompiledCell &owner, const liberty::CompiledArc &arc)
-                { return Key{pin_name(owner, arc.from_pin), pin_name(owner, arc.to_pin), arc.timing_type, arc.when, arc.timing_sense}; };
+                {
+                    return Key{pin_name(owner, arc.from_pin), pin_name(owner, arc.to_pin), arc.timing_type, arc.when,
+                               is_check(arc.timing_type) ? le::LibertyTimingSense{} : arc.timing_sense};
+                };
                 std::map<Key, std::vector<int>> candidates;
                 for (std::size_t a = 0; a < cell->arcs.size(); ++a)
                     candidates[key(*cell, cell->arcs[a])].push_back(static_cast<int>(a));

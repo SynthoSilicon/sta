@@ -69,7 +69,7 @@ namespace sta::search
         void pass(const ClockArrival &from, EdgeId e, bool computed, ClockArrival &to) const
         {
             const delaycalc::EdgeTiming &timing = delays_.edge(e);
-            const delaycalc::Transitions t = clock_transitions(graph_, graph_.edges()[e]);
+            const delaycalc::Transitions t = network_.transitions(e);
             for (int mm : {early, late})
                 for (int edge : {rise, fall})
                     for (int i : {rise, fall})
@@ -125,7 +125,7 @@ namespace sta::search
                                        [&](EdgeId e)
                                        {
                                            const int from = network_.point(c, graph_.edges()[e].from);
-                                           if (from >= 0 && clock_edge(graph_, e) == ClockEdge::combinational)
+                                           if (from >= 0 && network_.edge_kind(e) == ClockEdge::combinational)
                                                pass(raw[static_cast<std::size_t>(from)], e, points[static_cast<std::size_t>(from)].propagated, raw[i]);
                                        });
                 keep(raw[i], p);
@@ -139,20 +139,10 @@ namespace sta::search
             const netlist::Index port = graph_.vertices()[v].pin;
             if (!graph_.netlist().pins()[port].is_port())
                 return;
-            const delaycalc::PortDrive *any = delays_.drive(port);
             for (int edge : {rise, fall})
-            {
-                const delaycalc::PortDrive *own = nullptr;
-                for (const delaycalc::ClockDrive &d : delays_.clock_drives())
-                    if (d.port == port && d.clock == clock.name && d.clock_fall == (edge == fall))
-                        own = &d.drive;
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        if (own && own->kind[mm][rf] != delaycalc::DriveKind::none)
-                            a.v[mm][edge][rf] += own->delay[mm][rf];
-                        else if (any)
-                            a.v[mm][edge][rf] += any->delay[mm][rf];
-            }
+                        a.v[mm][edge][rf] += delays_.drive_delay(port, clock.name, edge == fall, mm, rf);
         }
 
         // The ideal network latency where a clock enters a register.
@@ -232,7 +222,7 @@ namespace sta::search
                                            if (found == states.end())
                                                return;
                                            const State &u = found->second;
-                                           switch (clock_edge(graph_, e))
+                                           switch (network_.edge_kind(e))
                                            {
                                            case ClockEdge::none:
                                                return;
@@ -276,5 +266,44 @@ namespace sta::search
     {
         const ClockPoint &p = network_->points(clock)[static_cast<std::size_t>(point)];
         return raw(clock, point, mm, edge, rf) + (p.sink && !p.propagated ? p.latency[mm][rf] : 0.0);
+    }
+
+    std::vector<ClockArrivals::Step> ClockArrivals::way(int clock, int point, int mm, int edge, int rf) const
+    {
+        const auto points = network_->points(clock);
+        const graph::TimingGraph &graph = network_->graph();
+        std::vector<Step> out;
+        while (is_set(raw(clock, point, mm, edge, rf)))
+        {
+            Step &here = out.emplace_back(Step{point, rf, graph::none});
+            const ClockPoint &p = points[static_cast<std::size_t>(point)];
+            if (p.source || p.restart)
+                break;
+            const double value = raw(clock, point, mm, edge, rf);
+            int from = -1, from_rf = 0;
+            graph.for_each_in(p.vertex,
+                              [&](EdgeId e)
+                              {
+                                  const int u = network_->point(clock, graph.edges()[e].from);
+                                  if (from >= 0 || u < 0 || network_->edge_kind(e) != ClockEdge::combinational)
+                                      return;
+                                  const delaycalc::Transitions t = network_->transitions(e);
+                                  const bool computed = points[static_cast<std::size_t>(u)].propagated;
+                                  for (int i : {rise, fall})
+                                      if (from < 0 && t.has[i][here.rf] &&
+                                          raw(clock, u, mm, edge, i) + (computed ? delays_->edge(e).delay[mm][i][here.rf] : 0.0) == value)
+                                      {
+                                          from = u;
+                                          from_rf = i;
+                                          here.edge = e;
+                                      }
+                              });
+            if (from < 0)
+                break;
+            point = from;
+            rf = from_rf;
+        }
+        std::ranges::reverse(out);
+        return out;
     }
 }

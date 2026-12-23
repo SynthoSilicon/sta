@@ -56,6 +56,9 @@ expect_error "not a pin" {*STA-DLY-008*} { sta_report_delay_calculation -from ne
 expect_error "unknown scenario" {*STA-SCN-005*} { sta_report_delay_calculation -from u1/A -to u1/Z -scenario nope }
 expect_error "missing -to" {*-from and -to are required*} { sta_report_delay_calculation -from u1/A }
 expect_error "missing value" {*-to needs a value*} { sta_report_delay_calculation -from u1/A -to }
+sta_set_active_scenarios {}
+expect_error "no active scenario" {*STA-SCN-009*} { sta_report_delay_calculation -from u1/A -to u1/Z }
+sta_set_active_scenarios default
 update_net_parasitics $rc -node_pin_index {0 0} -res_a {} -res_b {} -res_ohms {}
 expect_match "lumped" [report -from u1/A -to u1/Z] {no wire resistance}
 update_net_parasitics $rc -node_count 3 -node_pin_index {0 2} -res_a {0} -res_b {1} -res_ohms {1}

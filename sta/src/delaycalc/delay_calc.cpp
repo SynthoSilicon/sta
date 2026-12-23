@@ -117,6 +117,7 @@ namespace sta::delaycalc
 
         // Each vertex's index into the ideal clock networks' slews, or none.
         std::vector<std::uint32_t> clock_slew_;
+        std::vector<std::uint8_t> starts_;
 
         void cache_thresholds()
         {
@@ -553,6 +554,67 @@ namespace sta::delaycalc
             return true;
         }
 
+        PortDrive &clock_drive(Index port, const std::string &clock, bool clock_fall)
+        {
+            for (ClockDrive &d : out_.clock_drives_)
+                if (d.port == port && d.clock == clock && d.clock_fall == clock_fall)
+                    return d.drive;
+            out_.clock_drives_.push_back({port, clock, clock_fall, {}});
+            return out_.clock_drives_.back().drive;
+        }
+
+        // The clock edges arrivals at each port with a clocked drive come from
+        // (an empty name: no clock).
+        using Launch = std::pair<std::string, bool>;
+        std::unordered_map<Index, std::set<Launch>> launches_;
+
+        void read_launches(const sdc::CompiledSdc &sdc)
+        {
+            for (const ClockDrive &d : out_.clock_drives_)
+                launches_[d.port];
+            auto add = [&](Index port, Launch launch)
+            {
+                if (auto it = launches_.find(port); it != launches_.end())
+                    it->second.insert(std::move(launch));
+            };
+            each<le::StaIoDelayData>(
+                &sdc, le::ChangeKlass::StaIoDelay, [&](auto i, auto g) { return root_.get_sta_io_delay(le::StaIoDelayId{i, g}); },
+                [&](const sdc::CompiledConstraint &c, const le::StaIoDelayData &d)
+                {
+                    if (!d.output)
+                        for (Index pin : c.targets.pins)
+                            add(pin, {d.clock, d.clock_fall});
+                });
+            for (const sdc::CompiledClock &clock : sdc.clocks())
+                for (Index pin : clock.sources)
+                    for (bool clock_fall : {false, true})
+                        add(pin, {clock.name, clock_fall});
+        }
+
+        // A port's slew: the worst of the drives its arrivals use, which are
+        // those set for their clock edge, else the one set for any.
+        void port_slew(Index port, double (&s)[2][2]) const
+        {
+            const PortDrive *any = out_.drive(port);
+            const auto launches = launches_.find(port);
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                {
+                    const double general = any && any->kind[mm][rf] != DriveKind::none ? any->slew[mm][rf] : 0.0;
+                    double worst = no_value;
+                    if (launches != launches_.end())
+                        for (const auto &[clock, clock_fall] : launches->second)
+                        {
+                            double own = general;
+                            for (const ClockDrive &d : out_.clock_drives_)
+                                if (d.port == port && d.clock == clock && d.clock_fall == clock_fall && d.drive.kind[mm][rf] != DriveKind::none)
+                                    own = d.drive.slew[mm][rf];
+                            merge(worst, own, mm);
+                        }
+                    s[mm][rf] = worst == worst ? worst : general;
+                }
+        }
+
         void compute_drives()
         {
             const sdc::CompiledSdc *sdc = in_.sdc.get();
@@ -586,12 +648,7 @@ namespace sta::delaycalc
                         const le::StaDrivingCellData *d = root_.get_sta_driving_cell(le::StaDrivingCellId{c.index, c.generation});
                         if (!d)
                             continue;
-                        PortDrive *drive = &drives[port];
-                        if (!d->clock.empty())
-                        {
-                            out_.clock_drives_.push_back({port, d->clock, d->clock_fall, {}});
-                            drive = &out_.clock_drives_.back().drive;
-                        }
+                        PortDrive *drive = d->clock.empty() ? &drives[port] : &clock_drive(port, d->clock, d->clock_fall);
                         for (int mm : {early, late})
                             for (int rf : {rise, fall})
                                 if (applies(d->min_max, mm) && applies(d->rf, rf) && !driving_cell(*d, port, *drive, mm, rf))
@@ -621,13 +678,13 @@ namespace sta::delaycalc
                     else
                     {
                         const le::StaInputTransitionData *d = root_.get_sta_input_transition(le::StaInputTransitionId{c.index, c.generation});
-                        if (!d || !d->clock.empty())
-                            continue; // clocked transitions are search's (STA-061)
+                        if (!d)
+                            continue;
+                        PortDrive &drive = d->clock.empty() ? drives[port] : clock_drive(port, d->clock, d->clock_fall);
                         for (int mm : {early, late})
                             for (int rf : {rise, fall})
                                 if (applies(d->min_max, mm) && applies(d->rf, rf))
                                 {
-                                    PortDrive &drive = drives[port];
                                     drive.kind[mm][rf] = DriveKind::input_transition;
                                     drive.delay[mm][rf] = 0;
                                     drive.slew[mm][rf] = measure_.to_canonical(d->value, rf);
@@ -637,6 +694,8 @@ namespace sta::delaycalc
             }
             out_.drives_.assign(drives.begin(), drives.end());
             std::ranges::sort(out_.drives_, {}, &std::pair<Index, PortDrive>::first);
+            if (!out_.clock_drives_.empty())
+                read_launches(*sdc);
             if (unusable && messages_)
                 messages_->report("STA-DLY-005", util::Severity::warning,
                                   std::format("{} set_driving_cell case(s) can't be used (no such cell, output pin or arc), first {}; "
@@ -644,11 +703,18 @@ namespace sta::delaycalc
                                               unusable, first));
         }
 
+        std::uint8_t passes_of(EdgeId e) const { return in_.passes ? (*in_.passes)[e] : std::uint8_t(0b1111); }
+
+        // Which transitions happen at each vertex: bit `2 * mm + rf`. Case
+        // analysis can leave only one, and the other's slew isn't merged.
+        std::vector<std::uint8_t> happens_;
+
         void edge_timing(EdgeId e)
         {
             const graph::Edge &edge = graph_.edges()[e];
             EdgeTiming &t = out_.edges_[e];
             const VertexId u = edge.from, v = edge.to;
+            const auto passes = [mask = passes_of(e)](int in_rf, int out_rf) { return (mask >> (2 * in_rf + out_rf) & 1) != 0; };
             for (int mm : {early, late})
             {
                 if (edge.kind == graph::EdgeKind::net)
@@ -659,6 +725,8 @@ namespace sta::delaycalc
                     const Thresholds &drv = out_.thresholds(mm, from_inst), &rcv = out_.thresholds(mm, to_inst);
                     for (int rf : {rise, fall})
                     {
+                        if (!passes(rf, rf))
+                            continue;
                         const double s = out_.slews_[u].v[mm][rf];
                         if (net != netlist::none && out_.nets_[net].ideal)
                         {
@@ -691,7 +759,7 @@ namespace sta::delaycalc
                     const parasitics::PiModel load = out_.driver_load(v, mm, out_rf);
                     for (int in_rf : {rise, fall})
                     {
-                        if (!tr.has[in_rf][out_rf])
+                        if (!tr.has[in_rf][out_rf] || !passes(in_rf, out_rf))
                             continue;
                         if (auto r = arc_delay(arc, th, in_rf, out_rf, out_.slews_[u].v[mm][in_rf], load))
                         {
@@ -711,27 +779,37 @@ namespace sta::delaycalc
             for (auto &mm : s.v)
                 for (double &x : mm)
                     x = no_value;
+            // From transitions that don't happen: used only for want of others.
+            DelayCalc::Slews unlikely = s;
+            bool fed = false;
             graph_.for_each_in(v,
                                [&](EdgeId e)
                                {
                                    const graph::Edge &edge = graph_.edges()[e];
-                                   if (edge.latch_d_q || !graph_.is_delay_edge(e))
+                                   if (edge.latch_d_q || !graph_.is_delay_edge(e) || !passes_of(e))
                                        return;
+                                   fed = true;
                                    edge_timing(e);
                                    const EdgeTiming &t = out_.edges_[e];
                                    for (int mm : {early, late})
                                        for (int i : {rise, fall})
                                            for (int o : {rise, fall})
-                                               merge(s.v[mm][o], t.slew[mm][i][o], mm);
+                                               merge((happens_[edge.from] >> (2 * mm + i) & 1 ? s : unlikely).v[mm][o], t.slew[mm][i][o], mm);
                                });
+            std::uint8_t happens = 0;
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    if (s.v[mm][rf] == s.v[mm][rf])
+                        happens |= static_cast<std::uint8_t>(1u << (2 * mm + rf));
+                    else
+                        s.v[mm][rf] = unlikely.v[mm][rf];
+            // A startpoint makes both transitions.
+            if (fed && !starts_[v])
+                happens_[v] = happens;
             const graph::Vertex &vx = graph_.vertices()[v];
             const netlist::FlatPin &pin = n_.pins()[vx.pin];
             if (pin.is_port() && vx.drives)
-                if (const PortDrive *d = out_.drive(vx.pin))
-                    for (int mm : {early, late})
-                        for (int rf : {rise, fall})
-                            if (d->kind[mm][rf] != DriveKind::none)
-                                s.v[mm][rf] = d->slew[mm][rf];
+                port_slew(vx.pin, s.v);
             if (pin.net != netlist::none && out_.nets_[pin.net].ideal)
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
@@ -756,6 +834,10 @@ namespace sta::delaycalc
         {
             const std::size_t vertices = graph_.vertices().size();
             out_.slews_.assign(vertices, {});
+            happens_.assign(vertices, 0b1111);
+            starts_.assign(vertices, 0);
+            for (VertexId v : in_.starts)
+                starts_[v] = 1;
             clock_slew_.assign(vertices, graph::none);
             for (std::size_t i = 0; i < in_.clock_slews.size(); ++i)
                 clock_slew_[in_.clock_slews[i].vertex] = static_cast<std::uint32_t>(i);
@@ -793,7 +875,8 @@ namespace sta::delaycalc
                                            latch_edges.push_back(e);
                                    });
             for (EdgeId e : latch_edges)
-                edge_timing(e);
+                if (passes_of(e))
+                    edge_timing(e);
         }
 
         void report()
@@ -878,6 +961,16 @@ namespace sta::delaycalc
     {
         auto it = std::ranges::lower_bound(drives_, port, {}, &std::pair<netlist::Index, PortDrive>::first);
         return it != drives_.end() && it->first == port ? &it->second : nullptr;
+    }
+
+    double DelayCalc::drive_delay(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const
+    {
+        if (!clock.empty())
+            for (const ClockDrive &d : clock_drives_)
+                if (d.port == port && d.clock == clock && d.clock_fall == clock_fall && d.drive.kind[mm][rf] != DriveKind::none)
+                    return d.drive.delay[mm][rf];
+        const PortDrive *any = drive(port);
+        return any ? any->delay[mm][rf] : 0.0;
     }
 
     Result<std::shared_ptr<const DelayCalc>> DelayCalc::run(const le::Root &root, const Inputs &inputs, util::Executor *executor,

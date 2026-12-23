@@ -1197,7 +1197,7 @@ How STA-020 builds it:
   - Latch D→Q edges are flagged.
 - **Per-corner arc binding.** Each corner binds each flat instance to its own LibCell.
   Arc sets are matched to corner 0's by key (`from`, `to`, `timing_type`, `when` text,
-  `timing_sense`). A missing arc in a corner disables the edge there, with
+  `timing_sense` for delay arcs). A missing arc in a corner disables the edge there, with
   `STA-GRF-004`.
 - **Storage.** CSR adjacency (in and out) plus an overflow list for incremental
   insertions and tombstones for deletions. It is compacted on a full rebuild or when the
@@ -1922,8 +1922,8 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
 - `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock` build a
   network from the constraints as they stand, on the engine's timing graph.
-- Left to others: case analysis, `set_disable_timing`, `set_sense -type data`, data tags where a clock is
-  used as data, `set_ideal_latency` and clocked input transitions (STA-061); `-dynamic` latency (STA-066).
+- Case analysis and disabled arcs come first (§5.8.3's `ModeArcs`). Left to others: `-dynamic`
+  latency (STA-066).
 
 #### 5.8.3 Arrivals (STA-061)
 
@@ -1944,6 +1944,30 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   disabled. Constant pins carry no arrivals.
 - `set_disable_timing` (cell, lib cell, pin, `-from/-to`) disables edges per mode.
 
+How STA-061 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where data goes"
+and "Constants and disabled arcs"):
+- **`search::ModeArcs`** is per mode and comes before clocks and delays: each pin's
+  constant and transitions, and which (in, out) transition pairs each edge passes, in one
+  byte. An arc is judged by its cell's function under the constants (does the output still
+  follow the input, and in which sense), which covers muxes and XORs without
+  `when` conditions. Clocks, clock gates and slews all follow it.
+  `Engine::mode_graph(view, mode)` gives it with the graph to walk: the design's, or a copy levelized again when
+  the mode's own disabled edges break a loop. A constraint edit that changes no arc keeps both.
+- **`search::Arrivals`** is per scenario, on top of `ClockArrivals`, and relative to the
+  launching clock's edge like it. A tag for now is (clock, its edge, whether it is the
+  clock itself as data): the transition is an index of the stored value, clocks' own
+  arrivals stay in `ClockArrivals`, and exception states come with STA-063.
+- Levels run one after the other. Each chunk of a level gathers its own list and they are
+  joined in chunk order, so storage and results don't depend on the thread count.
+- Delays are computed before arrivals, in their own pass (§5.7), not vertex by vertex with them.
+- Preset and clear arcs aren't timed (nor counted in slews): there is no option for it.
+- An input delay that can't be placed in time (no such clock, a reference pin its clock
+  doesn't reach) is an error, not a delay from 0. `-reference_pin` doesn't add latencies.
+- `set_ideal_latency` counts for data arrivals at its pin on ideal nets. SDC doesn't say
+  more: STA's choice, to be verified against PrimeTime.
+- Latch D→Q waits for STA-064: until then paths through an open latch are missing, which
+  STA-062 must say wherever it reports slack in a design with latches.
+
 #### 5.8.4 Checks, relations and required times (STA-062)
 
 - **Endpoints:** register data pins with Liberty setup/hold (and recovery/removal on
@@ -1957,8 +1981,9 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
     `setup_rel = min over tL of (S(tL) − tL)`.
   - **Hold** (two checks, take the stricter): `H1 = max{tC ≤ tL} − tL` (the capture
     edge before the setup edge must not catch the new data), and `H2 = S(tL) − tL⁺`
-    with `tL⁺` the next launch edge (the next launch must not corrupt the setup capture).
-    `hold_rel = max over tL of max(H1, H2)`. For one clock and one edge type this gives
+    with `tL⁺` the next launch edge, where `tL⁺ ≥ S(tL)` (the next launch must not corrupt
+    the setup capture; a launch before that edge, from a faster clock, is the one it
+    catches). `hold_rel = max over tL of max(H1, H2)`. For one clock and one edge type this gives
     `setup = T`, `hold = 0`.
   - **Multicycle:** `-setup N` (default `-end`) moves the capture edge N−1 capture
     periods later (`-start` moves the launch edge earlier by launch periods). `-hold M`
@@ -1981,6 +2006,24 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
 - **Path groups:** one per capture clock; `**async_default**`,
   `**clock_gating_default**`, `**default**` (unclocked); `group_path` groups (with
   `-weight`, recorded).
+
+How STA-062 builds it (`src/search/`; what users see is in `COMMANDS.md`, "How slack is
+worked out"):
+- **`relations.hpp`** has the edge arithmetic as pure functions, multicycles included, so
+  STA-063 only passes them in. The common period comes from the ratio of the periods, not
+  from an LCM of rounded numbers.
+- **`search::Slacks`** is per scenario, on top of `Arrivals`, and in the same frame: required times are
+  relative to the launching edge, one per kept arrival (tag, early/late, transition).
+  `for_each_check(vertex)` works out an endpoint's checks again with every number a report
+  shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
+  group are kept.
+- **Jitter** doesn't count for the hold check of an edge against itself.
+- **No wrong numbers:** until STA-063, STA-064 and STA-110, a mode with exceptions or derates,
+  or with data borrowing through a latch, gets an error instead of slack. A latch's setup edge is
+  the first closing edge after the launch; which cycle a same-phase latch pair belongs to is
+  STA-064's to settle, and always shows as borrowing until then.
+- Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
+  no-change checks (STA-065) are listed in a warning.
 
 #### 5.8.5 Exceptions engine (STA-063)
 
@@ -2075,6 +2118,23 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   mean/sigma, annotated flags) + launch/capture clock data + CRPR + uncertainty + check
   value + required + slack + scenario + GBA/PBA flag. This is the engine's form, used by
   reports without touching the database.
+- How STA-067 builds it (`src/search/paths.hpp`; one scenario at a time, reports merge scenarios):
+  - `find_paths(slacks, query)` starts from an endpoint's checks and walks back over
+    `Arrivals::for_each_fanin`, the same list the arrivals are merged from, so the bounds
+    are exact. A path taken gives one new candidate per way it didn't take before its own
+    deviation: every path comes up once. A heap of endpoints per path group and analysis
+    gives slack order; ties go by endpoint.
+  - `-from` and `-through` need their own bounds: one pass over the design keeps the worst
+    arrival per tag among the paths that match `-from` and have met the first k `-through`
+    sets (met greedily, so a path has one k at each pin; one pin may meet several). `-to` and
+    `-group` only choose checks.
+  - `-from` matches a register's clock pin, an input, a clock's port when the clock is
+    used as data, or the launching clock's edge; `-to` the endpoint or the capturing clock's edge.
+  - `-unique_pins` and `-slack_greater_than` skip paths, which can be many: an endpoint is
+    given up on after 10000, with a warning (STA-SRC-026).
+  - Clock ways stop at the clock's own source: through a generated clock's master is for
+    STA-070 (`full_clock_expanded`). Derate, delta, sigma and CRPR fields come with
+    the issues that compute them, unconstrained paths with STA-070.
 - **`sta_update_timing`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
   returns its token:

@@ -468,6 +468,41 @@ register_command_help sta_report_scenarios \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_update_timing {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_update_timing \[-help\] \[-full\] \[-scenarios scenarios\] - Brings timing up to date"
+    }
+    set full 0
+    set scenarios {}
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        switch -exact -- $arg {
+            -full { set full 1 }
+            -scenarios {
+                if {$i + 1 >= [llength $args]} {
+                    error "sta_update_timing: -scenarios needs a list of scenarios"
+                }
+                set scenarios [lindex $args [incr i]]
+                if {[llength $scenarios] == 0} {
+                    error "sta_update_timing: -scenarios is empty"
+                }
+            }
+            default { error "sta_update_timing: unexpected argument $arg" }
+        }
+    }
+    set status [sta_update_timing_cmd $full $scenarios]
+    sta::_print_messages
+    sta::_check sta_update_timing $status
+    return
+}
+register_command_help sta_update_timing \
+    "sta_update_timing \[-help\] \[-full\] \[-scenarios scenarios\]" \
+    "Brings timing up to date in the active scenarios: links the design, then works out delays, clocks and data arrivals where anything changed since the last update. With no scenario defined, makes the default one first. For now it stops at arrival times: required times and slack come next. Docs: COMMANDS.md." \
+    {
+        {-full {type flag required 0 description {Link and time everything again, whatever changed}}}
+        {-scenarios {type str required 0 description {Only these active scenarios: a list of names or sta_scenario tokens}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
 
 proc sta_report_delay_calculation {args} {
     if {[lsearch -exact $args "-help"] >= 0} {

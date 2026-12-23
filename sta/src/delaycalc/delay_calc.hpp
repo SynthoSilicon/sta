@@ -29,6 +29,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sta::delaycalc
@@ -36,7 +37,7 @@ namespace sta::delaycalc
     inline constexpr double no_value = std::numeric_limits<double>::quiet_NaN();
 
     /// @brief One edge's timing: NaN where the edge has no such transition
-    /// (or is disabled in the scenario).
+    /// (or is disabled in the scenario, or its mode doesn't pass it).
     struct EdgeTiming
     {
         double delay[2][2][2]; // [min_max][in_rf][out_rf]
@@ -68,8 +69,9 @@ namespace sta::delaycalc
         double slew[2][2] = {};
     };
 
-    /// @brief A clocked driving cell (`set_driving_cell -clock`): applies only
-    /// to arrivals from that clock edge, which search (STA-061) picks.
+    /// @brief A port's drive for arrivals from one clock edge only
+    /// (`set_driving_cell -clock`, `set_input_transition -clock`), one per
+    /// port and edge.
     struct ClockDrive
     {
         netlist::Index port = netlist::none;
@@ -117,6 +119,12 @@ namespace sta::delaycalc
         std::shared_ptr<const liberty::CompiledLibraries> library_owner;
         /// @brief The ideal clock networks' slews, by vertex.
         std::vector<IdealSlew> clock_slews;
+        /// @brief The transitions each edge passes in the mode, by edge
+        /// (search::ModeArcs: bit `2 * in + out`); null: all.
+        std::shared_ptr<const std::vector<std::uint8_t>> passes;
+        /// @brief Where arrivals start inside the design (clock sources, pins
+        /// with input delays): both transitions happen there.
+        std::vector<graph::VertexId> starts;
         Options options;
     };
 
@@ -147,8 +155,8 @@ namespace sta::delaycalc
                                                             util::MessageLog *messages);
 
         const graph::TimingGraph &graph() const { return *graph_; }
-        /// @brief A vertex's slew (canonical): the worst over its incoming
-        /// edges (max for late, min for early), or its port's drive, or on an
+        /// @brief A vertex's slew (canonical): the worst over the transitions
+        /// that happen on its incoming edges (max for late, min for early), or its port's drive, or on an
         /// ideal clock network set_clock_transition's. 0 when nothing reaches it.
         double slew(graph::VertexId v, int mm, int rf) const { return slews_[v].v[mm][rf]; }
         const EdgeTiming &edge(graph::EdgeId e) const { return edges_[e]; }
@@ -184,6 +192,10 @@ namespace sta::delaycalc
         /// @brief A top input port's drive (by flat pin), or null.
         const PortDrive *drive(netlist::Index port) const;
         const std::vector<ClockDrive> &clock_drives() const { return clock_drives_; }
+        /// @brief What a port's drive adds to an arrival from a clock edge
+        /// (an empty name: from no clock): the drive set for that edge, else the
+        /// one set for any. 0 for none, and for a pin.
+        double drive_delay(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
         const Stats &stats() const { return stats_; }
 
     private:

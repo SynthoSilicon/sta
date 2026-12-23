@@ -1,0 +1,201 @@
+#pragma once
+// Setup and hold slack of one scenario (plan §5.8.4, STA-062): Liberty setup,
+// hold, recovery and removal checks and output delays against the scenario's
+// arrivals, required times back through the design, and the worst slack of
+// each endpoint by path group.
+//
+// Times are after the launching clock's edge, like Arrivals: a check's
+// required time is the relation between the two clocks' edges (relations.hpp)
+// plus the capturing clock's arrival, less (hold: plus) the library's or the
+// output delay's value and the uncertainty.
+//
+// Immutable once run: share it.
+
+#include "graph/timing_graph.hpp"
+#include "search/arrivals.hpp"
+#include "search/relations.hpp"
+#include "util/error.hpp"
+
+#include <le/extension.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace sta::search
+{
+    enum class CheckKind : std::uint8_t
+    {
+        setup, ///< a register's or latch's data pin
+        hold,
+        recovery, ///< an asynchronous preset or clear pin
+        removal,
+        output, ///< an output delay: setup when late, hold when early
+    };
+
+    /// @brief One arrival against one check: every number a report shows.
+    struct Check
+    {
+        CheckKind kind = CheckKind::setup;
+        /// @brief late: the data's latest arrival (setup, recovery); early: its
+        /// earliest (hold, removal).
+        int mm = delaycalc::late;
+        graph::VertexId endpoint = graph::none;
+        TagId launch = 0;
+        /// @brief The data's transition at the endpoint.
+        int rf = 0;
+        /// @brief The capturing clock, and which of its edges.
+        int clock = -1;
+        int clock_edge = 0;
+        /// @brief Its pin and the transition there; none for an output delay.
+        graph::VertexId clock_vertex = graph::none;
+        int clock_rf = 0;
+        /// @brief The graph's check (TimingGraph::checks()); none for an output delay.
+        std::uint32_t check = graph::none;
+        /// @brief The path group (Slacks::group_name()).
+        int group = 0;
+
+        /// @brief The launch edge's time, and the capture edge's after it.
+        double launch_edge = 0;
+        double relation = 0;
+        /// @brief The capturing clock's arrival after its edge.
+        double clock_arrival = 0;
+        double uncertainty = 0;
+        /// @brief The library's setup or hold time, or the output delay.
+        double value = 0;
+        double arrival = 0;
+        double required = 0;
+
+        double slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
+    };
+
+    /// @brief An endpoint's worst slack in one path group.
+    struct EndpointSlack
+    {
+        graph::VertexId endpoint = graph::none;
+        int mm = delaycalc::late;
+        int group = 0;
+        double slack = 0;
+    };
+
+    struct SlackSummary
+    {
+        std::size_t endpoints = 0;
+        std::size_t violations = 0;
+        /// @brief The worst slack (WNS when negative); infinite with no endpoint.
+        double worst = std::numeric_limits<double>::infinity();
+        /// @brief The sum of the endpoints' negative slacks.
+        double total_negative = 0;
+    };
+
+    struct SlackInputs
+    {
+        std::shared_ptr<const Arrivals> arrivals;
+        /// @brief The corner's early and late bindings, and the libraries they
+        /// point into (kept with them).
+        std::shared_ptr<const graph::CornerBinding> binding[2];
+        std::shared_ptr<const liberty::CompiledLibraries> libraries;
+        /// @brief The scenario's analyses.
+        bool setup = true;
+        bool hold = true;
+        /// @brief clock_lcm_limit.
+        int edge_limit = 1000;
+        /// @brief crpr_enabled: only to say that it isn't done yet.
+        bool crpr = false;
+    };
+
+    class Slacks
+    {
+    public:
+        /// @brief `root` is read while it runs (the constraint objects); nothing
+        /// is kept from it. Errors: what would make the slack wrong because STA
+        /// doesn't time it yet (exceptions and derates, STA-SRC-019; paths
+        /// through open latches, STA-SRC-020), and an output delay relative to
+        /// nothing (STA-SRC-014, -015).
+        static Result<std::shared_ptr<const Slacks>> run(const le::Root &root, SlackInputs inputs, util::Executor *executor, util::MessageLog *messages);
+
+        const Arrivals &arrivals() const { return *in_.arrivals; }
+        const std::shared_ptr<const Arrivals> &arrivals_ptr() const { return in_.arrivals; }
+
+        /// @brief The required time of arrivals().at(v)[i], after its launch
+        /// edge: the latest a late arrival may be, or the earliest an early one.
+        /// NaN where nothing constrains it.
+        double required(graph::VertexId v, std::size_t i, int mm, int rf) const { return required_[in_.arrivals->first(v) + i].v[mm][rf]; }
+        /// @brief A vertex's worst slack over its arrivals; NaN for none.
+        double slack(graph::VertexId v, int mm, int rf) const;
+        double slack(graph::VertexId v, int mm) const;
+
+        /// @brief Each endpoint's worst slack per analysis and path group, by
+        /// endpoint, then analysis, then group.
+        const std::vector<EndpointSlack> &endpoints() const { return endpoints_; }
+        /// @brief Of one path group; or of them all (-1), where an endpoint
+        /// counts once, with its worst.
+        SlackSummary summary(int mm, int group = -1) const;
+
+        /// @brief Path groups: each clock's (its index), for the paths it
+        /// captures, then those below.
+        int group_count() const { return clock_count() + 3; }
+        int async_group() const { return clock_count(); }
+        int clock_gating_group() const { return clock_count() + 1; }
+        int default_group() const { return clock_count() + 2; }
+        std::string group_name(int group) const;
+
+        /// @brief Every check of a vertex's arrivals, in a fixed order.
+        void for_each_check(graph::VertexId v, const std::function<void(const Check &)> &fn) const;
+
+    private:
+        friend class SlackBuilder;
+        struct Value
+        {
+            double v[2][2];
+        };
+        // A launching clock edge against a capturing one.
+        struct Pair
+        {
+            // Not between clocks set_clock_groups keeps apart.
+            bool timed = true;
+            Relation relation;
+            // set_clock_uncertainty -from/-to (NaN: none) and set_clock_jitter.
+            double between[2];
+            double jitter[2] = {0, 0};
+        };
+        // An output delay on a vertex: what `required` is relative to, and
+        // its value (NaN for a case not given), [early/late][data transition].
+        struct Output
+        {
+            graph::VertexId vertex;
+            int clock;
+            int edge;
+            double reference[2];
+            Value value;
+        };
+
+        int clock_count() const { return static_cast<int>(in_.arrivals->clocks().network().clocks().size()); }
+        std::size_t pair_index(int clock, int edge, int to_clock, int to_edge) const
+        {
+            const std::size_t n = 2 * static_cast<std::size_t>(clock_count());
+            return (2 * static_cast<std::size_t>(clock) + static_cast<std::size_t>(edge)) * n + 2 * static_cast<std::size_t>(to_clock) +
+                   static_cast<std::size_t>(to_edge);
+        }
+        template <typename Fn>
+        void each_capture(graph::VertexId v, Fn fn) const;
+        template <typename Fn>
+        void each_check(graph::VertexId v, Fn fn) const;
+
+        SlackInputs in_;
+        // Those that meet at a check: pair_of_[pair_index()] is the pair's
+        // place in pairs_ (graph::none: they never meet).
+        std::vector<std::uint32_t> pair_of_;
+        std::vector<Pair> pairs_;
+        // set_clock_uncertainty on clocks, [clock][clock edge][early/late], and
+        // on pins: per clock and point, or empty where no pin has one (NaN: none).
+        std::vector<Value> clock_uncertainty_;
+        std::vector<std::vector<Value>> pin_uncertainty_;
+        // Sorted by vertex, then in the order they were set.
+        std::vector<Output> outputs_;
+        std::vector<Value> required_;
+        std::vector<EndpointSlack> endpoints_;
+    };
+}
