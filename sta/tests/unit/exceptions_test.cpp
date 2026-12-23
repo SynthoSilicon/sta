@@ -893,6 +893,20 @@ TEST(Exceptions, FollowsEachDependency)
     follows("the order", change({.sequence = 0}));
     f.undo(2);
 
+    f.sdc({"set_multicycle_path 2 -setup -through [get_cells g1]"});
+    follows("the point's cells", change_point({.cells = std::vector<le::OccurrenceOf<le::InstanceId>>{{f.netlist->instances()[f.netlist->find_instance("g2")].instance, {}}}}));
+    f.undo();
+    f.sdc({"set_multicycle_path 2 -setup -through [get_nets n3]"});
+    follows("the point's nets", change_point({.nets = std::vector<le::OccurrenceOf<le::NetId>>{f.netlist->net_occurrence(f.netlist->find_net("n2"))}}));
+    f.undo();
+    f.sdc({"set_max_delay 0.01 -to [get_ports y]"});
+    follows("the point's ports", change_point({.ports = std::vector<le::PortId>{f.netlist->pins()[f.netlist->find_pin("z")].port}}));
+    EXPECT_EQ(f.refused(), "");
+    change({.probe = true})();
+    EXPECT_TRUE(f.refused().starts_with("STA-SRC-019"));
+    f.undo();
+    EXPECT_EQ(f.refused(), "");
+    f.undo();
     // The design: the cell a path has to start at, or pass, goes.
     f.sdc({"set_multicycle_path 2 -setup -from [get_cells r2]", "set_multicycle_path 3 -setup -through [get_cells g1]"});
     for (const char *name : {"r2", "g1"})
