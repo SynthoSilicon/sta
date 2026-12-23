@@ -14,6 +14,7 @@
 #include "search/clock_arrivals.hpp"
 #include "search/clock_network.hpp"
 #include "search/mode_arcs.hpp"
+#include "search/slacks.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -101,6 +102,10 @@ namespace sta
         /// the whole database. An error for an input delay that can't be
         /// timed (STA-SRC-014, -015).
         Result<std::shared_ptr<const search::Arrivals>> arrivals(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief A scenario's checks, required times and slack (plan §5.8.4):
+        /// on top of arrivals(view, scenario), and kept with it. An error when
+        /// the slack would be wrong (Slacks::run()).
+        Result<std::shared_ptr<const search::Slacks>> slacks(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
         /// when it has a NetParasitics at the late RC corner of the current
         /// scenario (else the first active one, else the only RC corner), or
@@ -168,6 +173,8 @@ namespace sta
         std::map<std::uint32_t, std::shared_ptr<const search::ClockArrivals>> clock_arrivals_;
         // Each scenario's arrivals (what they were built on is in them).
         std::map<std::uint32_t, std::shared_ptr<const search::Arrivals>> arrivals_;
+        // Each scenario's slack, likewise.
+        std::map<std::uint32_t, std::shared_ptr<const search::Slacks>> slacks_;
         // Each mode's arcs, with the design's graph and constraints they are of.
         struct ModeCache
         {

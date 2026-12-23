@@ -22,6 +22,8 @@ le_add_extension(sta
         src/search/clock_arrivals.cpp
         src/search/clock_network.cpp
         src/search/mode_arcs.cpp
+        src/search/relations.cpp
+        src/search/slacks.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -53,6 +55,8 @@ le_add_extension(sta
         tests/unit/arrivals_test.cpp
         tests/unit/clock_network_test.cpp
         tests/unit/mode_arcs_test.cpp
+        tests/unit/relations_test.cpp
+        tests/unit/slacks_test.cpp
         tests/unit/parasitics_test.cpp
         tests/unit/graph_test.cpp
         tests/unit/sdc_test.cpp

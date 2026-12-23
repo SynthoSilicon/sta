@@ -1,6 +1,7 @@
 # STA-005: every test design reads with the synthetic library's cells.v (the
 # liberty extension's test data) through read_verilog -netlist and links, with
-# every instance resolved; with its SDC, sta_update_timing times it (STA-061).
+# every instance resolved; with its SDC, sta_update_timing times it (STA-061)
+# and reports its slack (STA-062).
 
 proc expect_error {what pattern script} {
     if {![catch {uplevel 1 $script} message]} {
@@ -97,7 +98,16 @@ foreach {design leaves} $designs {
         create_sta_scenario -name $design -mode sta_mode:$design -corner sta_corner:typical
         sta_set_active_scenarios $design
         set before [reported STA-SRC-018]
+        set slacks [reported STA-SRC-025]
+        if {$design eq "hier"} {
+            # Its set_false_path isn't applied yet (STA-063): no slack.
+            expect_error "$design's exception" {*scenario hier*STA-SRC-019*set_false_path (1)*} { sta_update_timing }
+            expect "$design has no slack" [reported STA-SRC-025] $slacks
+            delete_sta_exception [get_sta_exceptions -of sta_mode:hier]
+            set before [reported STA-SRC-018]
+        }
         expect "$design times" [sta_update_timing] ""
+        expect "$design has slack" [expr {[reported STA-SRC-025] - $slacks}] 1
         expect "$design is reported" [expr {[reported STA-SRC-018] - $before}] 1
         expect "$design has no input delay left out" [reported STA-SRC-014] 0
     }
