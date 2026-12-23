@@ -704,8 +704,10 @@ def _scenario_classes():
         Field(name="process", description="Process factor", type="double", example=1.2, default=1.0),
         Field(name="voltage", description="Nominal voltage (unset: the libraries' own)", type="voltage", example=0.81, is_optional=True),
         Field(name="temperature", description="Temperature, Celsius", type="double", example=125.0, default=25.0),
-        Field(name="rc_corner_early", description="The RcCorner for early analysis, by name (unset: the only one, if any)", type="str",
-              example="cbest", is_optional=True),
+        Field(name="rc_corner", description="The RcCorner for early and late analysis, by name (unset: the only one, if any)", type="str",
+              example="cworst", is_optional=True),
+        Field(name="rc_corner_early", description="The RcCorner for early analysis, by name, instead of rc_corner when late "
+              "analysis uses another", type="str", example="cbest", is_optional=True),
         Field(name="rc_corner_late", description="The RcCorner for late analysis, by name (unset: rc_corner_early)", type="str",
               example="cworst", is_optional=True),
         _children("supply_voltages", "StaSupplyVoltage", "Its supply-net voltage overrides"),

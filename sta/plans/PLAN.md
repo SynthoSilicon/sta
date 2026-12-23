@@ -405,7 +405,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | Class | Parent | Key fields and children |
 |---|---|---|
 | `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
-| `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner_early`, `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
+| `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner`, or `rc_corner_early` and `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
 | `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `si`, `noise`, `active` (bools); child lists: annotation classes |
 
@@ -1567,16 +1567,17 @@ How STA-040 builds it:
   libraries or the corner's library list change.
 - The change tracker flags `scenarios_changed`; corners and supply voltages invalidate
   as `rebind`, scenarios as `everything` (§5.12).
-- RC corners are named the same way (`rc_corner_early`/`_late`), resolved by
-  `model::rc_corner` (STA-041): an unset late name uses the early one, and an unset
-  early name the only RC corner. With no RC corners, nets have pin loads only (§5.6.4).
-  With several and no name, delay calculation fails (`STA-SCN-010`) instead of timing
-  without RC. `sta_report_scenarios` shows each corner's early and late RC corners, and
-  which are defaults, ambiguous or missing.
+- RC corners are named the same way, resolved by `model::rc_corner` (STA-041):
+  `rc_corner` for early and late analysis, the usual case, or `rc_corner_early` and
+  `rc_corner_late` when they differ (an unset late one is the early one). Both forms on
+  one corner is an error (`STA-SCN-011`). With no name, the only RC corner is used; with
+  no RC corners, nets have pin loads only (§5.6.4); with several, delay calculation
+  fails (`STA-SCN-010`) instead of timing without RC. `sta_report_scenarios` shows each
+  corner's early and late RC corners, and which are defaults, ambiguous or missing.
 - Defaults are the schema's (`default=`, applied by the generated `create_` and data
   structs since layout_engine #463): process 1, temperature 25 C, every analysis on
   but `si`/`noise`, active. A corner's `voltage` is optional, unset meaning the
-  libraries' own (`update_sta_corner -voltage {}` unsets it); `rc_corner_early`/`_late`
+  libraries' own (`update_sta_corner -voltage {}` unsets it); the `rc_corner` fields
   likewise. `create_sta_mode` makes a mode with SDC's default units.
 - StaMode and StaScenario have `has_current_access` (layout_engine #464):
   `current_sta_mode` scopes the constraint gets without `-of` (none when no mode is

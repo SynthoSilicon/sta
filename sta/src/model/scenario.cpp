@@ -42,10 +42,12 @@ namespace sta::model
             return out;
         }
 
-        // The RC corner name a corner gives for early or late analysis: an
-        // unset late one is the early one.
+        // The RC corner name a corner gives for early or late analysis: its
+        // rc_corner, or else that side's own (an unset late one is the early one).
         const std::optional<std::string> &rc_corner_name(const le::StaCornerData &corner, bool late)
         {
+            if (corner.rc_corner)
+                return corner.rc_corner;
             return late && corner.rc_corner_late ? corner.rc_corner_late : corner.rc_corner_early;
         }
     }
@@ -60,9 +62,10 @@ namespace sta::model
                 return std::optional<le::RcCornerId>{};
             if (ids.size() == 1)
                 return std::optional(ids.front());
+            // With only the late one named, the early one is what's missing.
             return fail("STA-SCN-010", std::format("corner {} doesn't set {}, and there are {} RC corners to choose from: {}", corner.name,
-                                                   late ? "rc_corner_late or rc_corner_early" : "rc_corner_early", ids.size(),
-                                                   rc_corner_names(root)));
+                                                   corner.rc_corner_late ? "rc_corner_early" : "rc_corner (or rc_corner_early and rc_corner_late)",
+                                                   ids.size(), rc_corner_names(root)));
         }
         for (le::RcCornerId id : ids)
             if (const le::RcCornerData *d = root.get_rc_corner(id); d && d->name == *name)
@@ -232,7 +235,21 @@ namespace sta::model
         {
             if (d.process < 0 || d.voltage.value_or(0) < 0)
                 return message("STA-SCN-002", std::format("corner {}: process and voltage can't be negative", d.name));
+            if (d.rc_corner && (d.rc_corner_early || d.rc_corner_late))
+                return message("STA-SCN-011", std::format("corner {}: rc_corner is for both early and late analysis, so it can't be set "
+                                                          "with {}; unset one of them",
+                                                          d.name, d.rc_corner_early ? "rc_corner_early" : "rc_corner_late"));
             return std::nullopt;
+        }
+
+        // An optional field after an update that may set or clear it.
+        template <typename T>
+        void set(std::optional<T> &field, const std::optional<T> &change, bool clear)
+        {
+            if (clear)
+                field.reset();
+            else if (change)
+                field = change;
         }
 
         template <typename T>
@@ -257,10 +274,10 @@ namespace sta::model
         registry.add_update_check<le::StaCornerData, le::StaCornerChanges>([](const le::Root &, const le::StaCornerData &d, const le::StaCornerChanges &x) {
             le::StaCornerData n = d;
             set(n.process, x.process);
-            if (x.clear_voltage)
-                n.voltage.reset();
-            else if (x.voltage)
-                n.voltage = x.voltage;
+            set(n.voltage, x.voltage, x.clear_voltage);
+            set(n.rc_corner, x.rc_corner, x.clear_rc_corner);
+            set(n.rc_corner_early, x.rc_corner_early, x.clear_rc_corner_early);
+            set(n.rc_corner_late, x.rc_corner_late, x.clear_rc_corner_late);
             return check_corner(n);
         });
         registry.add_create_check<le::StaSupplyVoltageData>([](const le::Root &, const le::StaSupplyVoltageData &d) -> std::optional<std::string> {
