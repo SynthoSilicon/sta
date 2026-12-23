@@ -180,6 +180,8 @@ def _analysis():
         o("coupling_cap_factor", "double", 1.0, 2.0,
           "Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off"),
         o("timing_disable_tristate_arcs", "bool", False, True, "Ignore three-state enable and disable arcs"),
+        o("timing_enable_preset_clear_arcs", "bool", False, True,
+          "Time data through registers' preset and clear arcs (asynchronous set or reset pin to output)"),
         o("transition_lower_pct", "double", 10.0, 20.0,
           "Lower threshold (% of the swing) that SDC transitions and reported transitions are measured from"),
         o("transition_upper_pct", "double", 90.0, 80.0,

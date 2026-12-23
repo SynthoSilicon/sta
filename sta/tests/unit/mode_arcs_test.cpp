@@ -5,6 +5,7 @@
 
 #include "search_fixture.hpp"
 
+#include "model/analysis.hpp"
 #include "search/mode_arcs.hpp"
 
 #include <gtest/gtest.h>
@@ -162,7 +163,8 @@ TEST(ModeArcs, CaseOnAnInnerPin)
     EXPECT_EQ(passes(f.arcs(), "b", "m/I1"), int(pass_bit(fall, fall)));
 }
 
-// A tie cell needs no SDC; preset and clear arcs pass nothing in any mode.
+// A tie cell needs no SDC; preset and clear arcs pass nothing unless the
+// option says so.
 TEST(ModeArcs, TiesAndClears)
 {
     Modes f("reg2reg");
@@ -173,6 +175,54 @@ TEST(ModeArcs, TiesAndClears)
     EXPECT_EQ(passes(m, "r1/RN", "r1/Q"), 0);
     EXPECT_NE(passes(m, "r1/CK", "r1/Q"), 0);
     EXPECT_EQ(disabled_checks(m, "r1/RN"), 0);
+
+    // The arcs kept for the mode follow the option.
+    auto option = [&](const char *value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", value));
+    };
+    auto clears = [&] { return passes(f.arcs(), "r1/RN", "r1/Q"); };
+    option("true");
+    EXPECT_NE(clears(), 0);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(clears(), 0);
+    ASSERT_TRUE(f.session.write().redo());
+    EXPECT_NE(clears(), 0);
+    // Constants and set_disable_timing still block them.
+    f.sdc({"set_disable_timing -from RN -to Q [get_cells r1]"});
+    EXPECT_EQ(clears(), 0);
+    EXPECT_NE(passes(f.arcs(), "r3/RN", "r3/Q"), 0);
+    f.sdc({"set_case_analysis 1 [get_ports rst_n]"});
+    EXPECT_EQ(passes(f.arcs(), "r3/RN", "r3/Q"), 0);
+    f.sdc({"old_undo_case_analysis [get_ports rst_n]"});
+    option("false");
+    EXPECT_EQ(passes(f.arcs(), "r3/RN", "r3/Q"), 0);
+}
+
+// A register that clears itself is a loop only when its clear arc is timed.
+TEST(ModeArcs, SelfClearingRegister)
+{
+    Modes f("selfclear", R"(
+module selfclear (clk, d, q);
+  input clk, d;
+  output q;
+  wire n;
+  DFFR_X1 r (.D(d), .CK(clk), .RN(n), .Q(q));
+  INV_X1 i (.A(q), .Z(n));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 1 [get_ports clk]"});
+    EXPECT_TRUE(f.arcs().graph->loop_breaks().empty());
+    EXPECT_EQ(f.reported("STA-GRF-005"), 0u);
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", "true"));
+    }
+    EXPECT_EQ(f.arcs().graph->loop_breaks().size(), 1u);
+    EXPECT_EQ(f.reported("STA-GRF-005"), 1u);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_TRUE(f.arcs().graph->loop_breaks().empty());
 }
 
 TEST(ModeArcs, ThreeStateBus)

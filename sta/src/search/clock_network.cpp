@@ -158,6 +158,9 @@ namespace sta::search
         case T::RISING_EDGE:
         case T::FALLING_EDGE:
             return ClockEdge::sequential;
+        case T::PRESET:
+        case T::CLEAR:
+            return ClockEdge::preset_clear;
         default:
             return delaycalc::is_three_state(type) ? ClockEdge::combinational : ClockEdge::none;
         }

@@ -31,15 +31,16 @@ namespace sta::search
     public:
         /// @brief `sdc` may be null (no constraints: tie cells only). `root` is
         /// read while it runs; nothing is kept from it. Objects no longer in
-        /// the design are reported as STA-SRC-011.
+        /// the design are reported as STA-SRC-011. `preset_clear`: data passes
+        /// preset and clear arcs (timing_enable_preset_clear_arcs).
         static std::shared_ptr<const ModeArcs> build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
-                                                     util::MessageLog *messages = nullptr);
+                                                     util::MessageLog *messages = nullptr, bool preset_clear = false);
 
         /// @brief The transitions an edge may pass; its arc may have fewer.
         Passes passes(graph::EdgeId e) const { return (*passes_)[e]; }
         const std::shared_ptr<const std::vector<Passes>> &passes_ptr() const { return passes_; }
         /// @brief Passes nothing: disabled by the user, by a constant, or a
-        /// preset or clear arc (STA doesn't time through those).
+        /// preset or clear arc without timing_enable_preset_clear_arcs.
         bool disabled(graph::EdgeId e) const { return (*passes_)[e] == 0; }
         bool check_disabled(std::uint32_t check) const { return checks_[check]; }
         /// @brief A vertex's constant value, if it has one.

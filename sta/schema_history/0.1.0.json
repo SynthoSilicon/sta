@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "67ccbb816c7e937e",
+  "fingerprint": "7dd7fa9b6e171916",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -147,6 +147,12 @@
           },
           {
             "name": "timing_disable_tristate_arcs",
+            "kind": "scalar",
+            "type": "bool",
+            "default": false
+          },
+          {
+            "name": "timing_enable_preset_clear_arcs",
             "kind": "scalar",
             "type": "bool",
             "default": false
