@@ -113,10 +113,15 @@ namespace sta::search
                                            out.hold_launch = next;
                                        }
                                    });
-        // Whole periods later or earlier are edges again: only the distances move.
-        const double moved = (multicycle.setup - 1) * (multicycle.setup_start ? launch.period : capture.period);
-        out.setup += moved;
-        out.hold += moved - multicycle.hold * (multicycle.hold_end ? capture.period : launch.period);
+        return moved(out, multicycle, launch.period, capture.period);
+    }
+
+    Relation moved(const Relation &relation, const Multicycle &m, double launch_period, double capture_period)
+    {
+        Relation out = relation;
+        const double later = (m.setup - 1) * (m.setup_start ? launch_period : capture_period);
+        out.setup += later;
+        out.hold += later - m.hold * (m.hold_end ? capture_period : launch_period);
         return out;
     }
 

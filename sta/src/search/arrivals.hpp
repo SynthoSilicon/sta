@@ -9,6 +9,7 @@
 // Immutable once run: share it.
 
 #include "search/clock_arrivals.hpp"
+#include "search/exceptions.hpp"
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -23,7 +24,8 @@
 
 namespace sta::search
 {
-    using TagId = std::uint32_t;
+    using TagId = std::uint64_t;
+    inline constexpr TagId no_tag = ~TagId{0};
 
     /// @brief What an arrival comes from. Arrivals with the same tag merge.
     struct Tag
@@ -35,6 +37,13 @@ namespace sta::search
         int edge = 0;
         /// @brief The clock itself, used as data; else data it launched.
         bool clock_as_data = false;
+        /// @brief Without the launching clock's latency, for paths that may get a
+        /// set_max_delay or set_min_delay -ignore_clock_latency; the same paths
+        /// have an arrival with it too.
+        bool no_latency = false;
+        /// @brief What the paths have matched of the mode's exceptions
+        /// (Arrivals::state()); 0 for nothing.
+        std::uint32_t state = 0;
     };
 
     /// @brief One tag's arrivals at a vertex: [early/late][transition here],
@@ -59,6 +68,8 @@ namespace sta::search
         };
         Kind kind = Kind::data;
         TagId tag = 0;
+        /// @brief The arrival's at `from` (data).
+        TagId from_tag = 0;
         int mm = 0;
         /// @brief The transition here, and at `from`.
         int rf = 0;
@@ -79,7 +90,8 @@ namespace sta::search
     {
         /// @brief Also start, with no clock and at time 0, from inputs without
         /// an input delay and from black boxes' outputs
-        /// (timing_report_unconstrained).
+        /// (timing_report_unconstrained). Always done with a set_max_delay or
+        /// set_min_delay, which need no clock.
         bool unconstrained = false;
     };
 
@@ -123,6 +135,12 @@ namespace sta::search
         /// constants take some away).
         void for_each_fanin(graph::VertexId v, const std::function<void(const Fanin &)> &fn) const;
 
+        const Exceptions &exceptions() const { return *exceptions_; }
+        const PathState &state(TagId id) const { return states_[tag(id).state]; }
+        /// @brief The tag of the arrivals with tag `id` once they are at `v` as
+        /// `rf`; no_tag when none gets there.
+        TagId next(TagId id, graph::VertexId v, int rf) const;
+
         static Tag tag(TagId id);
         static TagId id(const Tag &tag);
 
@@ -131,8 +149,10 @@ namespace sta::search
 
     private:
         friend class DataBuilder;
-        template <typename Fn>
-        void each_fanin(graph::VertexId v, Fn fn) const;
+        // `intern(state)` gives a state's number, or none for one unknown.
+        template <typename Intern, typename Fn>
+        void each_fanin(graph::VertexId v, Intern intern, Fn fn) const;
+        std::uint32_t find_state(const PathState &state) const;
 
         std::shared_ptr<const ClockArrivals> clocks_;
         std::vector<std::size_t> first_;
@@ -144,7 +164,13 @@ namespace sta::search
         {
             TagId tag;
             double v[2][2], reference[2][2], external[2][2];
+            // The worst without the reference, and its delay.
+            double bare[2][2], bare_external[2][2];
         };
+        std::shared_ptr<const Exceptions> exceptions_;
+        // Every state some arrival had; [0] is empty.
+        std::vector<PathState> states_{PathState{}};
+        std::map<PathState, std::uint32_t> state_numbers_{{PathState{}, 0u}};
         std::unordered_map<graph::VertexId, std::vector<Start>> starts_;
         std::size_t reached_ = 0;
     };

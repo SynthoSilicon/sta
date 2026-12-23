@@ -3,6 +3,7 @@
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <map>
@@ -107,6 +108,8 @@ namespace sta::search
         const ClockNetwork &network = clocks.network();
         const delaycalc::DelayCalc &delays = *clocks.delays_ptr();
         const graph::TimingGraph &graph = data.graph();
+        // A set_max_delay or set_min_delay also times ends without a clock.
+        const auto delayed = [&](int mm) { return data.exceptions().has_delays(mm); };
         for (std::uint32_t c : graph.checks_at(v))
         {
             const graph::CheckArc &arc = graph.checks()[c];
@@ -135,13 +138,23 @@ namespace sta::search
                                                 .value
                                           : unset;
                 }
+                const auto group_of = [&](int own)
+                {
+                    return type->kind == CheckKind::recovery || type->kind == CheckKind::removal ? async_group() : cell.is_clock_gate ? clock_gating_group() : own;
+                };
+                if (network.at(arc.related).empty() && delayed(mm))
+                {
+                    out.clock = -1;
+                    out.edge = 0;
+                    out.group = group_of(default_group());
+                    out.arrival = 0;
+                    fn(out);
+                }
                 for (const ClockNetwork::At &at : network.at(arc.related))
                 {
                     out.clock = at.clock;
                     out.point = at.point;
-                    out.group = type->kind == CheckKind::recovery || type->kind == CheckKind::removal ? async_group()
-                                : cell.is_clock_gate                                                  ? clock_gating_group()
-                                                                                                      : at.clock;
+                    out.group = group_of(at.clock);
                     for (int edge : {rise, fall})
                     {
                         out.edge = edge;
@@ -153,16 +166,28 @@ namespace sta::search
                 }
             }
         }
+        // An output port's transitions without an output delay.
+        const netlist::FlatPin &pin = graph.netlist().pins()[graph.vertices()[v].pin];
+        const bool port = data.exceptions().has_delays() && pin.is_port() && pin.loads() && graph.vertex(graph.vertices()[v].pin, false) == v;
+        double bare[2][2] = {{0, 0}, {0, 0}};
         for (auto it = std::ranges::lower_bound(outputs_, v, {}, &Output::vertex); it != outputs_.end() && it->vertex == v; ++it)
             for (int mm : {early, late})
-                if (mm == late ? in_.setup : in_.hold)
+            {
+                for (int rf : {rise, fall})
+                    if (is_set(it->value.v[mm][rf]))
+                        bare[mm][rf] = unset;
+                if ((mm == late ? in_.setup : in_.hold) && (it->clock >= 0 || delayed(mm)))
                     fn(Capture{.kind = CheckKind::output,
                                .mm = mm,
                                .clock = it->clock,
                                .edge = it->edge,
-                               .group = it->clock,
+                               .group = it->clock >= 0 ? it->clock : default_group(),
                                .arrival = it->reference[1 - mm],
                                .value = {it->value.v[mm][rise], it->value.v[mm][fall]}});
+            }
+        for (int mm : {early, late})
+            if (port && (mm == late ? in_.setup : in_.hold) && delayed(mm))
+                fn(Capture{.kind = CheckKind::output, .mm = mm, .clock = -1, .edge = 0, .group = default_group(), .arrival = 0, .value = {bare[mm][rise], bare[mm][fall]}});
     }
 
     template <typename Fn>
@@ -171,15 +196,18 @@ namespace sta::search
         const auto arrivals = in_.arrivals->at(v);
         if (arrivals.empty())
             return;
+        const Exceptions &exceptions = in_.arrivals->exceptions();
+        const std::vector<Clock> &clocks = in_.arrivals->clocks().network().clocks();
+        const auto period = [&](int clock) { return clocks[static_cast<std::size_t>(clock)].period; };
         each_capture(v,
                      [&](const Capture &c)
                      {
                          const int mm = c.mm;
                          for (std::size_t i = 0; i < arrivals.size(); ++i)
                          {
-                             // Data no clock launched is unconstrained.
                              const Tag tag = Arrivals::tag(arrivals[i].tag);
-                             if (tag.clock < 0)
+                             const bool clocked = tag.clock >= 0 && c.clock >= 0;
+                             if (!clocked && !exceptions.has_delays(mm))
                                  continue;
                              const Pair &pair = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, c.edge)]];
                              if (!pair.timed)
@@ -187,14 +215,41 @@ namespace sta::search
                              double uncertainty = pair.between[mm];
                              if (!is_set(uncertainty) && c.point >= 0 && !pin_uncertainty_[static_cast<std::size_t>(c.clock)].empty())
                                  uncertainty = pin_uncertainty_[static_cast<std::size_t>(c.clock)][static_cast<std::size_t>(c.point)].v[mm][c.edge];
-                             if (!is_set(uncertainty))
+                             if (!is_set(uncertainty) && c.clock >= 0)
                                  uncertainty = clock_uncertainty_[static_cast<std::size_t>(c.clock)].v[mm][c.edge];
-                             uncertainty = (is_set(uncertainty) ? uncertainty : 0.0) + pair.jitter[mm];
-                             const Relation &r = pair.relation;
+                             if (!is_set(uncertainty))
+                                 uncertainty = 0;
                              for (int rf : {rise, fall})
                              {
                                  if (!is_set(arrivals[i].v[mm][rf]) || !is_set(c.value[rf]))
                                      continue;
+                                 Effect effect;
+                                 if (!exceptions.empty())
+                                     effect = exceptions.effect(in_.arrivals->state(arrivals[i].tag), pair.exceptions, tag.clock, tag.edge, c.clock, c.edge, v, rf, mm);
+                                 // Without both clocks only a delay constrains the path.
+                                 if (!effect.timed || (!clocked && !effect.delay))
+                                     continue;
+                                 // The same paths have an arrival with the launching clock's
+                                 // latency and, where it may be needed, one without. A clock
+                                 // used as data keeps its own: it is the data.
+                                 const bool no_latency = effect.delay && effect.delay->ignore_clock_latency;
+                                 if (tag.no_latency != (no_latency && tag.clock >= 0 && !tag.clock_as_data))
+                                     continue;
+                                 Relation r = pair.relation;
+                                 double launch_edge = 0;
+                                 if (clocked)
+                                 {
+                                     r = moved(r, effect.multicycle, period(tag.clock), period(c.clock));
+                                     launch_edge = mm == late ? r.setup_launch : r.hold_launch;
+                                 }
+                                 if (effect.delay)
+                                 {
+                                     (mm == late ? r.setup : r.hold) = effect.delay->value;
+                                     launch_edge = tag.clock >= 0 ? clocks[static_cast<std::size_t>(tag.clock)].waveform[static_cast<std::size_t>(tag.edge)] : 0;
+                                 }
+                                 // The very same edge has no jitter against itself.
+                                 const bool same = mm == early && !effect.delay && clocked && tag.clock == c.clock && tag.edge == c.edge &&
+                                                   std::abs(r.hold) < 1e-6 * period(tag.clock);
                                  Check out{.kind = c.kind,
                                            .mm = mm,
                                            .endpoint = v,
@@ -205,20 +260,23 @@ namespace sta::search
                                            .clock_vertex = c.vertex,
                                            .clock_rf = c.rf,
                                            .check = c.check,
-                                           .group = c.group,
-                                           .launch_edge = mm == late ? r.setup_launch : r.hold_launch,
+                                           .group = effect.group >= 0 ? effect.group : c.group,
+                                           .launch_edge = launch_edge,
                                            .relation = mm == late ? r.setup : r.hold,
-                                           .clock_arrival = c.arrival,
-                                           .uncertainty = uncertainty,
+                                           .clock_arrival = no_latency ? 0.0 : c.arrival,
+                                           .uncertainty = uncertainty + (same ? 0.0 : pair.jitter[mm]),
                                            .value = c.value[rf],
-                                           .arrival = arrivals[i].v[mm][rf]};
+                                           .arrival = arrivals[i].v[mm][rf],
+                                           .no_latency = no_latency};
+                                 if (effect.delay)
+                                     out.delay = effect.delay->id;
                                  out.required = out.relation + out.clock_arrival;
                                  // An output delay is the time needed outside: before the edge
                                  // for setup, and (negative for a hold time) for hold.
                                  if (mm == late)
-                                     out.required -= out.value + uncertainty;
+                                     out.required -= out.value + out.uncertainty;
                                  else
-                                     out.required += (c.kind == CheckKind::output ? -out.value : out.value) + uncertainty;
+                                     out.required += (c.kind == CheckKind::output ? -out.value : out.value) + out.uncertainty;
                                  fn(i, out);
                              }
                          }
@@ -275,7 +333,6 @@ namespace sta::search
         std::set<std::pair<int, int>> unexpanded_;
         // What isn't checked, for STA-SRC-022.
         std::vector<std::string> left_out_;
-        std::size_t clockless_outputs_ = 0;
         std::size_t clockless_latches_ = 0;
 
         std::size_t count() const { return network_.clocks().size(); }
@@ -296,45 +353,24 @@ namespace sta::search
                     fn(*c, *d);
         }
 
-        // Exceptions and derates change the slack of the paths they name: with
-        // any not applied the numbers would be wrong.
+        // Constraints that change slack in a way STA doesn't have yet: the numbers
+        // would be wrong.
         Result<void> check_applied()
         {
-            std::map<std::string, std::size_t> counts;
-            std::size_t groups = 0;
-            each(le::ChangeKlass::StaException, [&](auto i, auto g) { return root_.get_sta_exception(le::StaExceptionId{i, g}); },
-                 [&](const sdc::CompiledConstraint &, const le::StaExceptionData &d)
-                 {
-                     switch (d.kind)
-                     {
-                     case le::StaExceptionKind::FALSE_PATH:
-                         ++counts["set_false_path"];
-                         break;
-                     case le::StaExceptionKind::MULTICYCLE:
-                         ++counts["set_multicycle_path"];
-                         break;
-                     case le::StaExceptionKind::MAX_DELAY:
-                         ++counts["set_max_delay"];
-                         break;
-                     case le::StaExceptionKind::MIN_DELAY:
-                         ++counts["set_min_delay"];
-                         break;
-                     case le::StaExceptionKind::GROUP_PATH:
-                         ++groups;
-                         break;
-                     }
-                 });
+            const Exceptions &exceptions = data_.exceptions();
+            std::string what = exceptions.unsupported();
             if (const std::size_t derates = sdc_.of(le::ChangeKlass::StaDerate).size())
-                counts["set_timing_derate"] = derates;
-            if (!counts.empty())
-            {
-                std::vector<std::string> names;
-                for (const auto &[name, n] : counts)
-                    names.push_back(std::format("{} ({})", name, n));
-                return fail("STA-SRC-019", std::format("slack isn't worked out: the mode has constraints STA doesn't apply yet, so it would be wrong: {}", listed(names)));
-            }
-            if (groups)
-                left_out_.push_back(std::format("group_path ({}; paths are in their capturing clock's group)", groups));
+                what += std::format("{}set_timing_derate ({})", what.empty() ? "" : ", ", derates);
+            if (!what.empty())
+                return fail("STA-SRC-019", std::format("slack isn't worked out: the mode has constraints STA doesn't apply yet, so it would be wrong: {}", what));
+            if (!exceptions.ignored().empty())
+                report("STA-SRC-027", util::Severity::warning,
+                       std::format("no path starts or ends at some objects of {} timing exception(s), which are ignored: {}", exceptions.ignored().size(),
+                                   listed(exceptions.ignored())));
+            if (!exceptions.unresolved().empty())
+                report("STA-SRC-011", util::Severity::warning,
+                       std::format("{}: some of its objects are no longer in the design, or are hierarchical pins in -from or -to, joined to another pin of their block, or driven on both sides",
+                                   listed(exceptions.unresolved())));
             return {};
         }
 
@@ -350,21 +386,20 @@ namespace sta::search
                 const auto found = io_clock(network_, *d);
                 if (!found)
                     return std::unexpected(found.error());
-                if (*found < 0)
-                {
-                    ++clockless_outputs_;
-                    continue;
-                }
                 // A clock without edges was reported (STA-SRC-001...003, 008).
-                if (!clock(*found).valid)
+                if (*found >= 0 && !clock(*found).valid)
                     continue;
                 Slacks::Output out{.vertex = graph::none, .clock = *found, .edge = d->clock_fall ? fall : rise};
                 for (int mm : {early, late})
                 {
-                    auto r = io_reference(clocks_, *d, out.clock, mm);
-                    if (!r)
-                        return std::unexpected(r.error());
-                    out.reference[mm] = *r;
+                    out.reference[mm] = 0;
+                    if (out.clock >= 0)
+                    {
+                        auto r = io_reference(clocks_, *d, out.clock, mm);
+                        if (!r)
+                            return std::unexpected(r.error());
+                        out.reference[mm] = *r;
+                    }
                     for (int rf : {rise, fall})
                         out.value.v[mm][rf] = applies(d->min_max, mm) && applies(d->rf, rf) ? d->value : unset;
                 }
@@ -390,7 +425,7 @@ namespace sta::search
         void make_pairs()
         {
             const std::size_t n = count();
-            out_.pair_of_.assign(4 * n * n, graph::none);
+            out_.pair_of_.assign(4 * (n + 1) * (n + 1), graph::none);
             apart_.assign(n * n, 0);
             jitter_.assign(n, {0, 0});
             out_.clock_uncertainty_.assign(n, {{{unset, unset}, {unset, unset}}});
@@ -520,13 +555,15 @@ namespace sta::search
                 return out_.pairs_[at].timed;
             at = static_cast<std::uint32_t>(out_.pairs_.size());
             Slacks::Pair &pair = out_.pairs_.emplace_back();
-            pair.timed = !apart_[static_cast<std::size_t>(from) * count() + static_cast<std::size_t>(to)];
+            pair.timed = from < 0 || to < 0 || !apart_[static_cast<std::size_t>(from) * count() + static_cast<std::size_t>(to)];
             if (!pair.timed)
                 return false;
+            pair.exceptions = data_.exceptions().between(from, from_edge, to, to_edge);
+            if (from < 0 || to < 0)
+                return true;
             pair.relation = relate(train(clock(from), from_edge), train(clock(to), to_edge), {}, out_.in_.edge_limit);
             if (!pair.relation.expanded)
                 unexpanded_.insert(std::minmax(from, to));
-            pair.between[early] = pair.between[late] = unset;
             for (const Between &b : between_)
                 if (b.from[2 * static_cast<std::size_t>(from) + static_cast<std::size_t>(from_edge)] &&
                     b.to[2 * static_cast<std::size_t>(to) + static_cast<std::size_t>(to_edge)])
@@ -536,10 +573,7 @@ namespace sta::search
             if (from == to)
             {
                 const auto &[cycle, duty] = jitter_[static_cast<std::size_t>(from)];
-                // The very same edge has no jitter against itself.
-                const bool same = std::abs(pair.relation.hold) < 1e-6 * clock(from).period;
-                pair.jitter[late] = from_edge == to_edge ? cycle : duty;
-                pair.jitter[early] = from_edge != to_edge ? duty : same ? 0.0 : cycle;
+                pair.jitter[early] = pair.jitter[late] = from_edge == to_edge ? cycle : duty;
             }
             return true;
         }
@@ -549,12 +583,15 @@ namespace sta::search
             const auto arrivals = data_.at(v);
             if (arrivals.empty())
                 return;
+            const bool delays = data_.exceptions().has_delays();
             auto capture = [&](int to, int edge)
             {
                 for (const Arrival &a : arrivals)
-                    if (const Tag tag = Arrivals::tag(a.tag); tag.clock >= 0)
+                    if (const Tag tag = Arrivals::tag(a.tag); tag.clock >= 0 || delays)
                         need(tag.clock, tag.edge, to, edge);
             };
+            if (delays)
+                capture(-1, 0);
             for (std::uint32_t c : graph_.checks_at(v))
                 if (const VertexId related = graph_.checks()[c].related; related != graph::none)
                     for (const ClockNetwork::At &at : network_.at(related))
@@ -562,7 +599,8 @@ namespace sta::search
                             for (int edge : {rise, fall})
                                 capture(at.clock, edge);
             for (auto it = std::ranges::lower_bound(out_.outputs_, v, {}, &Slacks::Output::vertex); it != out_.outputs_.end() && it->vertex == v; ++it)
-                capture(it->clock, it->edge);
+                if (it->clock >= 0)
+                    capture(it->clock, it->edge);
         }
 
         void report_unexpanded() const
@@ -633,10 +671,26 @@ namespace sta::search
             const ClockPoint &point = network_.points(at.clock)[static_cast<std::size_t>(at.point)];
             const Cases *ideal = data_.ideal_latency(edge.to);
             const Clock &c = clock(at.clock);
+            // The output when the enable opens it, whatever exceptions say of it.
+            auto launched = [&](int opens, int o)
+            {
+                double worst = unset;
+                graph_.for_each_in(edge.to,
+                                   [&](EdgeId enable)
+                                   {
+                                       if (graph_.edges()[enable].from != point.vertex || network_.edge_kind(enable) != ClockEdge::sequential)
+                                           return;
+                                       const double t = clocks_.arrival(at.clock, at.point, late, opens, opening) + clocks_.delays_ptr()->edge(enable).delay[late][opening][o] +
+                                                        (ideal ? (*ideal)[late][o] : 0.0);
+                                       if (is_set(t) && !(worst >= t))
+                                           worst = t;
+                                   });
+                return worst;
+            };
             for (const Arrival &a : data_.at(edge.from))
             {
                 const Tag tag = Arrivals::tag(a.tag);
-                if (tag.clock < 0)
+                if (tag.clock < 0 || tag.no_latency)
                     continue;
                 for (int closes : {rise, fall})
                 {
@@ -650,14 +704,23 @@ namespace sta::search
                         const EdgeTrain from = train(clock(tag.clock), tag.edge);
                         const double opened = opens == closes ? relate(from, train(c, closes), {}, out_.in_.edge_limit).setup
                                                               : opening_relation(from, train(c, closes), train(c, opens), out_.in_.edge_limit);
-                        const Arrival *launched = data_.find(edge.to, Arrivals::id({at.clock, opens, false}));
                         for (int i : {rise, fall})
+                        {
+                            // A multicycle gives the data other edges.
+                            double later = 0;
+                            if (const Exceptions &exceptions = data_.exceptions(); !exceptions.empty())
+                            {
+                                const auto &between = out_.pairs_[out_.pair_of_[out_.pair_index(tag.clock, tag.edge, at.clock, closes)]].exceptions;
+                                const Effect effect = exceptions.effect(data_.state(a.tag), between, tag.clock, tag.edge, at.clock, closes, edge.from, i, late);
+                                later = moved({}, effect.multicycle, clock(tag.clock).period, c.period).setup;
+                            }
                             for (int o : {rise, fall})
                             {
-                                const double through = a.v[late][i] + timing.delay[late][i][o] + (ideal ? (*ideal)[late][o] : 0.0) - opened;
-                                if (is_set(through) && !(launched && through <= launched->v[late][o]))
+                                const double through = a.v[late][i] + timing.delay[late][i][o] + (ideal ? (*ideal)[late][o] : 0.0) - opened - later;
+                                if (is_set(through) && !(through <= launched(opens, o)))
                                     return true;
                             }
+                        }
                     }
                 }
             }
@@ -715,18 +778,19 @@ namespace sta::search
                                     const delaycalc::EdgeTiming &timing = clocks_.delays_ptr()->edge(e);
                                     const Cases *ideal = data_.ideal_latency(to);
                                     for (std::size_t i = 0; i < arrivals.size(); ++i)
-                                    {
-                                        const Arrival *next = data_.find(to, arrivals[i].tag);
-                                        if (!next)
-                                            continue;
-                                        const Slacks::Value &there = out_.required_[data_.first(to) + static_cast<std::size_t>(next - data_.at(to).data())];
-                                        for (int mm : {early, late})
-                                            for (int in : {rise, fall})
-                                                if (is_set(arrivals[i].v[mm][in]))
-                                                    for (int out : {rise, fall})
+                                        for (int out : {rise, fall})
+                                        {
+                                            const TagId tag = data_.next(arrivals[i].tag, to, out);
+                                            const Arrival *next = tag == no_tag ? nullptr : data_.find(to, tag);
+                                            if (!next)
+                                                continue;
+                                            const Slacks::Value &there = out_.required_[data_.first(to) + static_cast<std::size_t>(next - data_.at(to).data())];
+                                            for (int mm : {early, late})
+                                                for (int in : {rise, fall})
+                                                    if (is_set(arrivals[i].v[mm][in]))
                                                         tighten(required[i].v[mm][in],
                                                                 there.v[mm][out] - timing.delay[mm][in][out] - (ideal ? (*ideal)[mm][out] : 0.0), mm);
-                                    }
+                                        }
                                 });
         }
 
@@ -754,8 +818,13 @@ namespace sta::search
             }
             if (others)
                 left_out_.push_back(std::format("library skew, no-change and non-sequential checks ({})", others));
-            if (clockless_outputs_)
-                left_out_.push_back(std::format("output delays without a clock ({})", clockless_outputs_));
+            // Those a set_max_delay or set_min_delay doesn't time.
+            std::set<VertexId> clockless;
+            for (const Slacks::Output &o : out_.outputs_)
+                if (o.clock < 0 && !std::ranges::binary_search(out_.endpoints_, o.vertex, {}, &EndpointSlack::endpoint))
+                    clockless.insert(o.vertex);
+            if (const std::size_t clockless_outputs = clockless.size())
+                left_out_.push_back(std::format("output delays without a clock ({})", clockless_outputs));
             if (clockless_latches_)
                 left_out_.push_back(std::format("latches no clock gets to ({})", clockless_latches_));
             if (!left_out_.empty())
@@ -832,6 +901,8 @@ namespace sta::search
             return "auto_clock_gating";
         if (group == default_group())
             return "auto_default";
+        if (group > default_group())
+            return in_.arrivals->exceptions().groups()[static_cast<std::size_t>(group - default_group() - 1)];
         return in_.arrivals->clocks().network().clocks()[static_cast<std::size_t>(group)].name;
     }
 

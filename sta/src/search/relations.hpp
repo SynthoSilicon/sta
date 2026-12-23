@@ -50,6 +50,10 @@ namespace sta::search
     /// @brief Both trains need a positive period and an edge of their kind.
     Relation relate(const EdgeTrain &launch, const EdgeTrain &capture, const Multicycle &multicycle, int edge_limit);
 
+    /// @brief What relate() gives with a multicycle, from what it gives without:
+    /// whole periods later or earlier are edges again, so only the distances move.
+    Relation moved(const Relation &relation, const Multicycle &multicycle, double launch_period, double capture_period);
+
     /// @brief For a latch, whose setup edge is its closing one: how long after
     /// the launch edge the opening edge before it comes, the smallest over the
     /// launch edges.

@@ -44,7 +44,7 @@ new setting covers. Unit tests use `tests/unit/sdc_fixture.hpp` (`SdcFixture`,
 SDC exceptions (STA-034): `StaException` with `StaExceptionPoint` children (made
 after the exception, `d.exception = id`); `sdc::point_sets` reads the point options in
 order (`ParsedArgs::all_of`), and `sdc::overrides`/`shape` (`src/sdc/exceptions.hpp`)
-are the priority rule path tracing must use.
+are the priority rule, which `search::Exceptions` applies.
 
 SDC writer and compiled constraints (STA-036): a new constraint class needs a writer in
 `src/sdc/writer.cpp` (the round-trip test lists one command per class: add yours), a
