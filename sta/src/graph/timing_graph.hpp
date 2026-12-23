@@ -205,9 +205,9 @@ namespace sta::graph
 
     /// @brief Binds every corner. `corners[c]` is corner c's link libraries in
     /// order; an empty list means the netlist's own binding. Arcs match
-    /// corner 0's by (from pin, to pin, timing_type, when, timing_sense); a
-    /// cell missing from a corner (STA-GRF-003) or an arc missing from its
-    /// cell (STA-GRF-004) disables the edges there, reported once per cell.
+    /// corner 0's by (from pin, to pin, timing_type, when, and for delay arcs
+    /// timing_sense); a cell missing from a corner (STA-GRF-003) or an arc
+    /// missing from its cell (STA-GRF-004) disables the edges there, reported once per cell.
     std::vector<CornerBinding> bind_corners(const TimingGraph &graph,
                                             const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages = nullptr);

@@ -2,11 +2,11 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,mode_arcs}_test.cpp"
+  - "sta/tests/unit/{arrivals,mode_arcs,relations,slacks}_test.cpp"
   - "sta/tests/unit/search_fixture.hpp"
 ---
 
-# Search: disabled arcs, clocks, arrivals
+# Search: disabled arcs, clocks, arrivals, slack
 
 Mode arcs (STA-061, plan §5.8.3): `engine->mode_graph(view, mode)` is what a mode's constants
 and `set_disable_timing` leave of the timing graph (`src/search/mode_arcs.hpp`):
@@ -27,3 +27,11 @@ generated waveform is worked out. In an SDC command, `context.graph()` is the ti
 Arrivals (STA-061): `engine->arrivals(view, scenario)` is the scenario's `search::Arrivals`:
 `at(vertex)` gives one `Arrival` per tag (clock, its edge, clock used as data), relative to
 the clock's edge like clock arrivals. Tests share `tests/unit/search_fixture.hpp`.
+
+Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Slacks`:
+`required()` beside each arrival, `slack(vertex, mm)`, `endpoints()` and `summary()` per path
+group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
+wrong number, when something STA doesn't apply yet would change it: whoever adds
+exceptions, derates or borrowing takes theirs out of `SlackBuilder::check_applied()` or
+`check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
+only in `relations.hpp`.

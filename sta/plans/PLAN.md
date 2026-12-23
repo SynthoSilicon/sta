@@ -1197,7 +1197,7 @@ How STA-020 builds it:
   - Latch D→Q edges are flagged.
 - **Per-corner arc binding.** Each corner binds each flat instance to its own LibCell.
   Arc sets are matched to corner 0's by key (`from`, `to`, `timing_type`, `when` text,
-  `timing_sense`). A missing arc in a corner disables the edge there, with
+  `timing_sense` for delay arcs). A missing arc in a corner disables the edge there, with
   `STA-GRF-004`.
 - **Storage.** CSR adjacency (in and out) plus an overflow list for incremental
   insertions and tombstones for deletions. It is compacted on a full rebuild or when the
@@ -1958,8 +1958,9 @@ and "Constants and disabled arcs"):
     `setup_rel = min over tL of (S(tL) − tL)`.
   - **Hold** (two checks, take the stricter): `H1 = max{tC ≤ tL} − tL` (the capture
     edge before the setup edge must not catch the new data), and `H2 = S(tL) − tL⁺`
-    with `tL⁺` the next launch edge (the next launch must not corrupt the setup capture).
-    `hold_rel = max over tL of max(H1, H2)`. For one clock and one edge type this gives
+    with `tL⁺` the next launch edge, where `tL⁺ ≥ S(tL)` (the next launch must not corrupt
+    the setup capture; a launch before that edge, from a faster clock, is the one it
+    catches). `hold_rel = max over tL of max(H1, H2)`. For one clock and one edge type this gives
     `setup = T`, `hold = 0`.
   - **Multicycle:** `-setup N` (default `-end`) moves the capture edge N−1 capture
     periods later (`-start` moves the launch edge earlier by launch periods). `-hold M`
@@ -1982,6 +1983,24 @@ and "Constants and disabled arcs"):
 - **Path groups:** one per capture clock; `auto_async`,
   `auto_clock_gating`, `auto_default` (unclocked); `group_path` groups (with
   `-weight`, recorded).
+
+How STA-062 builds it (`src/search/`; what users see is in `COMMANDS.md`, "How slack is
+worked out"):
+- **`relations.hpp`** has the edge arithmetic as pure functions, multicycles included, so
+  STA-063 only passes them in. The common period comes from the ratio of the periods, not
+  from an LCM of rounded numbers.
+- **`search::Slacks`** is per scenario, on top of `Arrivals`, and in the same frame: required times are
+  relative to the launching edge, one per kept arrival (tag, early/late, transition).
+  `for_each_check(vertex)` works out an endpoint's checks again with every number a report
+  shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
+  group are kept.
+- **Jitter** doesn't count for the hold check of an edge against itself.
+- **No wrong numbers:** until STA-063, STA-064 and STA-110, a mode with exceptions or derates,
+  or with data borrowing through a latch, gets an error instead of slack. A latch's setup edge is
+  the first closing edge after the launch; which cycle a same-phase latch pair belongs to is
+  STA-064's to settle, and always shows as borrowing until then.
+- Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
+  no-change checks (STA-065) are listed in a warning.
 
 #### 5.8.5 Exceptions engine (STA-063)
 
