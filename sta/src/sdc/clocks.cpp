@@ -659,19 +659,14 @@ namespace sta::sdc
                                       {.name = "-negative"},
                                       {.name = "-stop_propagation"},
                                       {.name = "-pulse", .type = ArgType::string},
-                                      {.name = "-clocks", .type = ArgType::objects},
-                                      {.name = "-clock", .type = ArgType::objects}},
+                                      {.name = "-clocks", .type = ArgType::objects}},
                             .positionals = {objects_arg("pins")},
                             .exclusive = {{"-positive", "-negative", "-stop_propagation", "-pulse"}}};
         table.add({.name = "set_sense", .spec = sense, .handler = set_sense});
-        // The older name; -clock for -clocks.
-        table.add({.name = "set_clock_sense",
-                   .spec = sense,
-                   .handler = [](const ParsedArgs &args, SdcContext &context) -> Result<std::string> {
-                       if (args.has("-clock") && !args.has("-clocks"))
-                           return fail("STA-SDC-039", "set_clock_sense: use -clocks (set_sense)");
-                       return set_sense(args, context);
-                   }});
+        // SDC 1.7 to 2.0's name for it, from before -type.
+        ArgSpec clock_sense = sense;
+        std::erase_if(clock_sense.flags, [](const FlagSpec &flag) { return flag.name == "-type"; });
+        table.add({.name = "set_clock_sense", .spec = clock_sense, .handler = set_sense});
         table.add({.name = "set_ideal_network",
                    .spec = {.flags = {{.name = "-no_propagate"}}, .positionals = {objects_arg("objects")}},
                    .handler = set_ideal_network});

@@ -161,14 +161,10 @@ TEST(SdcCommands, CurrentDesignAndInstance)
     EXPECT_EQ(*f.run("current_instance u_mid1@u_leaf"), "u_mid1/u_leaf");
 }
 
-TEST(SdcCommands, UnknownIgnoredAndSequence)
+TEST(SdcCommands, UnknownAndSequence)
 {
     SdcFixture f;
     EXPECT_EQ(f.run("create_widget -size 3").error().id, "STA-SDC-001");
-    ASSERT_TRUE(f.run("old_set_dont_touch [get_cells u1] true"));
-    ASSERT_EQ(f.log.counts().size(), 1u);
-    EXPECT_EQ(f.log.counts()[0].id, "STA-SDC-020");
-    EXPECT_EQ(f.log.counts()[0].first_source, "t.sdc:1");
     // Every constraint takes the mode's next sequence number.
     le::ext::WriteView view = f.session.write("seq");
     sta::sdc::SdcContext context(view, f.mode, f.netlist);

@@ -195,7 +195,12 @@ option newer than it warns (`STA-SDC-010`). Each constraint keeps its `file:line
 |---|---|
 | `-mode mode` | The mode to read into |
 | `-echo` | Print each SDC command as it runs |
-| `-continue_on_error` | Report a failing command (`STA-SDC-017`) and go on; the rest is kept |
+| `-continue_on_error` | Report an SDC command that fails (`STA-SDC-017`) and go on; the rest is kept. A command that isn't SDC's (`STA-SDC-001`) stops the file all the same |
+
+The file may use Tcl, and the commands and options of SDC 1.1 to 2.2 listed below, and nothing
+else. To change or delete constraints that have been read, use the generated `update_sta_*` and
+`delete_sta_*` commands; to search the design by its properties, Layout Engine's `get_*` commands
+with `-filter`.
 
 ### sta_sdc_eval
 
@@ -234,7 +239,7 @@ and a path group no `group_path` refers to any more.
 
 ### Objects
 
-The `get_*` and `all_*` commands return a collection: a Tcl list of LE tokens
+The `get_*` and `all_*` commands return a Tcl list of LE tokens
 (`instance:u1/u2`, `pin:u1/A`, `port:clk`, `net:n1`, `liberty_library:LIB`,
 `liberty_cell:LIB/CELL`, `liberty_pin:LIB/CELL/PIN`), so a result also works with
 LE's own commands (`get_properties`). Netlist objects come from the linked design
@@ -243,56 +248,32 @@ LE's own commands (`get_properties`). Netlist objects come from the linked desig
 | Command | |
 |---|---|
 | `get_cells ?options? ?patterns?` | Leaf and hierarchical instances |
-| `get_pins ?options? ?-leaf? ?patterns?` | Leaf pins (`u1/A`) and hierarchical instances' pins, or only leaf pins with `-leaf` |
+| `get_pins ?options? ?patterns?` | Leaf pins (`u1/A`) and hierarchical instances' pins |
 | `get_nets ?options? ?patterns?` | Net segments: a net at each level of hierarchy it crosses is a segment with its own name (`u_mid1/n1`) |
 | `get_ports ?options? ?patterns?` | The top design's ports (whatever the current instance) |
 | `get_libs`, `get_lib_cells`, `get_lib_pins` | Loaded libraries, `LIB/CELL` (or `CELL` in any library), `LIB/CELL/PIN` (or `CELL/PIN`) |
-| `all_inputs ?-exclude_clocks? ?-filter e?`, `all_outputs ?-filter e?` | Input (or output) and inout ports; `-exclude_clocks` leaves out ports a clock is defined on |
-| `all_registers ?-cells? ?-data_pins? ?-clock_pins? ?-async_pins? ?-output_pins? ?-level_sensitive? ?-edge_triggered? ?-master_slave? ?-clock c\|-rise_clock c\|-fall_clock c? ?-filter e?` | Leaf flip-flops and latches (not clock gates), all or those triggered by a clock (on its rising or falling edge: a rising-edge flop behind an inverter is a `-fall_clock` one), or their pins of a role: clock (a `clock` pin, or the related pin of an edge or check arc), data (constrained by setup or hold), asynchronous (preset, clear, recovery, removal) and outputs |
+| `all_inputs`, `all_outputs` | Input (or output) and inout ports |
+| `all_registers ?-cells? ?-data_pins? ?-clock_pins? ?-async_pins? ?-output_pins? ?-level_sensitive? ?-edge_triggered? ?-master_slave? ?-clock c\|-rise_clock c\|-fall_clock c?` | Leaf flip-flops and latches (not clock gates), all or those triggered by a clock (on its rising or falling edge: a rising-edge flop behind an inverter is a `-fall_clock` one), or their pins of a role: clock (a `clock` pin, or the related pin of an edge or check arc), data (constrained by setup or hold), asynchronous (preset, clear, recovery, removal) and outputs |
 
 Options of the `get_*` commands:
 
 | Option | |
 |---|---|
 | `patterns` | Names or globs; none means `*`. A pattern is a path from the current instance (`current_instance`), or from the top if it starts with the separator. A glob's `*` stays within one hierarchy level. A bus bit (`{d[3]}`) is found by its name first |
-| `-hierarchical` | Match against the name relative to every level below the current instance (`-hier u_ff` finds every `.../u_ff`) |
-| `-hsc sep` | The hierarchy separator for this command's patterns |
+| `-hierarchical` | Cells, pins and nets: match against the name relative to every level below the current instance (`-hier u_ff` finds every `.../u_ff`) |
+| `-hsc sep` | Cells, pins and nets: the hierarchy separator for this command's patterns |
 | `-regexp` | Patterns are regular expressions, anchored at both ends; they may cross levels |
 | `-nocase` | Case-insensitive |
-| `-of_objects objects` | Objects related to these instead of patterns: cells of pins or nets; pins of cells or nets; nets of cells, pins or ports; ports of nets; library cells of cells or library pins; library pins of pins or library cells; libraries of library cells |
-| `-exact` | Extension: no glob characters |
-| `-quiet` | Extension: no warning (`STA-SDC-028`) when nothing matches |
-| `-filter expr` | Extension: keep the objects for which `expr` holds (below) |
+| `-of_objects objects` | Cells, pins and nets: those related to these objects, instead of patterns: cells of pins or nets; pins of cells or nets; nets of cells, pins or ports |
 
-Only `-hierarchical`, `-hsc`, `-regexp`, `-nocase` and `-of_objects` are SDC 2.2's.
+A pattern that matches nothing warns (`STA-SDC-028`).
 Exact names (no glob, no `-regexp`, `-hierarchical` or `-nocase`) are hashed
 lookups.
-
-**Filters.** `expr := term ((&& | ||) term)*`, `term := !term | (expr) | attr op
-value`, with `op` one of `== != < <= > >= =~ !~`; `&&` binds tighter than `||`. An
-attribute may be written bare or after `@` or `.`; a value is a word or a `"quoted
-string"`. `=~` and `!~` match a glob; booleans compare with `true`/`false`/`1`/`0`.
-A comparison with an attribute that has no value is false, except `!=` and `!~`.
-An attribute the class doesn't have is error `STA-SDC-026`.
-
-| Class | Attributes (besides `full_name`, `name`, `object_class`) |
-|---|---|
-| cell | `ref_name` (cell or design name), `lib_cell`, `library`, `is_hierarchical`, `is_black_box`, `area`, `dont_use`, `is_sequential`, `is_register`, `is_latch`, `is_clock_gating`, `is_level_shifter`, `is_isolation_cell`, `is_retention_cell`, `is_always_on` |
-| pin | `direction` and `pin_direction` (`in`, `out`, `inout`, `internal`), `is_port`, `is_hierarchical`, `is_clock`, `lib_pin_name`, `cell_name`, `net_name` |
-| port | `direction`, `pin_direction`, `is_port`, `is_hierarchical`, `net_name` |
-| lib_cell | `area`, `library` and the cell flags above |
-| lib_pin | `direction`, `pin_direction`, `is_clock`, `library`, `lib_cell` |
 
 **Implicit objects.** A constraint's object argument may give names instead of
 tokens; each is looked up exactly, from the current instance, as a port, then a
 pin, a cell, a net, then a library object, keeping the classes the argument takes.
 A name of two classes uses the first and warns (`STA-SDC-024`).
-
-**Collections.** `old_size c`, `old_foreach var c body`,
-`old_add ?-unique? c objects`, `old_subtract c objects`,
-`old_copy c`, `old_index c i`, `old_name c` and
-`old_query c` (full names, with the mode's separator), `old_property ?-quiet?
-c attr` (one value per object) and `old_filter c expr`.
 
 ### Clocks
 
@@ -312,15 +293,15 @@ under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 | `set_clock_transition` | `-rise`, `-fall`, `-min`, `-max`, transition (not negative), clocks |
 | `set_propagated_clock` | clocks, pins, ports |
 | `set_clock_groups` | one of `-asynchronous`, `-logically_exclusive`, `-physically_exclusive`; `-group clocks` (repeated); `-allow_paths` (with `-asynchronous`); `-name` (else `clock_groups_<sequence>`; the same name replaces); `-comment` |
-| `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data` (`data` only with `-stop_propagation`, `STA-SDC-039`); `-clocks clocks`; pins. `set_clock_sense` is the older name |
+| `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data` (`data` only with `-stop_propagation`, `STA-SDC-039`); `-clocks clocks`; pins. `set_clock_sense` is SDC 1.7 to 2.0's name for it, without `-type` |
 | `set_ideal_network` | `-no_propagate`, pins, ports, nets |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
 | `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
 | `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
 | `set_max_time_borrow` | value, objects (clocks, pins, cells) |
 | `set_clock_jitter` | 2.2: `-clock clocks`, `-cycle c` and/or `-duty_cycle d`; later settings for the same clocks merge |
-| `get_clocks` | `-regexp`, `-nocase`, `-exact`, `-quiet`, `-filter` (attributes `period`, in the mode's units, `is_generated`, `is_virtual`), patterns, or `-of_objects` (extension): the clocks that reach these pins, ports or nets, or the clock pins of these cells |
-| `all_clocks` | `-filter` |
+| `get_clocks` | `-regexp`, `-nocase`, patterns |
+| `all_clocks` | |
 
 #### Where clocks go
 
@@ -573,14 +554,10 @@ replaces an earlier one.
 
 | Command | Options and STA's choices |
 |---|---|
-| `set_false_path` | `-setup`, `-hold`, `-rise`, `-fall`, `-comment`, `-reset_path` |
-| `set_multicycle_path` | multiplier (an integer); `-setup`, `-hold`, `-start`, `-end`, `-rise`, `-fall`, `-comment`, `-reset_path` |
-| `set_max_delay`, `set_min_delay` | delay; `-rise`, `-fall`, `-ignore_clock_latency`, `-comment`, `-reset_path`, `-probe` (2.2; recorded, not applied: `STA-SDC-045`). A max delay is a setup check, a min delay a hold check |
-| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-critical_range` (default 0), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` or `-critical_range` changes it. Points put in another group move there. Names starting `**` are STA's own |
-| `reset_path` (extension) | the point options, `-setup`, `-hold`, `-rise`, `-fall`: removes the exceptions (not group paths) whose point sets equal the ones given, role by role; a role not given matches anything. With `-setup` or `-hold`, an exception for both checks keeps the other. Returns how many it changed |
-
-`-reset_path` (an extension) runs `reset_path` with the new exception's points (and
-its check, for max/min delay) before storing it.
+| `set_false_path` | `-setup`, `-hold`, `-rise`, `-fall`, `-comment` |
+| `set_multicycle_path` | multiplier (an integer); `-setup`, `-hold`, `-start`, `-end`, `-rise`, `-fall`, `-comment` |
+| `set_max_delay`, `set_min_delay` | delay; `-rise`, `-fall`, `-ignore_clock_latency`, `-comment`, `-probe` (2.2; recorded, not applied: `STA-SDC-045`). A max delay is a setup check, a min delay a hold check |
+| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` changes it. Points put in another group move there. Names starting `**` are STA's own |
 
 **Priority** (STA's rule; SDC has none): false path
 over max/min delay over multicycle; group paths are separate. Within a kind the more
@@ -635,37 +612,6 @@ Library object names are checked against the loaded libraries when any are loade
 | `set_max_dynamic_power`, `set_max_leakage_power` | power, optional unit (`GW` … `aW`; none: the mode's power unit) |
 | `set_max_area` | area (library area units) |
 | `set_min_porosity` | dropped from SDC 2.2: accepted and ignored (`STA-SDC-054`) |
-
-### Removing constraints
-
-Each takes the named objects (all, when none are named) out of the mode's matching
-constraints: a constraint on other objects too keeps those; one left with none is
-deleted. `-rise`/`-fall`/`-min`/`-max` remove only those cases. Each returns how many
-constraint objects it changed. The generated `delete_sta_*` commands delete whole
-objects, with the same effect on timing.
-
-| Command | Options and STA's choices |
-|---|---|
-| `old_undo_clock`, `old_undo_generated_clock` | clocks or `-all` (`STA-SDC-006` with neither); the second only removes generated clocks. Constraints naming the clock keep the name |
-| `old_undo_clock_latency` | objects; `-source` (only source latencies; without it, only network latencies), `-clock clocks` |
-| `old_undo_clock_uncertainty` | objects, or `-from`/`-to` clocks (the inter-clock form, matched exactly); `-setup`, `-hold` |
-| `old_undo_clock_transition`, `old_undo_propagated_clock`, `old_undo_case_analysis`, `old_undo_ideal_network`, `old_undo_driving_cell` | objects |
-| `old_undo_clock_gating_check` | objects (none: all of them) |
-| `old_undo_clock_groups` | `-name names` or `-all`; `-asynchronous`, `-logically_exclusive`, `-physically_exclusive` |
-| `old_undo_input_delay`, `old_undo_output_delay` | ports or pins; `-clock`, `-clock_fall`, `-level_sensitive`, `-rise`, `-fall`, `-min`, `-max` |
-| `old_undo_disable_timing` | objects; `-from`, `-to` (must equal the setting's) |
-| `old_undo_data_check` | `-from`/`-to` pins (and `-rise_`/`-fall_` forms), `-setup`, `-hold`, `-clock`: removes the data checks they match |
-| `old_undo_timing_derate` | every derate of the mode |
-| `reset_path` | see Timing exceptions |
-
-Synthesis-only commands are accepted with any arguments, reported once each as
-`STA-SDC-020` and ignored: `old_set_dont_touch`, `old_set_dont_touch_network`,
-`old_set_dont_use`, `old_set_ideal_net`, `old_set_fix_hold`, `old_set_fix_multiple_port_nets`,
-`old_set_critical_range`, `old_set_cost_priority`, `old_set_flatten`, `old_set_ungroup`,
-`old_set_structure`, `old_set_boundary_optimization`, `old_set_auto_disable_drc_nets`,
-`old_set_size_only`, `old_set_prefer`, `old_set_dont_retime`, `old_set_compile_directives`,
-`old_set_max_net_length`, `old_set_local_link_library`. Any other unknown command is error
-`STA-SDC-001`.
 
 ## Reports
 

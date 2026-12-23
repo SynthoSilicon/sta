@@ -960,7 +960,7 @@ TEST(Exceptions, FollowsEachDependency)
                 const auto points = view.root().get_sta_exception_points(*std::prev(view.root().get_sta_mode_exceptions(f.mode).end()));
                 ASSERT_TRUE(view.delete_sta_exception_point(*points.begin()));
             });
-    follows("a reset", sdc("reset_path -to [get_pins r3/D]"));
+    follows("no exception", [&] { STA_DELETE(f, exception, exceptions, all_objects); });
     follows("the clocks", sdc("create_clock -name other -period 0.5 [get_ports cb]"));
     f.undo();
     f.sdc({"set_multicycle_path 2 -hold -to [get_pins r3/D]"});
@@ -1011,8 +1011,8 @@ TEST(Exceptions, FollowsEachDependency)
     // Where data starts without an input delay.
     // (A delay short enough for its paths to be the worst.)
     f.sdc({"set_max_delay 0.01 -from [get_ports b]"});
-    follows("an input delay", sdc("old_undo_input_delay [get_ports b]"));
-    follows("an output delay", sdc("old_undo_output_delay [get_ports y]"));
+    follows("an input delay", [&] { STA_DELETE(f, io_delay, io_delays, on("b")); });
+    follows("an output delay", [&] { STA_DELETE(f, io_delay, io_delays, on("y")); });
     follows("clock groups", sdc("set_clock_groups -asynchronous -group clk -group slow"));
     f.undo();
 

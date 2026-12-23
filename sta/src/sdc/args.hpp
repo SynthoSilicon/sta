@@ -35,8 +35,6 @@ namespace sta::sdc
         bool repeatable = false;
         /// @brief The SDC version that added it ("2.2"); empty for any.
         std::string since;
-        /// @brief Not in SDC: a tool extension real files use (COMMANDS.md marks it).
-        bool extension = false;
     };
 
     struct PositionalSpec

@@ -1,6 +1,5 @@
 // SDC's general commands (plan §5.4.5, STA-030): set_units,
-// set_hierarchy_separator, current_design, current_instance, and the
-// synthesis-only commands accepted and ignored.
+// set_hierarchy_separator, current_design and current_instance.
 
 #include "model/mode.hpp"
 #include "sdc/command_table.hpp"
@@ -136,15 +135,6 @@ namespace sta::sdc
                 return updated;
             return path;
         }
-
-        // Synthesis and implementation commands real SDC files carry: they
-        // don't affect timing, so they're accepted and ignored.
-        constexpr const char *synthesis_only[] = {
-            "old_set_dont_touch",       "old_set_dont_touch_network", "old_set_dont_use",        "old_set_ideal_net",       "old_set_fix_hold",
-            "old_set_fix_multiple_port_nets", "old_set_critical_range", "old_set_cost_priority",  "old_set_flatten",         "old_set_ungroup",
-            "old_set_structure",        "old_set_boundary_optimization", "old_set_auto_disable_drc_nets", "old_set_size_only", "old_set_prefer",
-            "old_set_dont_retime",      "old_set_compile_directives", "old_set_max_net_length",  "old_set_local_link_library",
-        };
     }
 
     void register_general(CommandTable &table)
@@ -162,7 +152,5 @@ namespace sta::sdc
                    .handler = set_hierarchy_separator});
         table.add({.name = "current_design", .spec = {.positionals = {{.name = "design"}}}, .handler = current_design});
         table.add({.name = "current_instance", .spec = {.positionals = {{.name = "instance"}}}, .handler = current_instance});
-        for (const char *name : synthesis_only)
-            table.add({.name = name, .ignored = true});
     }
 }

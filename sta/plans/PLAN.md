@@ -366,7 +366,7 @@ Rules:
   is kept for input fields that make sense to edit (`update_sta_clock $c -period 2.0`
   is the same change as re-running `create_clock`), with STA's update check (LE-6)
   refusing what the SDC command would refuse. Result and imported fields are read-only
-  (LE-6). Generated `delete_` is kept: `delete_sta_clock` is `old_undo_clock`.
+  (LE-6). Generated `delete_` is kept: `delete_sta_clock` deletes a clock.
 - Session-managed classes (LE-6) are never children of undoable classes or of core
   classes, because a recorded delete of the parent would cascade into them and undo
   would restore them. They **reference** core objects instead. A reference to a deleted
@@ -758,10 +758,10 @@ Measured so far (Release build, x86_64 under WSL2):
 - Commands that make objects return their tokens (`liberty_read` its libraries,
   `sta_update_timing` its snapshot). A new way to read a value is a property or a class,
   never a new command.
-- A collection is a Tcl list of tokens. `old_size`, `old_foreach`,
-  `old_name`, `old_add`, `old_subtract`,
-  `old_filter`, `old_query` and `old_property` exist inside the SDC
-  interpreter for compatibility. Very large collections are a known cost (RES-12).
+- What an SDC query returns is a Tcl list of tokens, which Tcl's own list commands and
+  LE's `get_properties` take. Very large ones are a known cost (RES-12).
+- Outside SDC, names, options and report layouts are STA's own, never another timing
+  tool's.
 
 ---
 
@@ -1262,8 +1262,8 @@ SDC is Tcl, and LE already owns `get_pins`, `get_nets` and `get_ports`. So:
    mode's interpreter (a `.gz` file is decompressed first, as other SDC readers do). It is one LE command, so the whole file is **one undo step**, and
    each SDC command's `WriteView` joins that step. On error, it reports the file and
    line from `-errorinfo` and fails, and LE rolls the whole file back (all or nothing).
-   With `-continue_on_error`, failing commands are reported and skipped and the rest is
-   kept. `sta_sdc_eval ?-mode m? script` runs a script there interactively, one undo
+   With `-continue_on_error`, SDC commands that fail are reported and skipped and the
+   rest is kept; a command that isn't SDC's always stops the file. `sta_sdc_eval ?-mode m? script` runs a script there interactively, one undo
    step per call.
    The flat netlist is linked before the step opens, so SDC object queries never need
    an LE view while the write is open.
@@ -1271,11 +1271,9 @@ SDC is Tcl, and LE already owns `get_pins`, `get_nets` and `get_ports`. So:
 
 How STA-030 builds it:
 - `src/sdc/`: `args` (the parser), `command_table` (`CommandTable`, `SdcContext`,
-  `exec`, `sdc_commands()`), `general` (the general commands and the
-  synthesis-only list). Message ids STA-SDC-001…020 (`MESSAGES.md`).
+  `exec`, `sdc_commands()`), `general` (the general commands). Message ids STA-SDC-001…020 (`MESSAGES.md`).
 - The interpreters are `sta_sdc_<mode>`; an unknown command is routed through the
-  table too (`unknown` is an alias), so `-continue_on_error` skips it like any
-  failing command. The dispatcher passes the file's `sdc_version` with each command,
+  table too (`unknown` is an alias), for its error with the file and line. The dispatcher passes the file's `sdc_version` with each command,
   so the option-version warning applies from the line that sets it.
 - `StaMode` keeps the units as SI scales, `hierarchy_separator`, `current_design`
   (a Design reference), `current_instance` (a full name with `/`), `sdc_version`,
@@ -1299,15 +1297,12 @@ How STA-030 builds it:
 
 - Commands: `get_cells`, `get_pins`, `get_ports`, `get_nets`, `get_clocks`, `get_libs`,
   `get_lib_cells`, `get_lib_pins`, `all_inputs`, `all_outputs`, `all_clocks`,
-  `all_registers`, `current_design`, `current_instance`. Options: `-hierarchical`,
-  `-hsc`, `-regexp`, `-nocase`, `-exact`, `-of_objects`, `-filter`, `-quiet`, `-leaf`
-  (pins), `-level_sensitive`, `-edge_triggered`, `-clock`,
+  `all_registers`, `current_design`, `current_instance`. Options, SDC's only:
+  `-hierarchical`, `-hsc`, `-regexp`, `-nocase` and `-of_objects` (cells, nets, pins)
+  on the `get_*` commands; `-level_sensitive`, `-edge_triggered`, `-clock`,
   `-rise_clock`/`-fall_clock`, `-cells`, `-data_pins`, `-clock_pins`,
-  `-slave_clock_pins`, `-async_pins`, `-output_pins`, `-master_slave`,
-  `-no_hierarchy`. SDC 2.2 itself defines only `-hierarchical`, `-hsc`, `-regexp`,
-  `-nocase` and `-of_objects` (cells, nets, pins) on the `get_*` commands, and the
-  options listed for `all_*`; `-filter`, `-quiet`, `-exact` and `-leaf` are extensions
-  real files use, listed as such in `COMMANDS.md`.
+  `-slave_clock_pins`, `-async_pins`, `-output_pins`, `-master_slave` and
+  `-no_hierarchy` on the `all_*` ones.
 - A `get_*` command with no pattern means `*`. Bus bits use Verilog names in braces
   (`{d[3]}`). Hierarchy separators may be `/` (default), `@`, `^`, `#`, `.` or `|`, set
   by `set_hierarchy_separator` or per command by `-hsc`.
@@ -1319,37 +1314,20 @@ How STA-030 builds it:
 - `-hierarchical` matches the pattern against each object's name relative to every
   hierarchy level, as in the SDC spec. Without it, a pattern is a path from
   `current_instance`.
-- `-filter` grammar: `expr := term ((&& | ||) term)*`, `term := !term | (expr) |
-  attr op value`, with `op ∈ {==, !=, <, <=, >, >=, =~, !~}`. Attributes per class:
-  `full_name`, `name`, `ref_name`, `lib_cell`, `is_hierarchical`, `is_sequential`,
-  `is_clock_gating`, `direction`, `is_clock`, `is_port`, `period`, `area`,
-  `dont_use`, `pin_direction`, `is_register`, `is_level_shifter`,
-  `is_isolation_cell`. `old_property` returns the same set. Each attribute maps to an
-  LE property or an STA computed property (§3.5.3), so `old_property` and
-  `get_properties` always agree.
 
 How STA-031 builds it:
 - `src/sdc/objects`: `ObjectRef` (a leaf or hierarchical cell, a leaf or
   hierarchical pin, a port, a net segment, a library, library cell or library pin,
   as indices into the linked netlist and the compiled libraries), `token`/`resolve`
   to and from LE tokens, `objects()` for constraint arguments (tokens or implicit
-  names), `attribute()`. `src/sdc/filter` is the grammar.
+  names).
 - A net is returned per segment (its name at each level), so `get_nets -hier n1`
   finds every level's `n1`; constraints map a segment to its flat net.
 - A glob's `*` stays within one hierarchy level unless `-hierarchical`; `-regexp`
   may cross levels. `get_ports` always means the top's ports.
-- Moved to STA-032, which makes clocks: `get_clocks`, `all_clocks`, the `period`
-  attribute, `all_inputs -exclude_clocks` and `all_registers -clock/-rise_clock/
-  -fall_clock`. Not done: `all_registers -slave_clock_pins` and `-no_hierarchy`
+- Moved to STA-032, which makes clocks: `get_clocks`, `all_clocks` and
+  `all_registers -clock/-rise_clock/-fall_clock`. Not done: `all_registers -slave_clock_pins` and `-no_hierarchy`
   (no test library has master-slave cells; add with one).
-- The attributes are computed from the netlist and libraries. `full_name` and `name`
-  equal LE's properties; the LE computed properties for STA's own attributes
-  (`liberty_cell` and so on) come with STA-073, as §3.5.3 schedules.
-- Collection commands that need no STA data (`old_size`,
-  `old_foreach`, `old_add`, `old_subtract`,
-  `old_copy`, `old_index`) are Tcl procs in each mode's interpreter;
-  `old_name`, `old_query`, `old_property` and `old_filter` are
-  table commands.
 - Measured (AES_1, 16.5k instances, Nangate45): an exact `get_cells` or `get_ports`
   takes about 10 µs, token formatting included.
 
@@ -1366,9 +1344,8 @@ How STA-032 builds the clock group:
   of a child class would collide with the parent's (`get_sta_clock_groups`).
 - A generated clock's period and waveform are derived when it is made if its master
   is known; STA-060 derives them again when compiling (the master may change).
-- `get_clocks`, `all_clocks`, the `period` attribute and `all_inputs -exclude_clocks` are
-  here; `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock`
-  need clock propagation and move to STA-060.
+- `get_clocks` and `all_clocks` are here; `all_registers -clock/-rise_clock/-fall_clock`
+  needs clock propagation and moves to STA-060.
 
 How STA-033 builds the I/O and environment group (`src/sdc/io.cpp`,
 `src/sdc/constraint_util.hpp`), and the choices SDC leaves to tools (RES-01):
@@ -1423,10 +1400,12 @@ accumulate (`-add_delay`, `-add` clocks, exceptions) add objects.
 #### 5.4.5 Command coverage
 
 All SDC 2.2 commands (the June 2024 version, which adds `set_clock_jitter` and a few
-options to 2.1), plus the common tool extensions that real SDC files contain. Tcl
-built-ins (`set`, `expr`, `list`, …) come from the interpreter. Each command's option
-list follows SDC 2.2's syntax appendix; any option beyond it is an STA extension,
-marked in `COMMANDS.md`.
+options to 2.1), and nothing else: no command or option that SDC doesn't define.
+A script written for another tool's own commands isn't SDC and isn't read. Tcl built-ins
+(`set`, `expr`, `list`, …) come from the interpreter. Each command's option list follows
+SDC 2.2's syntax appendix and earlier versions'; `SdcOnly.CommandsAndOptions` compares the
+command table with a fixed list of both, and says which of SDC's options STA doesn't
+take yet.
 
 `sdc_version` is a Tcl variable (`set sdc_version 2.2`), not a command: the reader
 checks it after the file (1.1 to 2.2 accepted; absent means 2.2) and rejects options
@@ -1435,15 +1414,15 @@ newer than the declared version with a warning.
 | Group | Commands | Issue |
 |---|---|---|
 | General | the `sdc_version` variable, `set_units`, `set_hierarchy_separator`, `current_design`, `current_instance` | STA-030 |
-| Objects | `get_*`, `all_*` (above), collection compatibility commands (§4.9) | STA-031 |
-| Clocks | `create_clock`, `create_generated_clock`, `set_clock_latency`, `set_clock_uncertainty`, `set_clock_transition`, `set_propagated_clock`, `set_clock_groups`, `set_sense`, `set_clock_sense` (deprecated alias), `set_ideal_latency`, `set_ideal_network`, `set_ideal_transition`, `set_clock_gating_check`, `set_max_time_borrow`, `set_min_pulse_width`, `set_clock_jitter` (2.2: `-clock`, `-cycle`, `-duty_cycle`); `create_generated_clock -preinvert` (2.2) | STA-032 |
+| Objects | `get_*`, `all_*` (above) | STA-031 |
+| Clocks | `create_clock`, `create_generated_clock`, `set_clock_latency`, `set_clock_uncertainty`, `set_clock_transition`, `set_propagated_clock`, `set_clock_groups`, `set_sense`, `set_clock_sense` (its name in SDC 1.7 to 2.0), `set_ideal_latency`, `set_ideal_network`, `set_ideal_transition`, `set_clock_gating_check`, `set_max_time_borrow`, `set_min_pulse_width`, `set_clock_jitter` (2.2: `-clock`, `-cycle`, `-duty_cycle`); `create_generated_clock -preinvert` (2.2) | STA-032 |
 | I/O and environment | `set_input_delay`, `set_output_delay`, `set_load`, `set_driving_cell`, `set_drive`, `set_input_transition`, `set_fanout_load`, `set_port_fanout_number`, `set_resistance`, `set_max_transition`, `set_max_capacitance`, `set_min_capacitance`, `set_max_fanout`, `set_case_analysis`, `set_logic_zero`, `set_logic_one`, `set_logic_dc`, `set_disable_timing`, `set_data_check`, `set_timing_derate`; 2.2 adds `set_load -rise/-fall` and `set_max_capacitance -clock_path/-data_path` | STA-033 |
-| Exceptions | `set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay`, `group_path` (all `-from/-rise_from/-fall_from/-to/-rise_to/-fall_to/-through/-rise_through/-fall_through`, `-setup/-hold`, `-start/-end`, `-rise/-fall`, `-ignore_clock_latency`, `-comment`; 2.2's `-probe` on `set_max_delay`/`set_min_delay`; `-reset_path` as an extension) | STA-034 |
+| Exceptions | `set_false_path`, `set_multicycle_path`, `set_max_delay`, `set_min_delay`, `group_path` (all `-from/-rise_from/-fall_from/-to/-rise_to/-fall_to/-through/-rise_through/-fall_through`, `-setup/-hold`, `-start/-end`, `-rise/-fall`, `-ignore_clock_latency`, `-comment`; 2.2's `-probe` on `set_max_delay`/`set_min_delay`) | STA-034 |
 | Operating conditions, multi-voltage, power, area | `set_operating_conditions`, `set_wire_load_model`, `set_wire_load_mode`, `set_wire_load_min_block_size`, `set_wire_load_selection_group`, `set_voltage`, `create_voltage_area`, `set_level_shifter_strategy`, `set_level_shifter_threshold`, `set_max_dynamic_power`, `set_max_leakage_power`, `set_max_area`; `set_min_porosity` (dropped from SDC 2.2; accepted and ignored with an info message) | STA-035 |
-| Editing (delete or update constraint objects; the generated `delete_sta_*s` do the same) | `old_undo_clock`, `old_undo_generated_clock`, `old_undo_clock_latency`, `old_undo_clock_uncertainty`, `old_undo_clock_transition`, `old_undo_propagated_clock`, `old_undo_clock_groups`, `old_undo_input_delay`, `old_undo_output_delay`, `reset_path`, `old_undo_case_analysis`, `old_undo_disable_timing`, `old_undo_ideal_network`, `old_undo_data_check`, `old_undo_timing_derate`, `old_undo_driving_cell`, `old_undo_clock_gating_check` | STA-036 |
-| Synthesis-only | `old_set_dont_touch`, `old_set_dont_use`, `old_set_ideal_net`… accepted with an info message and ignored (a list in STA-030) | STA-030 |
 
-Anything else is an error (or a warning with `-continue_on_error`).
+Constraints are edited and deleted with the generated `update_sta_*` and `delete_sta_*`.
+
+Anything else is an error, also with `-continue_on_error`.
 
 **What SDC 2.2 leaves to tools (RES-01).** The specification lists commands and options
 only; it defines no timing semantics. STA's choices are therefore its own, documented
@@ -1468,20 +1447,18 @@ in `COMMANDS.md`, and compared with OpenSTA's results as an external program (§
 - **Priority** (STA's choice; SDC doesn't define one) between exceptions of different
   types: false path > max/min delay > multicycle (group_path is orthogonal). Within one type, the more specific wins, scored
   by from-pin (16) + to-pin (8) + through (4) + from-clock (2) + to-clock (1). Ties go to
-  the later command. `-reset_path` and `reset_path` (extensions) remove matching
-  exceptions.
+  the later command.
 - Exceptions are compiled per mode into: (a) startpoint-matched states, (b) `through`
   state machines keyed by pin, (c) endpoint matchers.
 - How STA-034 builds it (`src/sdc/exceptions.{hpp,cpp}`): `StaException` uses the
   shared enums (`setup_hold`, `rf`) rather than four booleans, and holds `multiplier`
   (multicycle), `value` (max/min delay), `group`/`default_group` (group_path) and
-  `probe`/`reset_path`. Its `points` children keep each set's role, `through_index`
+  `probe`. Its `points` children keep each set's role, `through_index`
   and rf. An exception of the same kind, checks, rf and points replaces the earlier one;
   a group_path on the same points replaces any other (a path is in one group).
-  `group_path -name` makes a `StaPathGroup` (weight 1, critical range 0) on first use.
-  `reset_path` (here, not STA-036) removes exceptions whose given point sets are equal
-  role by role, narrows a both-checks exception with `-setup`/`-hold`, and never
-  touches group paths. `kind_priority`, `specificity`, `overrides` and `shape` are the
+  `group_path -name` makes a `StaPathGroup` (weight 1) on first use. The schema's
+  `reset_path` and `critical_range` fields are left from options SDC doesn't have; nothing
+  sets, uses or writes them, and the next schema version drops them. `kind_priority`, `specificity`, `overrides` and `shape` are the
   priority rule for STA-063.
 
 How STA-035 builds the conditions group (`src/sdc/conditions.cpp`): the six classes of
@@ -1509,9 +1486,6 @@ How STA-036 builds it:
   ISPD22 SDCs (`tests/tcl/sdc_bench_test.tcl`, with `STA_BENCH_DATA`). Reading real
   SDC showed that collections arrive nested (`[list [get_ports a] …]`): object
   arguments are flattened as Tcl lists.
-- **Removing** (`src/sdc/remove.cpp`): the remove/reset commands take objects out of
-  constraints and keep the rest (and, with `-rise`/`-fall`/`-min`/`-max`, the other
-  cases); `reset_path` is STA-034's.
 - **Compiled constraints** (`src/sdc/compiled.{hpp,cpp}`): `CompiledSdc` holds each
   constraint object's targets as flat netlist indices (exception and data-check points
   too) and the clock table. `Engine::compiled_sdc(view, mode)` patches it from the
@@ -1918,7 +1892,7 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
 - An ideal master gives a generated clock its source latency plus its network latency where
   it enters the divider, and no cell delays; the generated clock's own latencies are added to
   that (0.5 on every clock gives 0.5 on the master's registers and 1.0 on a divided
-  clock's). SDC doesn't settle this: it is STA's choice, to be verified against another timer.
+  clock's). SDC doesn't settle this: it is STA's choice.
 - Several possible masters without `-master_clock` are an error: from the command when they are
   defined on the `-source` pin, else from propagation (a later command can change which clocks get
   there). A generated clock on the source of one with another master needs `-add`.
@@ -1926,7 +1900,7 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   by whether the enable at 0 or at 1 holds the output for every value of the others;
   the checks are STA-065's, which must drop enables that case analysis makes constant.
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
-- `get_clocks -of_objects` and `all_registers -clock/-rise_clock/-fall_clock` build a
+- `all_registers -clock/-rise_clock/-fall_clock` builds a
   network from the constraints as they stand, on the engine's timing graph.
 - Case analysis and disabled arcs come first (§5.8.3's `ModeArcs`). Left to others: `-dynamic`
   latency (STA-066).
@@ -1972,7 +1946,7 @@ and "Constants and disabled arcs"):
 - An input delay that can't be placed in time (no such clock, a reference pin its clock
   doesn't reach) is an error, not a delay from 0. `-reference_pin` doesn't add latencies.
 - `set_ideal_latency` counts for data arrivals at its pin on ideal nets. SDC doesn't say
-  more: STA's choice, to be verified against another timer.
+  more: STA's choice.
 - Latch D→Q waits for STA-064: until then paths through an open latch are missing, which
   STA-062 must say wherever it reports slack in a design with latches.
 
@@ -2063,13 +2037,13 @@ How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `
 - **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too.
 - **Hierarchy:** a hierarchical pin in `-through` stands for the loads on its other side; a hierarchical cell in
   `-from`/`-to` for the leaf cells in it.
-- **`-from` a register's or latch's output** (provisional, until checked against another timer) means the
+- **`-from` a register's or latch's output** (provisional) means the
   paths launched through it, from the clock pin on (`Exceptions::outputs_`, `launch()`). For a max delay that is
   never looser than starting at the output, which would leave out the launch latency and the register's delay;
   for a min delay it would be, so that is an error.
 - **Left out, as errors:** cutting paths at a `-from`/`-to` pin in their middle (max/min delay), and
   `-probe`. For the other kinds such a pin is ignored with a warning.
-- **To check against another timer:** a multicycle without `-setup`/`-hold`, uncertainty with max/min
+- **Open choices:** a multicycle without `-setup`/`-hold`, uncertainty with max/min
   delays, inputs without an input delay, and `group_path` against the two default groups.
 
 #### 5.8.6 Latches and time borrowing (STA-064)
@@ -2839,7 +2813,7 @@ generated commands make simple inputs and read everything.
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
 | `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
-| `delete_sta_<type>` | Removing inputs (`delete_sta_clock` is `old_undo_clock`) and results |
+| `delete_sta_<type>` | Removing inputs (`delete_sta_clock` deletes a clock) and results |
 | `delete_net_parasitics` (LE-9) | Removing RC |
 
 `sta_set_option` keys and defaults (fields of `StaAnalysis`, so also readable as
@@ -3213,14 +3187,13 @@ nothing copied. Each finding is written into the section it affects:
   `set_max_capacitance -clock_path/-data_path`, `set_max_delay`/`set_min_delay -probe`
   and `set_timing_derate` `-min_period`, `-min_pulse_width` and the AOCV/POCV options,
   and drops `set_min_porosity` (§5.4.5). `sdc_version` is a variable, not a command.
-- **Objects.** SDC defines only five options on `get_*`; the plan's others are
-  extensions. `all_registers -slave_clock_pins` was missing. No pattern means `*`;
+- **Objects.** SDC defines only five options on `get_*`; STA takes no others. `all_registers -slave_clock_pins` was missing. No pattern means `*`;
   allowed hierarchy separators; bus names; and implicit object lookup, whose order SDC
   leaves to tools (§5.4.3).
 - **Semantics.** SDC defines none: the driving-cell and `set_drive` models, exception
   priority, and the meaning of the new 2.2 options are STA's documented choices, checked
   against OpenSTA as an external program (§5.4.5, §5.4.6, §5.7). `set_driving_cell` has
-  no `-multiply_by` in SDC; `-reset_path` is an extension.
+  no `-multiply_by` in SDC 2.2 (1.1 to 2.0 had it).
 - **Liberty LVF.** Spellings confirmed; retain-arc tables added; `sigma_type` defaults
   to `early_and_late`; LVF tables use ordinary `lu_table_template`s (§5.1.5).
 - **Moment-based LVF.** `ocv_skewness` is the cube root of the third central moment
@@ -3608,7 +3581,7 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   mode (corners and scenarios come in STA-040); the `SdcContext` with its `WriteView`;
   `sta_read_sdc` (one undo step, all or nothing, `-continue_on_error`), `sta_sdc_eval`;
   `sdc_version`, `set_units`, `set_hierarchy_separator`, `current_design`,
-  `current_instance`; the synthesis-only ignore list; error file:line; the pattern every
+  `current_instance`; error file:line; the pattern every
   later constraint class follows (fields, `source`, `sequence`, update check,
   invalidation function, `tcl_create` off).
 - Acceptance: GoogleTest runs commands through the table without Tcl; a Tcl test sources
@@ -3616,12 +3589,11 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   objects; `undo` after `sta_read_sdc` removes everything it made; prefixes are accepted
   and ambiguous ones refused; LE's own `get_nets` in the main interpreter is untouched.
 
-**STA-031 · SDC object access, collections and filters** · M3 · area:sdc · depends STA-030, STA-020
-- Scope: §5.4.3 commands, options, filters, attributes (mapped to LE properties and
-  computed properties), collection compatibility; `get_clocks` and `get_lib_*`
+**STA-031 · SDC object access** · M3 · area:sdc · depends STA-030, STA-020
+- Scope: §5.4.3 commands and options; `get_clocks` and `get_lib_*`
   (`get_libs`, `get_lib_cells`, `get_lib_pins`, from STA-017) return STA object tokens.
-- Acceptance: a table-driven test per command and option on the `hier` fixture; filter
-  grammar tests; `-quiet` behaviour; performance of exact-name lookups (hashed) on bench
+- Acceptance: a table-driven test per command and option on the `hier` fixture;
+  performance of exact-name lookups (hashed) on bench
   data; returned tokens resolve with LE's `get_properties`.
 
 **STA-032 · SDC clock commands** · M3 · area:sdc · depends STA-031
@@ -3639,8 +3611,8 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   plain repeat updates the existing one; min/max/rise/fall splitting.
 
 **STA-034 · SDC exceptions and path groups** · M3 · area:sdc · depends STA-031
-- Scope: §5.4.6 as `StaException`/`StaExceptionPoint`/`StaPathGroup`, priority and
-  `reset_path`.
+- Scope: §5.4.6 as `StaException`/`StaExceptionPoint`/`StaPathGroup`, and
+  priority.
 - Acceptance: a priority table test; `-rise_through` and friends with their order kept
   in `through_index`; group_path defaults; `get_properties $e .points.pins` lists
   the points.
@@ -3650,13 +3622,12 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Acceptance: object tests; `set_operating_conditions -analysis_type` recorded (STA
   always analyses min and max).
 
-**STA-036 · `sta_write_sdc`, remove/reset commands, compiled constraints** · M3 · area:sdc · depends STA-032…035
-- Scope: §5.4.7; the editing group of §5.4.5 (deleting or updating objects); the
+**STA-036 · `sta_write_sdc`, compiled constraints** · M3 · area:sdc · depends STA-032…035
+- Scope: §5.4.7; the
   per-mode `CompiledSdc` built from the objects and patched from listener changes; each
   input class's invalidation function (consumed by STA-090).
 - Acceptance: round trip on the fixtures and ISPD22 SDCs (bench), including after
-  `update_sta_*` edits; `old_undo_clock` and `delete_sta_clock` give identical compiled
-  constraints; every input class has an invalidation function (test).
+  `update_sta_*` edits; every input class has an invalidation function (test).
 
 #### M4 Scenarios and parasitics
 
@@ -4110,7 +4081,7 @@ Timing analysis:
   Operations Research 1961.
 - E. A. Cornish, R. A. Fisher, "Moments and cumulants in the specification of
   distributions", 1938.
-- Synopsys AOCV and POCV white papers (another timer), for the depth/distance and sigma
+- Synopsys AOCV and POCV white papers, for the depth/distance and sigma
   models.
 
 Signal integrity:

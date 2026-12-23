@@ -679,7 +679,7 @@ endmodule
     EXPECT_GT(start(), 0.1 * ns);
     changes("set_load 0.05 [get_nets k]", 0, Part::reference);
     // With no clock: unconstrained starts, on and off.
-    f.sdc({"old_undo_input_delay [get_ports a]"});
+    STA_DELETE(f, io_delay, io_delays, on("a"));
     auto unconstrained = [&](const char *value)
     {
         {

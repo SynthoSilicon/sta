@@ -6,7 +6,6 @@
 // resolve their object arguments with objects().
 
 #include "sdc/command_table.hpp"
-#include "sdc/filter.hpp"
 
 #include <cstdint>
 #include <initializer_list>
@@ -77,17 +76,8 @@ namespace sta::sdc
     /// (exactly, from current_instance) in the order ports, pins, cells,
     /// nets, keeping the kinds in `allowed`. A name found as two kinds takes
     /// the first and warns (STA-SDC-024); a name found as none is
-    /// STA-SDC-025 (a warning, skipped, when `quiet`).
-    Result<std::vector<ObjectRef>> objects(SdcContext &context, const std::vector<std::string> &words, KindSet allowed, bool quiet = false);
-
-    /// @brief An attribute (plan §5.4.3): STA-SDC-026 if the object's class
-    /// has none of that name, nullopt if it has no value.
-    Result<std::optional<AttrValue>> attribute(const SdcContext &context, const ObjectRef &ref, std::string_view name);
-    /// @brief The attributes an object's class has, sorted.
-    std::vector<std::string> attribute_names(ObjectKind kind);
-
-    /// @brief Keeps the objects `filter` passes.
-    Result<std::vector<ObjectRef>> apply_filter(const SdcContext &context, std::vector<ObjectRef> refs, const Filter &filter);
+    /// STA-SDC-025.
+    Result<std::vector<ObjectRef>> objects(SdcContext &context, const std::vector<std::string> &words, KindSet allowed);
 
     /// @brief The objects a constraint applies to, as its saved fields hold
     /// them (schema_ext.py's _targets): clock names, occurrence references,

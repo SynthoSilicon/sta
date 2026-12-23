@@ -85,9 +85,6 @@ namespace sta::sdc
         std::string name;
         ArgSpec spec;
         Handler handler;
-        /// @brief Synthesis-only: accepted with any arguments, reported (info
-        /// STA-SDC-020) and ignored.
-        bool ignored = false;
     };
 
     class CommandTable
@@ -109,20 +106,19 @@ namespace sta::sdc
     /// @brief exec() of a command line, split as a Tcl list.
     Result<std::string> exec(const CommandTable &table, SdcContext &context, std::string_view cmdline);
 
-    /// @brief SDC's commands: built once, every group registered.
+    /// @brief SDC's commands: built once, every group registered. SDC's and no
+    /// others, with SDC's options and no others (tests/unit/sdc_only_test.cpp).
     const CommandTable &sdc_commands();
-    /// @brief The general commands and synthesis-only ignore list (STA-030).
+    /// @brief The general commands (STA-030).
     void register_general(CommandTable &table);
-    /// @brief The object queries and collection commands (STA-031).
+    /// @brief The object queries (STA-031).
     void register_objects(CommandTable &table);
     /// @brief The clock commands (STA-032).
     void register_clocks(CommandTable &table);
     /// @brief The I/O delay and environment commands (STA-033).
     void register_io(CommandTable &table);
-    /// @brief Timing exceptions, group_path and reset_path (STA-034).
+    /// @brief Timing exceptions and group_path (STA-034).
     void register_exceptions(CommandTable &table);
     /// @brief Operating conditions, wire load, multi-voltage, power and area (STA-035).
     void register_conditions(CommandTable &table);
-    /// @brief remove_* and reset_* (STA-036).
-    void register_removes(CommandTable &table);
 }

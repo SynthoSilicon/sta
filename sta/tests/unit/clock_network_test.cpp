@@ -411,7 +411,7 @@ TEST(ClockNetwork, MastersKnownOnlyLater)
     f.sdc({"create_clock -name b -period 2 -add [get_ports clk_a]"});
     EXPECT_FALSE(clock(*f.network(), "g2").valid);
     EXPECT_EQ(f.reported("STA-SRC-003"), 1u);
-    f.sdc({"old_undo_clock b"});
+    STA_DELETE(f, clock, clocks, named("b"));
     expect_waveform(*f.network(), "g2", 4, {0, 2});
 }
 
@@ -492,7 +492,8 @@ TEST(ClockNetwork, ChoosingTheMaster)
     EXPECT_EQ(f.reported("STA-SRC-003"), 1u);
     EXPECT_EQ(at(*f.arrivals(), "g", "rm/CK", late, rise, rise), -1);
     // -add and -master_clock make one for each.
-    f.sdc({"old_undo_generated_clock g", "create_generated_clock -name gs -master_clock slow -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]",
+    STA_DELETE(f, clock, clocks, named("g"));
+    f.sdc({"create_generated_clock -name gs -master_clock slow -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]",
            "create_generated_clock -name gf -master_clock fast -add -source [get_pins div/CK] -divide_by 2 [get_pins div/Q]"});
     auto n = f.network();
     expect_waveform(*n, "gs", 8, {0, 4});
@@ -622,23 +623,17 @@ TEST(ClockNetwork, SdcQueries)
     Clocks f("multiclock");
     f.sdc({"create_clock -name clk_a -period 1 [get_ports clk_a]", "create_clock -name clk_b -period 1.5 [get_ports clk_b]",
            "create_generated_clock -name div2 -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]"});
-    auto names = [&](const std::string &query) { return *f.run("old_name [" + query + "]"); };
-    EXPECT_EQ(names("get_clocks -of_objects ckmux/Z"), "clk_a div2");
-    EXPECT_EQ(names("get_clocks -of_objects clk_b"), "clk_b");
-    EXPECT_EQ(names("get_clocks -of_objects mux_ck"), "clk_a div2");
-    EXPECT_EQ(names("get_clocks -of_objects ra"), "clk_a");
-    EXPECT_EQ(names("get_clocks -of_objects ra/D"), "");
-    EXPECT_EQ(names("get_clocks -of_objects ckmux/Z -filter {period > 1.5}"), "div2");
-    EXPECT_EQ(names("all_registers -clock clk_a"), "div ra rm");
-    EXPECT_EQ(names("all_registers -clock clk_b -clock_pins"), "rb/CK");
-    EXPECT_EQ(names("all_registers -rise_clock div2"), "rm");
-    EXPECT_EQ(names("all_registers -fall_clock div2"), "");
+    using Names = std::vector<std::string>;
+    EXPECT_EQ(f.names("all_registers -clock clk_a"), (Names{"div", "ra", "rm"}));
+    EXPECT_EQ(f.names("all_registers -clock clk_b -clock_pins"), (Names{"rb/CK"}));
+    EXPECT_EQ(f.names("all_registers -rise_clock div2"), (Names{"rm"}));
+    EXPECT_EQ(f.names("all_registers -fall_clock div2"), (Names{}));
     EXPECT_EQ(f.error("all_registers -clock clk_a -rise_clock clk_b"), "STA-SDC-007");
 
     Clocks t("tree", tree);
     t.sdc({"create_clock -name clk -period 10 [get_ports clk]"});
-    EXPECT_EQ(*t.run("old_name [all_registers -rise_clock clk]"), "r1");
-    EXPECT_EQ(*t.run("old_name [all_registers -fall_clock clk]"), "r2");
+    EXPECT_EQ(t.names("all_registers -rise_clock clk"), Names{"r1"});
+    EXPECT_EQ(t.names("all_registers -fall_clock clk"), Names{"r2"});
 }
 
 // Arrivals follow every kind of edit, and undo and redo of it.

@@ -1,6 +1,6 @@
 // SDC's timing exceptions and path groups (plan §5.4.6, STA-034):
 // set_false_path, set_multicycle_path, set_max_delay, set_min_delay,
-// group_path and reset_path. Each exception is a StaException with one
+// and group_path. Each exception is a StaException with one
 // StaExceptionPoint per -from, -through (in order) and -to set. What they do
 // to paths is search::Exceptions'; which wins is exception_priority below.
 
@@ -164,57 +164,6 @@ namespace sta::sdc
             return out;
         }
 
-        // reset_path's matching: every option given must equal (as named) the
-        // exception's set in that role; an option not given matches anything.
-        bool matches(const le::Root &root, le::StaExceptionId id, const std::vector<PointSet> &given)
-        {
-            const auto points = root.get_sta_exception_points(id);
-            for (const le::StaPointRole role : {le::StaPointRole::FROM, le::StaPointRole::THROUGH, le::StaPointRole::TO})
-            {
-                std::vector<std::string> want, have;
-                for (const PointSet &p : given)
-                    if (p.role == role)
-                        want.push_back(signature(role, p.through_index, RF::BOTH, p.targets.clocks, p.targets.objects));
-                if (want.empty())
-                    continue;
-                for (const auto point_id : points)
-                    if (const le::StaExceptionPointData *p = root.get_sta_exception_point(point_id); p && p->role == role)
-                        have.push_back(signature(role, p->through_index, RF::BOTH, p->clocks, p->objects));
-                if (want != have)
-                    return false;
-            }
-            return true;
-        }
-
-        // Removes (or, for -setup or -hold, narrows) the exceptions the given
-        // points match. Group paths are never reset.
-        Result<int> reset(SdcContext &context, const std::vector<PointSet> &given, le::StaSetupHold setup_hold, RF rf)
-        {
-            const auto listed = context.root().get_sta_mode_exceptions(context.mode());
-            const std::vector ids(listed.begin(), listed.end());
-            int count = 0;
-            for (const auto id : ids)
-            {
-                const le::StaExceptionData *e = context.root().get_sta_exception(id);
-                if (!e || e->kind == Kind::GROUP_PATH || (rf != RF::BOTH && e->rf != rf) || !matches(context.root(), id, given))
-                    continue;
-                if (setup_hold != le::StaSetupHold::BOTH && e->setup_hold != setup_hold)
-                {
-                    if (e->setup_hold != le::StaSetupHold::BOTH)
-                        continue;
-                    // A both-checks exception keeps the other check.
-                    le::StaExceptionChanges narrowed;
-                    narrowed.setup_hold = setup_hold == le::StaSetupHold::SETUP ? le::StaSetupHold::HOLD : le::StaSetupHold::SETUP;
-                    if (auto updated = context.view().update_sta_exception(id, narrowed); !updated)
-                        return refused(updated.error());
-                }
-                else if (auto deleted = context.view().delete_sta_exception(id); !deleted)
-                    return refused(deleted.error());
-                ++count;
-            }
-            return count;
-        }
-
         // Stores an exception and its point sets, replacing an earlier one of
         // the same kind, checks, transition and points.
         Result<std::string> put(SdcContext &context, le::StaExceptionData data, const std::vector<PointSet> &points)
@@ -268,7 +217,7 @@ namespace sta::sdc
             d.value = 0;
             d.ignore_clock_latency = args.has("-ignore_clock_latency");
             d.probe = args.has("-probe");
-            d.reset_path = args.has("-reset_path");
+            d.reset_path = false;
             d.comment = args.text("-comment");
             d.default_group = false;
             if (kind == Kind::MULTICYCLE)
@@ -281,9 +230,6 @@ namespace sta::sdc
             }
             if (d.probe)
                 context.report("STA-SDC-045", util::Severity::warning, std::format("{} -probe is recorded but not applied", command));
-            if (d.reset_path)
-                if (auto removed = reset(context, *points, d.setup_hold, RF::BOTH); !removed)
-                    return std::unexpected(removed.error());
             if (auto s = stamp(context, d); !s)
                 return std::unexpected(s.error());
             return put(context, std::move(d), *points);
@@ -306,12 +252,12 @@ namespace sta::sdc
             const std::string name = args.text("-name");
             if (!name.empty() && name.starts_with("**"))
                 return fail("STA-SDC-051", std::format("group_path: '{}' is a name STA keeps for its own groups", name));
-            if (args.has("-default") && (args.has("-weight") || args.has("-critical_range")))
-                return fail("STA-SDC-051", "group_path -default takes no -weight or -critical_range");
+            if (args.has("-default") && args.has("-weight"))
+                return fail("STA-SDC-051", "group_path -default takes no -weight");
             if (!name.empty())
             {
-                // The group: made on first use (weight 1, critical range 0);
-                // a later -weight or -critical_range changes it.
+                // The group: made on first use (weight 1); a later
+                // -weight changes it.
                 std::optional<le::StaPathGroupId> group;
                 for (const auto id : context.root().get_sta_mode_path_groups(context.mode()))
                     if (const auto *g = context.root().get_sta_path_group(id); g && g->name == name)
@@ -321,19 +267,16 @@ namespace sta::sdc
                     le::StaPathGroupData g{};
                     g.name = name;
                     g.weight = args.number("-weight", 1.0);
-                    g.critical_range = args.number("-critical_range", 0.0);
+                    g.critical_range = 0;
                     if (auto s = stamp(context, g); !s)
                         return std::unexpected(s.error());
                     if (auto made = context.view().create_sta_path_group(g); !made)
                         return refused(made.error());
                 }
-                else if (args.has("-weight") || args.has("-critical_range"))
+                else if (args.has("-weight"))
                 {
                     le::StaPathGroupChanges changes;
-                    if (args.has("-weight"))
-                        changes.weight = args.number("-weight");
-                    if (args.has("-critical_range"))
-                        changes.critical_range = args.number("-critical_range");
+                    changes.weight = args.number("-weight");
                     if (auto updated = context.view().update_sta_path_group(*group, changes); !updated)
                         return refused(updated.error());
                 }
@@ -351,17 +294,6 @@ namespace sta::sdc
             if (auto s = stamp(context, d); !s)
                 return std::unexpected(s.error());
             return put(context, std::move(d), *points);
-        }
-
-        Result<std::string> reset_path(const ParsedArgs &args, SdcContext &context)
-        {
-            auto points = point_sets(context, args);
-            if (!points)
-                return std::unexpected(points.error());
-            auto removed = reset(context, *points, setup_hold(args), rise_fall(args));
-            if (!removed)
-                return std::unexpected(removed.error());
-            return std::to_string(*removed);
         }
 
         std::vector<FlagSpec> point_flags()
@@ -384,7 +316,6 @@ namespace sta::sdc
             for (const char *name : flags)
                 out.push_back({.name = name});
             out.push_back({.name = "-comment", .type = ArgType::string});
-            out.push_back({.name = "-reset_path", .extension = true});
             return out;
         };
         auto exclusive = [](std::vector<std::vector<std::string>> more) {
@@ -416,17 +347,8 @@ namespace sta::sdc
             flags.push_back({.name = "-name", .type = ArgType::string});
             flags.push_back({.name = "-default"});
             flags.push_back({.name = "-weight", .type = ArgType::real});
-            flags.push_back({.name = "-critical_range", .type = ArgType::real, .unit = util::Quantity::time});
             flags.push_back({.name = "-comment", .type = ArgType::string});
             table.add({.name = "group_path", .spec = {.flags = flags, .exclusive = point_exclusive}, .handler = group_path});
-        }
-        {
-            std::vector<FlagSpec> flags = point_flags();
-            for (const char *name : {"-setup", "-hold", "-rise", "-fall"})
-                flags.push_back({.name = name});
-            table.add({.name = "reset_path",
-                       .spec = {.flags = flags, .exclusive = exclusive({{"-setup", "-hold"}, {"-rise", "-fall"}})},
-                       .handler = reset_path});
         }
     }
 }
