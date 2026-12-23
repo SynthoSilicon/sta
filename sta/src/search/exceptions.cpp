@@ -108,6 +108,7 @@ namespace sta::search
                         e.from_pins |= !t.pins.empty() || !t.instances.empty() || t.unresolved;
                         unresolved |= !add_clocks(e.from_clocks, t, mask);
                         hits(out_.from_, Exceptions::from_flag, t, {index, 0, mask});
+                        outputs(e, t, {index, 0, mask});
                         check_ends(e, t, "-from", [&](VertexId v) { return starts_path(v); });
                         break;
                     case Role::THROUGH:
@@ -225,15 +226,63 @@ namespace sta::search
             return launches;
         }
 
+        // A register's or latch's output: a clock launches data there.
+        bool launch_output(netlist::Index p) const
+        {
+            bool launched = false;
+            graph_.for_each_in(graph_.vertex(p, true), [&](EdgeId e) { launched |= clock_edge(graph_, e) == ClockEdge::sequential; });
+            return launched;
+        }
+
+        // -from naming a register's or latch's output: the paths launched there
+        // that leave through it, from the clock pin on. A cell's outputs don't
+        // count: the cell stands for its clock pin.
+        void outputs(const Exception &e, const sdc::CompiledTargets &t, Exceptions::Hit hit)
+        {
+            for (const netlist::Index p : t.pins)
+                if (launch_output(p))
+                {
+                    const VertexId v = graph_.vertex(p, true);
+                    out_.flags_[v] |= Exceptions::output_flag;
+                    out_.outputs_[v].push_back(hit);
+                    // Starting at the output instead would leave out the launch
+                    // clock's latency and the register's delay, and give a worse hold slack.
+                    if (e.kind == Kind::MIN_DELAY && !starts_path(v))
+                        unsupported_.insert(std::format("{} -from {} (whether the clock's latency and the register's delay count is unclear: {})", command(e.kind),
+                                                        n_.pin_name(p), hint(n_.pins()[p].instance, true)));
+                }
+        }
+
+        // What to name instead of a pin in the middle of a path.
+        std::string hint(netlist::Index instance, bool from) const
+        {
+            std::vector<std::string> names;
+            if (instance != netlist::none)
+                for (netlist::Index k = 0; k < n_.instances()[instance].pin_count; ++k)
+                {
+                    const netlist::Index p = n_.instances()[instance].first_pin + k;
+                    const VertexId v = graph_.vertex(p, false);
+                    if (from ? starts_path(v) : ends_[v] != 0)
+                        names.push_back(n_.pin_name(p));
+                }
+            if (names.empty() || names.size() > 3)
+                return "use -through";
+            std::string out = "use ";
+            for (std::size_t i = 0; i < names.size(); ++i)
+                out += (i ? " or " : "") + names[i];
+            return out;
+        }
+
         // Each pin, and one pin of each cell, has to be where paths start or end.
         template <typename Ends>
         void check_ends(const Exception &e, const sdc::CompiledTargets &t, const char *flag, Ends ends)
         {
             auto pin = [&](netlist::Index p) { return ends(graph_.vertex(p, false)) || ends(graph_.vertex(p, true)); };
-            std::vector<std::string> wrong;
+            const bool from = std::string_view(flag) == "-from";
+            std::vector<std::pair<std::string, std::string>> wrong; // and what to do
             for (const netlist::Index p : t.pins)
-                if (!pin(p))
-                    wrong.push_back(n_.pin_name(p));
+                if (!pin(p) && !(from && launch_output(p)))
+                    wrong.emplace_back(n_.pin_name(p), hint(n_.pins()[p].is_port() ? netlist::none : n_.pins()[p].instance, from));
             // A hierarchical cell stands for the cells in it, not all of which count.
             if (!t.blocks)
                 for (const netlist::Index i : t.instances)
@@ -243,16 +292,16 @@ namespace sta::search
                     for (netlist::Index k = 0; k < instance.pin_count; ++k)
                         any |= pin(instance.first_pin + k);
                     if (!any)
-                        wrong.push_back(instance.name);
+                        wrong.emplace_back(instance.name, "use -through");
                 }
-            for (const std::string &name : wrong)
+            for (const auto &[name, instead] : wrong)
             {
                 const std::string what = std::format("{} {} {}", command(e.kind), flag, name);
                 // set_max_delay would cut the paths through it in two.
                 if (e.kind == Kind::MAX_DELAY || e.kind == Kind::MIN_DELAY)
-                    unsupported_.insert(std::format("{} (no path {} there)", what, std::string_view(flag) == "-from" ? "starts" : "ends"));
+                    unsupported_.insert(std::format("{} (no path {} there: {})", what, from ? "starts" : "ends", instead));
                 else
-                    out_.ignored_.push_back(what);
+                    out_.ignored_.push_back(std::format("{} ({})", what, instead));
             }
         }
     };
@@ -308,6 +357,21 @@ namespace sta::search
         tidy(out);
         advance(out, clock, edge, v, rf);
         return out;
+    }
+
+    void Exceptions::launch(PathState &state, VertexId v, int rf) const
+    {
+        if (!launches_at(v))
+            return;
+        bool changed = false;
+        for (const Hit &h : outputs_.at(v))
+            if (h.mask & (1u << rf))
+            {
+                state.emplace_back(h.exception, 0);
+                changed = true;
+            }
+        if (changed)
+            tidy(state);
     }
 
     void Exceptions::advance(PathState &state, int clock, int edge, VertexId v, int rf) const

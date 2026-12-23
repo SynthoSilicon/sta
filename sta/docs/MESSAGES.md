@@ -172,7 +172,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-016` | warning | `set_sense -type data -stop_propagation` on a pin where none of the clocks it names arrives as data. It stops nothing. | Move it to the clock's way as data, or use `-type clock`. |
 | `STA-SRC-017` | warning | `set_ideal_latency` on a pin that isn't on an ideal network; it is ignored. | Add `set_ideal_network`, or remove it. |
 | `STA-SRC-018` | info | What `sta_update_timing` did in a scenario: its clocks, and how many pins data arrives at. | None needed. |
-| `STA-SRC-019` | error | The mode has something STA can't apply: `set_timing_derate`, `set_max_delay` or `set_min_delay` with `-probe`, or one of those two whose `-from` or `-to` names a pin where paths don't start or end. Slack that ignored it would be wrong, so none is given; arrival times are. | Name a register's clock pin or an input port in `-from`, a data pin or an output port in `-to`, or use `-through`. Derates come with STA-110. |
+| `STA-SRC-019` | error | The mode has something STA can't apply: `set_timing_derate`, `set_max_delay` or `set_min_delay` with `-probe`, or one of those two whose `-from` or `-to` names a pin where paths don't start or end. Slack that ignored it would be wrong, so none is given; arrival times are. | The message says what to name instead. For `set_min_delay` that includes a register's output in `-from`. Derates come with STA-110. |
 | `STA-SRC-020` | error | Data arrives at a latch after it opens (or the latch is held open by a constant), so it goes on through it. STA doesn't time that yet, so it gives no slack. | Wait for STA-064, or time a slower clock. |
 | `STA-SRC-021` | warning | Two clocks' periods have no common multiple within `clock_lcm_limit` edges. They are timed by the edges nearest one launch period, which may not be the closest pair. | Usually the clocks are asynchronous: say so with `set_clock_groups`. Else give the periods more digits, or raise `clock_lcm_limit`. |
 | `STA-SRC-022` | warning | What the slack leaves out, because STA doesn't check it yet or because it has no clock. | Give output delays a `-clock`; or a `set_max_delay`; the checks come with STA-064 and STA-065. |
@@ -180,7 +180,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-024` | info | `crpr_enabled` is on, but STA doesn't remove clock reconvergence pessimism yet: slack with propagated clocks is the same as or worse than the real one. | None needed. |
 | `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
 | `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-unique_pins` or `-slack_greater_than` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
-| `STA-SRC-027` | warning | A `set_false_path`, `set_multicycle_path` or `group_path` names a pin or cell in `-from` or `-to` where no path starts or ends. That object is ignored. | Name a register's clock pin or an input port in `-from`, a data pin or an output port in `-to`, or use `-through`. |
+| `STA-SRC-027` | warning | A `set_false_path`, `set_multicycle_path` or `group_path` names a pin or cell in `-from` or `-to` where no path starts or ends. That object is ignored. | Name what the message suggests. |
 
 ## RPT: Reports
 

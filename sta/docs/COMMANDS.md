@@ -533,8 +533,9 @@ specific wins, scored from-pin 16, to-pin 8, through 4, from-clock 2, to-clock 1
 the later command. Clocks that `set_clock_groups` keeps apart stay apart, whatever an
 exception says.
 
-**Which paths match.** `-from` names a launching clock or where paths start: a register's clock
-pin, an input port, or a cell for its registers. `-to` names a capturing clock or where they end:
+**Which paths match.** `-from` names a launching clock or where paths start: a register's or latch's clock
+pin, an input port, or a cell for its registers. A register's or latch's output pin is accepted too, and means the paths
+its clock pin launches through that output; it is as specific as the clock pin. `-to` names a capturing clock or where they end:
 a data pin with a check, an output port, or a cell. `-through` sets must be met in
 order. `-rise_from` and the like mean the transition at that object, for a clock its edge;
 plain `-rise` and `-fall` mean the data's transition at the endpoint. A hierarchical cell in
@@ -542,9 +543,11 @@ plain `-rise` and `-fall` mean the data's transition at the endpoint. A hierarch
 cross the block's boundary there.
 
 A `set_false_path`, `set_multicycle_path` or `group_path` object where no path starts or ends is
-ignored, with a warning (`STA-SRC-027`). In a `set_max_delay` or `set_min_delay` it
+ignored, with a warning that says what to name instead (`STA-SRC-027`). In a `set_max_delay` or `set_min_delay` it
 is an error (`STA-SRC-019`): elsewhere such a command cuts paths in two at that pin, which STA
-doesn't do.
+doesn't do. A `set_max_delay` from a register's output is accepted, with the launching clock's latency
+and the register's own delay counted: the slack is never better than if the path started at the output.
+For `set_min_delay` the same would hide violations, so that is an error.
 
 **What they do**
 - **`set_multicycle_path N -setup`** moves the capture edge N - 1 periods of the capturing clock

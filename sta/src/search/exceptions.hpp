@@ -104,6 +104,12 @@ namespace sta::search
         /// from `v`, as `rf` there. `source`: the clock's own source, for a
         /// clock used as data that left its network at `v`; else none.
         PathState start(int clock, int edge, graph::VertexId v, int rf, graph::VertexId source, int source_rf) const;
+        /// @brief Whether -from names `v`, a register's or latch's output.
+        bool launches_at(graph::VertexId v) const { return !flags_.empty() && (flags_[v] & output_flag); }
+        /// @brief `state` of paths launched from a clock pin, start()'s, once they
+        /// leave through the register's or latch's output `v` as `rf`: those
+        /// a -from naming the output is about.
+        void launch(PathState &state, graph::VertexId v, int rf) const;
         /// @brief Whether advance() changes anything at `v`.
         bool passes(graph::VertexId v) const { return !flags_.empty() && (flags_[v] & through_flag); }
         /// @brief `state` once its paths pass `v` as `rf`.
@@ -128,7 +134,7 @@ namespace sta::search
 
     private:
         friend class ExceptionBuilder;
-        static constexpr std::uint8_t from_flag = 1, through_flag = 2, to_flag = 4;
+        static constexpr std::uint8_t from_flag = 1, through_flag = 2, to_flag = 4, output_flag = 8;
         // An exception naming a vertex, at the transitions `mask`; `index`: which -through.
         struct Hit
         {
@@ -151,7 +157,8 @@ namespace sta::search
         bool has_delays_[2] = {false, false};
         // By vertex: which of the lists below name it. Empty with no exceptions.
         std::vector<std::uint8_t> flags_;
-        Hits from_, through_, to_;
+        // outputs_: -from naming registers' and latches' outputs themselves.
+        Hits from_, outputs_, through_, to_;
         // -from with both pins and clocks; -ignore_clock_latency.
         std::vector<std::uint32_t> mixed_from_, ignore_latency_;
         // False paths that differ only in what is behind a path once it has

@@ -186,6 +186,8 @@ namespace sta::search
                     source_rf = way.front().rf;
                 }
             PathState state = exceptions.start(tag.clock, tag.edge, at, f.from_rf, source, source_rf);
+            if (f.kind == Fanin::Kind::launch)
+                exceptions.launch(state, v, f.rf);
             if (at != v)
                 exceptions.advance(state, tag.clock, tag.edge, v, f.rf);
             tagged(f, tag, state);
