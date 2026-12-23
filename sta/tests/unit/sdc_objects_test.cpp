@@ -1,13 +1,8 @@
 // SDC objects (STA-031, plan §5.4.3): get_* commands and their options,
-// -of_objects, all_*, attributes, the -filter grammar and the collection
-// commands, run through the command table on the hier fixture.
+// -of_objects and all_*, run through the command table on the hier fixture.
 
-#include "design_fixture.hpp"
 #include "engine/engine.hpp"
-#include "model/mode.hpp"
-#include "sdc/command_table.hpp"
-#include "sdc/objects.hpp"
-#include "util/tcl_list.hpp"
+#include "sdc_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -67,9 +62,10 @@ namespace
             EXPECT_TRUE(result) << cmdline << ": " << (result ? "" : result.error().text);
             if (!result)
                 return {};
-            auto named = run(std::format("old_name {{{}}}", *result));
-            EXPECT_TRUE(named) << (named ? "" : named.error().text);
-            auto list = *sta::util::split_tcl_list(named ? *named : "");
+            le::ext::WriteView view = session.write("names");
+            sta::sdc::SdcContext context(view, mode, netlist);
+            context.set_libraries(libraries);
+            auto list = sta::test::object_names(context, *result);
             std::ranges::sort(list);
             return list;
         }
@@ -100,10 +96,9 @@ TEST(SdcObjects, GetCellsPatterns)
     EXPECT_EQ(f.names("get_cells -hier *").size(), 11u);
     EXPECT_EQ(f.names("get_cells -hier u_leaf/u_*"),
               (Names{"u_mid1/u_leaf/u_ff", "u_mid1/u_leaf/u_inv", "u_mid2/u_leaf/u_ff", "u_mid2/u_leaf/u_inv"}));
-    // -regexp is anchored and may cross levels; -nocase; -exact.
+    // -regexp is anchored and may cross levels; -nocase.
     EXPECT_EQ(f.names("get_cells -regexp {u_mid[12]/u_buf}"), (Names{"u_mid1/u_buf", "u_mid2/u_buf"}));
     EXPECT_EQ(f.names("get_cells -nocase U_OUT"), (Names{"u_out"}));
-    EXPECT_EQ(f.names("get_cells -exact u_*"), Names{});
     // The current instance and the hierarchy separator.
     ASSERT_TRUE(f.run("current_instance u_mid1"));
     EXPECT_EQ(f.names("get_cells *"), (Names{"u_mid1/u_buf", "u_mid1/u_leaf"}));
@@ -112,12 +107,9 @@ TEST(SdcObjects, GetCellsPatterns)
     EXPECT_EQ(f.names("get_cells -hsc @ u_mid1@u_buf"), (Names{"u_mid1/u_buf"}));
     ASSERT_TRUE(f.run("set_hierarchy_separator ."));
     EXPECT_EQ(f.names("get_cells u_mid1.u_leaf.*"), (Names{"u_mid1.u_leaf.u_ff", "u_mid1.u_leaf.u_inv"}));
-    // Nothing matched warns, unless -quiet.
+    // Nothing matched warns.
     EXPECT_EQ(*f.run("get_cells nope"), "");
-    EXPECT_EQ(f.warnings("STA-SDC-028"), 2u);  // -exact u_* above, and nope
-    EXPECT_EQ(*f.run("get_cells -quiet nope"), "");
-    EXPECT_EQ(f.warnings("STA-SDC-028"), 2u);
-    EXPECT_EQ(f.run("get_cells -regexp -exact x").error().id, "STA-SDC-007");
+    EXPECT_EQ(f.warnings("STA-SDC-028"), 1u);
     EXPECT_EQ(f.run("get_cells -of [list pin:u_out/A] u_out").error().id, "STA-SDC-007");
 }
 
@@ -125,9 +117,8 @@ TEST(SdcObjects, PinsPortsNets)
 {
     Fixture f;
     EXPECT_EQ(f.names("get_pins u_out/*"), (Names{"u_out/A", "u_out/Z"}));
-    // Hierarchical pins too, unless -leaf.
+    // Hierarchical pins too.
     EXPECT_EQ(f.names("get_pins u_mid1/*"), (Names{"u_mid1/clk", "u_mid1/d", "u_mid1/q"}));
-    EXPECT_EQ(f.names("get_pins -leaf u_mid1/*"), Names{});
     EXPECT_EQ(f.names("get_pins -hier */CK"), (Names{"u_mid1/u_leaf/u_ff/CK", "u_mid2/u_leaf/u_ff/CK"}));
     EXPECT_EQ(f.names("get_ports"), (Names{"clk", "d", "q1", "q2"}));
     EXPECT_EQ(f.names("get_ports q*"), (Names{"q1", "q2"}));
@@ -150,14 +141,15 @@ TEST(SdcObjects, OfObjects)
     EXPECT_EQ(f.names("get_cells -of [get_pins u_out/A]"), (Names{"u_out"}));
     EXPECT_EQ(f.names("get_nets -of [get_pins u_out/A]"), (Names{"m1"}));
     EXPECT_EQ(f.names("get_nets -of [get_pins u_mid1/u_leaf/u_ff/D]"), (Names{"u_mid1/u_leaf/n1"}));
-    EXPECT_EQ(f.names("get_ports -of [get_nets m1]"), Names{});
-    EXPECT_EQ(f.names("get_ports -of [get_nets clk]"), (Names{"clk"}));
+    EXPECT_EQ(f.names("get_nets -of [get_ports clk]"), (Names{"clk"}));
+    EXPECT_EQ(f.names("get_nets -of [get_cells u_out]"), (Names{"m1", "q2"}));
     EXPECT_EQ(f.names("get_cells -of [get_nets m1]"), (Names{"u_mid1/u_buf", "u_mid2/u_leaf/u_inv", "u_out"}));
     // Bare names work as -of objects, and a wrong class is refused.
     EXPECT_EQ(f.names("get_pins -of u_out"), (Names{"u_out/A", "u_out/Z"}));
-    EXPECT_EQ(f.run("get_ports -of [get_cells u_out]").error().id, "STA-SDC-027");
-    EXPECT_EQ(f.names("get_lib_cells -of [get_cells -hier u_ff]"), (Names{"sta_tt_0p9v/DFF_X1"}));
-    EXPECT_EQ(f.names("get_lib_pins -of [get_pins u_out/Z]"), (Names{"sta_tt_0p9v/INV_X1/Z"}));
+    EXPECT_EQ(f.run("get_cells -of [get_ports clk]").error().id, "STA-SDC-027");
+    EXPECT_EQ(f.run("get_cells -of [get_lib_cells INV_X1]").error().id, "STA-SDC-027");
+    // Only cells, pins and nets have it.
+    EXPECT_EQ(f.run("get_ports -of [get_nets clk]").error().id, "STA-SDC-002");
 }
 
 TEST(SdcObjects, LibrariesAndAll)
@@ -193,82 +185,6 @@ endmodule
     EXPECT_EQ(f.names("all_registers -level_sensitive -clock_pins"), (Names{"l1/G"}));
 }
 
-TEST(SdcObjects, AttributesAndFilters)
-{
-    Fixture f;
-    EXPECT_EQ(*f.run("old_property [get_cells u_out] ref_name"), "INV_X1");
-    EXPECT_EQ(*f.run("old_property [get_cells u_mid1] ref_name"), "mid");
-    EXPECT_EQ(*f.run("old_property u_mid1 is_hierarchical"), "true");
-    EXPECT_EQ(*f.run("old_property [get_cells -hier u_ff] area"), "4.5 4.5");
-    EXPECT_EQ(*f.run("old_property [get_pins u_out/Z] direction"), "out");
-    EXPECT_EQ(*f.run("old_property [get_ports clk] is_port"), "true");
-    EXPECT_EQ(*f.run("old_property [get_pins u_mid1/u_leaf/u_ff/CK] is_clock"), "true");
-    EXPECT_EQ(*f.run("old_property [get_pins u_out/A] net_name"), "m1");
-    EXPECT_EQ(*f.run("old_property [get_lib_cells DFF_X1] is_register"), "true");
-    EXPECT_EQ(f.run("old_property [get_nets m1] area").error().id, "STA-SDC-026");
-    EXPECT_EQ(*f.run("old_property -quiet [get_nets m1] area"), "");
-
-    EXPECT_EQ(f.names("get_cells -hier * -filter {is_sequential == true}"), (Names{"u_mid1/u_leaf/u_ff", "u_mid2/u_leaf/u_ff"}));
-    EXPECT_EQ(f.names("get_cells -hier * -filter {ref_name =~ INV* && !(full_name =~ u_mid1/*)}"), (Names{"u_mid2/u_leaf/u_inv", "u_out"}));
-    EXPECT_EQ(f.names("get_cells -hier * -filter {area >= 4.5 || is_hierarchical == false && ref_name == BUF_X1}").size(), 4u);
-    EXPECT_EQ(f.run("get_cells -hier * -filter {@is_hierarchical}").error().id, "STA-SDC-022");
-    EXPECT_EQ(f.run("get_cells -filter {direction == in}").error().id, "STA-SDC-026");
-}
-
-TEST(SdcObjects, FilterGrammar)
-{
-    using sta::sdc::AttrValue;
-    using sta::sdc::Filter;
-    auto reader = [](std::string_view name) -> sta::Result<std::optional<AttrValue>> {
-        if (name == "n")
-            return std::optional<AttrValue>(2.5);
-        if (name == "s")
-            return std::optional<AttrValue>(std::string("abc"));
-        if (name == "b")
-            return std::optional<AttrValue>(true);
-        if (name == "none")
-            return std::optional<AttrValue>();
-        return sta::fail("STA-SDC-026", "no such attribute");
-    };
-    auto eval = [&](std::string_view text) {
-        auto filter = Filter::parse(text);
-        EXPECT_TRUE(filter) << text << ": " << (filter ? "" : filter.error().text);
-        auto result = filter->matches(reader);
-        EXPECT_TRUE(result) << text;
-        return result.value_or(false);
-    };
-    EXPECT_TRUE(eval("n > 2"));
-    EXPECT_TRUE(eval("n <= 2.5 && n >= 2.5 && n != 3"));
-    EXPECT_TRUE(eval("s == abc && s =~ a* && s !~ b*"));
-    EXPECT_TRUE(eval("s == \"abc\""));
-    EXPECT_TRUE(eval("b == true && b != 0 && @b == 1 && .b == TRUE"));
-    EXPECT_TRUE(eval("!(n < 1) && !b == false"));
-    EXPECT_TRUE(eval("n < 1 || s == abc && b == true"));     // && binds tighter
-    EXPECT_FALSE(eval("(n < 1 || s == abc) && b == false"));
-    EXPECT_FALSE(eval("none == x"));
-    EXPECT_TRUE(eval("none != x"));
-    for (std::string_view bad : {"", "n >", "n = 2", "(n > 1", "n > 1 junk", "> 1", "s == \"abc", "n > 1 &&"})
-    {
-        auto filter = Filter::parse(bad);
-        EXPECT_FALSE(filter) << bad;
-        if (!filter)
-            EXPECT_EQ(filter.error().id, "STA-SDC-022");
-    }
-    EXPECT_EQ(Filter::parse("n > abc")->matches(reader).error().id, "STA-SDC-022");
-    EXPECT_EQ(Filter::parse("b < true")->matches(reader).error().id, "STA-SDC-022");
-    EXPECT_EQ(Filter::parse("zz == 1")->matches(reader).error().id, "STA-SDC-026");
-}
-
-TEST(SdcObjects, Collections)
-{
-    Fixture f;
-    const std::string cells = *f.run("get_cells u_mid*");
-    EXPECT_EQ(*f.run(std::format("old_name {{{}}}", cells)), "u_mid1 u_mid2");
-    EXPECT_EQ(*f.run(std::format("old_query {{{}}}", cells)), "u_mid1 u_mid2");
-    EXPECT_EQ(f.names(std::format("old_filter {{{}}} {{full_name =~ *2}}", cells)), (Names{"u_mid2"}));
-    EXPECT_EQ(f.run("old_name nothing_named_this").error().id, "STA-SDC-025");
-}
-
 TEST(SdcObjects, ImplicitObjects)
 {
     Fixture f;
@@ -289,7 +205,6 @@ TEST(SdcObjects, ImplicitObjects)
     EXPECT_EQ((*found)[0].kind, K::pin);
     EXPECT_EQ((*found)[1].kind, K::hier_cell);
     EXPECT_EQ(sta::sdc::objects(context, {"nope"}, {K::pin}).error().id, "STA-SDC-025");
-    EXPECT_TRUE(sta::sdc::objects(context, {"nope"}, {K::pin}, true)->empty());
     // Tokens round-trip.
     const auto refs = sta::sdc::objects(context, {"u_out/A", "u_mid1", "clk", "m1", "u_mid1/u_leaf/u_ff", "u_mid1/q"}, {K::pin, K::cell, K::port, K::net});
     ASSERT_TRUE(refs);

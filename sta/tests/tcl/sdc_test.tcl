@@ -40,7 +40,7 @@ read_verilog -netlist -library d_hier [file join [liberty::test_data] cells.v] [
 link
 current_schematic [get_schematics -of design:hier]
 
-# Variables, loops, procs and synthesis-only commands.
+# Variables, loops and procs.
 set good [write_file good.sdc {set sdc_version 2.1
 set unit ps
 set_units -time $unit -cap fF
@@ -49,7 +49,6 @@ foreach i {1 2} {
     go_to /u_mid$i
 }
 current_instance
-old_set_dont_touch [list u_out]
 current_design hier
 }]
 expect "no modes yet" [get_sta_modes] ""
@@ -61,7 +60,6 @@ expect "version" [get_properties sta_mode:default .sdc_version] 2.1
 expect "files" [get_properties sta_mode:default .sdc_files] [file normalize $good]
 expect "design" [get_properties sta_mode:default .current_design] "design:hier"
 expect "instance back to the top" [get_properties sta_mode:default .current_instance] ""
-expect "synthesis-only noted" [message_count STA-SDC-020] 1
 
 # One undo step removes everything it made.
 undo
@@ -75,10 +73,21 @@ set tclbad [write_file tclbad.sdc "set_units -time ps\nset x \[expr {1 +}\]\n"]
 expect_error "Tcl error" "*STA-SDC-016*tclbad.sdc:2:*" { sta_read_sdc $tclbad }
 expect "nothing kept after a Tcl error" [get_sta_modes] ""
 
-# -continue_on_error keeps the rest.
-sta_read_sdc -continue_on_error -mode func $bad
+# -continue_on_error skips an SDC command that fails and keeps the rest, but a
+# command that isn't SDC's still stops the file, also inside another command.
+expect_error "not SDC" "*STA-SDC-016*bad.sdc:3:*STA-SDC-001*set_widget*" { sta_read_sdc -continue_on_error $bad }
+expect "nothing kept of it" [get_sta_modes] ""
+set nested [write_file nested.sdc "set_units -time ps\nset_load 1 \[find_widgets q1\]\n"]
+expect_error "not SDC, nested" "*STA-SDC-016*nested.sdc:2:*STA-SDC-001*find_widgets*" { sta_read_sdc -continue_on_error $nested }
+expect "nothing kept of it either" [get_sta_modes] ""
+expect "none skipped" [message_count STA-SDC-017] 0
+set failing [write_file failing.sdc "set_units -time ps\nset_load 1 \[get_ports nope\] -speed 3\nset_units -cap fF\n"]
+expect_error "stops without it" "*STA-SDC-016*failing.sdc:2:*STA-SDC-002*" { sta_read_sdc $failing }
+sta_read_sdc -continue_on_error -mode func $failing
+lappend cleanup $nested $failing
 expect "func made" [get_sta_modes] "sta_mode:func"
 expect "rest kept" [get_properties sta_mode:func .time_unit] 1e-12
+expect "and what follows" [get_properties sta_mode:func .capacitance_unit] 1e-15
 expect "skipped warned" [message_count STA-SDC-017] 1
 
 # Option prefixes: unique ones are accepted, ambiguous ones refused.
@@ -107,27 +116,26 @@ expect "get_nets is LE's" [llength [get_nets -of [get_schematics -of design:hier
 expect "no set_units here" [info commands set_units] ""
 expect_error "bad file" {*STA-SDC-019*} { sta_read_sdc nope.sdc }
 
-# Objects and collections (STA-031) in a mode's interpreter.
+# Objects (STA-031) in a mode's interpreter.
 set ffs [sta_sdc_eval -mode func {get_cells -hierarchical u_ff}]
 expect "two flops" [llength $ffs] 2
 expect "tokens work with LE" [get_properties [lindex $ffs 0] .full_name] "u_mid1/u_leaf/u_ff"
-expect "sizeof" [sta_sdc_eval -mode func {old_size [get_cells u_mid*]}] 2
-expect "old_foreach" [sta_sdc_eval -mode func {
-    set names {}
-    old_foreach c [get_cells -hier * -filter {is_register == true}] {
-        lappend names [old_name $c]
-    }
-    set names
-}] "u_mid1/u_leaf/u_ff u_mid2/u_leaf/u_ff"
-expect "add and remove" [sta_sdc_eval -mode func {
-    set all [old_add -unique [get_ports clk] [get_ports {clk d}]]
-    old_name [old_subtract $all [get_ports d]]
-}] "clk"
-expect "all_registers pins" [sta_sdc_eval -mode func {old_name [all_registers -clock_pins]}] \
+expect "all_registers pins" [get_properties [sta_sdc_eval -mode func {all_registers -clock_pins}] .full_name] \
     "u_mid1/u_leaf/u_ff/CK u_mid2/u_leaf/u_ff/CK"
-expect "old_property" [sta_sdc_eval -mode func {old_property [get_cells u_out] ref_name}] INV_X1
-expect "old_filter" [sta_sdc_eval -mode func {old_name [old_filter [all_inputs] {name == clk}]}] clk
-expect_error "bad filter" {*STA-SDC-022*} { sta_sdc_eval -mode func {get_cells -filter {ref_name ==}} }
+
+# A mode's interpreter has Tcl's commands and SDC's, and no others.
+set plain [interp create]
+set tcl_commands [interp eval $plain {info commands}]
+set tcl_procs [interp eval $plain {info procs}]
+interp delete $plain
+set added {}
+foreach name [interp eval sta_sdc_zipped {info commands}] {
+    if {$name ni $tcl_commands} { lappend added $name }
+}
+expect "commands added" [lsort $added] [lsort [sta_sdc_command_names_cmd]]
+foreach name [interp eval sta_sdc_zipped {info procs}] {
+    if {$name ni $tcl_procs} { error "$name: a proc in the SDC interpreter" }
+}
 
 # Clocks (STA-032): the SDC commands make StaClock objects, which LE's
 # generated commands query, update (with STA's checks) and delete, with undo.
@@ -150,9 +158,8 @@ delete_sta_clock $half
 expect "deleted" [llength [get_sta_clocks -of sta_mode:clk]] 1
 undo
 expect "undo restores" [llength [get_sta_clocks -of sta_mode:clk]] 2
-expect "get_clocks in SDC" [sta_sdc_eval -mode clk {old_name [get_clocks]}] "core half"
-expect "clocks at a pin" [sta_sdc_eval -mode clk {old_name [get_clocks -of_objects [get_pins u_mid2/u_leaf/u_ff/CK]]}] core
-expect "registers of a clock" [sta_sdc_eval -mode clk {old_name [all_registers -rise_clock core -clock_pins]}] \
+expect "get_clocks in SDC" [get_properties [sta_sdc_eval -mode clk {get_clocks}] .name] "core half"
+expect "registers of a clock" [get_properties [sta_sdc_eval -mode clk {all_registers -rise_clock core -clock_pins}] .full_name] \
     "u_mid1/u_leaf/u_ff/CK u_mid2/u_leaf/u_ff/CK"
 expect_error "bad clock" {*STA-SDC-016*clocks_bad.sdc:1:*STA-SDC-030*} {
     sta_read_sdc -mode clk [write_file clocks_bad.sdc "create_clock -name x -period 2 -waveform {1 0}\n"]
@@ -188,8 +195,8 @@ expect "kind" [get_properties $e .kind] FALSE_PATH
 expect "points" [llength [get_properties $e .points]] 3
 expect "points.pins" [get_properties $e .points.pins] {pin:u_out/A}
 expect "group defaults" [get_properties [get_sta_path_groups -of sta_mode:clk] .weight] 1
-expect "reset_path" [sta_sdc_eval -mode clk {reset_path -from d}] 1
-expect "reset leaves the group" [llength [get_sta_exceptions -of sta_mode:clk]] 1
+delete_sta_exception $e
+expect "the group stays" [llength [get_sta_exceptions -of sta_mode:clk]] 1
 
 # Conditions (STA-035): recorded settings, queried with the generated commands.
 sta_sdc_eval -mode clk {
@@ -202,7 +209,7 @@ expect "voltage" [get_properties [get_sta_voltages -of sta_mode:clk] .value] 0.9
 expect "area" [get_properties [get_sta_design_limits -of sta_mode:clk] .kind] MAX_AREA
 expect_error "unknown condition" {*STA-SDC-052*} { sta_sdc_eval -mode clk {set_operating_conditions nope} }
 
-# sta_write_sdc (STA-036): what it writes reads back to the same file; old_undo_clock.
+# sta_write_sdc (STA-036): what it writes reads back to the same file.
 set written [file join [pwd] "sta_sdc_test_[pid]_written.sdc"]
 set again [file join [pwd] "sta_sdc_test_[pid]_again.sdc"]
 lappend cleanup $written $again
@@ -213,8 +220,8 @@ set f [open $written]; set first [read $f]; close $f
 set f [open $again]; set second [read $f]; close $f
 expect "round trip" $second $first
 expect "starts with the version" [lindex [split $first \n] 0] "set sdc_version 2.2"
-expect "old_undo_clock" [sta_sdc_eval -mode clk_again {old_undo_clock half}] 1
-expect "removed" [llength [get_sta_clocks -of sta_mode:clk_again]] 1
+delete_sta_clock [get_sta_clocks -of sta_mode:clk_again -filter {.name == half}]
+expect "deleted there" [llength [get_sta_clocks -of sta_mode:clk_again]] 1
 expect_error "no mode" {*STA-SDC-018*} { sta_write_sdc -mode nope $written }
 
 # current_sta_mode (plan §5.5): get_sta_modes lists every mode either way; the

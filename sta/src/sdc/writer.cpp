@@ -461,7 +461,7 @@ namespace sta::sdc
                 const le::StaExceptionData *d = root_.get_sta_exception(id);
                 if (!d)
                     continue;
-                const std::string tail = flag(d->reset_path, " -reset_path") + (d->comment.empty() ? "" : " -comment " + quote(d->comment)) + points(id);
+                const std::string tail = (d->comment.empty() ? "" : " -comment " + quote(d->comment)) + points(id);
                 switch (d->kind)
                 {
                 case le::StaExceptionKind::FALSE_PATH:
@@ -485,12 +485,8 @@ namespace sta::sdc
                         group = " -name " + quote(d->group);
                         for (const auto g : root_.get_sta_mode_path_groups(mode_))
                             if (const auto *pg = root_.get_sta_path_group(g); pg && pg->name == d->group)
-                            {
                                 if (pg->weight != 1.0)
                                     group += " -weight " + number(pg->weight);
-                                if (pg->critical_range != 0)
-                                    group += " -critical_range " + value(pg->critical_range, Q::time);
-                            }
                     }
                     add(d->sequence, "group_path" + group + (d->comment.empty() ? "" : " -comment " + quote(d->comment)) + points(id));
                     break;

@@ -164,7 +164,7 @@ TEST(Derates, SlackByHand)
         EXPECT_LT(derated.slack(), plain.slack());
         // The check's value is the library's times its derate.
         const double value = derated.value;
-        f.sdc({"old_undo_timing_derate"});
+        STA_DELETE(f, derate, derates, all_objects);
         const Slacks &again = f.slacks();
         again.for_each_check(derated.endpoint,
                              [&](const Check &c)
@@ -193,7 +193,8 @@ TEST(Derates, KindsTransitionsAndPaths)
             EXPECT_EQ(f.factor("u/Z", "r2/D", mm, fall, use), 1.5);
         }
     EXPECT_EQ(f.check_factor("r2"), 1);
-    f.sdc({"old_undo_timing_derate", "set_timing_derate -late -cell_delay -rise 1.1", "set_timing_derate -late -net_delay -data 1.2", "set_timing_derate -early -cell_check -fall 0.9"});
+    STA_DELETE(f, derate, derates, all_objects);
+    f.sdc({"set_timing_derate -late -cell_delay -rise 1.1", "set_timing_derate -late -net_delay -data 1.2", "set_timing_derate -early -cell_check -fall 0.9"});
     EXPECT_EQ(f.factor("u/A", "u/Z", late, rise), 1.1); // the output's transition
     EXPECT_EQ(f.factor("u/A", "u/Z", late, fall), 1);
     EXPECT_EQ(f.factor("u/A", "u/Z", early, rise), 1);
@@ -203,13 +204,15 @@ TEST(Derates, KindsTransitionsAndPaths)
     EXPECT_EQ(f.check_factor("r2", early, rise), 1);
     EXPECT_EQ(f.check_factor("r2", late, fall), 1);
     // A later setting replaces an earlier one only in the cases it covers.
-    f.sdc({"old_undo_timing_derate", "set_timing_derate -late 1.1", "set_timing_derate -late -clock 1.05"});
+    STA_DELETE(f, derate, derates, all_objects);
+    f.sdc({"set_timing_derate -late 1.1", "set_timing_derate -late -clock 1.05"});
     EXPECT_EQ(f.factor("u/A", "u/Z", late, rise, clock_use), 1.05);
     EXPECT_EQ(f.factor("u/A", "u/Z", late, rise, data_use), 1.1);
     f.sdc({"set_timing_derate -late 1.2"});
     EXPECT_EQ(f.factor("u/A", "u/Z", late, rise, clock_use), 1.2);
     // -static is every delay there is yet; -dynamic is crosstalk's alone.
-    f.sdc({"old_undo_timing_derate", "set_timing_derate -late -dynamic 3"});
+    STA_DELETE(f, derate, derates, all_objects);
+    f.sdc({"set_timing_derate -late -dynamic 3"});
     EXPECT_EQ(f.factor("u/A", "u/Z"), 1);
     EXPECT_EQ(f.refused(), "");
     f.sdc({"set_timing_derate -late -static 1.3"});
@@ -243,14 +246,17 @@ TEST(Derates, Precedence)
     EXPECT_EQ(f.factor("u_mid1/u_leaf/u_ff/Q", "u_mid1/u_buf/A"), 1.7);
     EXPECT_EQ(f.factor("u_mid1/u_buf/Z", "u_out/A"), 1.7);
     // The closest setting counts case by case.
-    f.sdc({"set_timing_derate -late -clock 1.9 [get_cells u_mid1/u_leaf/u_inv]", "old_undo_timing_derate", "set_timing_derate -late 1.2",
+    f.sdc({"set_timing_derate -late -clock 1.9 [get_cells u_mid1/u_leaf/u_inv]"});
+    STA_DELETE(f, derate, derates, all_objects);
+    f.sdc({"set_timing_derate -late 1.2",
            "set_timing_derate -late -clock 1.9 [get_cells u_out]", "set_timing_derate -late -cell_check 1.8 [get_cells u_mid2]"});
     EXPECT_EQ(f.factor("u_out/A", "u_out/Z", late, rise, clock_use), 1.9);
     EXPECT_EQ(f.factor("u_out/A", "u_out/Z", late, rise, data_use), 1.2);
     EXPECT_EQ(f.check_factor("u_mid2/u_leaf/u_ff"), 1.8);
     EXPECT_EQ(f.check_factor("u_mid1/u_leaf/u_ff"), 1);
     // The design and an object in one command.
-    f.sdc({"old_undo_timing_derate", "set_timing_derate -late 1.1 [concat [get_cells u_out] [current_design]]", "set_timing_derate -late 1.4 [get_lib_cells INV_X1]"});
+    STA_DELETE(f, derate, derates, all_objects);
+    f.sdc({"set_timing_derate -late 1.1 [concat [get_cells u_out] [current_design]]", "set_timing_derate -late 1.4 [get_lib_cells INV_X1]"});
     EXPECT_EQ(f.factor("u_out/A", "u_out/Z"), 1.1);
     EXPECT_EQ(inv("u_mid1"), 1.4);
     EXPECT_EQ(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.1);
@@ -345,7 +351,8 @@ TEST(Derates, Refuses)
     f.sdc({"set_timing_derate -late -min_period 1.1", "set_timing_derate -late 1.1 [get_pins u_out/A]"});
     const std::string text = f.refused();
     EXPECT_TRUE(text.contains("-min_period") && text.contains("on pins")) << text;
-    f.sdc({"old_undo_timing_derate", "set_timing_derate -net_delay 1.1 [get_cells u_mid1]", "set_timing_derate -clock -data -cell_check 1.1"});
+    STA_DELETE(f, derate, derates, all_objects);
+    f.sdc({"set_timing_derate -net_delay 1.1 [get_cells u_mid1]", "set_timing_derate -clock -data -cell_check 1.1"});
     EXPECT_EQ(f.refused(), "");
 }
 
@@ -530,7 +537,7 @@ TEST(Derates, FollowEachDependency)
     follows("a check's derate", sdc("set_timing_derate -late -cell_check 1.1"));
     follows("a block's derate", sdc("set_timing_derate -late 1.1 [get_cells u_mid2]"));
     follows("a net's derate", sdc("set_timing_derate -late 1.1 [get_nets m1]"));
-    follows("no derates", sdc("old_undo_timing_derate"));
+    follows("no derates", [&] { STA_DELETE(f, derate, derates, all_objects); });
     // Each field of the first derate, on its own.
     const auto update = [&](le::StaDerateChanges changes)
     {

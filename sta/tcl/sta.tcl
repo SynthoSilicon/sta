@@ -192,45 +192,8 @@ proc ::sta::_sdc_interp {mode} {
         foreach name [sta_sdc_command_names_cmd] {
             interp alias $child $name {} ::sta::_sdc_dispatch $mode $child $name
         }
-        # An unknown command goes through the table too: an error, or with
-        # -continue_on_error a warning.
+        # A command that isn't SDC's or Tcl's goes through the table too, for its error.
         interp alias $child unknown {} ::sta::_sdc_dispatch $mode $child
-        # Collections are Tcl lists of tokens (plan §4.9).
-        interp eval $child {
-            proc old_size {collection} { llength $collection }
-            proc old_foreach {var collection body} {
-                uplevel 1 [list foreach $var $collection $body]
-            }
-            proc old_add {args} {
-                set unique [expr {[lindex $args 0] eq "-unique"}]
-                if {$unique} { set args [lrange $args 1 end] }
-                if {[llength $args] != 2} {
-                    error "old_add ?-unique? collection objects"
-                }
-                set out [concat [lindex $args 0] [lindex $args 1]]
-                if {$unique} {
-                    set seen [dict create]
-                    set kept {}
-                    foreach item $out {
-                        if {![dict exists $seen $item]} {
-                            dict set seen $item 1
-                            lappend kept $item
-                        }
-                    }
-                    set out $kept
-                }
-                return $out
-            }
-            proc old_subtract {collection objects} {
-                set out {}
-                foreach item $collection {
-                    if {[lsearch -exact $objects $item] < 0} { lappend out $item }
-                }
-                return $out
-            }
-            proc old_copy {collection} { return $collection }
-            proc old_index {collection index} { lindex $collection $index }
-        }
     }
     return $child
 }
@@ -356,12 +319,12 @@ proc sta_read_sdc {args} {
 }
 register_command_help sta_read_sdc \
     "sta_read_sdc \[-help\] \[-mode mode\] \[-echo\] \[-continue_on_error\] file" \
-    "Reads an SDC file (or .sdc.gz) into a mode's constraints, making the mode (default: default) if it doesn't exist. The file runs in the mode's own Tcl interpreter, so variables, loops, procs and source work, and LE's own commands are untouched. The whole file is one undo step, and all or nothing: on an error, reported with its file and line, nothing it did is kept. Synthesis-only commands are accepted and ignored (STA-SDC-020). The design is linked first (sta_link), for object queries. Docs: COMMANDS.md." \
+    "Reads an SDC file (or .sdc.gz) into a mode's constraints, making the mode (default: default) if it doesn't exist. The file runs in the mode's own Tcl interpreter, so variables, loops, procs and source work, and LE's own commands are untouched. The whole file is one undo step, and all or nothing: on an error, reported with its file and line, nothing it did is kept. The file can use Tcl and SDC's commands and options, nothing else: any other command is an error (STA-SDC-001). The design is linked first (sta_link), for object queries. Docs: COMMANDS.md." \
     {
         {<file> {type file required 1 description {The SDC file}}}
         {-mode {type str required 0 description {The mode to read into (default: default)}}}
         {-echo {type flag required 0 description {Print each SDC command as it runs}}}
-        {-continue_on_error {type flag required 0 description {Report a failing command (STA-SDC-017) and go on, keeping the rest}}}
+        {-continue_on_error {type flag required 0 description {Report a failing SDC command (STA-SDC-017) and go on, keeping the rest; a command that isn't SDC's still stops the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 

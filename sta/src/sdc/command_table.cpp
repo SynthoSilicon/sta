@@ -64,12 +64,7 @@ namespace sta::sdc
             return fail("STA-SDC-001", "empty command");
         const Command *command = table.find(words[0]);
         if (!command)
-            return fail("STA-SDC-001", std::format("{} isn't an SDC command STA knows", words[0]));
-        if (command->ignored)
-        {
-            context.report("STA-SDC-020", util::Severity::info, std::format("{} is a synthesis command; ignored", command->name));
-            return std::string();
-        }
+            return fail("STA-SDC-001", std::format("{} isn't an SDC command", words[0]));
         auto parsed = parse(command->spec, words, context.units(), context.sdc_version());
         if (!parsed)
             return std::unexpected(parsed.error());
@@ -97,7 +92,6 @@ namespace sta::sdc
             register_io(t);
             register_exceptions(t);
             register_conditions(t);
-            register_removes(t);
             return t;
         }();
         return table;
