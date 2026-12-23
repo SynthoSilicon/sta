@@ -75,6 +75,23 @@ namespace sta::search
         /// @brief A pin that drives a net: what it drives.
         double capacitance = 0;
         std::uint32_t fanout = 0;
+        /// @brief It came through a net with RC (delaycalc::DelayCalc::has_rc).
+        bool rc = false;
+    };
+
+    /// @brief What a clock's way to a pin starts from.
+    struct ClockOrigin
+    {
+        /// @brief Its source's latency; the rest of the first point's arrival
+        /// is the port's drive.
+        double latency = 0;
+        /// @brief Delays count somewhere on its way; else its network is ideal.
+        bool propagated = false;
+        /// @brief A generated clock whose latency comes from its master: the
+        /// way from the first master's source to its own (where its own way
+        /// starts), and that master's source latency.
+        std::vector<PathPoint> master;
+        double master_latency = 0;
     };
 
     struct TimingPath
@@ -88,11 +105,17 @@ namespace sta::search
         std::vector<PathPoint> points;
         /// @brief The launching clock's way to the startpoint, and the
         /// capturing one's to the check's clock pin: the worst way through
-        /// their own networks (one of them, where several tie), without a
-        /// generated clock's master. Empty for none (an input or
+        /// their own networks (one of them, where several tie); a generated
+        /// clock's way from its master is in the origin. Empty for none (an input or
         /// output delay).
         std::vector<PathPoint> launch_clock;
         std::vector<PathPoint> capture_clock;
+        ClockOrigin launch_origin;
+        ClockOrigin capture_origin;
+        /// @brief From an input delay: the clock latency it is relative to, and
+        /// the delay. The rest of the first arrival is the port's drive.
+        double input_reference = 0;
+        double input_external = 0;
 
         double slack() const { return check.slack(); }
     };

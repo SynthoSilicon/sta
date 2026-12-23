@@ -23,6 +23,7 @@ int sta_set_active_scenarios_cmd(const char *names);
 int sta_report_scenarios_cmd();
 int sta_report_delay_calculation_cmd(const char *from, const char *to, const char *scenario, int min);
 int sta_update_timing_cmd(int full, const char *scenarios);
+int sta_report_timing_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();
 %}
 
@@ -46,4 +47,5 @@ int sta_set_active_scenarios_cmd(const char *names);
 int sta_report_scenarios_cmd();
 int sta_report_delay_calculation_cmd(const char *from, const char *to, const char *scenario, int min);
 int sta_update_timing_cmd(int full, const char *scenarios);
+int sta_report_timing_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();

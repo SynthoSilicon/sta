@@ -1,0 +1,62 @@
+****************************************
+Report   : timing
+Options  : -to out -delay_type min_max
+Design   : reg2reg
+Scenario : default
+Units    : time ns, capacitance pF
+Version  : sta 0.1.0
+Date     : 2026-01-02 03:04:05
+****************************************
+
+Startpoint: r3 (rising edge-triggered flip-flop clocked by clk)
+Endpoint:   out (output port clocked by clk)
+Path Group: clk
+Path Type:  max (GBA)
+
+Point                                    Incr       Path
+----------------------------------------------------------
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.100      0.100
+r3/CK (DFFR_X1)                         0.000      0.100 r
+r3/Q (DFFR_X1)                          0.117      0.217 r
+out (out)                               0.000      0.217 r
+data arrival time                                  0.217
+
+clock clk (rise edge)                   1.000      1.000
+clock network delay (propagated)        0.030      1.030
+clock uncertainty                      -0.020      1.010
+output external delay                  -0.300      0.710
+data required time                                 0.710
+----------------------------------------------------------
+data required time                                 0.710
+data arrival time                                 -0.217
+----------------------------------------------------------
+slack (MET)                                        0.493
+
+
+Startpoint: r3 (rising edge-triggered flip-flop clocked by clk)
+Endpoint:   out (output port clocked by clk)
+Path Group: clk
+Path Type:  min (GBA)
+
+Point                                    Incr       Path
+----------------------------------------------------------
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.080      0.080
+r3/CK (DFFR_X1)                         0.000      0.080 r
+r3/Q (DFFR_X1)                          0.103      0.183 f
+out (out)                               0.000      0.183 f
+data arrival time                                  0.183
+
+clock clk (rise edge)                   0.000      0.000
+clock network delay (propagated)        0.050      0.050
+clock uncertainty                       0.020      0.070
+output external delay                  -0.300     -0.230
+data required time                                -0.230
+----------------------------------------------------------
+data required time                                -0.230
+data arrival time                                 -0.183
+----------------------------------------------------------
+slack (MET)                                        0.413
+
+

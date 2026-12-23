@@ -57,6 +57,29 @@ namespace sta::search
         /// again) to `point`. Empty when the edge doesn't arrive as `rf`.
         std::vector<Step> way(int clock, int point, int mm, int edge, int rf) const;
 
+        /// @brief One pin on the way to a generated clock's source, and when the
+        /// clock gets there, in the frame of the generated clock's edge.
+        struct SourceStep
+        {
+            graph::VertexId vertex = graph::none;
+            int rf = 0;
+            graph::EdgeId edge = graph::none;
+            double arrival = 0;
+        };
+        struct SourceWay
+        {
+            /// @brief From the first master's source (masters may be generated
+            /// too) to the generated clock's own source, the last step.
+            std::vector<SourceStep> steps;
+            /// @brief The first master's own source latency.
+            double latency = 0;
+        };
+        /// @brief The way that gives a generated clock its source_latency();
+        /// no steps when that was set, or for a clock that isn't generated.
+        SourceWay source_way(int clock, std::size_t source, int mm, int edge) const;
+        /// @brief Which of a clock's sources a vertex is; -1 for none.
+        int source_index(int clock, graph::VertexId v) const;
+
     private:
         friend class ArrivalBuilder;
         std::shared_ptr<const ClockNetwork> network_;

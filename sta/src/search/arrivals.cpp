@@ -237,10 +237,17 @@ namespace sta::search
                 }
             });
         if (const auto start = starts_.find(v); start != starts_.end())
-            for (const Arrival &a : start->second)
+            for (const Start &a : start->second)
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        give({.kind = Fanin::Kind::start, .tag = a.tag, .mm = mm, .rf = rf, .from_rf = rf, .before = a.v[mm][rf]});
+                        give({.kind = Fanin::Kind::start,
+                              .tag = a.tag,
+                              .mm = mm,
+                              .rf = rf,
+                              .from_rf = rf,
+                              .before = a.v[mm][rf],
+                              .reference = a.reference[mm][rf],
+                              .external = a.external[mm][rf]});
     }
 
     void Arrivals::for_each_fanin(VertexId v, const std::function<void(const Fanin &)> &fn) const { each_fanin(v, fn); }
@@ -345,6 +352,21 @@ namespace sta::search
             search::each_vertex(graph_, pin, fn);
         }
 
+        // The worst of the starts with one tag, with its parts.
+        void start(VertexId v, TagId tag, int mm, int rf, double reference, double external, double drive)
+        {
+            std::vector<Arrivals::Start> &starts = out_.starts_[v];
+            auto it = std::ranges::find(starts, tag, &Arrivals::Start::tag);
+            if (it == starts.end())
+                it = starts.insert(it, {tag, {{unset, unset}, {unset, unset}}, {}, {}});
+            const double value = external + reference + drive;
+            if (const double old = it->v[mm][rf]; is_set(old) && !(mm == late ? value > old : value < old))
+                return;
+            it->v[mm][rf] = value;
+            it->reference[mm][rf] = reference;
+            it->external[mm][rf] = external;
+        }
+
         Result<void> read_input_delays()
         {
             std::vector<std::string> on_clocks;
@@ -382,11 +404,10 @@ namespace sta::search
                         on_clocks.push_back(n_.pin_name(pin));
                         continue;
                     }
-                    Gather start(out_.starts_[v]);
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
                             if (applies(d->min_max, mm) && applies(d->rf, rf))
-                                start(Arrivals::id(tag), mm, rf, d->value + relative[mm] + delays_.drive_delay(pin, d->clock, d->clock_fall, mm, rf));
+                                start(v, Arrivals::id(tag), mm, rf, relative[mm], d->value, delays_.drive_delay(pin, d->clock, d->clock_fall, mm, rf));
                 }
             }
             if (!on_clocks.empty())
@@ -409,10 +430,9 @@ namespace sta::search
                 const netlist::FlatPin &pin = n_.pins()[vertex.pin];
                 if (!vertex.drives || out_.starts_.contains(v) || network_.is_clock_source(v) || !(pin.is_port() || n_.instances()[pin.instance].black_box()))
                     continue;
-                Gather start(out_.starts_[v]);
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        start(0, mm, rf, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
+                        start(v, 0, mm, rf, 0, 0, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
             }
         }
 

@@ -39,5 +39,7 @@ only in `relations.hpp`.
 Paths (STA-067): `find_paths(slacks, query)` in `src/search/paths.hpp` lists the worst paths per
 endpoint and path group. It walks back over `Arrivals::for_each_fanin()`: a new way for data to
 arrive goes there, never only into the arrivals. `ClockArrivals::way()` is a clock's way to a
-pin; a change to how clock arrivals merge has to change it too. `tests/unit/paths_test.cpp`
+pin, `source_way()` a generated clock's way from its master; a change to how clock arrivals or
+source latencies merge has to change them too. A start's `reference` and `external` are kept beside
+its arrival (`Arrivals::Start`), so reports can print them apart. `tests/unit/paths_test.cpp`
 compares with a listing of every path.
