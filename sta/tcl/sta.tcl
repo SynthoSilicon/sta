@@ -582,3 +582,44 @@ register_command_help sta_paths \
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
+
+proc sta_report_delay_calculation {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_report_delay_calculation \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\] - Prints how a cell or net arc's delay was worked out"
+    }
+    set from ""
+    set to ""
+    set scenario ""
+    set min 0
+    for {set i 0} {$i < [llength $args]} {incr i} {
+        set arg [lindex $args $i]
+        switch -- $arg {
+            -from - -to - -scenario {
+                if {$i + 1 >= [llength $args]} {
+                    error "sta_report_delay_calculation: $arg needs a value"
+                }
+                set [string range $arg 1 end] [lindex $args [incr i]]
+            }
+            -min { set min 1 }
+            default { error "sta_report_delay_calculation: unexpected argument $arg" }
+        }
+    }
+    if {$from eq "" || $to eq ""} {
+        error "sta_report_delay_calculation: -from and -to are required"
+    }
+    set status [sta_report_delay_calculation_cmd $from $to $scenario $min]
+    sta::_print_messages
+    sta::_check sta_report_delay_calculation $status
+    puts -nonewline [sta_last_result_cmd]
+    return ""
+}
+register_command_help sta_report_delay_calculation \
+    "sta_report_delay_calculation \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\]" \
+    "Prints how the delay and transition of each arc from one pin to another were worked out: for a cell's arc, the load as a pi model, the effective capacitances, and the table lookups with the axis points around them; for a net's arc, from its driver to a load, the Elmore delay and the wire response. Works out delays first if anything changed. Docs: COMMANDS.md." \
+    {
+        {-from {type str required 1 description {A cell's input pin, or a net's driver: a pin or port token, or its full name}}}
+        {-to {type str required 1 description {The cell's output pin, or a load on the net}}}
+        {-scenario {type str required 0 description {The scenario (default: the current one, else the first active one)}}}
+        {-min {type flag required 0 description {Report min (early) delays instead of max}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }

@@ -1,7 +1,9 @@
 ---
 paths:
   - "sta/src/delaycalc/**"
+  - "sta/src/report/delay_calculation.*"
   - "sta/tests/unit/delay_calc_test.cpp"
+  - "sta/tests/unit/rc_delay_test.cpp"
 ---
 
 # Delay calculation
@@ -19,3 +21,16 @@ once per run and looked up per leaf. Slews stay full ramps inside; transitions u
 give or reports show are in the `transition_*_pct` measure (10–90 % by default). Tests compute
 expected values from the synthetic library's closed forms
 (`tests/unit/delay_calc_test.cpp`).
+
+Nets with resistance (STA-051, plan §5.7.3-5.7.4) are reduced once per driver before
+slews propagate (`Calculator::reduce_nets`): `driver_load(vertex, mm, rf)` is the pi model
+the driver sees and `wire(edge, mm, rf)` a load's moments, null on a net timed without
+resistance (lumped, ideal, or with `set_load` on the net). Use `driver_load`, not `load`,
+to look an arc up. `ceff.hpp` is the cell side (`arc_delay` with a `PiModel`),
+`wire.hpp` the wire side (`WireModel`, `wire_timing`); both are plain values in.
+Voltages there are fractions of the transition done, so a falling edge's thresholds go
+through `progress`/`slew_start`/`slew_end` first. `run` fails, and nothing is kept, when a
+net's RC doesn't join a driver to every pin (STA-DLY-006). A new input to the delays needs
+a case in `rc_delay_test.cpp`'s `FollowsEverythingItDependsOn`.
+`report::delay_calculation` works an arc out again with the same functions; keep it on
+them so it can't disagree.
