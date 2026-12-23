@@ -410,7 +410,7 @@ namespace sta::search
                 return e.pins.insert(std::move(pins)).second;
             }
 
-            PathPoint point(VertexId v, int mm, int rf, EdgeId edge, double arrival, double before) const
+            PathPoint point(VertexId v, int mm, int rf, EdgeId edge, double arrival, double before, PathUse use) const
             {
                 PathPoint out{.vertex = v, .rf = rf, .edge = edge, .arrival = arrival, .incr = arrival - before, .slew = delays_.slew(v, mm, rf)};
                 const graph::Vertex &vertex = graph_.vertices()[v];
@@ -419,6 +419,8 @@ namespace sta::search
                     out.capacitance = delays_.load(v, mm, rf);
                     out.fanout = delays_.fanout(net);
                 }
+                if (edge != graph::none)
+                    out.derate = clocks_.derates().factor(edge, mm, rf, use);
                 if (edge != graph::none && graph_.edges()[edge].kind == graph::EdgeKind::net)
                     out.rc = delays_.has_rc(graph_.netlist().pins()[vertex.pin].net, mm);
                 return out;
@@ -433,7 +435,7 @@ namespace sta::search
                 {
                     const double arrival = s.point == at ? last : clocks_.raw(clock, s.point, mm, edge, s.rf);
                     const VertexId v = clocks_.network().points(clock)[static_cast<std::size_t>(s.point)].vertex;
-                    out.push_back(point(v, mm, s.rf, s.edge, arrival, before));
+                    out.push_back(point(v, mm, s.rf, s.edge, arrival, before, PathUse::clock));
                     before = arrival;
                 }
                 return out;
@@ -459,7 +461,7 @@ namespace sta::search
                 double before = 0;
                 for (const ClockArrivals::SourceStep &s : master.steps)
                 {
-                    out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before));
+                    out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before, PathUse::clock));
                     before = s.arrival;
                 }
                 return out;
@@ -476,7 +478,7 @@ namespace sta::search
                 double arrival = 0;
                 if (start.kind == Fanin::Kind::launch || start.kind == Fanin::Kind::clock)
                 {
-                    out.points.push_back(point(start.from, first.mm, start.from_rf, graph::none, start.before, 0));
+                    out.points.push_back(point(start.from, first.mm, start.from_rf, graph::none, start.before, 0, PathUse::clock));
                     arrival = start.before;
                 }
                 if (start.kind == Fanin::Kind::start)
@@ -495,7 +497,7 @@ namespace sta::search
                     const State &here = s->state;
                     const double from = f.kind == Fanin::Kind::data ? arrival : f.before;
                     const double next = from + f.delay + ideal(here.v, here.mm, here.rf);
-                    out.points.push_back(point(here.v, here.mm, here.rf, f.edge, next, arrival));
+                    out.points.push_back(point(here.v, here.mm, here.rf, f.edge, next, arrival, PathUse::data));
                     arrival = next;
                 }
                 out.check.arrival = arrival;

@@ -615,9 +615,9 @@ TEST(Slacks, RefusesWhatItDoesntApply)
     Timed f("stage", stage);
     f.sdc({clock5});
     const double base = slack(*f.slacks(), "r2/D", late);
-    f.sdc({"set_timing_derate -late 1.1"});
+    f.sdc({"set_timing_derate -late -aocvm_guardband 1.1"});
     const std::string text = f.refused();
-    EXPECT_TRUE(text.starts_with("STA-SRC-019") && text.contains("set_timing_derate (1)")) << text;
+    EXPECT_TRUE(text.starts_with("STA-SRC-019") && text.contains("set_timing_derate -aocvm_guardband (t.sdc:1)")) << text;
     f.undo();
     expect_near(slack(*f.slacks(), "r2/D", late), base);
     f.engine->messages().take_output();
@@ -907,7 +907,7 @@ TEST(Slacks, FollowsEachDependency)
                 ASSERT_TRUE(view.update_sta_scenario(f.scenario, {.mode = *sta::model::ensure_mode(view, "empty")}));
             });
     // What makes it an error comes and goes.
-    f.sdc({"set_timing_derate -late 1.1"});
+    f.sdc({"set_timing_derate -late -aocvm_guardband 1.1"});
     EXPECT_NE(f.refused(), "");
     f.undo();
     EXPECT_TRUE(see() == base);

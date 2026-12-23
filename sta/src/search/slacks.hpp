@@ -66,8 +66,9 @@ namespace sta::search
         /// @brief The capturing clock's arrival after its edge.
         double clock_arrival = 0;
         double uncertainty = 0;
-        /// @brief The library's setup or hold time, or the output delay.
+        /// @brief The library's setup or hold time with its derate, or the output delay.
         double value = 0;
+        double derate = 1;
         double arrival = 0;
         double required = 0;
         /// @brief The set_max_delay or set_min_delay whose value `relation` is.
@@ -118,7 +119,7 @@ namespace sta::search
     public:
         /// @brief `root` is read while it runs (the constraint objects); nothing
         /// is kept from it. Errors: what would make the slack wrong because STA
-        /// doesn't time it yet (derates and some set_max_delay and
+        /// doesn't time it yet (some derates, set_max_delay and
         /// set_min_delay, STA-SRC-019; paths through open latches, STA-SRC-020), and an output delay relative to
         /// nothing (STA-SRC-014, -015).
         static Result<std::shared_ptr<const Slacks>> run(const le::Root &root, SlackInputs inputs, util::Executor *executor, util::MessageLog *messages);

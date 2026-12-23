@@ -90,7 +90,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-035` | error | `set_clock_latency -early` or `-late` without `-source`. | Add `-source`. |
 | `STA-SDC-036` | error | `set_clock_uncertainty` with only one of `-from`/`-to`, with both objects and `-from`/`-to`, or with neither. | Use one form. |
 | `STA-SDC-037` | error | `set_clock_groups` without a kind, without a non-empty group, or with `-allow_paths` not asynchronous. | Fix the options. |
-| `STA-SDC-038` | error | A negative transition, pulse width or borrowing limit, or `set_clock_jitter` without `-cycle` or `-duty_cycle`. | Fix the value. |
+| `STA-SDC-038` | error | A negative transition, pulse width or borrowing limit, a derate that isn't positive (without `-increment`), or `set_clock_jitter` without `-cycle` or `-duty_cycle`. | Fix the value. |
 | `STA-SDC-039` | error | `set_sense` without a sense, with an unknown `-pulse` or `-type`, or with `-type data` and anything but `-stop_propagation`; or `set_clock_sense -clock`. | Fix the options. |
 | `STA-SDC-040` | error | The database refused a constraint for another reason (the text says why). | Report it if unexpected. |
 | `STA-SDC-041` | error | `set_input_delay`/`set_output_delay` with `-clock_fall` or `-level_sensitive` but no `-clock`, more than one `-clock`, or a `-reference_pin` that isn't a pin. | Fix the options. |
@@ -107,6 +107,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-055` | error | `sta_write_sdc` couldn't write its file. | Check the path and permissions. |
 | `STA-SDC-056` | error | `create_generated_clock` without `-master_clock`, and several clocks are defined on its `-source` pin. Nothing is changed. | Choose one with `-master_clock`. |
 | `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or `remove_generated_clock` first to replace it. |
+| `STA-SDC-058` | error | `set_timing_derate` with an empty list of objects, as from a `[get_cells ...]` that found nothing. Without a list it would be the whole design's derate. | Fix the pattern, or leave the objects out to derate the design. |
 
 ## SCN: Scenarios
 
@@ -166,7 +167,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-008` | error | A generated clock's options give edges that don't increase within one period (usually its `-edge_shift`). It has no waveform. | Fix the shifts or edges. |
 | `STA-SRC-009` | warning | `set_clock_latency -source` on a pin or port where no clock is defined; it is ignored. | Set it on the clock or its source. |
 | `STA-SRC-010` | warning | A pin or port a clock is defined on is no longer in the design. The clock starts at the ones that are left, or goes nowhere when there are none. | Define the clock again on the right pin, or delete it. |
-| `STA-SRC-011` | warning | A `set_case_analysis`, `set_logic_*`, `set_disable_timing`, `set_input_delay`, `set_output_delay`, `set_clock_uncertainty` or timing exception names objects that are no longer in the design, or a timing exception a hierarchical pin in `-from` or `-to`, or in `-through` one that is joined to another pin of its block or whose net is driven on both sides. It counts for the ones that are left. | Set it again on the right objects, or delete it. |
+| `STA-SRC-011` | warning | A `set_case_analysis`, `set_logic_*`, `set_disable_timing`, `set_input_delay`, `set_output_delay`, `set_clock_uncertainty`, `set_timing_derate` or timing exception names objects that are no longer in the design, or a timing exception a hierarchical pin in `-from` or `-to`, or in `-through` one that is joined to another pin of its block or whose net is driven on both sides. It counts for the ones that are left. | Set it again on the right objects, or delete it. |
 | `STA-SRC-012` | warning | Case analysis or a tie cell makes the pin a clock is defined on constant: the clock doesn't start there. | Remove the case, or define the clock elsewhere. |
 | `STA-SRC-013` | info | `set_input_delay` on pins where a clock is defined is ignored: the clock says when they switch. | None needed; often from `[all_inputs]`. |
 | `STA-SRC-014` | error | An input or output delay's clock doesn't exist. The scenario isn't timed. | Define the clock, or set the delay again with another. |
@@ -174,7 +175,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-016` | warning | `set_sense -type data -stop_propagation` on a pin where none of the clocks it names arrives as data. It stops nothing. | Move it to the clock's way as data, or use `-type clock`. |
 | `STA-SRC-017` | warning | `set_ideal_latency` on a pin that isn't on an ideal network; it is ignored. | Add `set_ideal_network`, or remove it. |
 | `STA-SRC-018` | info | What `sta_update_timing` did in a scenario: its clocks, and how many pins data arrives at. | None needed. |
-| `STA-SRC-019` | error | The mode has something STA can't apply: `set_timing_derate`, `set_max_delay` or `set_min_delay` with `-probe`, or one of those two whose `-from` or `-to` names a pin where paths don't start or end. Slack that ignored it would be wrong, so none is given; arrival times are. | The message says what to name instead. For `set_min_delay` that includes a register's output in `-from`. Derates come with STA-110. |
+| `STA-SRC-019` | error | The mode has something STA can't apply: a `set_timing_derate` with an option or object it doesn't support, or derates that add up to 0 or less ("Timing derates" in `COMMANDS.md`); `set_max_delay` or `set_min_delay` with `-probe`, or one of those two whose `-from` or `-to` names a pin where paths don't start or end. Slack that ignored it would be wrong, so none is given; arrival times are. | The message says what to name instead. For `set_min_delay` that includes a register's output in `-from`. |
 | `STA-SRC-020` | error | Data arrives at a latch after it opens (or the latch is held open by a constant), so it goes on through it. STA doesn't time that yet, so it gives no slack. | Wait for STA-064, or time a slower clock. |
 | `STA-SRC-021` | warning | Two clocks' periods have no common multiple within `clock_lcm_limit` edges. They are timed by the edges nearest one launch period, which may not be the closest pair. | Usually the clocks are asynchronous: say so with `set_clock_groups`. Else give the periods more digits, or raise `clock_lcm_limit`. |
 | `STA-SRC-022` | warning | What the slack leaves out, because STA doesn't check it yet or because it has no clock. | Give output delays a `-clock`; or a `set_max_delay`; the checks come with STA-064 and STA-065. |

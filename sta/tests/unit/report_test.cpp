@@ -143,6 +143,7 @@ namespace
         {"transition_time", false, {"-transition_time", "-to", "r3/D"}},
         {"capacitance", false, {"-capacitance", "-to", "r3/D"}},
         {"derate", false, {"-derate", "-to", "r3/D"}},
+        {"derates", false, {"-derate", "-path_type", "full_clock", "-to", "r3/D", "-delay_type", "min_max"}, false, "set_timing_derate -late -cell_delay -cell_check 1.1"},
         {"every_column", false, {"-path_type", "full_clock", "-input_pins", "-nets", "-transition_time", "-capacitance", "-derate", "-significant_digits", "5", "-per_group"}},
         {"async", false, {"-group", "**async_default**", "-delay_type", "min_max", "-from", "rst_n"}},
         {"output", false, {"-to", "out", "-delay_type", "min_max"}},
@@ -289,10 +290,15 @@ endmodule
          }},
     };
     std::size_t lines = 0;
-    for (const Case &c : cases)
+    // Each without derates, then with.
+    for (std::size_t i = 0; i < 2 * std::size(cases); ++i)
     {
+        const Case &c = cases[i / 2];
         Reports f(c.design, c.text);
         c.constrain(f);
+        if (i % 2)
+            f.sdc({"set_timing_derate -early 0.93", "set_timing_derate -late 1.07", "set_timing_derate -late -clock 1.13", "set_timing_derate -late -cell_check 1.21",
+                   "set_timing_derate -early -net_delay 0.71"});
         SCOPED_TRACE(c.design);
         for (const char *type : {"full", "full_clock", "full_clock_expanded", "short"})
             for (const bool pins : {false, true})
@@ -542,7 +548,7 @@ TEST(ReportTiming, Refuses)
     EXPECT_TRUE(f.refused({"extra"}).starts_with("STA-SDC-008"));
     EXPECT_TRUE(f.refused({"-scenarios", "nope"}).starts_with("STA-SCN-005"));
     // An error the slack gives names its scenario.
-    f.sdc({"set_timing_derate -late 1.1"});
+    f.sdc({"set_timing_derate -late -pocvm_guardband 1.1"});
     EXPECT_TRUE(f.refused({}).starts_with("STA-SRC-019 scenario default: ")) << f.refused({});
 }
 

@@ -599,7 +599,7 @@ TEST(ClockNetwork, SameForAnyThreadCount)
         sta::util::Executor executor(threads);
         le::ext::ReadView view = f.session.read();
         const auto network = ClockNetwork::build(view.root(), first->network().sdc_ptr(), {first->network().graph_ptr(), first->network().arcs_ptr()}, &executor);
-        const auto again = ClockArrivals::run(network, first->delays_ptr(), &executor);
+        const auto again = ClockArrivals::run(network, first->delays_ptr(), first->derates_ptr(), &executor);
         for (int c = 0; c < 3; ++c)
         {
             const auto points = network->points(c);

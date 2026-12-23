@@ -147,7 +147,8 @@ namespace sta::report
                 return fail("STA-RPT-001", std::format("-significant_digits {}: expected 0 to 15", digits));
             out.digits = static_cast<int>(digits);
             out.unique_pins = args.has("-unique_pins");
-            out.input_pins = args.has("-input_pins");
+            // Each delay has its own derate, so each needs its own line.
+            out.input_pins = args.has("-input_pins") || args.has("-derate");
             out.nets = args.has("-nets");
             out.transition = args.has("-transition_time");
             out.capacitance = args.has("-capacitance");
@@ -458,7 +459,7 @@ namespace sta::report
                 const double value = c.kind == CheckKind::output ? -c.value : sign * c.value;
                 required += value;
                 if (c.clock >= 0 || c.kind != CheckKind::output || value != 0)
-                    line(table, t.check_name(c), value, required);
+                    add(table, {.name = t.check_name(c), .derate = c.check != graph::none ? std::optional(c.derate) : std::nullopt, .incr = value, .path = required});
                 line(table, "data required time", std::nullopt, launch + c.required);
                 table.rule();
                 line(table, "data required time", std::nullopt, launch + c.required);
@@ -667,7 +668,7 @@ namespace sta::report
                 std::string name;
                 std::optional<std::uint32_t> fanout;
                 std::optional<double> capacitance, transition;
-                bool derate = false;
+                std::optional<double> derate;
                 std::optional<double> incr;
                 bool rc = false;
                 std::optional<double> path;
@@ -682,9 +683,8 @@ namespace sta::report
                     cells.push_back(r.capacitance ? number(*r.capacitance / capacitance_, s_.digits) : "");
                 if (s_.transition)
                     cells.push_back(r.transition ? number(*r.transition * transition_ / time_, s_.digits) : "");
-                // Slack is refused while there are derates (STA-SRC-019).
                 if (s_.derate)
-                    cells.push_back(r.derate ? number(1, s_.digits) : "");
+                    cells.push_back(r.derate ? number(*r.derate, s_.digits) : "");
                 cells.push_back(r.incr ? value(*r.incr) + (r.rc ? " &" : "  ") : "");
                 cells.push_back(r.path ? value(*r.path) + " " + r.rf : "");
                 table.row(std::move(cells));
@@ -713,9 +713,12 @@ namespace sta::report
                 double start; // the clock edge's time
                 double pending = 0;
                 bool rc = false;
+                // Delays in the next line: a derate is shown for one alone.
+                int delays = 0;
 
                 void skip(const PathPoint &p)
                 {
+                    delays += p.edge != graph::none;
                     pending += p.incr;
                     rc |= p.rc;
                 }
@@ -727,7 +730,8 @@ namespace sta::report
                     if (!always && !drives && !s.input_pins)
                         return;
                     const bool on_net = drives && !t.net(p.vertex).empty();
-                    Row row{.name = t.pin(p.vertex), .transition = p.slew, .derate = p.edge != graph::none, .incr = pending, .rc = rc, .path = start + p.arrival,
+                    const auto derate = delays == 1 && p.edge != graph::none ? std::optional(p.derate) : std::nullopt;
+                    Row row{.name = t.pin(p.vertex), .transition = p.slew, .derate = derate, .incr = pending, .rc = rc, .path = start + p.arrival,
                             .rf = letter(p.rf)};
                     if (on_net && !s.nets)
                     {
@@ -739,6 +743,7 @@ namespace sta::report
                         printer.add(table, {.name = t.net(p.vertex), .fanout = p.fanout, .capacitance = p.capacitance});
                     pending = 0;
                     rc = false;
+                    delays = 0;
                 }
             };
 
