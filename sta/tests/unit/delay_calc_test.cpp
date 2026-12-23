@@ -218,6 +218,10 @@ TEST(DelayCalc, TransitionMeasureOption)
     auto bad = sta::model::set_option(view, "transition_lower_pct", "85");
     ASSERT_FALSE(bad);
     EXPECT_NE(bad.error().text.find("must be below"), std::string::npos) << bad.error().text;
+    // No transition reaches 100 %.
+    bad = sta::model::set_option(view, "transition_upper_pct", "100");
+    ASSERT_FALSE(bad);
+    EXPECT_NE(bad.error().text.find("must be below 100"), std::string::npos) << bad.error().text;
     view.fail();
 }
 
@@ -387,7 +391,8 @@ TEST(DelayCalc, RcFallbackAndRcSource)
     EXPECT_TRUE(dc->has_rc(n1, late));
     expect_near(dc->wire_capacitance(n1, late, rise), 5 * ff);
     expect_near(dc->load(f.vertex("u1/Z", *dc), late, rise), 5 * ff + inv1_a);
-    expect_near(dc->edge(f.edge("u1/A", "u1/Z", *dc)).delay[late][fall][rise], inv1_rise(0.06 * ns, 5 * ff + inv1_a));
+    // Its 10 ohms shield next to nothing of that (rc_delay_test.cpp).
+    EXPECT_NEAR(dc->edge(f.edge("u1/A", "u1/Z", *dc)).delay[late][fall][rise], inv1_rise(0.06 * ns, 5 * ff + inv1_a), 1e-4 * ns);
     EXPECT_EQ(dc->stats().nets_without_rc, dc->stats().nets - 1);
     {
         le::ext::ReadView view = f.session.read();
@@ -478,7 +483,9 @@ TEST(DelayCalc, ParallelEqualsSerial)
         in.sdc = f.engine->compiled_sdc(view, s->mode);
         const auto libs = f.engine->libraries(view.root());
         in.libraries = {libs->libraries().front().get()};
-        auto serial = DelayCalc::run(view.root(), in, nullptr, nullptr);
+        auto ran = DelayCalc::run(view.root(), in, nullptr, nullptr);
+        ASSERT_TRUE(ran) << ran.error().text;
+        const std::shared_ptr<const DelayCalc> serial = *ran;
         ASSERT_EQ(serial->graph().edges().size(), parallel->graph().edges().size());
         for (sta::graph::EdgeId e = 0; e < serial->graph().edges().size(); ++e)
             for (int mm : {early, late})

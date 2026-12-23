@@ -262,6 +262,9 @@ namespace sta::model
             return Error{std::string(bad_option_value_id),
                          std::format("transition_lower_pct ({}) must be below transition_upper_pct ({})", format_number(data.transition_lower_pct),
                                      format_number(data.transition_upper_pct))};
+        // An RC net's transition only approaches 100 %.
+        if (data.transition_upper_pct >= 100)
+            return Error{std::string(bad_option_value_id), "transition_upper_pct must be below 100"};
         return std::nullopt;
     }
 

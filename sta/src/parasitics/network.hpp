@@ -35,14 +35,16 @@ namespace sta::parasitics
         double tolerance = 1e-12;
     };
 
-    /// @brief The first two voltage moments at every node, for a unit step
-    /// at the driver: `V_k(s) = 1 - m1[k]·s + m2[k]·s² - …`. m1 is the
-    /// Elmore delay (seconds), m2 in seconds². Nodes with no resistive path
-    /// to the driver get 0 and are counted in `disconnected`.
+    /// @brief The first three voltage moments at every node, for a unit
+    /// step at the driver: `V_k(s) = 1 - m1[k]·s + m2[k]·s² - m3[k]·s³ + …`.
+    /// m1 is the Elmore delay (seconds), m2 in seconds², m3 in seconds³.
+    /// Nodes with no resistive path to the driver get 0 and are counted in
+    /// `disconnected`.
     struct Moments
     {
         std::vector<double> m1;
         std::vector<double> m2;
+        std::vector<double> m3;
         /// @brief Whether the network (after shorting 0-ohm resistors) was a tree.
         bool tree = true;
         std::size_t disconnected = 0;

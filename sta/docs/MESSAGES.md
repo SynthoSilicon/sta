@@ -116,11 +116,11 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios` or `sta_update_timing` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
-| `STA-SCN-009` | error | `sta_update_timing` when no scenario is active, or for one that isn't. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-009` | error | `sta_update_timing` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
 
 ## PAR: Parasitics
 
@@ -146,6 +146,9 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-002` | info | Nets with no RC: no `NetParasitics` at the scenario's RC corner and no `set_load` on the net. They are timed with their pin loads only (plan §5.6.4). | Extract the design, read SPEF (`read_spef`), or use an RC estimation extension. |
 | `STA-DLY-003` | info | A mode has wire-load settings (`set_wire_load_*`): STA doesn't use wire-load models, so they don't affect timing. Once per mode. | None; they are kept so `sta_write_sdc` writes them back. |
 | `STA-DLY-005` | warning | A `set_driving_cell` case can't be used: the cell isn't in the corner's libraries, it has several outputs and no `-pin`, or no arc reaches the pin for that transition. The port is then driven ideally for that case. | Fix the cell, `-pin` or `-from_pin`. |
+| `STA-DLY-006` | error | A net's RC (the message names the net and what wrote its RC) doesn't connect a driver to every pin and port on the net, or has no node for one of them, so its delays can't be worked out. The first such net is named, with how many more there are. | Extract the net again. If the RC comes from hierarchical SPEF, read every block's and the parent's file: a net crossing a block's boundary is open until both are read. |
+| `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_report_delay_calculation`; check the cell's transition tables, which should rise with load. |
+| `STA-DLY-008` | error | `sta_report_delay_calculation` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
 
 ## SRC: Search
 
