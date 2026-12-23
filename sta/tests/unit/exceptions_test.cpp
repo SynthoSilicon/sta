@@ -143,8 +143,17 @@ endmodule
         bool ignore = false;
         std::string group;
         PathQuery points;
+        // -from a register's output: the paths its clock pin launches through it.
+        std::optional<PointSet> output;
         int score = 0;
         std::string command;
+
+        bool covers(const Whole &w) const
+        {
+            if (output && !(w.points.size() > 1 && w.launched && output->has(w.points[1].v, w.points[1].rf)))
+                return false;
+            return matches(w, points);
+        }
     };
 
     struct End
@@ -159,7 +168,7 @@ endmodule
     {
         if (from.object)
         {
-            r.points.from = f.set(from.object->targets, from.rf);
+            (from.object->sdc.ends_with("/Q]") ? r.output : r.points.from) = f.set(from.object->targets, from.rf);
             r.command += std::format(" {}from {}", edge(from.rf), from.object->sdc);
             r.score += from.object->targets.clocks.empty() ? 16 : 2;
         }
@@ -186,7 +195,7 @@ endmodule
         {
             const Rule *out = nullptr;
             for (const Rule &r : rules) // the later wins a tie
-                if (wanted(r) && (r.rf == RF::BOTH || (r.rf == RF::RISE) == (w.check.rf == rise)) && matches(w, r.points) && (!out || r.score >= out->score))
+                if (wanted(r) && (r.rf == RF::BOTH || (r.rf == RF::RISE) == (w.check.rf == rise)) && r.covers(w) && (!out || r.score >= out->score))
                     out = &r;
             return out;
         };
@@ -369,7 +378,7 @@ TEST(Exceptions, EachKindAndPoint)
     const auto base = f.timed;
     const auto all = f.all();
     ASSERT_GT(all.size(), 300u);
-    const Object from[] = {pin(f, "r1/CK"), cell(f, "r2"), port(f, "a"), port(f, "b"), port(f, "ck"), clock("clk"), clock("other")};
+    const Object from[] = {pin(f, "r1/CK"), pin(f, "r1/Q"), cell(f, "r2"), port(f, "a"), port(f, "b"), port(f, "ck"), clock("clk"), clock("other")};
     const Object through[] = {pin(f, "x1/Z"), cell(f, "g1"), net(f, "n2")};
     const Object to[] = {pin(f, "r3/D"), cell(f, "r2"), port(f, "y"), clock("clk"), clock("slow")};
     int variant = 0;
@@ -378,6 +387,8 @@ TEST(Exceptions, EachKindAndPoint)
         auto check = [&](End a, std::vector<End> b, End c)
         {
             Rule r = rule(kind, variant++);
+            if (kind == Kind::MIN_DELAY && a.object == &from[1])
+                return; // refused
             point(f, r, a, std::move(b), c);
             compare(f, base, all, {r});
         };
@@ -391,10 +402,12 @@ TEST(Exceptions, EachKindAndPoint)
                 check({}, {}, {&o, rf});
         }
         check({&from[0]}, {{&through[0], RF::FALL}, {&through[1]}}, {&to[0]});
-        check({&from[5]}, {{&through[1]}, {&through[2]}}, {&to[3], RF::RISE});
+        check({&from[1], RF::RISE}, {{&through[0], RF::FALL}, {&through[1]}}, {&to[0]});
+        check({&from[1]}, {}, {&to[3]});
+        check({&from[6]}, {{&through[1]}, {&through[2]}}, {&to[3], RF::RISE});
         check({}, {{&through[2]}, {&through[0]}}, {}); // the wrong way round
-        check({&from[5]}, {}, {&to[3]});
-        check({&from[2]}, {}, {&to[2]});
+        check({&from[6]}, {}, {&to[3]});
+        check({&from[3]}, {}, {&to[2]});
     }
 }
 
@@ -454,7 +467,7 @@ TEST(Exceptions, RandomSets)
     f.slacks();
     const auto base = f.timed;
     const auto all = f.all();
-    const std::vector<Object> from{pin(f, "r1/CK"), pin(f, "r2/CK"), cell(f, "r3"), port(f, "a"), port(f, "b"), port(f, "ck"), clock("clk"), clock("slow"), clock("other")};
+    const std::vector<Object> from{pin(f, "r1/Q"), pin(f, "r2/Q"), pin(f, "r1/CK"), pin(f, "r2/CK"), cell(f, "r3"), port(f, "a"), port(f, "b"), port(f, "ck"), clock("clk"), clock("slow"), clock("other")};
     const std::vector<Object> through{pin(f, "x1/Z"), pin(f, "x1/A"), cell(f, "g1"), cell(f, "g2"), net(f, "n1"), net(f, "n2"), pin(f, "m1/I1"), cell(f, "x3"), pin(f, "r3/D")};
     const std::vector<Object> to{pin(f, "r2/D"), pin(f, "r3/D"), cell(f, "r1"), port(f, "y"), port(f, "z"), clock("clk"), clock("slow"), clock("other")};
     for (unsigned seed = 1; seed <= 60; ++seed)
@@ -473,7 +486,7 @@ TEST(Exceptions, RandomSets)
             End a, c;
             std::vector<End> b;
             if (pick(2))
-                a = {&from[pick(from.size())], rf()};
+                a = {&from[r.kind == Kind::MIN_DELAY ? 2 + pick(from.size() - 2) : pick(from.size())], rf()};
             for (std::size_t n = pick(3); n > 0; --n)
                 b.push_back({&through[pick(through.size())], rf()});
             if (pick(2) || (!a.object && b.empty()))
@@ -691,6 +704,81 @@ endmodule
 }
 
 // What can't be honoured is an error, and what does nothing is said.
+TEST(Exceptions, FromRegisterOutputs)
+{
+    // Two outputs: only the paths that leave through the one named.
+    const std::string lib = R"(library (two) {
+  time_unit : "1ns"; capacitive_load_unit (1, pf);
+  cell (DFFQN_T) {
+    ff (IQ, IQN) { next_state : "D"; clocked_on : "CK"; }
+    pin (D) { direction : input; capacitance : 0.001; }
+    pin (CK) { direction : input; capacitance : 0.001; clock : true; }
+    pin (Q) { direction : output; function : "IQ";
+      timing () { related_pin : "CK"; timing_type : rising_edge; cell_rise (scalar) { values ("0.1"); } cell_fall (scalar) { values ("0.15"); }
+        rise_transition (scalar) { values ("0.01"); } fall_transition (scalar) { values ("0.01"); } } }
+    pin (QN) { direction : output; function : "IQN";
+      timing () { related_pin : "CK"; timing_type : rising_edge; cell_rise (scalar) { values ("0.1"); } cell_fall (scalar) { values ("0.1"); }
+        rise_transition (scalar) { values ("0.01"); } fall_transition (scalar) { values ("0.01"); } } }
+  }
+})";
+    Timed f("both", R"(
+module DFFQN_T (D, CK, Q, QN);
+  input D, CK;
+  output Q, QN;
+endmodule
+module both (clk, d, x, y);
+  input clk, d;
+  output x, y;
+  DFFQN_T r (.D(d), .CK(clk), .Q(x), .QN(y));
+endmodule
+)",
+            {lib});
+    f.sdc({clock5, "set_clock_latency 0.4 clk", "set_output_delay 1 -clock clk [all_outputs]"});
+    const double x = f.slack("x", late), y = f.slack("y", late);
+    f.sdc({"set_false_path -from [get_pins r/Q]"});
+    EXPECT_EQ(f.slack("x", late), none);
+    EXPECT_EQ(f.slack("y", late), y);
+    f.undo();
+    // Its own transition there, not the clock pin's.
+    f.sdc({"set_false_path -fall_from [get_pins r/Q]"});
+    EXPECT_FALSE(f.worst("x", late, fall));
+    EXPECT_TRUE(f.worst("x", late, rise));
+    f.undo();
+    // The clock pin comes before the output.
+    f.sdc({"set_false_path -from [get_pins r/Q] -through [get_pins r/CK]"});
+    EXPECT_EQ(f.slack("x", late), x);
+    f.undo();
+    f.sdc({"set_false_path -from [get_pins r/Q] -through [get_pins r/Q]"});
+    EXPECT_EQ(f.slack("x", late), none);
+    f.undo();
+    // As specific as the clock pin or the cell: the later wins. More than a clock.
+    f.sdc({"set_multicycle_path 2 -setup -from [get_pins r/Q]", "set_multicycle_path 3 -setup -from [get_pins r/CK]"});
+    expect_near(f.slack("x", late), x + 10 * ns);
+    f.sdc({"set_multicycle_path 2 -setup -from [get_pins r/Q]", "set_multicycle_path 4 -setup -from [get_clocks clk]"});
+    expect_near(f.slack("x", late), x + 5 * ns);
+    expect_near(f.slack("y", late), y + 10 * ns);
+    f.undo(4);
+    // A max delay from there has the launching clock's latency and the register's delay in it.
+    f.sdc({"set_max_delay 2 -from [get_pins r/Q]"});
+    expect_near(f.slack("x", late), x - 3 * ns);
+    EXPECT_EQ(f.name(f.paths({.to = f.set({"x"}), .hold = false}).front().points.front().vertex), "r/CK");
+    f.undo();
+    f.sdc({"set_max_delay 2 -ignore_clock_latency -from [get_pins r/Q]"});
+    expect_near(f.slack("x", late), 2 * ns - 1 * ns - 0.15 * ns);
+    f.undo();
+    f.sdc({"set_min_delay 1 -from [get_pins r/Q]"});
+    EXPECT_TRUE(f.refused().starts_with("STA-SRC-019") && f.refused().contains("use r/CK")) << f.refused();
+
+    // A latch's too.
+    Timed g("latchy");
+    g.sdc({"create_clock -name clk -period 4 [get_ports clk]", "set_input_delay 0.2 -clock clk [get_ports d]"});
+    const double lb = g.slack("lb/D", late), r3 = g.slack("r3/D", late);
+    ASSERT_NE(lb, none);
+    g.sdc({"set_false_path -from [get_pins la/Q]"});
+    EXPECT_EQ(g.slack("lb/D", late), none);
+    EXPECT_EQ(g.slack("r3/D", late), r3);
+}
+
 TEST(Exceptions, RefusesAndIgnores)
 {
     Timed f("stage", stage);
@@ -705,11 +793,19 @@ TEST(Exceptions, RefusesAndIgnores)
         EXPECT_EQ(f.slack("r2/D", late), base);
     }
     f.message("");
-    for (const char *command : {"set_false_path -from [get_pins r1/Q]", "set_multicycle_path 2 -to [get_cells u]", "group_path -name g -to [get_pins u/Z]"})
+    // With what to name instead.
+    const std::pair<const char *, const char *> ignored[] = {{"set_false_path -from [get_pins r1/D]", "(use r1/CK)"},
+                                                             {"set_false_path -from [get_pins u/Z]", "(use -through)"},
+                                                             {"set_false_path -to [get_pins r2/CK]", "(use r2/D)"},
+                                                             {"set_false_path -to [get_pins r2/Q]", "(use r2/D)"},
+                                                             {"set_multicycle_path 2 -to [get_cells u]", "(use -through)"},
+                                                             {"group_path -name g -to [get_pins u/Z]", "(use -through)"}};
+    for (const auto &[command, instead] : ignored)
     {
         f.sdc({command});
         EXPECT_EQ(f.slack("r2/D", late), base);
-        EXPECT_NE(f.message("STA-SRC-027"), "") << command;
+        const std::string said = f.message("STA-SRC-027");
+        EXPECT_TRUE(said.contains(instead)) << command << ": " << said;
         f.undo();
     }
     // The object goes: the exception matches nothing, not everything.
@@ -893,6 +989,10 @@ TEST(Exceptions, FollowsEachDependency)
     follows("the order", change({.sequence = 0}));
     f.undo(2);
 
+    f.sdc({"set_multicycle_path 2 -setup -from [get_pins r2/CK]"});
+    follows("a register's output for its clock pin",
+            change_point({.pins = std::vector<le::OccurrenceOf<le::PinId>>{f.netlist->pin_occurrence(f.netlist->find_pin("r1/Q"))}}));
+    f.undo();
     f.sdc({"set_multicycle_path 2 -setup -through [get_cells g1]"});
     follows("the point's cells", change_point({.cells = std::vector<le::OccurrenceOf<le::InstanceId>>{{f.netlist->instances()[f.netlist->find_instance("g2")].instance, {}}}}));
     f.undo();

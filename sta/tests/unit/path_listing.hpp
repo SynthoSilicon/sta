@@ -31,6 +31,8 @@ namespace sta::test
         Check check;
         std::vector<Point> points;
         double arrival = 0;
+        // Launched by a register or latch: the first point is its clock pin.
+        bool launched = false;
         // A clock that branches off its network as data: its source.
         Point source{sta::graph::none, 0, sta::graph::none};
 
@@ -88,6 +90,7 @@ namespace sta::test
                         Whole w;
                         w.points = {{from, i, sta::graph::none}, {v, rf, e}};
                         w.arrival = at + delay;
+                        w.launched = network.edge_kind(e) == ClockEdge::sequential;
                         if (t.clock_as_data)
                             w.source.v = network.clocks()[static_cast<std::size_t>(t.clock)].sources.front();
                         out.push_back(w);

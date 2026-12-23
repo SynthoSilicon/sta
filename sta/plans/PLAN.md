@@ -2058,6 +2058,10 @@ How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `
 - **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too.
 - **Hierarchy:** a hierarchical pin in `-through` stands for the loads on its other side; a hierarchical cell in
   `-from`/`-to` for the leaf cells in it.
+- **`-from` a register's or latch's output** (provisional, until checked against another timer) means the
+  paths launched through it, from the clock pin on (`Exceptions::outputs_`, `launch()`). For a max delay that is
+  never looser than starting at the output, which would leave out the launch latency and the register's delay;
+  for a min delay it would be, so that is an error.
 - **Left out, as errors:** cutting paths at a `-from`/`-to` pin in their middle (max/min delay), and
   `-probe`. For the other kinds such a pin is ignored with a warning.
 - **To check against another timer:** a multicycle without `-setup`/`-hold`, uncertainty with max/min
