@@ -1,0 +1,504 @@
+#include "search/arrivals.hpp"
+
+#include <algorithm>
+#include <format>
+#include <limits>
+#include <set>
+#include <unordered_map>
+
+namespace sta::search
+{
+    namespace
+    {
+        using delaycalc::early;
+        using delaycalc::fall;
+        using delaycalc::late;
+        using delaycalc::rise;
+        using graph::EdgeId;
+        using graph::VertexId;
+        using netlist::Index;
+
+        constexpr double unset = std::numeric_limits<double>::quiet_NaN();
+        bool is_set(double v) { return v == v; }
+
+        bool applies(le::StaRiseFall rf, int r) { return rf == le::StaRiseFall::BOTH || (rf == le::StaRiseFall::RISE) == (r == rise); }
+        bool applies(le::StaMinMax mm, int m) { return mm == le::StaMinMax::BOTH || (mm == le::StaMinMax::MAX) == (m == late); }
+
+        void merge(double &into, double value, int mm)
+        {
+            if (!is_set(value))
+                return;
+            into = !is_set(into) ? value : mm == late ? std::max(into, value) : std::min(into, value);
+        }
+
+        // A vertex's arrivals while they are gathered: a tag is added with
+        // its first value.
+        class Gather
+        {
+        public:
+            explicit Gather(std::vector<Arrival> &out) : out_(out) {}
+
+            void operator()(TagId tag, int mm, int rf, double value)
+            {
+                if (!is_set(value))
+                    return;
+                auto it = std::ranges::find(out_, tag, &Arrival::tag);
+                if (it == out_.end())
+                    it = out_.insert(it, Arrival{tag, {{unset, unset}, {unset, unset}}});
+                merge(it->v[mm][rf], value, mm);
+            }
+
+        private:
+            std::vector<Arrival> &out_;
+        };
+    }
+
+    class DataBuilder
+    {
+    public:
+        DataBuilder(const le::Root &root, const ArrivalOptions &options, util::MessageLog *messages, Arrivals &out)
+            : root_(root), options_(options), messages_(messages), out_(out), clocks_(*out.clocks_), network_(clocks_.network()), delays_(*clocks_.delays_ptr()),
+              graph_(network_.graph()), n_(graph_.netlist()), sdc_(*network_.sdc_ptr())
+        {
+        }
+
+        Result<void> run(util::Executor *executor)
+        {
+            if (auto read = read_input_delays(); !read)
+                return read;
+            if (options_.unconstrained)
+                start_unconstrained();
+            read_stops();
+            read_ideal_latencies();
+
+            const std::size_t vertices = graph_.vertices().size();
+            out_.first_.assign(vertices, 0);
+            out_.count_.assign(vertices, 0);
+            constexpr std::size_t grain = 64;
+            for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
+            {
+                // Each chunk gathers into its own list; the lists are joined
+                // in chunk order once the level is done.
+                const auto vs = graph_.level_vertices(level);
+                std::vector<std::vector<Arrival>> parts(util::Executor::chunk_count(vs.size(), grain));
+                auto body = [&](std::size_t begin, std::size_t end)
+                {
+                    std::vector<Arrival> here;
+                    for (std::size_t i = begin; i < end; ++i)
+                    {
+                        here.clear();
+                        vertex(vs[i], here);
+                        out_.count_[vs[i]] = static_cast<std::uint32_t>(here.size());
+                        std::vector<Arrival> &part = parts[i / grain];
+                        part.insert(part.end(), here.begin(), here.end());
+                    }
+                };
+                if (executor && vs.size() > grain)
+                    executor->parallel_for(vs.size(), grain, body);
+                else
+                    body(0, vs.size());
+                std::size_t first = out_.arrivals_.size();
+                for (VertexId v : vs)
+                {
+                    out_.first_[v] = first;
+                    first += out_.count_[v];
+                    out_.reached_ += out_.count_[v] != 0;
+                }
+                for (const std::vector<Arrival> &part : parts)
+                    out_.arrivals_.insert(out_.arrivals_.end(), part.begin(), part.end());
+            }
+            report_unused_stops();
+            return {};
+        }
+
+    private:
+        const le::Root &root_;
+        const ArrivalOptions &options_;
+        util::MessageLog *messages_;
+        Arrivals &out_;
+        const ClockArrivals &clocks_;
+        const ClockNetwork &network_;
+        const delaycalc::DelayCalc &delays_;
+        const graph::TimingGraph &graph_;
+        const netlist::FlatNetlist &n_;
+        const sdc::CompiledSdc &sdc_;
+
+        // Arrivals that start at a vertex.
+        std::unordered_map<VertexId, std::vector<Arrival>> starts_;
+        // set_sense -type data -stop_propagation at a vertex.
+        struct Stop
+        {
+            VertexId vertex;
+            const std::vector<std::string> *clocks; // empty: every clock
+            bool used = false;
+        };
+        std::vector<Stop> stops_;
+        std::unordered_map<VertexId, std::vector<std::size_t>> stops_at_;
+        std::unordered_map<VertexId, Cases> ideal_latency_;
+
+        void report(std::string_view id, util::Severity severity, const std::string &text) const
+        {
+            if (messages_)
+                messages_->report(id, severity, text);
+        }
+
+        template <typename Get, typename Fn>
+        void each(le::ChangeKlass klass, Get get, Fn fn) const
+        {
+            for (const sdc::CompiledConstraint *c : sdc_.of(klass))
+                if (const auto *d = get(c->index, c->generation))
+                    fn(*c, *d);
+        }
+
+        template <typename Fn>
+        void each_vertex(Index pin, Fn fn) const
+        {
+            const VertexId load = graph_.vertex(pin, false), driver = graph_.vertex(pin, true);
+            fn(load);
+            if (driver != load)
+                fn(driver);
+        }
+
+        static bool has_reference(const le::StaIoDelayData &d) { return d.reference_pin.id.valid() || !d.reference_object.empty(); }
+
+        // What an input delay is relative to, besides the clock's edge: the
+        // clock's latency, or its arrival at the reference pin.
+        Result<double> reference(const le::StaIoDelayData &d, const std::string &where, int clock, int mm) const
+        {
+            const int edge = d.clock_fall ? fall : rise;
+            const Clock &c = network_.clocks()[static_cast<std::size_t>(clock)];
+            if (has_reference(d))
+            {
+                // Unset when the pin was deleted: the name is still there.
+                const Index pin = d.reference_pin.id.valid() ? n_.pin(d.reference_pin) : netlist::none;
+                double worst = unset;
+                if (pin != netlist::none)
+                    each_vertex(pin,
+                                [&](VertexId v)
+                                {
+                                    if (const int p = network_.point(clock, v); p >= 0)
+                                        for (int rf : {rise, fall})
+                                            merge(worst, clocks_.arrival(clock, p, mm, edge, rf), mm);
+                                });
+                if (!is_set(worst))
+                    return fail("STA-SRC-015", std::format("the input delay on {} is relative to {}, which the {} edge of clock {} doesn't reach", where,
+                                                           d.reference_object, edge == rise ? "rising" : "falling", c.name));
+                return worst;
+            }
+            double out = 0;
+            if (!d.source_latency_included)
+            {
+                double worst = unset;
+                for (std::size_t k = 0; k < c.source_latency.size(); ++k)
+                    merge(worst, clocks_.source_latency(clock, k, mm, edge), mm);
+                out += is_set(worst) ? worst : 0.0;
+            }
+            // Only an ideal clock's network latency stands for a register
+            // outside; a propagated clock's network ends at the pins inside.
+            if (!d.network_latency_included && !c.propagated)
+                out += c.network_latency[mm][edge];
+            return out;
+        }
+
+        Result<void> read_input_delays()
+        {
+            std::vector<std::string> on_clocks;
+            for (const sdc::CompiledConstraint *c : sdc_.of(le::ChangeKlass::StaIoDelay))
+            {
+                const le::StaIoDelayData *d = root_.get_sta_io_delay(le::StaIoDelayId{c->index, c->generation});
+                if (!d || d->output)
+                    continue;
+                std::string where;
+                for (std::size_t i = 0; i < d->objects.size() && i < 5; ++i)
+                    where += (i ? ", " : "") + d->objects[i];
+                if (d->objects.size() > 5)
+                    where += ", ...";
+                if (c->targets.unresolved)
+                    report("STA-SRC-011", util::Severity::warning, std::format("set_input_delay on {}: some of its objects are no longer in the design", where));
+                Tag tag;
+                double relative[2] = {0, 0};
+                if (!d->clock.empty())
+                {
+                    tag.clock = network_.clock(d->clock);
+                    if (tag.clock < 0)
+                        return fail("STA-SRC-014", std::format("the input delay on {} is relative to clock {}, which doesn't exist", where, d->clock));
+                    // A clock without edges was reported (STA-SRC-001...003, 008).
+                    if (!network_.clocks()[static_cast<std::size_t>(tag.clock)].valid)
+                        continue;
+                    tag.edge = d->clock_fall ? fall : rise;
+                    for (int mm : {early, late})
+                    {
+                        auto r = reference(*d, where, tag.clock, mm);
+                        if (!r)
+                            return std::unexpected(r.error());
+                        relative[mm] = *r;
+                    }
+                }
+                else if (has_reference(*d))
+                    return fail("STA-SRC-015", std::format("the input delay on {} is relative to {}, but names no clock: add -clock", where, d->reference_object));
+                for (Index pin : c->targets.pins)
+                {
+                    const VertexId v = graph_.vertex(pin, true);
+                    if (network_.is_clock_source(v))
+                    {
+                        on_clocks.push_back(n_.pin_name(pin));
+                        continue;
+                    }
+                    Gather start(starts_[v]);
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                            if (applies(d->min_max, mm) && applies(d->rf, rf))
+                                start(Arrivals::id(tag), mm, rf, d->value + relative[mm] + delays_.drive_delay(pin, d->clock, d->clock_fall, mm, rf));
+                }
+            }
+            if (!on_clocks.empty())
+            {
+                std::ranges::sort(on_clocks);
+                const auto rest = std::ranges::unique(on_clocks);
+                on_clocks.erase(rest.begin(), rest.end());
+                report("STA-SRC-013", util::Severity::info,
+                       std::format("input delays on {} pin(s) where a clock is defined are ignored (first {}): the clock says when they switch", on_clocks.size(),
+                                   on_clocks.front()));
+            }
+            return {};
+        }
+
+        void start_unconstrained()
+        {
+            for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+            {
+                const graph::Vertex &vertex = graph_.vertices()[v];
+                const netlist::FlatPin &pin = n_.pins()[vertex.pin];
+                if (!vertex.drives || starts_.contains(v) || network_.is_clock_source(v) || !(pin.is_port() || n_.instances()[pin.instance].black_box()))
+                    continue;
+                Gather start(starts_[v]);
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        start(0, mm, rf, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
+            }
+        }
+
+        void read_stops()
+        {
+            each(le::ChangeKlass::StaClockSense, [&](auto i, auto g) { return root_.get_sta_clock_sense(le::StaClockSenseId{i, g}); },
+                 [&](const sdc::CompiledConstraint &c, const le::StaClockSenseData &d)
+                 {
+                     if (d.data && d.sense == le::StaClockSenseKind::STOP_PROPAGATION)
+                         for (Index pin : c.targets.pins)
+                             each_vertex(pin,
+                                         [&](VertexId v)
+                                         {
+                                             stops_at_[v].push_back(stops_.size());
+                                             stops_.push_back({v, &d.clocks});
+                                         });
+                 });
+        }
+
+        void report_unused_stops() const
+        {
+            std::set<Index> used;
+            for (const Stop &s : stops_)
+                if (s.used)
+                    used.insert(graph_.vertices()[s.vertex].pin);
+            for (const Stop &s : stops_)
+                if (const Index pin = graph_.vertices()[s.vertex].pin; used.insert(pin).second)
+                    report("STA-SRC-016", util::Severity::warning,
+                           std::format("set_sense -type data -stop_propagation on {} stops nothing: no clock it names gets there as data", n_.pin_name(pin)));
+        }
+
+        void read_ideal_latencies()
+        {
+            each(le::ChangeKlass::StaIdealLatency, [&](auto i, auto g) { return root_.get_sta_ideal_latency(le::StaIdealLatencyId{i, g}); },
+                 [&](const sdc::CompiledConstraint &c, const le::StaIdealLatencyData &d)
+                 {
+                     for (Index pin : c.targets.pins)
+                     {
+                         const Index net = n_.pins()[pin].net;
+                         if (net == netlist::none || !delays_.ideal(net))
+                         {
+                             report("STA-SRC-017", util::Severity::warning,
+                                    std::format("set_ideal_latency on {} is ignored: it isn't on an ideal network (set_ideal_network)", n_.pin_name(pin)));
+                             continue;
+                         }
+                         each_vertex(pin,
+                                     [&](VertexId v)
+                                     {
+                                         Cases &latency = ideal_latency_.try_emplace(v, Cases{}).first->second;
+                                         for (int mm : {early, late})
+                                             for (int rf : {rise, fall})
+                                                 if (applies(d.min_max, mm) && applies(d.rf, rf))
+                                                     latency[mm][rf] = d.value;
+                                     });
+                     }
+                 });
+        }
+
+        bool valid(int clock) const { return network_.clocks()[static_cast<std::size_t>(clock)].valid; }
+        const ClockPoint &point(const ClockNetwork::At &at) const { return network_.points(at.clock)[static_cast<std::size_t>(at.point)]; }
+
+        // Where a clock is defined, it alone says when the pin switches: data
+        // arriving there (a divider's own output) goes no further.
+        bool defines_clock(VertexId v) const
+        {
+            return network_.is_clock_source(v) &&
+                   std::ranges::any_of(network_.at(v), [&](const ClockNetwork::At &at) { return valid(at.clock) && point(at).source; });
+        }
+
+        void vertex(VertexId v, std::vector<Arrival> &out)
+        {
+            Gather gather(out);
+            if (defines_clock(v))
+                clock_source(v, gather);
+            else
+            {
+                graph_.for_each_in(v,
+                                   [&](EdgeId e)
+                                   {
+                                       switch (network_.edge_kind(e))
+                                       {
+                                       case ClockEdge::none:
+                                           break;
+                                       case ClockEdge::combinational:
+                                           data(e, gather);
+                                           clock_as_data(e, gather);
+                                           break;
+                                       case ClockEdge::sequential:
+                                           launch(e, gather);
+                                           break;
+                                       }
+                                   });
+                if (const auto start = starts_.find(v); start != starts_.end())
+                    for (const Arrival &a : start->second)
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                                gather(a.tag, mm, rf, a.v[mm][rf]);
+            }
+            finish(v, out);
+        }
+
+        void data(EdgeId e, Gather &gather) const
+        {
+            const delaycalc::EdgeTiming &timing = delays_.edge(e);
+            for (const Arrival &a : out_.at(graph_.edges()[e].from))
+                for (int mm : {early, late})
+                    for (int i : {rise, fall})
+                        for (int o : {rise, fall})
+                            gather(a.tag, mm, o, a.v[mm][i] + timing.delay[mm][i][o]);
+        }
+
+        // A clock leaving its network at this edge: from here on it is data,
+        // with computed delays even when the clock is ideal.
+        void clock_as_data(EdgeId e, Gather &gather) const
+        {
+            const graph::Edge &edge = graph_.edges()[e];
+            const delaycalc::EdgeTiming &timing = delays_.edge(e);
+            const delaycalc::Transitions t = network_.transitions(e);
+            for (const ClockNetwork::At &at : network_.at(edge.from))
+            {
+                if (!valid(at.clock) || !point(at).clock_path)
+                    continue;
+                const int next = network_.point(at.clock, edge.to);
+                if (next < 0 || network_.points(at.clock)[static_cast<std::size_t>(next)].clock_path)
+                    continue;
+                for (int mm : {early, late})
+                    for (int ce : {rise, fall})
+                        for (int i : {rise, fall})
+                            for (int o : {rise, fall})
+                                if (t.has[i][o])
+                                    gather(Arrivals::id({at.clock, ce, true}), mm, o, clocks_.raw(at.clock, at.point, mm, ce, i) + timing.delay[mm][i][o]);
+            }
+        }
+
+        // A clock that leads to no clock pin is data from its source on.
+        void clock_source(VertexId v, Gather &gather) const
+        {
+            const Index pin = graph_.vertices()[v].pin;
+            for (const ClockNetwork::At &at : network_.at(v))
+            {
+                const ClockPoint &p = point(at);
+                const Clock &clock = network_.clocks()[static_cast<std::size_t>(at.clock)];
+                if (!clock.valid || p.clock_path || !p.source)
+                    continue;
+                // An ideal clock's arrival leaves out the port's drive.
+                const bool driven = !clock.generated && !p.propagated && n_.pins()[pin].is_port();
+                for (int mm : {early, late})
+                    for (int ce : {rise, fall})
+                        for (int rf : {rise, fall})
+                            gather(Arrivals::id({at.clock, ce, true}), mm, rf,
+                                   clocks_.raw(at.clock, at.point, mm, ce, rf) + (driven ? delays_.drive_delay(pin, clock.name, ce == fall, mm, rf) : 0.0));
+            }
+        }
+
+        // A register's or latch's clock to output.
+        void launch(EdgeId e, Gather &gather) const
+        {
+            const delaycalc::EdgeTiming &timing = delays_.edge(e);
+            for (const ClockNetwork::At &at : network_.at(graph_.edges()[e].from))
+                if (valid(at.clock))
+                    for (int mm : {early, late})
+                        for (int ce : {rise, fall})
+                            for (int i : {rise, fall})
+                                for (int o : {rise, fall})
+                                    gather(Arrivals::id({at.clock, ce, false}), mm, o,
+                                           clocks_.arrival(at.clock, at.point, mm, ce, i) + timing.delay[mm][i][o]);
+        }
+
+        void finish(VertexId v, std::vector<Arrival> &out)
+        {
+            const ModeArcs &arcs = *network_.arcs_ptr();
+            for (int rf : {rise, fall})
+                if (!arcs.makes(v, rf))
+                    for (Arrival &a : out)
+                        a.v[early][rf] = a.v[late][rf] = unset;
+            if (const auto it = stops_at_.find(v); it != stops_at_.end())
+                for (std::size_t s : it->second)
+                    std::erase_if(out,
+                                  [&](const Arrival &a)
+                                  {
+                                      const Tag tag = Arrivals::tag(a.tag);
+                                      const std::vector<std::string> &names = *stops_[s].clocks;
+                                      if (!tag.clock_as_data ||
+                                          (!names.empty() && std::ranges::find(names, network_.clocks()[static_cast<std::size_t>(tag.clock)].name) == names.end()))
+                                          return false;
+                                      stops_[s].used = true;
+                                      return true;
+                                  });
+            if (const auto it = ideal_latency_.find(v); it != ideal_latency_.end())
+                for (Arrival &a : out)
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                            a.v[mm][rf] += it->second[mm][rf];
+            std::erase_if(out, [](const Arrival &a) { return !is_set(a.v[0][0]) && !is_set(a.v[0][1]) && !is_set(a.v[1][0]) && !is_set(a.v[1][1]); });
+            std::ranges::sort(out, {}, &Arrival::tag);
+        }
+    };
+
+    Result<std::shared_ptr<const Arrivals>> Arrivals::run(const le::Root &root, std::shared_ptr<const ClockArrivals> clocks, const ArrivalOptions &options,
+                                                          util::Executor *executor, util::MessageLog *messages)
+    {
+        auto out = std::make_shared<Arrivals>();
+        out->clocks_ = std::move(clocks);
+        if (auto done = DataBuilder(root, options, messages, *out).run(executor); !done)
+            return std::unexpected(done.error());
+        return out;
+    }
+
+    Tag Arrivals::tag(TagId id)
+    {
+        if (id == 0)
+            return {};
+        return {static_cast<int>((id - 1) / 4), static_cast<int>((id - 1) & 1), ((id - 1) & 2) != 0};
+    }
+
+    TagId Arrivals::id(const Tag &tag)
+    {
+        return tag.clock < 0 ? 0 : 1 + 4 * static_cast<TagId>(tag.clock) + (tag.clock_as_data ? 2 : 0) + static_cast<TagId>(tag.edge);
+    }
+
+    const Arrival *Arrivals::find(graph::VertexId v, TagId tag) const
+    {
+        const auto here = at(v);
+        const auto it = std::ranges::lower_bound(here, tag, {}, &Arrival::tag);
+        return it != here.end() && it->tag == tag ? &*it : nullptr;
+    }
+}

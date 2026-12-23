@@ -11,6 +11,7 @@
 #include "delaycalc/delay_calc.hpp"
 #include "graph/timing_graph.hpp"
 #include "sdc/compiled.hpp"
+#include "search/mode_arcs.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -134,20 +135,32 @@ namespace sta::search
         Active active = Active::unknown;
     };
 
+    /// @brief How an edge passes a clock on.
+    enum class ClockEdge : std::uint8_t
+    {
+        none,          ///< it doesn't (a check, a latch's D -> Q, preset, clear, a broken loop)
+        combinational, ///< a net, or a combinational or three-state arc
+        sequential,    ///< a register's clock to output
+    };
+
     class ClockNetwork
     {
     public:
         /// @brief Propagates every clock of `sdc`'s mode. `root` is read while
         /// it runs (the constraint objects); nothing is kept from it.
         /// Problems with generated clocks and settings go to `messages`
-        /// (STA-SRC-001…010).
+        /// (STA-SRC-001…010, 012).
         static std::shared_ptr<const ClockNetwork> build(const le::Root &root, std::shared_ptr<const sdc::CompiledSdc> sdc,
-                                                         std::shared_ptr<const graph::TimingGraph> graph, util::Executor *executor = nullptr,
-                                                         util::MessageLog *messages = nullptr);
+                                                         ModeGraph mode, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr);
 
         const graph::TimingGraph &graph() const { return *graph_; }
         const std::shared_ptr<const graph::TimingGraph> &graph_ptr() const { return graph_; }
         const std::shared_ptr<const sdc::CompiledSdc> &sdc_ptr() const { return sdc_; }
+        const std::shared_ptr<const ModeArcs> &arcs_ptr() const { return arcs_; }
+        /// @brief clock_edge() and clock_transitions() in this mode: without what
+        /// case analysis and set_disable_timing block (ModeArcs).
+        ClockEdge edge_kind(graph::EdgeId edge) const;
+        delaycalc::Transitions transitions(graph::EdgeId edge) const;
         /// @brief The clocks in the order the SDC made them (CompiledSdc::clocks()).
         const std::vector<Clock> &clocks() const { return clocks_; }
         /// @brief A clock's index, or -1.
@@ -184,6 +197,7 @@ namespace sta::search
         friend class ClockBuilder;
         std::shared_ptr<const graph::TimingGraph> graph_;
         std::shared_ptr<const sdc::CompiledSdc> sdc_;
+        std::shared_ptr<const ModeArcs> arcs_;
         std::vector<Clock> clocks_;
         std::vector<std::vector<int>> ranks_;
         std::vector<std::vector<ClockPoint>> points_;
@@ -193,13 +207,7 @@ namespace sta::search
         std::vector<ClockGate> gates_;
     };
 
-    /// @brief How an edge passes a clock on.
-    enum class ClockEdge : std::uint8_t
-    {
-        none,          ///< it doesn't (a check, a latch's D -> Q, preset, clear, a broken loop)
-        combinational, ///< a net, or a combinational or three-state arc
-        sequential,    ///< a register's clock to output
-    };
+    /// @brief By its arc's type alone, in any mode.
     ClockEdge clock_edge(const graph::TimingGraph &graph, graph::EdgeId edge);
     /// @brief The transitions an edge clock_edge() lets through passes on.
     delaycalc::Transitions clock_transitions(const graph::TimingGraph &graph, const graph::Edge &edge);

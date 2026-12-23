@@ -10,8 +10,10 @@
 #include "delaycalc/delay_calc.hpp"
 #include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
+#include "search/arrivals.hpp"
 #include "search/clock_arrivals.hpp"
 #include "search/clock_network.hpp"
+#include "search/mode_arcs.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -69,6 +71,11 @@ namespace sta
         /// the netlist was linked again. Without a netlist, references stay
         /// unresolved.
         std::shared_ptr<const sdc::CompiledSdc> compiled_sdc(const le::ReadView &view, le::StaModeId mode);
+        /// @brief What a mode's constants and set_disable_timing leave of
+        /// graph(view) (plan §5.8.3), and the graph to walk it on; built again
+        /// when the graph or the mode's constraints change. The loops still
+        /// broken are reported here (STA-GRF-005). Null for no such mode.
+        Result<search::ModeGraph> mode_graph(const le::ReadView &view, le::StaModeId mode);
         /// @brief A corner's cells and arcs for early or late analysis (plan
         /// §5.5): graph(view) bound to the corner's libraries, bound again
         /// when the graph, the libraries or the corner's library names change.
@@ -89,6 +96,11 @@ namespace sta
         /// @brief When a scenario's clock edges get there: its mode's clock
         /// network with delay_calc(view, scenario)'s delays, and kept with it.
         Result<std::shared_ptr<const search::ClockArrivals>> clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief A scenario's data arrivals (plan §5.8.3): on top of
+        /// clock_arrivals(view, scenario), and kept with it, so up to date with
+        /// the whole database. An error for an input delay that can't be
+        /// timed (STA-SRC-014, -015).
+        Result<std::shared_ptr<const search::Arrivals>> arrivals(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
         /// when it has a NetParasitics at the late RC corner of the current
         /// scenario (else the first active one, else the only RC corner), or
@@ -154,6 +166,18 @@ namespace sta
         std::mutex clock_mutex_;
         std::map<std::uint32_t, std::shared_ptr<const search::ClockNetwork>> clock_networks_;
         std::map<std::uint32_t, std::shared_ptr<const search::ClockArrivals>> clock_arrivals_;
+        // Each scenario's arrivals (what they were built on is in them).
+        std::map<std::uint32_t, std::shared_ptr<const search::Arrivals>> arrivals_;
+        // Each mode's arcs, with the design's graph and constraints they are of.
+        struct ModeCache
+        {
+            std::shared_ptr<const graph::TimingGraph> base;
+            std::shared_ptr<const sdc::CompiledSdc> sdc;
+            search::ModeGraph result;
+        };
+        std::map<std::uint32_t, ModeCache> modes_;
+        // The graph whose own loop breaks were reported.
+        std::shared_ptr<const graph::TimingGraph> loops_reported_;
         // Modes already told their wire-load settings are ignored (STA-DLY-003).
         std::set<std::uint32_t> wire_load_reported_;
     };
