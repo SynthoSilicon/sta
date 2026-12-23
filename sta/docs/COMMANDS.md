@@ -328,8 +328,8 @@ SDC leaves some of this to the tool; these are STA's choices.
 - **Early and late.** `-early`/`-late` say which bound a source latency is; without them
   `-min` is early and `-max` late. If all four are given, the smaller early and larger
   late values are used. A case never set is 0. `-source` on a pin applies to the clocks
-  defined there and wins over the clock's (elsewhere `STA-SRC-009`). `-dynamic` is
-  recorded, not used yet.
+  defined there and wins over the clock's (elsewhere `STA-SRC-009`). `-dynamic` is the
+  part of a source latency that differs from cycle to cycle: see "Clock reconvergence pessimism".
 - **Generated clocks.** The master is `-master_clock`, else the clock reaching the
   `-source` pin (case analysis can leave one of a mux's clocks); if several do, choose with `-master_clock`: without it the command
   fails when they are defined on that pin (`STA-SDC-056`), and when they only turn out to reach
@@ -426,9 +426,31 @@ SDC leaves some of this to the tool; these are STA's choices.
   `set_min_delay`): see "Timing exceptions and path groups".
 - **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack, unless a
   `set_max_delay` or `set_min_delay` matches the path.
-- **Pessimism.** The part of a propagated clock's path that launch and capture share counts late
-  for one and early for the other: `crpr_enabled` isn't applied yet (`STA-SRC-024`), so
-  real slack is the same or better.
+- **Shared clock paths** don't count both early and late: see "Clock reconvergence pessimism".
+
+#### Clock reconvergence pessimism
+
+A check takes the launching clock late and the capturing one early (hold: the other way round).
+Pins that both clocks' paths go through can't be both at once, so the path gets back
+the difference between the late and the early arrival at the last pin the two share.
+`crpr_enabled` turns this off.
+
+- **Where.** Between registers, on propagated clocks, and for hold checks as well as setup. The shared part goes back through
+  a generated clock's master, unless the generated clock has a source latency of its own.
+- **Source latency** set with `-early` and `-late` is shared too, also by ideal clocks. What
+  `-dynamic` says of it is given back only when launch and capture are the very same edge, as in a
+  hold check with no multicycle: it differs from one cycle to the next.
+- **An ideal clock's network latency** is given back only when both ends are the same clock pin.
+- **`crpr_mode`.** `same_transition`: the last shared pin where both clocks have the same
+  transition. `any`: the last shared pin; where the transitions there differ, the smaller of the two
+  differences.
+- **Not given back:** paths from input ports and to output ports, clocks used as data, paths
+  with `set_max_delay` or `set_min_delay` `-ignore_clock_latency`, and different clocks
+  that only share a port.
+- **Which slacks.** What a path gets back depends on its startpoint, so an endpoint's worst path can
+  change. Every path `sta_paths` lists is exact, and so are each path group's worst slack and
+  every endpoint with slack below `crpr_refine_threshold` before anything is given back (default 0:
+  all violations). Other endpoints' slack may keep some pessimism; it is never better than it should be.
 
 #### Constants and disabled arcs
 
@@ -680,7 +702,7 @@ Start:    r1/CK
 End:      r3/D
 Clocks:   clk rise to clk rise
 Check:    setup
-Slack:    0.685 ns
+Slack:    0.705 ns
 Scenario: default
 Group:    mine
 Status:   pass
@@ -719,9 +741,10 @@ Slack
    1.000   one period of clk
   -0.216   data path
   -0.020   clock skew: 0.080 at end, 0.100 at start
+   0.020   credit for the shared clock path
   -0.020   clock uncertainty
   -0.059   setup time of end
-   0.685   slack
+   0.705   slack
 ============================================================
 ```
 
@@ -749,6 +772,7 @@ whole report.
 | `data path` | Its total |
 | `input delay`, `output delay` | `set_input_delay` at the start, `set_output_delay` at the end |
 | `clock skew` | The clock's arrival at the end less the one at the start. For a port, the arrival its delay is relative to. Not there when a delay ignores clock latency |
+| `credit for the shared clock path` | What the path gets back because both clocks go through the same pins: see "Clock reconvergence pessimism". Not there when that is nothing |
 | `clock uncertainty` | `set_clock_uncertainty` and `set_clock_jitter`, when there is any |
 | `setup time of end` | The library's check: also `hold`, `recovery`, `removal` and `clock gating setup` or `hold` |
 

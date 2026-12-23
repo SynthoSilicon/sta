@@ -39,6 +39,7 @@ namespace sta::search
         struct Slots
         {
             double v[2][2][2] = {{{unset, unset}, {unset, unset}}, {{unset, unset}, {unset, unset}}};
+            double dynamic[2][2][2] = {};
 
             void set(const le::StaClockLatencyData &d)
             {
@@ -46,7 +47,21 @@ namespace sta::search
                     for (int analysis : {early, late})
                         for (int rf : {rise, fall})
                             if (applies(d.early_late, bound) && applies(d.min_max, analysis) && applies(d.rf, rf))
+                            {
                                 v[bound][analysis][rf] = d.value;
+                                dynamic[bound][analysis][rf] = d.dynamic;
+                            }
+            }
+
+            // The dynamic part of each of cases().
+            Cases dynamics() const
+            {
+                Cases out{};
+                for (int rf : {rise, fall})
+                    for (int bound : {early, late})
+                        if (const double x = v[bound][bound][rf], other = v[bound][1 - bound][rf]; is_set(x))
+                            out[bound][rf] = dynamic[bound][is_set(other) && (bound == early ? other < x : other > x) ? 1 - bound : bound][rf];
+                return out;
             }
 
             Cases cases() const
@@ -418,9 +433,13 @@ namespace sta::search
                             if (names(d->for_clocks, clock.name))
                                 here.set(*d);
                     clock.source_latency.push_back(here.cases());
+                    clock.source_dynamic.push_back(here.dynamics());
                 }
                 if (clock.sources.empty())
+                {
                     clock.source_latency.push_back(source.cases());
+                    clock.source_dynamic.push_back(source.dynamics());
+                }
             }
             each(le::ChangeKlass::StaClockTransition, [&](auto i, auto g) { return root_.get_sta_clock_transition(le::StaClockTransitionId{i, g}); },
                  [&](const sdc::CompiledConstraint &, const le::StaClockTransitionData &d)
@@ -697,6 +716,7 @@ namespace sta::search
                                   }
                                   clock.period = d.period;
                                   clock.waveform = d.waveform;
+                                  clock.shifted = master.shifted || std::ranges::any_of(d.edge_shift, [](double s) { return s != 0; });
                                   return false;
                               });
         }

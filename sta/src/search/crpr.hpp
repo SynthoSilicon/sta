@@ -1,0 +1,83 @@
+#pragma once
+// Clock reconvergence pessimism removal (plan §5.8.8, STA-066): how much of the
+// difference between a launching and a capturing clock's arrivals isn't real,
+// because the pins both ways share were counted late for one and early for
+// the other.
+//
+// A clock's way to a pin is the worst one, early or late, through its
+// network, and for a generated clock before that through its master's. The credit
+// is the late arrival less the early one at the last pin the two ways share.
+//
+// Immutable once built: share it.
+
+#include "search/clock_arrivals.hpp"
+#include "util/parallel.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace sta::search
+{
+    class Crpr
+    {
+    public:
+        /// @brief `any_transition`: crpr_mode any. Null when no clock gets
+        /// anywhere earlier than it may be late, so that no path has a credit.
+        static std::shared_ptr<const Crpr> build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor);
+
+        /// @brief A clock's arrival at one of its points.
+        struct Pin
+        {
+            int clock = -1;
+            int point = -1;
+            /// @brief The clock's own edge, and the transition at the point.
+            int edge = 0;
+            int rf = 0;
+        };
+        /// @brief One pin of a way.
+        struct Place
+        {
+            graph::VertexId vertex;
+            /// @brief Whose network it is in, and its point there; -1 past a
+            /// register on the way to a generated clock.
+            int clock;
+            int point;
+            int edge;
+            int rf;
+            double arrival;
+
+            bool same(const Place &o) const { return vertex == o.vertex && clock == o.clock && (point < 0) == (o.point < 0); }
+        };
+        struct Way
+        {
+            /// @brief From the pin back to the first clock's source.
+            std::vector<Place> places;
+            /// @brief The part of that source's latency that differs from one
+            /// cycle to the next (set_clock_latency -dynamic).
+            double dynamic = 0;
+            /// @brief An ideal clock's network latency at the pin, which its
+            /// place leaves out: it counts for this pin alone.
+            double latency = 0;
+        };
+        /// @brief Replaces `out` with the way of the early or late arrival at `pin`.
+        void way(const Pin &pin, int mm, Way &out) const;
+
+        /// @brief The credit of a late and an early way, never negative. `same_edge`:
+        /// they are ways of the very same edge, not of two in different cycles.
+        double credit(const Way &late_way, const Way &early_way, bool same_edge) const;
+
+    private:
+        static constexpr std::uint32_t none = ~std::uint32_t{0};
+        static std::size_t slot(int point, int mm, int edge, int rf) { return static_cast<std::size_t>(point) * 8 + static_cast<std::size_t>(4 * mm + 2 * edge + rf); }
+        double spread(const Place &p) const;
+
+        std::shared_ptr<const ClockArrivals> clocks_;
+        bool any_transition_ = false;
+        // Per clock and slot(): 2 * the point before + the transition there.
+        std::vector<std::vector<std::uint32_t>> before_;
+        // Per clock and slot(source, ...) without rf: a generated clock's way from its
+        // master to the pin before its own source, from there back.
+        std::vector<std::vector<std::vector<Place>>> master_;
+    };
+}

@@ -397,7 +397,9 @@ namespace sta
                                .setup = s.setup,
                                .hold = s.hold,
                                .edge_limit = static_cast<int>(options.clock_lcm_limit),
-                               .crpr = options.crpr_enabled};
+                               .crpr = options.crpr_enabled,
+                               .crpr_any_transition = options.crpr_mode == le::StaCrprMode::ANY,
+                               .crpr_threshold = options.crpr_refine_threshold};
         for (bool late : {false, true})
         {
             auto binding = corner_binding(view, s.corner, late);
