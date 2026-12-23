@@ -38,7 +38,7 @@ namespace sta::parasitics
         // The tree recursions from the driver: downstream sums, then
         // path-resistance sums. O(N), two traversals per moment.
         void solve_tree(std::uint32_t n, const std::vector<Edge> &edges, const std::vector<double> &caps, std::uint32_t driver,
-                        std::vector<double> &m1, std::vector<double> &m2)
+                        std::vector<double> &m1, std::vector<double> &m2, std::vector<double> &m3)
         {
             std::vector<std::vector<std::pair<std::uint32_t, double>>> adjacent(n);
             for (const Edge &e : edges)
@@ -73,6 +73,9 @@ namespace sta::parasitics
             for (std::uint32_t k = 0; k < n; ++k)
                 weighted[k] = caps[k] * m1[k];
             pass(weighted, m2);
+            for (std::uint32_t k = 0; k < n; ++k)
+                weighted[k] = caps[k] * m2[k];
+            pass(weighted, m3);
         }
 
         // G over every super-node but the driver (grounded), in CSR form.
@@ -243,6 +246,7 @@ namespace sta::parasitics
         Moments out;
         out.m1.assign(node_count, 0.0);
         out.m2.assign(node_count, 0.0);
+        out.m3.assign(node_count, 0.0);
         out.connected.assign(node_count, true);
 
         // Lumped: every node is at the driver.
@@ -317,10 +321,10 @@ namespace sta::parasitics
         }
         std::erase_if(edges, [&](const Edge &e) { return !reached[e.a]; });
 
-        std::vector<double> m1, m2;
+        std::vector<double> m1, m2, m3;
         out.tree = edges.size() + 1 == reached_count;
         if (out.tree && !options.force_mesh)
-            solve_tree(n, edges, super_caps, source, m1, m2);
+            solve_tree(n, edges, super_caps, source, m1, m2, m3);
         else
         {
             std::vector<std::uint32_t> row(n, UINT32_MAX);
@@ -329,40 +333,35 @@ namespace sta::parasitics
                 if (reached[k] && k != source)
                     row[k] = static_cast<std::uint32_t>(rows++);
             const Matrix g = conductance(rows, edges, row);
-            std::vector<double> rhs(rows), x1, x2;
-            for (std::uint32_t k = 0; k < n; ++k)
-                if (row[k] != UINT32_MAX)
-                    rhs[row[k]] = super_caps[k];
             const bool dense = rows <= options.dense_limit;
             std::vector<double> factor;
             if (dense)
-            {
                 factor = dense_factor(g);
-                dense_solve(factor, rows, rhs, x1);
+            // G·m1 = C, G·m2 = C·m1, G·m3 = C·m2.
+            std::vector<double> rhs(rows), x;
+            const std::vector<double> *previous = nullptr;
+            for (std::vector<double> *moment : {&m1, &m2, &m3})
+            {
+                for (std::uint32_t k = 0; k < n; ++k)
+                    if (row[k] != UINT32_MAX)
+                        rhs[row[k]] = super_caps[k] * (previous ? (*previous)[k] : 1.0);
+                if (dense)
+                    dense_solve(factor, rows, rhs, x);
+                else if (!cg_solve(g, rhs, x, options.tolerance))
+                    return fail("STA-PAR-002", std::format("the moments of a {}-node network didn't converge", rows));
+                moment->assign(n, 0.0);
+                for (std::uint32_t k = 0; k < n; ++k)
+                    if (row[k] != UINT32_MAX)
+                        (*moment)[k] = x[row[k]];
+                previous = moment;
             }
-            else if (!cg_solve(g, rhs, x1, options.tolerance))
-                return fail("STA-PAR-002", std::format("the moments of a {}-node network didn't converge", rows));
-            for (std::uint32_t k = 0; k < n; ++k)
-                if (row[k] != UINT32_MAX)
-                    rhs[row[k]] = super_caps[k] * x1[row[k]];
-            if (dense)
-                dense_solve(factor, rows, rhs, x2);
-            else if (!cg_solve(g, rhs, x2, options.tolerance))
-                return fail("STA-PAR-002", std::format("the moments of a {}-node network didn't converge", rows));
-            m1.assign(n, 0.0);
-            m2.assign(n, 0.0);
-            for (std::uint32_t k = 0; k < n; ++k)
-                if (row[k] != UINT32_MAX)
-                {
-                    m1[k] = x1[row[k]];
-                    m2[k] = x2[row[k]];
-                }
         }
         for (std::uint32_t k = 0; k < node_count; ++k)
             if (out.connected[k])
             {
                 out.m1[k] = m1[super[k]];
                 out.m2[k] = m2[super[k]];
+                out.m3[k] = m3[super[k]];
             }
         return out;
     }

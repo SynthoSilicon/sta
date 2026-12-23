@@ -72,8 +72,16 @@ namespace sta::parasitics
         /// @brief Ground capacitance per node, scaled, with each coupling
         /// capacitance grounded and multiplied by `coupling_factor`.
         std::vector<double> ground_caps(double coupling_factor) const;
+        /// @brief The wire's capacitance: its nodes', or a reduced_only()
+        /// net's pi model's.
         double total_capacitance(double coupling_factor) const;
+        /// @brief Whether the network is only a reduced pi model: no
+        /// resistors or ground capacitances of its own.
+        bool reduced_only() const { return reduced && res_a.empty() && cap_node.empty(); }
         Result<Moments> moments(std::uint32_t driver, double coupling_factor, const MomentOptions &options = {}) const;
+        /// @brief The moments with `caps[k]` (farads) to ground at node k:
+        /// ground_caps() with the pins' capacitances added.
+        Result<Moments> moments(std::uint32_t driver, std::span<const double> caps, const MomentOptions &options = {}) const;
         /// @brief The driving-point pi model at `driver`, cached per
         /// (driver, coupling_factor).
         Result<PiModel> pi(std::uint32_t driver, double coupling_factor) const;

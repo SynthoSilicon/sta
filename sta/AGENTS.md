@@ -466,7 +466,7 @@ module notes there, not here, with the module's directory in the rule's
 | `graph.md` | `engine->netlist(view)`, `engine->graph(view)`, levelization |
 | `sdc.md` | SDC commands, objects, constraint classes, exceptions, the writer |
 | `parasitics.md` | `engine->parasitics(view)`, RC networks |
-| `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds |
+| `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds, effective capacitance and wire delay |
 | `search.md` | `engine->mode_graph(view, mode)` (case analysis, disabled arcs), clock networks, arrivals, slack, worst paths |
 
 Utilities (STA-003) in `src/util/`; use them rather than writing new ones:

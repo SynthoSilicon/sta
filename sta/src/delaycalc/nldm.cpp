@@ -33,27 +33,24 @@ namespace sta::delaycalc
         return t;
     }
 
-    namespace
+    double table_argument(le::LibertyTableVariable variable, const liberty::TableArgs &args)
     {
-        double argument(le::LibertyTableVariable variable, const liberty::TableArgs &args)
+        using V = le::LibertyTableVariable;
+        switch (variable)
         {
-            using V = le::LibertyTableVariable;
-            switch (variable)
-            {
-            case V::INPUT_NET_TRANSITION:
-            case V::INPUT_TRANSITION_TIME:
-                return args.input_transition;
-            case V::TOTAL_OUTPUT_NET_CAPACITANCE:
-                return args.output_load;
-            case V::RELATED_PIN_TRANSITION:
-                return args.related_transition;
-            case V::CONSTRAINED_PIN_TRANSITION:
-                return args.constrained_transition;
-            case V::RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE:
-                return args.related_output_load;
-            default:
-                return 0.0;
-            }
+        case V::INPUT_NET_TRANSITION:
+        case V::INPUT_TRANSITION_TIME:
+            return args.input_transition;
+        case V::TOTAL_OUTPUT_NET_CAPACITANCE:
+            return args.output_load;
+        case V::RELATED_PIN_TRANSITION:
+            return args.related_transition;
+        case V::CONSTRAINED_PIN_TRANSITION:
+            return args.constrained_transition;
+        case V::RELATED_OUT_TOTAL_OUTPUT_NET_CAPACITANCE:
+            return args.related_output_load;
+        default:
+            return 0.0;
         }
     }
 
@@ -68,7 +65,7 @@ namespace sta::delaycalc
             const double first = axis.front(), last = axis.back(), span = last - first;
             if (span <= 0)
                 continue;
-            const double x = argument(table.variable(i), args);
+            const double x = table_argument(table.variable(i), args);
             out.beyond = std::max({out.beyond, (first - x) / span, (x - last) / span});
         }
         return out;

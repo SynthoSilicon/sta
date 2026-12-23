@@ -14,10 +14,13 @@ le_add_extension(sta
         src/model/scenario.cpp
         src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
+        src/delaycalc/ceff.cpp
         src/delaycalc/delay_calc.cpp
         src/delaycalc/nldm.cpp
+        src/delaycalc/wire.cpp
         src/parasitics/cache.cpp
         src/parasitics/network.cpp
+        src/report/delay_calculation.cpp
         src/search/arrivals.cpp
         src/search/clock_arrivals.cpp
         src/search/clock_network.cpp
@@ -53,6 +56,7 @@ le_add_extension(sta
         tests/unit/interpolate_test.cpp
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
+        tests/unit/rc_delay_test.cpp
         tests/unit/arrivals_test.cpp
         tests/unit/clock_network_test.cpp
         tests/unit/mode_arcs_test.cpp
@@ -79,6 +83,7 @@ le_add_extension(sta
     TCL_SOURCES
         tcl/sta_tcl_engine.cpp
         tcl/sta_tcl_netlist.cpp
+        tcl/sta_tcl_report.cpp
         tcl/sta_tcl_sdc.cpp
         tcl/sta_tcl_scenario.cpp
         tcl/sta_tcl_timing.cpp
