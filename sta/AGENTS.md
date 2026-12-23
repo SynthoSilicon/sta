@@ -141,7 +141,9 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   timers read: don't define your own. Build one with `<le/parasitics.hpp>`'s
   `le::ext::ParasiticsBuilder` (`add_node`, `add_pin`/`add_port`,
   `add_resistor`, `add_capacitor`, `add_coupling`, then `create(view, ...)`
-  or `data(...)` for a batch).
+  or `data(...)` for a batch). Core reads and writes SPEF too: Tcl
+  `read_spef`/`write_spef`, C++ `view.read_spef(path, {.corner = "cworst"})`
+  and `view.write_spef(path, corner)`.
 - **Compile options.** Every target compiles with `-Werror=return-type`.
   The core library (`CORE_SOURCES`) must not depend on Tcl or the GUI.
 - **Tests** are written with the code they cover, not after, and
@@ -260,10 +262,41 @@ was set with); `is_list=True` on a reference field stores a list of them
 (Tcl takes a list of tokens). Both are `-filter`/property-path hops
 (what a path reaches past one is named in the occurrence it stores:
 `.pins.instance.full_name`) and `-of` axes (`get_sta_probes -of
-pin:u2/u1/A`), and are saved in `.led` files. A command
+pin:u2/u1/A`), and are saved in `.led` files. To find every object that references
+another (a Net's probes), give the plain reference `inverse="sta_probes"`:
+Root keeps `get_net_sta_probes(net)` current; change the field only
+through `update_`. A command
 SWIG can't express goes in `le_ext_sta_init_tcl(Tcl_Interp *)` with
 `TCL_INIT`. A script extension writes only the proc layer, calling
 existing Tcl commands.
+
+**Connectivity.** One electrical net is a Net in each placement it passes
+through. Don't flatten the design yourself: `view.connectivity(top)`
+gives a shared, immutable `le::FlatConnectivity` (merged nets with their
+leaf pins, top ports and canonical segment; leaf and hierarchical
+occurrences), from Schematics plus cells' Terminals, never Placements;
+dense indices with lookups to and from
+occurrences, readable after the view ends. It is patched in place as each
+write ends, unless someone still holds it: then the next read copies the
+whole thing first (hundreds of ms and the snapshot's memory again at a
+million cells). To avoid that copy:
+- Fetch it when you need it and let the `shared_ptr` go before anything
+  writes. Never keep it in extension state (`data<T>()`), a member, or a
+  lambda's capture; fetching again is cheap.
+- Inside a write, call `connectivity(top)` on that `WriteView` (it
+  includes the view's own edits so far) in an inner scope that ends
+  before the view, `write(label)` or transaction does.
+- Don't keep one fetched through a `ReadView` while you then write, and drop it
+  before a mutation listener returns.
+- To follow changes between refreshes, keep `version()` (a number) and
+  your own arrays by its indices, not the snapshot: indices are stable
+  until a rebuild, and the next snapshot's `changes_since(version)` says
+  what changed (`all` after a rebuild: start again).
+
+`{.leaf_designs = {...}}` stops at Designs that have a netlist (a
+macro). Name a net by its canonical segment wherever two tools must
+agree. In Tcl: `get_pins -leaf -of net:...`, `get_nets -connected -of
+net:...`, `.canonical_net`, `.segments`.
 
 **GUI.** `GUI_SOURCES` define `void le_ext_sta_register_gui(
 le::ext::GuiRegistry &registry)`, drawing with Dear ImGui: `add_window`
@@ -284,7 +317,16 @@ function. `get_properties`, `report_properties`, the Properties panel and
 Return `std::monostate{}` for no value. The name starts with `sta_` on a
 class you don't own (refused otherwise). The getter runs on every read,
 on the reading thread under its lock: only read, keep it cheap, and cache
-expensive results in `data<T>()` (updated by a mutation listener).
+expensive results in your state (updated by a mutation listener). To read
+that state, take a context first: `[](le::ext::ExtensionContext &ctx, const
+le::ext::ReadView &view, le::InstanceId id)`, and use
+`ctx.with_data<T>()`; `ctx.read()`, `ctx.write()`, `ctx.transaction()` and
+`ctx.current_*()` deadlock there. For a value that differs between the
+places a netlist object appears in the hierarchy (`pin:u1/a/Y` and
+`pin:u2/a/Y` are one `PinId`), also take `const le::Occurrence &occurrence`
+last: the Instances its token walks from the current Schematic. Never
+open a view inside a `with_data<T>()` callback on that state: a reader
+waiting for the state holds the lock the view waits for.
 
 **Modes.** An interactive tool (drag a region, click to place) is a mode:
 `Registry::add_mode({.name = "sta_...", .description})` in the core sources
@@ -330,7 +372,8 @@ deselect, open and fit views, add rulers, read and write LEF/DEF/Verilog/
 Reports panel and CSV, session only) for a check's results.
 
 **Resources.** Data files listed in `resources` install under
-`ext/sta/` in a bundle, at the same relative paths.
+`ext/sta/` in a bundle, at the same relative paths. `LICENSE` and
+`NOTICE` files (any suffix) at the top of the extension go along without being listed.
 
 **Dependencies.** Another extension goes in `[dependencies]` with a
 version constraint; it loads first and must be in the same project. Its
@@ -423,7 +466,7 @@ module notes there, not here, with the module's directory in the rule's
 | `graph.md` | `engine->netlist(view)`, `engine->graph(view)`, levelization |
 | `sdc.md` | SDC commands, objects, constraint classes, exceptions, the writer |
 | `parasitics.md` | `engine->parasitics(view)`, RC networks |
-| `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds |
+| `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds, effective capacitance and wire delay |
 | `search.md` | `engine->mode_graph(view, mode)` (case analysis, disabled arcs), clock networks, arrivals, slack, worst paths |
 | `report.md` | text reports: the formatter, golden files, units, options not available yet |
 

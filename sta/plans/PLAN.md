@@ -1620,8 +1620,8 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
   and `take_dirty()` hands the dirty nets to the incremental update (§5.12). A NetRc
   taken earlier stays valid.
 - **Moments.** For an RC tree, path-resistance recursions from the driver: downstream
-  capacitance, then `μ1(k) = Σᵢ R(k,i)·Cᵢ` (Elmore) and `μ2(k) = Σᵢ R(k,i)·Cᵢ·μ1(i)`,
-  each in O(N) with two traversals. For a non-tree network (resistor loops), solve
+  capacitance, then `μ1(k) = Σᵢ R(k,i)·Cᵢ` (Elmore), `μ2(k) = Σᵢ R(k,i)·Cᵢ·μ1(i)` and
+  `μ3(k) = Σᵢ R(k,i)·Cᵢ·μ2(i)`, each in O(N) with two traversals. For a non-tree network (resistor loops), solve
   `G·μq = C·μ(q−1)` with the driver node fixed, by preconditioned conjugate gradient
   (G is SPD once the driver is grounded); dense LU below 64 nodes.
 - **Driving-point π model** (O'Brien–Savarino) from the first three admittance moments:
@@ -1629,7 +1629,8 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
   NetRc, so it lasts until the net's network changes. 0-ohm resistors short their
   nodes first; parallel resistors make a mesh. A net with no resistors is lumped (all
   at the driver); nodes with no resistive path to the driver are counted and get no
-  moments.
+  moments. A network that is only a reduced π model (SPEF `*R_NET`) is used as it is,
+  and its `C1 + C2` is the wire's capacitance.
 - **Coupling caps** when SI is off: grounded, multiplied by `coupling_cap_factor`
   (default 1.0). When SI is on, grounded for the π model and kept for §5.10.
 
@@ -1663,9 +1664,9 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property waits for LE-15
-(layout_engine #493): a computed property's getter gets only a `ReadView`, which can't
-reach STA's engine in `data<T>()`.
+had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property isn't registered yet.
+LE-15 (layout_engine #493), which it waited for, is merged and pinned: a computed
+property's getter can take its `ExtensionContext`, and so reach STA's engine.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -1723,7 +1724,7 @@ net, so wire delays to every load come from one reduction.
   driving cell's library values without voltage or k-factor scaling; `-no_design_rule`
   skips the driving cell's pin limits on the port. These are SDC 2.2's options; the
   `-multiply_by` some tools add isn't supported.
-  `set_drive R`: `delay = R·C_load` and canonical slew `R·C_load·ln((1−l)/(1−h))/(h−l)`
+  `set_drive R`, always with the net's total capacitance: `delay = R·C_load` and canonical slew `R·C_load·ln((1−l)/(1−h))/(h−l)`
   (an RC charge measured between the transition measure's thresholds `l`, `h`).
   `set_input_transition` sets the slew with no delay. The three override each other
   per case (rise/fall, min/max): the latest wins. **Transitions the user gives or STA
@@ -1755,15 +1756,27 @@ net, so wire delays to every load come from one reduction.
 A ramp-driver charge-matching Ceff, in the family of Qian–Pullela–Pillage and
 Dartu–Menezes–Pileggi:
 
-1. Reduce the net at the driver to a π model (`C1`, `R`, `C2`); `C_tot` includes pin
-   caps.
+1. Reduce the net at the driver to a π model (`C1`, `R`, `C2`), with each pin's
+   capacitance (and a port's `set_load`) at its node; `C_tot` includes pin caps. This is
+   done once per driver, transition and early/late analysis; equal cases share it.
+   - A net without resistance, an ideal net, and a net with `set_load` on it are lumped.
+   - A net with only a reduced π model has its other pins at the far end.
+   - **RC that doesn't connect a driver to every pin of the net, or has no node for one,
+     is an error** (STA-DLY-006): there is no right delay for it, and a guess would look
+     like one. Capacitance cut off from the driver that has no pin is left out of the π
+     model.
 2. Start with `Ceff = C_tot`.
 3. Look up `S = slew(S_in, Ceff)` (canonical, i.e. a ramp from 0 to 1 in time `S`).
 4. Charge matching up to the threshold fraction `x` at `t_x = x·S`, with `τ = R·C2`:
    `Ceff_x = C1 + C2·[1 − (τ/t_x)(1 − e^(−t_x/τ))]`.
-5. Use `x` = the output delay threshold for the delay Ceff, and the upper slew threshold
-   for the slew Ceff. Iterate steps 3–4 for each until `|ΔCeff|/Ceff < 1e−3` (at most 10
-   iterations; on failure, use the last value and count `STA-DLY-007`).
+5. Use `x` = the output delay threshold for the delay Ceff, and the end of the slew
+   measurement for the slew Ceff, as fractions of the transition done: a falling output
+   is at 1 − threshold, so its slew ends at 1 − `l`. Iterate steps 3–4 for each until
+   `|ΔCeff|/Ceff < 1e−3` (at most 10 iterations; on failure, use the last value and count
+   `STA-DLY-007`). After the first pass take secant steps: when the wire's resistance is
+   near the driver's, putting step 4's value straight back crawls (6 % of 20,000 random
+   cases didn't settle in 10 passes, the worst 3.6 times too large; with secant steps all
+   settled, within 0.002 %).
 6. Delay = `delay(S_in, Ceff_delay)`; driver slew = `slew(S_in, Ceff_slew)`.
 7. **Thevenin resistance** for wire waveforms and SI:
    `R_d = ΔS_meas / (ΔC·ln((1−l)/(1−h)))` from two table lookups around `Ceff`
@@ -1777,17 +1790,27 @@ table lookups with their axes, extrapolation flags, and the resulting delay and 
 The driver waveform is a saturated ramp with canonical slew `S_d`, crossing the delay
 threshold at the cell delay. For each load node k:
 
-- Two-pole Padé from the tree moments: `H(s) ≈ 1/(1 + a1·s + a2·s²)`, `a1 = μ1(k)`,
-  `a2 = μ1(k)² − μ2(k)`. If `a2 > 0` and the poles are real and negative, compute the
-  ramp response analytically and solve the threshold crossings by safeguarded Newton.
-  Otherwise use one pole with `τ = μ1(k)`:
+- Two poles and a zero, the Padé approximant of the first three moments:
+  `H(s) ≈ (1 + b·s)/(1 + a1·s + a2·s²)`, `a1 = (μ1μ2 − μ3)/(μ1² − μ2)`,
+  `a2 = a1·μ1 − μ2`, `b = a1 − μ1`. A fit is valid when its poles are real and stable
+  and its step response never passes 1 (the slower pole's residue isn't negative). It
+  may dip below 0 first (`b < 0`, the far end of a line): every threshold is still
+  crossed once. If it isn't, use two poles alone
+  (`a1 = μ1`, `a2 = μ1² − μ2`, `b = 0`). The ramp response is analytic, and the
+  threshold crossings are solved by safeguarded Newton. If neither fit is valid, use one
+  pole with `τ = μ1(k)`:
   - `v(t) = (t − τ(1 − e^(−t/τ)))/S_d` for `0 ≤ t ≤ S_d`;
   - `v(t) = 1 − (τ/S_d)(e^(S_d/τ) − 1)·e^(−t/τ)` after.
+- Why the third moment: a load near the driver on a net with more wire beyond it has
+  `μ2 > μ1²`, which two poles without a zero can't match. Against an exact transient of
+  1440 loads on 400 random RC trees, delays within 2 % were 77 % with one pole, 89 %
+  with two (worst error 126 %), and 98 % with the zero (worst 7.9 %). Load slews: 92 %
+  within 2 % with two poles (worst 44 %), 98 % with the zero (worst 16 %).
 - Wire delay = the load's threshold crossing − the driver's threshold crossing. Load slew
   = the time between the load library's slew thresholds on the response, converted to
   canonical.
 - `wire_delay_model elmore` (one pole only) is an option for speed and comparison. D2M
-  (`ln2·μ1²/√μ2`) is available for estimation-only use.
+  (`ln2·μ1²/√μ2`) isn't implemented: nothing in STA estimates delays.
 - Multiple-driver nets (three-state buses): each driver is computed separately with the
   other drivers' output caps as load.
 
@@ -2981,7 +3004,9 @@ uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fie
 (#451) are merged too; STA-006 pins 90161d0. LE-12 (#454) is merged as well; STA-011
 pins 72a6d86. STA-040 pins 69ad3d7, with field defaults in creates (#463), root-level
 current objects (#464), unset optional fields read and cleared as `{}` (#468, #470)
-and bare bool filters (#456).
+and bare bool filters (#456). LE-13 (#481), LE-14 (#490) and LE-15 (#493, #499) are
+merged too, and the pin is now 876664d; STA-023, STA-042 and the computed properties
+(§3.5) can use them.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
 STA-006 (and with it every issue that adds a class) waits for them rather than building
@@ -3096,7 +3121,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   zlib1g-dev, python3, ccache), install `le`, then `le install` and `le test sta`.
   Because STA has a schema, this builds Layout Engine from source: cache `.le/` and
   ccache's directory, keyed on `le_project.lock`.
-- **Layout Engine version.** Until LE-1…LE-12 are released, `le_project.toml` pins
+- **Layout Engine version.** Until LE-1…LE-15 are released, `le_project.toml` pins
   `[layout_engine]` to a commit of LE's `main` (`rev = "<sha>"`, `allow_unsigned = true`,
   recorded in `le_project.lock`); an STA PR that needs a later LE feature moves the pin.
   Once LE 0.3.2 (or 0.4) ships them, pin the release again
@@ -3631,10 +3656,10 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-051 · Effective capacitance and RC wire delay** · M5 · area:delaycalc · depends STA-050
 - Scope: §5.7.3–5.7.4; `sta_report_delay_calculation`.
 - Acceptance: Ceff → C_tot as R → 0 and → C1 as R → ∞ (tests); the one-pole ramp
-  response matches the analytic formula; the two-pole fallback triggers on invalid
-  moments; wire delay and slew of 20 RC networks driven by an ideal PWL ramp are within
+  response matches the analytic formula; the two-pole and one-pole fallbacks trigger on
+  invalid moments; wire delay and slew of 20 RC networks driven by an ideal PWL ramp are within
   2 % of ngspice (a linear circuit, so no device models are needed; skipped without
-  ngspice).
+  ngspice, which CI installs) and of an exact transient solution in the tests.
 
 **STA-052 · CCS delay calculation** · M5 · area:delaycalc · depends STA-051, STA-013
 - Scope: §5.7.5.
