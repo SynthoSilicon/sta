@@ -5,6 +5,7 @@
 #include "path_listing.hpp"
 
 #include "model/analysis.hpp"
+#include "si/crosstalk.hpp"
 #include "util/same_bits.hpp"
 
 #include <le/parasitics.hpp>
@@ -743,6 +744,59 @@ TEST(Incremental, ReadByThreads)
         f.same_as_new();
         if (HasFailure())
             return;
+    }
+}
+
+// Crosstalk read by several threads at once, and worked out by any number of them.
+TEST(Incremental, CrosstalkByThreads)
+{
+    Edited f("noisy_threads", rows("noisy_threads", 12));
+    constrain_rows(f);
+    f.option("si_enabled", "1");
+    for (int i = 0; i < 48; ++i)
+        f.wire(std::format("a{}_{}", i % 12, i / 12), 300, 4 * ff, 3 * ff, std::format("a{}_{}", (i + 1) % 12, i / 12));
+    for (int i = 0; i < 6; ++i)
+    {
+        f.wire(std::format("a{}_{}", i % 12, i % 4), 100 + 50 * i, (3 + i) * ff, 2 * ff, std::format("a{}_{}", (i + 5) % 12, i % 4));
+        std::shared_ptr<const Slacks> got[4];
+        {
+            std::vector<std::jthread> threads;
+            for (auto &out : got)
+                threads.emplace_back(
+                    [&]
+                    {
+                        const le::ext::ReadView view = f.session.read();
+                        if (auto result = f.engine->slacks(view, f.scenario))
+                            out = *result;
+                    });
+        }
+        for (const auto &s : got)
+        {
+            ASSERT_TRUE(s);
+            f.same(*s, *got[0]);
+        }
+        f.same_as_new();
+        if (HasFailure())
+            return;
+    }
+    const le::ext::ReadView view = f.session.read();
+    const auto arrivals = (*f.engine->slacks(view, f.scenario))->arrivals_ptr();
+    const auto rc = *f.engine->parasitics(view);
+    const sta::si::Exclusions none;
+    const sta::si::CrosstalkCalculator calculator(view.root(), arrivals, *rc, none, {});
+    const std::size_t nets = f.netlist->nets().size();
+    const auto one = *sta::si::Crosstalk::run(calculator, nets, nullptr);
+    EXPECT_GT(one->deltas()->size(), 40u);
+    for (int threads : {1, 4})
+    {
+        sta::util::Executor executor(threads);
+        const auto other = *sta::si::Crosstalk::run(calculator, nets, &executor);
+        ASSERT_EQ(other->deltas()->size(), one->deltas()->size());
+        for (std::size_t i = 0; i < one->deltas()->size(); ++i)
+        {
+            const auto &a = (*one->deltas())[i], &b = (*other->deltas())[i];
+            EXPECT_TRUE(a.edge == b.edge && same_bits(a.delay, b.delay) && same_bits(a.slew, b.slew)) << a.edge;
+        }
     }
 }
 
