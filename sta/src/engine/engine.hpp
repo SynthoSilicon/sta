@@ -84,7 +84,7 @@ namespace sta
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with
         /// the NetParasitics and RcCorner changes seen since the last call.
-        /// Its take_dirty() lists the nets whose network changed.
+        /// Its changed_since() lists the nets whose network changed.
         Result<std::shared_ptr<parasitics::ParasiticCache>> parasitics(const le::ReadView &view);
         /// @brief A scenario's delay calculation (plan §5.7): its corner's
         /// bindings and RC corners, its mode's constraints. Brought up to date
@@ -167,10 +167,6 @@ namespace sta
         // brought up to date (`parasitics_everything_`: read them all again).
         std::mutex parasitics_mutex_;
         std::shared_ptr<parasitics::ParasiticCache> parasitics_;
-        // The nets whose network changed, in order, for each scenario's delays
-        // to read from where it left off; another epoch means they were dropped.
-        std::vector<netlist::Index> rc_changed_;
-        std::uint64_t rc_epoch_ = 0;
         std::vector<le::ChangeLogEntry> parasitics_log_;
         bool parasitics_everything_ = false;
         // How many times the database changed.
@@ -185,8 +181,7 @@ namespace sta
             std::uint32_t generation = 0;
             // The change count and the RC changes `delays` saw.
             std::uint64_t changes = 0;
-            std::uint64_t rc_epoch = 0;
-            std::size_t rc_seen = 0;
+            parasitics::ParasiticCache::Position rc_position;
             std::shared_ptr<const parasitics::ParasiticCache> rc;
             std::shared_ptr<const delaycalc::DelayCalc> delays;
             std::shared_ptr<const search::ClockArrivals> clocks;

@@ -290,6 +290,7 @@ namespace sta::parasitics
             for (const auto &[net, rc] : nets)
                 dirty.insert(net);
         dirty_.insert(dirty_.end(), dirty.begin(), dirty.end());
+        drop_dirty();
     }
 
     void ParasiticCache::update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages)
@@ -340,13 +341,24 @@ namespace sta::parasitics
             }
         for (const auto &[slot, net] : affected)
             refresh(root, slot, net);
+        drop_dirty();
     }
 
-    std::vector<netlist::Index> ParasiticCache::take_dirty()
+    void ParasiticCache::drop_dirty()
     {
-        std::unique_lock lock(mutex_);
-        std::vector<netlist::Index> out = std::move(dirty_);
+        if (dirty_.size() <= 2 * netlist_->nets().size())
+            return;
         dirty_.clear();
+        ++epoch_;
+    }
+
+    std::optional<std::vector<netlist::Index>> ParasiticCache::changed_since(Position &position) const
+    {
+        std::shared_lock lock(mutex_);
+        const Position from = std::exchange(position, Position{epoch_, dirty_.size()});
+        if (from.epoch != epoch_)
+            return std::nullopt;
+        std::vector<netlist::Index> out(dirty_.begin() + static_cast<std::ptrdiff_t>(from.seen), dirty_.end());
         std::ranges::sort(out);
         out.erase(std::ranges::unique(out).begin(), out.end());
         return out;

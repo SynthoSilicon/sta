@@ -134,9 +134,6 @@ namespace sta
         {
             parasitics_ = std::make_shared<parasitics::ParasiticCache>(*linked);
             parasitics_->rebuild(view.root(), &messages_);
-            parasitics_->take_dirty();
-            rc_changed_.clear();
-            ++rc_epoch_;
         }
         else if (parasitics_everything_)
             parasitics_->rebuild(view.root(), &messages_);
@@ -144,14 +141,6 @@ namespace sta
             parasitics_->update(view.root(), parasitics_log_, &messages_);
         parasitics_log_.clear();
         parasitics_everything_ = false;
-        const std::vector<netlist::Index> dirty = parasitics_->take_dirty();
-        if (rc_changed_.size() + dirty.size() > 2 * (*linked)->nets().size())
-        {
-            rc_changed_.clear();
-            ++rc_epoch_;
-        }
-        else
-            rc_changed_.insert(rc_changed_.end(), dirty.begin(), dirty.end());
         return parasitics_;
     }
 
@@ -234,16 +223,13 @@ namespace sta
         }
         Timing timing = take_timing(scenario);
         std::vector<netlist::Index> nets;
-        {
-            std::lock_guard lock(parasitics_mutex_);
-            if (timing.rc != in.parasitics || timing.rc_epoch != rc_epoch_)
-                timing.delays = nullptr;
-            else
-                nets.assign(rc_changed_.begin() + static_cast<std::ptrdiff_t>(timing.rc_seen), rc_changed_.end());
-            timing.rc = in.parasitics;
-            timing.rc_epoch = rc_epoch_;
-            timing.rc_seen = rc_changed_.size();
-        }
+        if (timing.rc != in.parasitics)
+            timing.rc_position = {};
+        if (auto changed = in.parasitics->changed_since(timing.rc_position); changed && timing.rc == in.parasitics)
+            nets = std::move(*changed);
+        else
+            timing.delays = nullptr;
+        timing.rc = in.parasitics;
         // What was made of the last delays lets go of them, the last step first.
         search::Slacks::release(timing.slacks);
         search::Arrivals::release(timing.arrivals);

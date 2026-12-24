@@ -17,6 +17,7 @@ namespace sta::search
         /// @brief `root` is only read while it runs.
         ClocksApart(const le::Root &root, const ClockNetwork &network);
 
+        bool operator==(const ClocksApart &) const = default;
         bool operator()(int from, int to) const { return apart_[static_cast<std::size_t>(from) * n_ + static_cast<std::size_t>(to)]; }
 
     private:

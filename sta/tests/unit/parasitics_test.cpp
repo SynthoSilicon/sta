@@ -373,6 +373,10 @@ namespace
             return *c;
         }
 
+        // The nets whose network changed since the last call.
+        std::vector<Index> dirty() { return cache()->changed_since(seen).value(); }
+        sta::parasitics::ParasiticCache::Position seen;
+
         Index net(std::string_view name) const { return netlist->find_net(name); }
     };
 }
@@ -386,7 +390,7 @@ TEST(Parasitics, CacheReadsTheExtractorsObjects)
     EXPECT_EQ(cache->corners(), std::vector<le::RcCornerId>{p.corner});
     EXPECT_EQ(cache->corner("cworst"), p.corner);
     EXPECT_EQ(cache->skipped(), 0u);
-    EXPECT_EQ(cache->take_dirty().size(), p.objects.size());
+    EXPECT_EQ(p.dirty().size(), p.objects.size());
     const Index n1 = p.net("n1");
     auto rc = cache->find(n1, p.corner);
     ASSERT_TRUE(rc);
@@ -416,8 +420,34 @@ TEST(Parasitics, CacheReadsTheExtractorsObjects)
         ASSERT_TRUE(view.update_rc_corner(p.corner, changes));
     }
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty().size(), p.objects.size());
+    EXPECT_EQ(p.dirty().size(), p.objects.size());
     expect_near_rel(cache->find(n1, p.corner)->total_capacitance(1.0), 6 * fF);
+}
+
+// More changes than are worth keeping: a reader left behind is told so, one
+// that kept up isn't.
+TEST(Parasitics, DropsTheListOfDirtyNetsWhenItGetsLong)
+{
+    ParasiticsFixture p;
+    (void)p.dirty();
+    sta::parasitics::ParasiticCache::Position behind = p.seen;
+    const std::size_t nets = p.netlist->nets().size();
+    std::size_t dropped = 0;
+    for (std::size_t i = 0; i < 3 * nets; ++i)
+    {
+        {
+            le::ext::WriteView view = p.f.session.write("scale");
+            ASSERT_TRUE(view.update_rc_corner(p.corner, {.capacitance_scale = 2.0 + static_cast<double>(i)}));
+        }
+        if (const auto changed = p.cache()->changed_since(p.seen))
+            EXPECT_EQ(changed->size(), p.objects.size());
+        else
+            ++dropped;
+    }
+    EXPECT_GT(dropped, 0u);
+    EXPECT_LT(dropped, 3 * nets / 2 + 1);
+    EXPECT_FALSE(p.cache()->changed_since(behind));
+    EXPECT_TRUE(p.cache()->changed_since(behind)->empty());
 }
 
 // Replacing one net's object dirties only that net; an update that
@@ -426,7 +456,7 @@ TEST(Parasitics, ReplacingOneNetDirtiesOnlyThatNet)
 {
     ParasiticsFixture p;
     auto cache = p.cache();
-    (void)cache->take_dirty();
+    (void)p.dirty();
     const Index n2 = p.net("n2");
     const auto before = cache->find(n2, p.corner);
     {
@@ -438,7 +468,7 @@ TEST(Parasitics, ReplacingOneNetDirtiesOnlyThatNet)
         ASSERT_TRUE(view.update_net_parasitics(p.objects.at(n2), changes));
     }
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty(), std::vector<Index>{n2});
+    EXPECT_EQ(p.dirty(), std::vector<Index>{n2});
     const auto after = cache->find(n2, p.corner);
     EXPECT_NE(after.get(), before.get());
     const std::uint32_t driver = *after->node_of(p.netlist->find_pin("u2/Z"));
@@ -452,19 +482,19 @@ TEST(Parasitics, ReplacingOneNetDirtiesOnlyThatNet)
         changes.source = "mock2";
         ASSERT_TRUE(view.update_net_parasitics(p.objects.at(n2), changes));
     }
-    EXPECT_TRUE(p.cache()->take_dirty().empty());
+    EXPECT_TRUE(p.dirty().empty());
 
     {
         le::ext::WriteView view = p.f.session.write("delete");
         ASSERT_TRUE(view.delete_net_parasitics(p.objects.at(n2)));
     }
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty(), std::vector<Index>{n2});
+    EXPECT_EQ(p.dirty(), std::vector<Index>{n2});
     EXPECT_FALSE(cache->find(n2, p.corner));
     // Undo brings it back, dirty again.
     ASSERT_TRUE(p.f.session.write().undo());
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty(), std::vector<Index>{n2});
+    EXPECT_EQ(p.dirty(), std::vector<Index>{n2});
     EXPECT_TRUE(cache->find(n2, p.corner));
 }
 
@@ -474,7 +504,7 @@ TEST(Parasitics, CouplingsAreMirroredAndDeduplicated)
 {
     ParasiticsFixture p;
     auto cache = p.cache();
-    (void)cache->take_dirty();
+    (void)p.dirty();
     const Index n1 = p.net("n1"), n3 = p.net("n3");
     const le::NetParasiticsId a = p.objects.at(n1), b = p.objects.at(n3);
     auto couple = [&](le::NetParasiticsId from, le::NetParasiticsId to, std::uint32_t node, std::uint32_t other_node)
@@ -489,7 +519,7 @@ TEST(Parasitics, CouplingsAreMirroredAndDeduplicated)
     };
     couple(a, b, 1, 2);
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty(), (std::vector<Index>{std::min(n1, n3), std::max(n1, n3)}));
+    EXPECT_EQ(p.dirty(), (std::vector<Index>{std::min(n1, n3), std::max(n1, n3)}));
     auto on_a = cache->find(n1, p.corner), on_b = cache->find(n3, p.corner);
     EXPECT_EQ(on_a->couplings, (std::vector<Coupling>{{1, b, 2, 0.5 * fF}}));
     EXPECT_EQ(on_b->couplings, (std::vector<Coupling>{{2, a, 1, 0.5 * fF}}));
@@ -504,7 +534,7 @@ TEST(Parasitics, CouplingsAreMirroredAndDeduplicated)
     EXPECT_EQ(cache->find(n3, p.corner)->couplings.size(), 1u);
     // n1's own couplings didn't change, and n3's (its own entry replacing the
     // mirrored one) has the same values: neither is dirty.
-    EXPECT_TRUE(cache->take_dirty().empty());
+    EXPECT_TRUE(p.dirty().empty());
 }
 
 // A coupling to neighbours that aren't known, as an estimate before routing
@@ -514,7 +544,7 @@ TEST(Parasitics, CouplingsToUnknownNeighbours)
 {
     ParasiticsFixture p;
     auto cache = p.cache();
-    (void)cache->take_dirty();
+    (void)p.dirty();
     const Index n1 = p.net("n1"), n3 = p.net("n3");
     const le::NetParasiticsId b = p.objects.at(n3);
     const auto couple = [&](double femtofarads)
@@ -531,7 +561,7 @@ TEST(Parasitics, CouplingsToUnknownNeighbours)
     };
     couple(0.25);
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty(), (std::vector<Index>{std::min(n1, n3), std::max(n1, n3)}));
+    EXPECT_EQ(p.dirty(), (std::vector<Index>{std::min(n1, n3), std::max(n1, n3)}));
     const auto rc = cache->find(n1, p.corner);
     EXPECT_EQ(rc->couplings, (std::vector<Coupling>{{1, {}, 0, 0.5 * fF}, {1, {}, 0, 0.25 * fF}, {2, b, 1, 0.125 * fF}}));
     EXPECT_EQ(cache->find(n3, p.corner)->couplings.size(), 1u);
@@ -540,7 +570,7 @@ TEST(Parasitics, CouplingsToUnknownNeighbours)
     // Only its value changes: only its own net is timed again.
     couple(0.75);
     cache = p.cache();
-    EXPECT_EQ(cache->take_dirty(), std::vector<Index>{n1});
+    EXPECT_EQ(p.dirty(), std::vector<Index>{n1});
     expect_near_rel(cache->find(n1, p.corner)->total_capacitance(1.0), 3 * fF + 1.375 * fF);
     // And the corner's own scale for coupling.
     {

@@ -42,8 +42,9 @@ namespace
             ASSERT_TRUE(set) << set.error().text;
         }
 
-        // RC on a net: from its driver a resistor to each other pin (0 ohms: one
-        // lumped capacitance), and `farads` spread over the nodes.
+        // RC on a net: from its driver two resistors in a row to each other pin (0
+        // ohms: one lumped capacitance), with `farads` along them, so that no
+        // load's response is one pole.
         void wire(const std::string &name, double ohms, double farads)
         {
             const Index net = netlist->find_net(name);
@@ -67,7 +68,10 @@ namespace
                 add(node, pins[i]);
                 if (node == root)
                     continue;
-                rc.add_resistor(root, node, ohms * static_cast<double>(i));
+                const std::uint32_t middle = rc.add_node();
+                rc.add_resistor(root, middle, ohms * static_cast<double>(i) / 2);
+                rc.add_resistor(middle, node, ohms * static_cast<double>(i) / 2);
+                rc.add_capacitor(middle, farads / static_cast<double>(pins.size()));
                 rc.add_capacitor(node, farads / static_cast<double>(pins.size()));
             }
             const auto made = rc.create(view, corner, netlist->net_occurrence(net), "mock");
@@ -187,10 +191,17 @@ namespace
                 ASSERT_EQ(a.summary(mm).worst, b.summary(mm).worst);
                 ASSERT_EQ(a.summary(mm).total_negative, b.summary(mm).total_negative);
             }
+            for (const EndpointSlack &e : a.endpoints())
+            {
+                std::vector<double> checks[2];
+                for (int k : {0, 1})
+                    (k ? b : a).for_each_check(e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed()}); });
+                ASSERT_TRUE(std::ranges::equal(checks[0], checks[1], [](double m, double n) { return same_bits(m, n); }));
+            }
             const auto p = find_paths(a, {.max_paths = 20, .nworst = 3}), q = find_paths(b, {.max_paths = 20, .nworst = 3});
             ASSERT_EQ(p.size(), q.size());
             for (std::size_t i = 0; i < p.size(); ++i)
-                ASSERT_TRUE(p[i].check.endpoint == q[i].check.endpoint && same_bits(p[i].slack(), q[i].slack()));
+                ASSERT_TRUE(p[i].check.endpoint == q[i].check.endpoint && same_bits(p[i].slack(), q[i].slack()) && p[i].borrowed == q[i].borrowed);
         }
     };
 
@@ -270,7 +281,7 @@ namespace
             SCOPED_TRACE(command);
             f.sdc({command.c_str()});
         };
-        switch (pick(28))
+        switch (pick(31))
         {
         case 0:
         case 1:
@@ -355,6 +366,15 @@ namespace
             view.fail(); // taken back, so nothing changed after all
             break;
         }
+        case 27:
+            sdc(pick(2) ? "set_clock_groups -asynchronous -group clk -group half" : "set_false_path -from [get_clocks half] -to [get_clocks clk]");
+            break;
+        case 28:
+            sdc(std::format("set_max_time_borrow {} [get_clocks clk]", x));
+            break;
+        case 29:
+            sdc(std::format("group_path -name g{} -to [get_ports {}]", pick(3), output()));
+            break;
         default:
             sdc(std::format("set_clock_transition {} [get_clocks clk]", x));
         }
@@ -468,6 +488,8 @@ TEST(Incremental, FollowsEachDependency)
     Edited f("deps", rows("deps", 4));
     constrain_rows(f);
     f.option("inc_full_threshold", "1");
+    // Every endpoint's slack without pessimism, not only the worst one's.
+    f.option("crpr_refine_threshold", "9");
     f.wire("a0_2", 500, 8 * ff);
     f.wire("k1", 300, 8 * ff);
     const auto see = [&]
@@ -534,8 +556,8 @@ TEST(Incremental, FollowsEachDependency)
     follows("a constant", sdc("set_case_analysis 0 [get_ports e]"));
     follows("a disabled cell", sdc("set_disable_timing [get_cells g3_3]"));
     follows("crpr_enabled", option("crpr_enabled", "false"));
-    follows("crpr_mode or its threshold", option("crpr_refine_threshold", "9"));
-    follows("the coupling factor and wire model", option("wire_delay_model", "elmore"));
+    follows("crpr_refine_threshold", option("crpr_refine_threshold", "0"));
+    follows("the wire model", option("wire_delay_model", "elmore"));
     follows("the netlist",
             [&]
             {
@@ -548,7 +570,7 @@ TEST(Incremental, FollowsEachDependency)
 // no delay, and a change that alters nothing no arrival.
 TEST(Incremental, ALocalEditWorksOutItsConeOnly)
 {
-    Edited f("local", rows("local", 40));
+    Edited f("cone", rows("cone", 40));
     constrain_rows(f);
     f.same_as_new();
     EXPECT_TRUE(f.worked().delays_full && f.worked().clocks_full && f.worked().arrivals_full && f.worked().slacks_full);
