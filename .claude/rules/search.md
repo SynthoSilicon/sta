@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,latches,mode_arcs,paths,relations,slacks}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,latches,mode_arcs,paths,relations,slacks,incremental}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -71,3 +71,10 @@ loops too. `latches.hpp` says what opens a latch, `Arrivals::latch_pair()` which
 `Check::opens`, `borrowed()` and `limited` are for reports. `path_listing.hpp` finds borrowed starts again in
 `through_latch()`: a change to the rules goes in both. A new input needs a case in `latches_test.cpp`'s
 `FollowsEachDependency`.
+
+Updates (STA-091, plan §5.12.2): `ClockArrivals`, `Arrivals` and `Slacks` have an `update()` that makes the next
+result from the last one and what changed before it (`DelayChanges`, `ClockChanges`, `ArrivalChanges`), bit for bit
+what `run()` gives. A new input to a step is compared there, or makes it run in full; a new thing a step gives has to
+be in its changes. Compare with `util::same_bits`, never `==`, which takes 0 for -0 and NaN for different. A result
+others may hold is changed only through `util::reuse()`. `Engine::worked()` says how much each step worked out.
+Every such change goes in `incremental_test.cpp`'s random edits and `FollowsEachDependency`.

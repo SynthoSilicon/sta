@@ -13,7 +13,7 @@ namespace sta::search
         using delaycalc::rise;
     }
 
-    std::shared_ptr<const Crpr> Crpr::build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor)
+    std::shared_ptr<Crpr> Crpr::build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor)
     {
         const ClockNetwork &network = clocks->network();
         const int count = static_cast<int>(network.clocks().size());

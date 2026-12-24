@@ -1,0 +1,725 @@
+// Incremental updates against full runs: after each of many random edits, undo
+// and redo, every number an engine that has been kept gives is, bit for bit,
+// what a new engine gives; and a local edit works out its cone only.
+
+#include "path_listing.hpp"
+
+#include "model/analysis.hpp"
+#include "util/same_bits.hpp"
+
+#include <le/parasitics.hpp>
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <random>
+#include <thread>
+
+using namespace sta::test;
+using sta::netlist::Index;
+using sta::util::same_bits;
+
+namespace
+{
+    constexpr double ff = 1e-15;
+
+    struct Edited : Paths
+    {
+        le::RcCornerId corner;
+
+        explicit Edited(const std::string &design, const std::string &text = {}, const std::vector<std::string> &liberty_texts = {}) : Paths(design, text, liberty_texts)
+        {
+            corner = *session.write("corner").create_rc_corner({.name = "typ"});
+        }
+
+        void option(const char *name, const std::string &value)
+        {
+            le::ext::WriteView view = session.write("option");
+            auto set = sta::model::set_option(view, name, value);
+            ASSERT_TRUE(set) << set.error().text;
+        }
+
+        // RC on a net: from its driver a resistor to each other pin (0 ohms: one
+        // lumped capacitance), and `farads` spread over the nodes.
+        void wire(const std::string &name, double ohms, double farads)
+        {
+            const Index net = netlist->find_net(name);
+            ASSERT_NE(net, sta::netlist::none) << name;
+            le::ext::WriteView view = session.write("extract");
+            le::ext::ParasiticsBuilder rc;
+            const auto add = [&](std::uint32_t node, Index pin)
+            {
+                if (netlist->pins()[pin].is_port())
+                    rc.add_port(node, le::OccurrenceOf<le::PortId>{netlist->pins()[pin].port, {}});
+                else
+                    rc.add_pin(node, netlist->pin_occurrence(pin));
+            };
+            std::vector<Index> pins(netlist->nets()[net].pins.begin(), netlist->nets()[net].pins.end());
+            std::ranges::stable_partition(pins, [&](Index p) { return netlist->pins()[p].drives(); });
+            const std::uint32_t root = rc.add_node();
+            rc.add_capacitor(root, farads / static_cast<double>(pins.size()));
+            for (std::size_t i = 0; i < pins.size(); ++i)
+            {
+                const std::uint32_t node = i == 0 || ohms == 0 ? root : rc.add_node();
+                add(node, pins[i]);
+                if (node == root)
+                    continue;
+                rc.add_resistor(root, node, ohms * static_cast<double>(i));
+                rc.add_capacitor(node, farads / static_cast<double>(pins.size()));
+            }
+            const auto made = rc.create(view, corner, netlist->net_occurrence(net), "mock");
+            ASSERT_TRUE(made) << made.error();
+        }
+
+        sta::Engine::Worked worked() { return engine->worked(scenario); }
+
+        // The kept engine's timing is a new engine's, whether that gives a result
+        // or refuses.
+        void same_as_new(bool slack = true)
+        {
+            le::ext::ReadView view = session.read();
+            sta::Engine fresh(ctx.other("liberty").value());
+            if (!slack)
+            {
+                const auto a = engine->delay_calc(view, scenario), b = fresh.delay_calc(view, scenario);
+                ASSERT_EQ(a.has_value(), b.has_value());
+                if (a)
+                    same(**a, **b);
+                return;
+            }
+            const auto a = engine->slacks(view, scenario), b = fresh.slacks(view, scenario);
+            ASSERT_EQ(a.has_value(), b.has_value()) << (a ? b.error().text : a.error().text);
+            if (!a)
+            {
+                ASSERT_EQ(a.error().text, b.error().text);
+                return;
+            }
+            same(**a, **b);
+        }
+
+        static void same(const DelayCalc &a, const DelayCalc &b)
+        {
+            const auto &graph = a.graph();
+            ASSERT_EQ(graph.vertices().size(), b.graph().vertices().size());
+            for (EdgeId e = 0; e < graph.edges().size(); ++e)
+            {
+                ASSERT_TRUE(same_bits(a.edge(e).delay, b.edge(e).delay) && same_bits(a.edge(e).slew, b.edge(e).slew)) << e;
+                ASSERT_TRUE(same_bits(a.edge(e).beyond, b.edge(e).beyond) && a.edge(e).unsettled == b.edge(e).unsettled) << e;
+            }
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                {
+                    for (VertexId v = 0; v < graph.vertices().size(); ++v)
+                    {
+                        ASSERT_TRUE(same_bits(a.slew(v, mm, rf), b.slew(v, mm, rf))) << v;
+                        if (!graph.vertices()[v].drives)
+                            continue;
+                        ASSERT_TRUE(a.driver_load(v, mm, rf) == b.driver_load(v, mm, rf)) << v;
+                    }
+                    for (EdgeId e = 0; e < graph.edges().size(); ++e)
+                    {
+                        const WireMoments *x = a.wire(e, mm, rf), *y = b.wire(e, mm, rf);
+                        ASSERT_EQ(x == nullptr, y == nullptr) << e;
+                        if (!x)
+                            continue;
+                        ASSERT_TRUE(x->m1 == y->m1 && x->m2 == y->m2 && x->m3 == y->m3) << e;
+                    }
+                    for (Index net = 0; net < graph.netlist().nets().size(); ++net)
+                        ASSERT_TRUE(a.net_capacitance(net, mm, rf) == b.net_capacitance(net, mm, rf) && a.wire_capacitance(net, mm, rf) == b.wire_capacitance(net, mm, rf) &&
+                                    a.has_rc(net, mm) == b.has_rc(net, mm) && a.ideal(net) == b.ideal(net) && a.fanout(net) == b.fanout(net))
+                            << net;
+                    for (const Index port : graph.netlist().ports())
+                        for (const bool clock_fall : {false, true})
+                            ASSERT_TRUE(same_bits(a.drive_delay(port, "clk", clock_fall, mm, rf), b.drive_delay(port, "clk", clock_fall, mm, rf)));
+                }
+            ASSERT_EQ(a.stats().edges, b.stats().edges);
+            ASSERT_EQ(a.stats().nets_without_rc, b.stats().nets_without_rc);
+            ASSERT_EQ(a.stats().extrapolated_edges, b.stats().extrapolated_edges);
+            ASSERT_EQ(a.stats().unsettled_edges, b.stats().unsettled_edges);
+        }
+
+        static void same(const Slacks &a, const Slacks &b)
+        {
+            const Arrivals &x = a.arrivals(), &y = b.arrivals();
+            same(*x.clocks().delays_ptr(), *y.clocks().delays_ptr());
+            if (testing::Test::HasFatalFailure())
+                return;
+            const auto &network = x.clocks().network();
+            ASSERT_EQ(network.clocks().size(), y.clocks().network().clocks().size());
+            for (int c = 0; c < static_cast<int>(network.clocks().size()); ++c)
+            {
+                ASSERT_EQ(network.points(c).size(), y.clocks().network().points(c).size());
+                for (int p = 0; p < static_cast<int>(network.points(c).size()); ++p)
+                    for (int mm : {early, late})
+                        for (int edge : {rise, fall})
+                            for (int rf : {rise, fall})
+                                ASSERT_TRUE(same_bits(x.clocks().arrival(c, p, mm, edge, rf), y.clocks().arrival(c, p, mm, edge, rf)));
+            }
+            ASSERT_EQ(x.reached(), y.reached());
+            ASSERT_EQ(x.size(), y.size());
+            for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
+            {
+                ASSERT_EQ(x.first(v), y.first(v));
+                const auto here = x.at(v), there = y.at(v);
+                ASSERT_EQ(here.size(), there.size());
+                for (std::size_t i = 0; i < here.size(); ++i)
+                {
+                    ASSERT_EQ(here[i].tag, there[i].tag);
+                    ASSERT_TRUE(x.state(here[i].tag) == y.state(there[i].tag));
+                    ASSERT_TRUE(same_bits(here[i].v, there[i].v)) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(v, i, mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
+                }
+            }
+            ASSERT_EQ(a.endpoints().size(), b.endpoints().size());
+            for (std::size_t i = 0; i < a.endpoints().size(); ++i)
+            {
+                const EndpointSlack &e = a.endpoints()[i], &f = b.endpoints()[i];
+                ASSERT_TRUE(e.endpoint == f.endpoint && e.mm == f.mm && e.group == f.group);
+                ASSERT_TRUE(same_bits(e.slack, f.slack)) << e.slack << " " << f.slack;
+            }
+            for (int mm : {early, late})
+            {
+                ASSERT_EQ(a.summary(mm).worst, b.summary(mm).worst);
+                ASSERT_EQ(a.summary(mm).total_negative, b.summary(mm).total_negative);
+            }
+            const auto p = find_paths(a, {.max_paths = 20, .nworst = 3}), q = find_paths(b, {.max_paths = 20, .nworst = 3});
+            ASSERT_EQ(p.size(), q.size());
+            for (std::size_t i = 0; i < p.size(); ++i)
+                ASSERT_TRUE(p[i].check.endpoint == q[i].check.endpoint && same_bits(p[i].slack(), q[i].slack()));
+        }
+    };
+
+    // Random logic between flops (and latches), with a buffered clock tree, a
+    // divided clock and ports.
+    std::string random_design(const std::string &name, std::mt19937 &random, int gates, int flops, bool latches)
+    {
+        const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
+        std::string body = "  wire k0;\n  CKBUF_X1 c0 (.A(clk), .Z(k0));\n";
+        std::vector<std::string> clocks{"k0"}, nets{"d0", "d1", "d2"};
+        for (int i = 1; i < 6; ++i)
+        {
+            body += std::format("  wire k{0};\n  CKBUF_X1 c{0} (.A({1}), .Z(k{0}));\n", i, clocks[pick(clocks.size())]);
+            clocks.push_back(std::format("k{}", i));
+        }
+        body += "  wire div, divn;\n  DFF_X1 rd (.D(divn), .CK(k0), .Q(div));\n  INV_X1 cd (.A(div), .Z(divn));\n";
+        for (int i = 0; i < flops; ++i)
+        {
+            body += std::format("  wire q{0};\n", i);
+            nets.push_back(std::format("q{}", i));
+        }
+        for (int i = 0; i < gates; ++i)
+        {
+            const auto net = [&] { return nets[nets.size() - 1 - pick(std::min<std::size_t>(nets.size(), 14))]; };
+            const char *cell = std::vector{"NAND2_X1", "NOR2_X1", "XOR2_X1", "BUF_X1", "INV_X1"}[pick(5)];
+            body += std::format("  wire n{};\n", i);
+            if (cell[3] == '_' && std::string_view(cell) != "NOR2_X1")
+                body += std::format("  {} g{} (.A({}), .Z(n{}));\n", cell, i, net(), i);
+            else
+                body += std::format("  {} g{} (.A({}), .B({}), .Z(n{}));\n", cell, i, net(), net(), i);
+            nets.push_back(std::format("n{}", i));
+        }
+        for (int i = 0; i < flops; ++i)
+        {
+            const std::string data = std::format("n{}", gates - 1 - static_cast<int>(pick(static_cast<std::size_t>(gates) / 2)));
+            const std::string clock = pick(5) == 0 ? "div" : clocks[pick(clocks.size())];
+            body += latches && pick(3) == 0 ? std::format("  LATCH_X1 r{} (.D({}), .G({}), .Q(q{}));\n", i, data, clock, i)
+                                            : std::format("  DFF_X1 r{} (.D({}), .CK({}), .Q(q{}));\n", i, data, clock, i);
+        }
+        return std::format("module {} (clk, d0, d1, d2, y0, y1);\n  input clk, d0, d1, d2;\n  output y0, y1;\n{}  BUF_X1 o0 (.A(n{}), .Z(y0));\n  BUF_X1 o1 (.A(n{}), "
+                           ".Z(y1));\nendmodule\n",
+                           name, body, gates - 1, gates - 2);
+    }
+
+    void constrain(Edited &f)
+    {
+        f.sdc({"create_clock -name clk -period 0.6 [get_ports clk]", "create_generated_clock -name half -source [get_ports clk] -divide_by 2 [get_pins rd/Q]",
+               "set_propagated_clock [all_clocks]", "set_input_delay 0.1 -clock clk [get_ports {d0 d1 d2}]", "set_output_delay 0.1 -clock clk [get_ports {y0 y1}]",
+               "set_input_transition 0.05 [get_ports {d0 d1 d2 clk}]", "set_timing_derate -late 1.05", "set_timing_derate -early 0.95"});
+    }
+
+    // One random edit; the same seed gives the same ones.
+    void edit(Edited &f, std::mt19937 &random, int gates, int flops)
+    {
+        const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
+        const auto net = [&]
+        {
+            switch (pick(5))
+            {
+            case 0:
+                return std::format("k{}", pick(6));
+            case 1:
+                return std::format("q{}", pick(static_cast<std::size_t>(flops)));
+            case 2:
+                return std::string(std::vector{"d0", "y1", "div", "clk"}[pick(4)]);
+            default:
+                return std::format("n{}", pick(static_cast<std::size_t>(gates)));
+            }
+        };
+        const auto gate = [&] { return std::format("g{}", pick(static_cast<std::size_t>(gates))); };
+        const auto flop = [&] { return std::format("r{}", pick(static_cast<std::size_t>(flops))); };
+        const auto input = [&] { return std::format("d{}", pick(3)); };
+        const auto output = [&] { return std::format("y{}", pick(2)); };
+        const double x = 0.01 * static_cast<double>(1 + pick(20));
+        const auto sdc = [&](const std::string &command)
+        {
+            SCOPED_TRACE(command);
+            f.sdc({command.c_str()});
+        };
+        switch (pick(28))
+        {
+        case 0:
+        case 1:
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+            f.wire(net(), pick(4) ? 100.0 * static_cast<double>(1 + pick(30)) : 0, ff * static_cast<double>(1 + pick(30)));
+            break;
+        case 6:
+            sdc(std::format("set_load {} [get_ports {}]", x / 10, output()));
+            break;
+        case 7:
+            sdc(std::format("set_load {} [get_nets {}]", x / 10, net()));
+            break;
+        case 8:
+            sdc(std::format("set_input_delay {} -clock clk [get_ports {}]", x, input()));
+            break;
+        case 9:
+            sdc(std::format("set_output_delay {} -clock clk [get_ports {}]", x, output()));
+            break;
+        case 10:
+            sdc(std::format("set_input_transition {} [get_ports {}]", x, pick(4) ? input() : "clk"));
+            break;
+        case 11:
+            sdc(std::format("set_driving_cell -lib_cell {} [get_ports {}]", pick(2) ? "INV_X1" : "BUF_X1", input()));
+            break;
+        case 12:
+            sdc(std::format("set_drive {} [get_ports {}]", x, input()));
+            break;
+        case 13:
+            sdc(std::format("set_false_path -from [get_cells {}]", flop()));
+            break;
+        case 14:
+            sdc(std::format("set_multicycle_path 2 -to [get_ports {}]", output()));
+            break;
+        case 15:
+            sdc(std::format("set_false_path -through [get_pins {}/Z]", gate()));
+            break;
+        case 16:
+            sdc(std::format("set_timing_derate -late {} [get_cells {}]", 1 + x, pick(2) ? gate() : std::format("c{}", pick(6))));
+            break;
+        case 17:
+            sdc(std::format("set_clock_latency -source -late {} clk", x));
+            break;
+        case 18:
+            sdc(std::format("set_clock_uncertainty {} [get_clocks clk]", x));
+            break;
+        case 19:
+            sdc(std::format("set_case_analysis {} [get_ports {}]", pick(2), input()));
+            break;
+        case 20:
+            sdc(std::format("set_ideal_network{} [get_ports {}]", pick(2) ? " -no_propagate" : "", input()));
+            break;
+        case 21:
+            sdc(std::format("set_disable_timing [get_cells {}]", gate()));
+            break;
+        case 22:
+            sdc(std::format("set_max_delay {} -to [get_ports {}]", x, output()));
+            break;
+        case 23:
+            f.option("coupling_cap_factor", pick(2) ? "1.5" : "1");
+            break;
+        case 24:
+            f.option("crpr_enabled", pick(3) ? "1" : "0");
+            break;
+        case 25:
+        {
+            // The generated update commands' way.
+            le::ext::WriteView view = f.session.write("value");
+            const auto &delays = view.root().get_sta_mode_io_delays(f.mode);
+            const std::vector ids(delays.begin(), delays.end());
+            ASSERT_TRUE(view.update_sta_io_delay(ids[pick(ids.size())], {.value = x * ns}));
+            break;
+        }
+        case 26:
+        {
+            // Another cell: linked again.
+            le::ext::WriteView view = f.session.write("resize");
+            const auto id = view.root().get_instance_by_name(f.schematic, gate());
+            ASSERT_TRUE(view.delete_instance(id));
+            view.fail(); // taken back, so nothing changed after all
+            break;
+        }
+        default:
+            sdc(std::format("set_clock_transition {} [get_clocks clk]", x));
+        }
+    }
+}
+
+// Kept results, held by nobody or by someone, follow each edit; and those held
+// stay as they were.
+TEST(Incremental, SameAsAFullRunAfterEachEdit)
+{
+    std::size_t updated[4] = {}, steps = 0;
+    for (unsigned seed = 1; seed <= 12; ++seed)
+    {
+        SCOPED_TRACE(std::format("seed {}", seed));
+        std::mt19937 random(seed);
+        constexpr int gates = 60, flops = 12;
+        const std::string name = std::format("edits{}", seed);
+        Edited f(name, random_design(name, random, gates, flops, seed % 3 == 0));
+        constrain(f);
+        f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
+        f.same_as_new();
+        std::shared_ptr<const Slacks> held;
+        std::vector<double> held_values;
+        const auto values = [](const Slacks &s)
+        {
+            std::vector<double> out;
+            for (const EndpointSlack &e : s.endpoints())
+                out.push_back(e.slack);
+            for (VertexId v = 0; v < s.arrivals().graph().vertices().size(); ++v)
+                for (const Arrival &a : s.arrivals().at(v))
+                    out.insert(out.end(), {a.v[0][0], a.v[0][1], a.v[1][0], a.v[1][1], s.arrivals().clocks().delays_ptr()->slew(v, 1, 0)});
+            return out;
+        };
+        int undone = 0;
+        for (int step = 0; step < 60; ++step)
+        {
+            SCOPED_TRACE(std::format("step {}", step));
+            const auto what = random() % 10;
+            if (what < 2 && f.session.write().undo())
+                ++undone;
+            else if (what == 2 && undone && f.session.write().redo())
+                --undone;
+            else
+            {
+                edit(f, random, gates, flops);
+                undone = 0;
+            }
+            // Sometimes several edits, or only the delays, between two reads.
+            if (random() % 5 == 0)
+                continue;
+            f.same_as_new(random() % 5 != 0);
+            if (testing::Test::HasFailure())
+                return;
+            const auto w = f.worked();
+            ++steps;
+            updated[0] += !w.delays_full;
+            updated[1] += !w.clocks_full;
+            updated[2] += !w.arrivals_full;
+            updated[3] += !w.slacks_full;
+            if (held)
+            {
+                ASSERT_TRUE(std::ranges::equal(values(*held), held_values, [](double a, double b) { return same_bits(a, b); }));
+                held = nullptr;
+            }
+            else if (random() % 3 == 0)
+            {
+                const le::ext::ReadView view = f.session.read();
+                if (const auto now = f.engine->slacks(view, f.scenario))
+                {
+                    held = *now;
+                    held_values = values(*held);
+                }
+            }
+        }
+    }
+    std::cout << std::format("updated in place of {} steps: delays {}, clocks {}, arrivals {}, slack {}\n", steps, updated[0], updated[1], updated[2], updated[3]);
+    for (const std::size_t n : updated)
+        EXPECT_GT(n, steps / 5);
+}
+
+namespace
+{
+    // `chains` rows of flop, five gates, flop on one clock; y0 and y1 are the
+    // first two rows' outputs.
+    std::string rows(const std::string &name, int chains, const char *cell = "DFF_X1", const char *clock_pin = "CK")
+    {
+        std::string body = "  wire k0, k1;\n  CKBUF_X1 c0 (.A(clk), .Z(k0));\n  CKBUF_X1 c1 (.A(k0), .Z(k1));\n";
+        for (int i = 0; i < chains; ++i)
+        {
+            body += std::format("  wire a{0}_0, a{0}_1, a{0}_2, a{0}_3, a{0}_4, a{0}_5, q{0};\n  {1} s{0} (.D(d), .{2}(k0), .Q(a{0}_0));\n", i, cell, clock_pin);
+            for (int l = 0; l < 5; ++l)
+                body += std::format("  NAND2_X1 g{0}_{1} (.A(a{0}_{1}), .B(e), .Z(a{0}_{2}));\n", i, l, l + 1);
+            body += std::format("  {1} e{0} (.D(a{0}_5), .{2}(k1), .Q(q{0}));\n", i, cell, clock_pin);
+        }
+        return "module " + name + " (clk, d, e, y0, y1);\n  input clk, d, e;\n  output y0, y1;\n" + body +
+               "  BUF_X1 o0 (.A(q0), .Z(y0));\n  BUF_X1 o1 (.A(q1), .Z(y1));\nendmodule\n";
+    }
+
+    void constrain_rows(Edited &f, double period = 0.6)
+    {
+        f.sdc({std::format("create_clock -name clk -period {} [get_ports clk]", period).c_str(), "set_propagated_clock [all_clocks]", "set_input_delay 0.1 -clock clk [get_ports {d e}]",
+               "set_output_delay 0.1 -clock clk [get_ports {y0 y1}]", "set_input_transition 0.05 [get_ports {d e clk}]", "set_timing_derate -late 1.05",
+               "set_timing_derate -early 0.95"});
+    }
+}
+
+// A read after a change to one thing the kept results depend on, its undo and
+// its redo gives what a new engine gives, and not what was there before.
+TEST(Incremental, FollowsEachDependency)
+{
+    Edited f("deps", rows("deps", 4));
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.wire("a0_2", 500, 8 * ff);
+    f.wire("k1", 300, 8 * ff);
+    const auto see = [&]
+    {
+        std::vector<double> out;
+        const Slacks &s = f.slacks();
+        for (const EndpointSlack &e : s.endpoints())
+            out.push_back(e.slack);
+        const auto &delays = *s.arrivals().clocks().delays_ptr();
+        for (VertexId v = 0; v < delays.graph().vertices().size(); ++v)
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    out.push_back(delays.slew(v, mm, rf));
+        std::ranges::replace_if(out, [](double x) { return !is_set(x); }, -1);
+        f.timed = nullptr;
+        return out;
+    };
+    const std::vector<double> base = see();
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const std::vector<double> changed = see();
+        EXPECT_FALSE(changed == base);
+        f.same_as_new();
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_TRUE(see() == base);
+        f.same_as_new();
+        ASSERT_TRUE(f.session.write().redo());
+        EXPECT_TRUE(see() == changed);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_TRUE(see() == base);
+    };
+    const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
+    const auto option = [&](const char *name, const char *value) { return [&f, name, value] { f.option(name, value); }; };
+    follows("a data net's RC", [&] { f.wire("a1_3", 800, 12 * ff); });
+    follows("a clock net's RC", [&] { f.wire("k0", 200, 12 * ff); });
+    follows("RC without resistance", [&] { f.wire("a0_2", 0, 12 * ff); });
+    follows("the RC corner's scales",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("scale");
+                ASSERT_TRUE(view.update_rc_corner(f.corner, {.capacitance_scale = 1.5}));
+            });
+    follows("a port's load", sdc("set_load 0.03 [get_ports y0]"));
+    follows("a net's load", sdc("set_load 0.03 [get_nets a2_1]"));
+    follows("an ideal net", sdc("set_ideal_network -no_propagate [get_nets a0_2]"));
+    follows("an input's transition", sdc("set_input_transition 0.2 [get_ports e]"));
+    follows("the clock port's transition", sdc("set_input_transition 0.2 [get_ports clk]"));
+    follows("a driving cell", sdc("set_driving_cell -lib_cell INV_X1 [get_ports e]"));
+    follows("a drive", sdc("set_drive 2 [get_ports e]"));
+    follows("an input delay", sdc("set_input_delay 0.2 -clock clk [get_ports e]"));
+    follows("an output delay", sdc("set_output_delay 0.2 -clock clk [get_ports y1]"));
+    follows("a derate on everything", sdc("set_timing_derate -late 1.2"));
+    follows("a derate on a data cell", sdc("set_timing_derate -late 1.2 [get_cells g1_2]"));
+    follows("a derate on a clock cell", sdc("set_timing_derate -late 1.2 [get_cells c1]"));
+    follows("the period", sdc("create_clock -name clk -period 0.9 [get_ports clk]"));
+    follows("a source latency", sdc("set_clock_latency -source -late 0.1 clk"));
+    follows("an ideal clock", sdc("set_clock_latency 0.1 clk"));
+    follows("an uncertainty", sdc("set_clock_uncertainty 0.05 [get_clocks clk]"));
+    follows("a false path", sdc("set_false_path -to [get_pins e1/D]"));
+    follows("a multicycle", sdc("set_multicycle_path 2 -from [get_cells s2]"));
+    follows("a maximum delay", sdc("set_max_delay 0.1 -to [get_ports y0]"));
+    follows("a constant", sdc("set_case_analysis 0 [get_ports e]"));
+    follows("a disabled cell", sdc("set_disable_timing [get_cells g3_3]"));
+    follows("crpr_enabled", option("crpr_enabled", "false"));
+    follows("crpr_mode or its threshold", option("crpr_refine_threshold", "9"));
+    follows("the coupling factor and wire model", option("wire_delay_model", "elmore"));
+    follows("the netlist",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("cut");
+                ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "g2_4")));
+            });
+}
+
+// One net's RC works out the few vertices after it, an endpoint's constraint
+// no delay, and a change that alters nothing no arrival.
+TEST(Incremental, ALocalEditWorksOutItsConeOnly)
+{
+    Edited f("local", rows("local", 40));
+    constrain_rows(f);
+    f.same_as_new();
+    EXPECT_TRUE(f.worked().delays_full && f.worked().clocks_full && f.worked().arrivals_full && f.worked().slacks_full);
+    f.wire("a7_4", 400, 9 * ff);
+    f.same_as_new();
+    auto w = f.worked();
+    EXPECT_FALSE(w.delays_full || w.clocks_full || w.arrivals_full || w.slacks_full);
+    EXPECT_GT(w.delays, 0u);
+    EXPECT_LT(w.delays, 12u);
+    EXPECT_GT(w.arrivals, 0u);
+    EXPECT_LT(w.arrivals, 12u);
+    EXPECT_LT(w.required, 40u);
+    f.sdc({"set_output_delay 0.15 -clock clk [get_ports y0]"});
+    f.same_as_new();
+    w = f.worked();
+    EXPECT_FALSE(w.delays_full || w.arrivals_full || w.slacks_full);
+    EXPECT_EQ(w.delays, 0u);
+    EXPECT_EQ(w.arrivals, 0u);
+    EXPECT_LT(w.required, 40u);
+}
+
+// inc_full_threshold is the part of the graph above which a step is run in full.
+TEST(Incremental, RunsInFullAboveTheThreshold)
+{
+    Edited f("limit", rows("limit", 20));
+    constrain_rows(f);
+    f.slacks();
+    // e goes to every gate.
+    f.option("inc_full_threshold", "0.05");
+    f.slacks();
+    f.sdc({"set_input_transition 0.2 [get_ports e]"});
+    f.same_as_new();
+    EXPECT_TRUE(f.worked().delays_full);
+    f.option("inc_full_threshold", "1");
+    f.slacks();
+    f.sdc({"set_input_transition 0.3 [get_ports e]"});
+    f.same_as_new();
+    EXPECT_FALSE(f.worked().delays_full);
+    f.option("inc_full_threshold", "0");
+    f.slacks();
+    f.wire("a3_3", 100, 5 * ff);
+    f.same_as_new();
+    EXPECT_TRUE(f.worked().delays_full);
+}
+
+// Latches that pass data on: their loops are solved again.
+TEST(Incremental, LatchesThatPassDataOn)
+{
+    Edited f("latches", rows("latches", 6, "LATCH_X1", "G"));
+    constrain_rows(f, 0.4);
+    f.option("inc_full_threshold", "1");
+    f.same_as_new();
+    for (int i = 0; i < 12; ++i)
+    {
+        SCOPED_TRACE(i);
+        f.wire(std::format("a{}_{}", i % 6, i % 5), 300 + 100 * i, (5 + i) * ff);
+        f.same_as_new();
+        EXPECT_FALSE(f.worked().delays_full);
+    }
+}
+
+// An update that fails leaves nothing behind: what is read after the cause is
+// gone is right.
+TEST(Incremental, RecoversFromAnError)
+{
+    Edited f("errors", rows("errors", 4));
+    constrain_rows(f);
+    f.same_as_new();
+    // RC that reaches no load.
+    {
+        le::ext::WriteView view = f.session.write("broken");
+        le::ext::ParasiticsBuilder rc;
+        const Index net = f.netlist->find_net("a1_1");
+        for (const Index pin : f.netlist->nets()[net].pins)
+        {
+            const std::uint32_t node = rc.add_node();
+            rc.add_pin(node, f.netlist->pin_occurrence(pin));
+            const std::uint32_t end = rc.add_node();
+            rc.add_resistor(node, end, 100);
+            rc.add_capacitor(end, 2 * ff);
+        }
+        ASSERT_TRUE(rc.create(view, f.corner, f.netlist->net_occurrence(net), "mock"));
+    }
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto failed = f.engine->slacks(view, f.scenario);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().text.contains("a1_1")) << failed.error().text;
+        EXPECT_FALSE(f.engine->slacks(view, f.scenario));
+    }
+    f.wire("a2_2", 200, 6 * ff);
+    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(f.session.write().undo());
+    f.same_as_new();
+    f.wire("a2_2", 200, 6 * ff);
+    f.same_as_new();
+}
+
+// Two threads that read after each edit get the same numbers.
+TEST(Incremental, ReadByThreads)
+{
+    Edited f("threads", rows("threads", 12));
+    constrain_rows(f);
+    for (int i = 0; i < 20; ++i)
+    {
+        f.wire(std::format("a{}_{}", i % 12, i % 5), 100 + 50 * i, (3 + i) * ff);
+        std::shared_ptr<const Slacks> got[4];
+        {
+            std::vector<std::jthread> threads;
+            for (auto &out : got)
+                threads.emplace_back(
+                    [&]
+                    {
+                        const le::ext::ReadView view = f.session.read();
+                        if (auto result = f.engine->slacks(view, f.scenario))
+                            out = *result;
+                    });
+        }
+        for (const auto &s : got)
+        {
+            ASSERT_TRUE(s);
+            f.same(*s, *got[0]);
+        }
+        f.same_as_new();
+        if (HasFailure())
+            return;
+    }
+}
+
+// Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
+TEST(Incremental, BenchEditToSlack)
+{
+    if (!std::getenv("STA_BENCH"))
+        GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
+    const char *size = std::getenv("STA_BENCH_ROWS");
+    const int n = size ? std::atoi(size) : 10000;
+    Edited f("bench_rows", rows("bench_rows", n));
+    constrain_rows(f, 2);
+    const auto time = [&](sta::Engine &engine)
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_TRUE(engine.slacks(view, f.scenario));
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    std::cout << std::format("{} cells: linked and timed in {:.1f} ms\n", 7 * n + 4, time(*f.engine));
+    const auto bench = [&](const char *what, const std::function<void(int)> &edit)
+    {
+        std::vector<double> updates, full;
+        for (int i = 0; i < 9; ++i)
+        {
+            edit(i);
+            updates.push_back(time(*f.engine));
+            const auto w = f.worked();
+            if (i == 0)
+                std::cout << std::format("{:24} full: {}{}{}{}, vertices: delays {}, arrivals {}, required {}, refined {}\n", what, int(w.delays_full), int(w.clocks_full),
+                                         int(w.arrivals_full), int(w.slacks_full), w.delays, w.arrivals, w.required, w.refined);
+            // The same steps in full.
+            f.option("inc_full_threshold", "0");
+            time(*f.engine);
+            edit(i + 100);
+            full.push_back(time(*f.engine));
+            f.option("inc_full_threshold", "0.3");
+            time(*f.engine);
+        }
+        std::ranges::sort(updates);
+        std::ranges::sort(full);
+        std::cout << std::format("{:24} update {:8.2f} ms (worst {:.2f}), in full {:8.2f} ms\n", what, updates[4], updates[8], full[4]);
+    };
+    bench("one data net's RC", [&](int i) { f.wire(std::format("a{}_2", 37 * (i % 100)), 100 + i, (5 + 0.1 * i) * ff); });
+    bench("an output delay", [&](int i) { f.sdc({std::format("set_output_delay {} -clock clk [get_ports y0]", 0.1 + 0.001 * i).c_str()}); });
+    bench("one cell's derate", [&](int i) { f.sdc({std::format("set_timing_derate -late {} [get_cells g5_2]", 1.1 + 0.001 * i).c_str()}); });
+    bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
+}
