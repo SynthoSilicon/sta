@@ -267,9 +267,7 @@ TEST(Crosstalk, FollowsEachDependency)
                 ASSERT_TRUE(f.session.write("exclusion").create_sta_si_exclusion({.scenario = f.scenario, .victims = net("v"), .aggressors = net("g")}));
             });
     follows("si_enabled", option("si_enabled", "0"));
-    follows("si_max_iterations", option("si_max_iterations", "1"));
     follows("si_min_coupling_ratio", option("si_min_coupling_ratio", "0.2"));
-    follows("si_max_aggressors", option("si_max_aggressors", "1"));
     f.at(1, 13);
     const std::vector<double> apart = see();
     f.option("si_infinite_windows", "1");

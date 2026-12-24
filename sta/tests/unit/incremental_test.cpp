@@ -925,6 +925,42 @@ TEST(Incremental, ReadByThreads)
     }
 }
 
+// The options that need two neighbours on a net, or a neighbour whose own arrival
+// crosstalk moves: a read after a change, its undo and its redo.
+TEST(Incremental, FollowsCrosstalkOptions)
+{
+    Edited f("noise_options", rows("noise_options", 6));
+    constrain_rows(f);
+    f.option("si_enabled", "1");
+    for (int i = 0; i < 6; ++i)
+        for (int l = 0; l < 6; ++l)
+            f.wire(std::format("a{}_{}", i, l), 300, 4 * ff, i ? 3 * ff : 0, std::format("a{}_{}", i - 1, (l + 1) % 6));
+    const auto see = [&]
+    {
+        f.same_as_new();
+        std::vector<double> out;
+        for (const EndpointSlack &e : f.slacks().endpoints())
+            out.push_back(e.slack);
+        f.timed = nullptr;
+        return out;
+    };
+    const std::vector<double> base = see();
+    EXPECT_EQ(f.worked().passes, 2);
+    for (const char *name : {"si_max_iterations", "si_max_aggressors"})
+    {
+        SCOPED_TRACE(name);
+        f.option(name, "1");
+        const std::vector<double> changed = see();
+        EXPECT_NE(changed, base);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(see(), base);
+        ASSERT_TRUE(f.session.write().redo());
+        EXPECT_EQ(see(), changed);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(see(), base);
+    }
+}
+
 // Crosstalk read by several threads at once, and worked out by any number of them.
 TEST(Incremental, CrosstalkByThreads)
 {
