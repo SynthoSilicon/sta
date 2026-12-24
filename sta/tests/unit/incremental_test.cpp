@@ -476,7 +476,7 @@ namespace
     void constrain_rows(Edited &f, double period = 0.6)
     {
         f.sdc({std::format("create_clock -name clk -period {} [get_ports clk]", period).c_str(), "set_propagated_clock [all_clocks]", "set_input_delay 0.1 -clock clk [get_ports {d e}]",
-               "set_output_delay 0.1 -clock clk [get_ports {y0 y1}]", "set_input_transition 0.05 [get_ports {d e clk}]", "set_timing_derate -late 1.05",
+               "set_output_delay 0.1 -clock clk [get_ports y0]", "set_output_delay 0.1 -clock clk [get_ports y1]", "set_input_transition 0.05 [get_ports {d e clk}]", "set_timing_derate -late 1.05",
                "set_timing_derate -early 0.95"});
     }
 }

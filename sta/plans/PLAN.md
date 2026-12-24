@@ -1597,7 +1597,7 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
   read wins. The listener's NetParasitics changes are applied per object (a bulk batch
   or an RcCorner change reads everything again); a net is dirty only when its network
   really changed (same object, same arrays by identity, same couplings, same scales),
-  and `take_dirty()` hands the dirty nets to the incremental update (§5.12). A NetRc
+  and `changed_since()` gives each scenario's delays the nets it has not seen (§5.12). A NetRc
   taken earlier stays valid.
 - **Moments.** For an RC tree, path-resistance recursions from the driver: downstream
   capacitance, then `μ1(k) = Σᵢ R(k,i)·Cᵢ` (Elmore), `μ2(k) = Σᵢ R(k,i)·Cᵢ·μ1(i)` and
