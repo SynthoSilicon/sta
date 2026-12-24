@@ -425,6 +425,8 @@ namespace
             le::ext::WriteView view = f.session.write("value");
             const auto &delays = view.root().get_sta_mode_io_delays(f.mode);
             const std::vector ids(delays.begin(), delays.end());
+            if (ids.empty())
+                break; // all undone
             ASSERT_TRUE(view.update_sta_io_delay(ids[pick(ids.size())], {.value = x * ns}));
             break;
         }
