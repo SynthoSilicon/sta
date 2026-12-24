@@ -35,7 +35,8 @@ namespace sta::parasitics
 
     /// @brief A coupling capacitance seen from one net: from its `node` to
     /// node `other_node` of the `other` net's NetParasitics, in farads
-    /// (unscaled).
+    /// (unscaled). `other` is unset for one to neighbours that aren't known,
+    /// as before routing.
     struct Coupling
     {
         std::uint32_t node = 0;

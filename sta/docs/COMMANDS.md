@@ -837,7 +837,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `delay_calc_model` | `nldm` | `nldm`, `ccs` | Cell delay model |
 | `wire_delay_model` | `two_pole` | `two_pole`, `elmore` | Wire delay model: two poles (and a zero) fitted to each load's moments, or one pole at its Elmore delay |
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
-| `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off |
+| `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off, also where the neighbour isn't known, as before routing |
 | `timing_disable_tristate_arcs` | `false` | switch | Ignore three-state enable and disable arcs |
 | `timing_enable_preset_clear_arcs` | `false` | switch | Time data through registers' preset and clear arcs, and count them in slews ("Where data goes") |
 | `transition_lower_pct`, `transition_upper_pct` | `10`, `90` | 0 to below 100, lower below upper | The thresholds (% of the swing) that transitions you give and transitions STA reports are measured between: SDC's `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, `set_driving_cell -input_transition_*`, `set_max_transition`; a library's own tables keep their own thresholds |
