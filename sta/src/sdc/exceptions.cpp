@@ -250,8 +250,6 @@ namespace sta::sdc
             if (points->empty())
                 return fail("STA-SDC-050", "group_path needs -from, -through or -to");
             const std::string name = args.text("-name");
-            if (!name.empty() && name.starts_with("**"))
-                return fail("STA-SDC-051", std::format("group_path: '{}' is a name STA keeps for its own groups", name));
             if (args.has("-default") && args.has("-weight"))
                 return fail("STA-SDC-051", "group_path -default takes no -weight");
             if (!name.empty())

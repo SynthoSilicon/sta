@@ -6,7 +6,7 @@
 #include "model/analysis.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
-#include "report/timing.hpp"
+#include "report/paths.hpp"
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
 

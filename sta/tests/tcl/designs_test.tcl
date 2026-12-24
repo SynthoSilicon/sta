@@ -105,12 +105,12 @@ foreach {design leaves} $designs {
         expect "$design has no input delay left out" [reported STA-SRC-014] 0
         # What it reports (STA-070), to a file.
         set rpt [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_report_[pid].rpt"]
-        expect "$design reports" [sta_paths -layout with_master_clocks -check min_max -file $rpt] ""
+        expect "$design reports" [sta_paths -with_master_clocks -check both -file $rpt] ""
         set f [open $rpt]
         set text [read $f]
         close $f
-        expect "$design is named" [regexp "Design   : $design\nScenario : $design\n" $text] 1
-        expect "$design has paths" [expr {[regexp -all {slack \((?:pass|fail)\)} $text] > 0}] 1
+        expect "$design is named" [regexp "\nDesign $design, scenario $design, " $text] 1
+        expect "$design has paths" [expr {[regexp -all {\nStatus: +(?:pass|fail)} $text] > 0}] 1
         file delete $rpt
     }
     delete_library library:d_$design
@@ -146,15 +146,15 @@ sta_sdc_eval -mode chain {
     set_input_delay 0.1 -clock [all_clocks] [get_ports in]
     set_output_delay 0.1 -clock [all_clocks] [get_ports out]
 }
-sta_paths -scenarios chain -to [get_ports *] -layout end -file $rpt
+sta_paths -scenarios chain -to [get_ports *] -list -file $rpt
 set once [contents $rpt]
-expect "a report" [regexp {Endpoint .* Slack} $once] 1
-sta_paths -scenarios chain -layout end -file $rpt -append
-expect "appended" [regexp -all {Report } [contents $rpt]] 2
-expect_error "a failed report" {*STA-RPT-001*} { sta_paths -layout nope -file $rpt }
-expect "leaves the file" [regexp -all {Report } [contents $rpt]] 2
-sta_paths -scenarios chain -file $rpt
-expect "written over" [regexp -all {Report } [contents $rpt]] 1
+expect "a report" [regexp {Setup paths\n=+\nPath +Slack +Check +Group +Start +End\n} $once] 1
+sta_paths -scenarios chain -list -file $rpt -append
+expect "appended" [regexp -all {Setup paths} [contents $rpt]] 2
+expect_error "a failed report" {*STA-RPT-001*} { sta_paths -check nope -file $rpt }
+expect "leaves the file" [regexp -all {Setup paths} [contents $rpt]] 2
+sta_paths -scenarios chain -list -file $rpt
+expect "written over" [regexp -all {Setup paths} [contents $rpt]] 1
 file delete $rpt
 expect_error "bad file" {*STA-RPT-005*} { sta_paths -scenarios chain -file /no/such/dir/x.rpt }
 expect_error "no file" {*-file needs*} { sta_paths -file }
