@@ -54,6 +54,9 @@ namespace sta::search
         /// @brief The derates STA can't apply, for an error; empty for none.
         const std::string &unsupported() const { return unsupported_; }
 
+        /// @brief Whether some are of library cells, so that the leaves' cells count.
+        bool by_library_cell() const { return by_library_cell_; }
+
         /// @brief Whether every factor is the same.
         bool operator==(const Derates &) const = default;
 
@@ -71,6 +74,7 @@ namespace sta::search
 
         std::shared_ptr<const graph::TimingGraph> graph_;
         bool plain_ = true;
+        bool by_library_cell_ = false;
         std::string unsupported_;
         // Each distinct set of factors, and each leaf's and net's.
         std::vector<Factors> sets_;

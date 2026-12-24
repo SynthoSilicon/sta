@@ -179,7 +179,8 @@ namespace sta::delaycalc
         /// @brief run(), from the `previous` result: `nets` are those whose RC
         /// network changed since it was made. Every other input is compared with
         /// what `previous` read. Falls back to a full run when an input of
-        /// everything changed (the graph, a binding, the options, the RC corners),
+        /// everything changed (the graph, which arcs a binding has, the options, the
+        /// RC corners),
         /// or when more than `full_above` vertices would be worked out. Uses up
         /// `previous` when nobody else holds it, and copies it otherwise.
         static Result<std::shared_ptr<const DelayCalc>> update(const le::Root &root, std::shared_ptr<const DelayCalc> previous, const Inputs &inputs,
@@ -302,6 +303,7 @@ namespace sta::delaycalc
         // index into them, per early/late binding.
         Thresholds port_thresholds_;
         std::vector<Thresholds> library_thresholds_;
+        std::vector<const liberty::CompiledLibrary *> threshold_libraries_; // whose they are
         std::vector<std::uint32_t> leaf_thresholds_[2];
         // Nets timed with resistance: each driver vertex's index into
         // reduced_ and each net edge's into load_moments_, or none.

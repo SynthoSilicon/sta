@@ -130,8 +130,12 @@ namespace sta::delaycalc
 
         // Brings out_, the last result, up to date. False when that takes more
         // than `full_above` vertices: out_ is then good for nothing.
-        Result<bool> update(std::span<const Index> rc_changed, std::size_t full_above, util::Executor *executor, DelayChanges &changes)
+        // `swapped`: the leaves with another cell.
+        Result<bool> update(std::span<const Index> rc_changed, const std::vector<Index> &swapped, std::size_t full_above, util::Executor *executor,
+                            DelayChanges &changes)
         {
+            if (swapped.size() > full_above)
+                return false;
             // Nets whose loads or wires may have changed.
             std::vector<Index> nets(rc_changed.begin(), rc_changed.end());
             DelayCalc::Constraints before = std::exchange(out_.read_, {});
@@ -146,6 +150,14 @@ namespace sta::delaycalc
             each_difference(before.port_fanouts, out_.read_.port_fanouts, net_of);
             each_difference(before.net_loads, out_.read_.net_loads, net);
             each_difference(before.ideal, out_.read_.ideal, net);
+            const auto each_pin = [&](Index leaf, auto fn)
+            {
+                const netlist::FlatInstance &instance = n_.instances()[leaf];
+                for (Index pin = instance.first_pin; pin < instance.first_pin + instance.pin_count; ++pin)
+                    fn(pin);
+            };
+            for (Index leaf : swapped)
+                each_pin(leaf, net_of);
             std::ranges::sort(nets);
             const auto repeated = std::ranges::unique(nets);
             nets.erase(repeated.begin(), repeated.end());
@@ -163,6 +175,22 @@ namespace sta::delaycalc
                                            latches.push_back(e);
                                    });
             };
+
+            for (Index leaf : swapped)
+            {
+                const bool thresholds = cache_thresholds(leaf);
+                each_pin(leaf,
+                         [&](Index pin)
+                         {
+                             each_vertex(pin,
+                                         [&](VertexId v)
+                                         {
+                                             driver_changed(v);
+                                             if (thresholds)
+                                                 wires_changed(v, driver_changed);
+                                         });
+                         });
+            }
 
             std::vector<Reduction> work;
             for (Index k : nets)
@@ -329,19 +357,29 @@ namespace sta::delaycalc
 
         void cache_thresholds()
         {
-            std::unordered_map<const liberty::CompiledLibrary *, std::uint32_t> index;
+            for (int mm : {early, late})
+                out_.leaf_thresholds_[mm].resize(n_.instances().size());
+            for (Index leaf = 0; leaf < n_.instances().size(); ++leaf)
+                cache_thresholds(leaf);
+        }
+        // Whether they are another library's than before.
+        bool cache_thresholds(Index leaf)
+        {
+            bool changed = false;
             for (int mm : {early, late})
             {
-                const auto &libraries = in_.binding[mm]->libraries;
-                out_.leaf_thresholds_[mm].resize(libraries.size());
-                for (std::size_t i = 0; i < libraries.size(); ++i)
+                // (A design's leaves are of few libraries.)
+                const liberty::CompiledLibrary *library = in_.binding[mm]->libraries[leaf];
+                auto &known = out_.threshold_libraries_;
+                const auto at = static_cast<std::uint32_t>(std::ranges::find(known, library) - known.begin());
+                if (at == known.size())
                 {
-                    auto [it, added] = index.try_emplace(libraries[i], static_cast<std::uint32_t>(out_.library_thresholds_.size()));
-                    if (added)
-                        out_.library_thresholds_.push_back(Thresholds::of(libraries[i]));
-                    out_.leaf_thresholds_[mm][i] = it->second;
+                    known.push_back(library);
+                    out_.library_thresholds_.push_back(Thresholds::of(library));
                 }
+                changed |= std::exchange(out_.leaf_thresholds_[mm][leaf], at) != at;
             }
+            return changed;
         }
 
         // A leaf pin's library pin in the corner's binding, or null.
@@ -353,7 +391,7 @@ namespace sta::delaycalc
             const liberty::CompiledCell *cell = in_.binding[mm]->cells[p.instance];
             if (!cell)
                 return nullptr;
-            const liberty::CompiledCell *base = n_.instances()[p.instance].cell;
+            const liberty::CompiledCell *base = in_.binding[mm]->leaves->leaves[p.instance].cell;
             int index = cell == base ? p.lib_pin : cell->pin(p.name);
             return index >= 0 && static_cast<std::size_t>(index) < cell->pins.size() ? &cell->pins[index] : nullptr;
         }
@@ -542,7 +580,7 @@ namespace sta::delaycalc
                                             if (edge.kind != graph::EdgeKind::cell)
                                                 return;
                                             const Index inst = n_.pins()[pin].instance;
-                                            const liberty::CompiledCell *cell = n_.instances()[inst].cell;
+                                            const liberty::CompiledCell *cell = n_.instances()[inst].shape;
                                             if (cell && edge.arc >= 0 && is_combinational(cell->arcs[edge.arc].timing_type))
                                                 mark(n_.pins()[graph_.vertices()[edge.to].pin].net, true);
                                         });
@@ -1323,7 +1361,7 @@ namespace sta::delaycalc
     {
         const graph::Edge &edge = graph_->edges()[e];
         const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[edge.from].pin].instance;
-        const int index = binding_[mm]->edge_arcs[e];
+        const int index = binding_[mm]->edge_arc(e);
         if (edge.kind != graph::EdgeKind::cell || instance == netlist::none || index < 0 || !binding_[mm]->cells[instance])
             return nullptr;
         return &binding_[mm]->cells[instance]->arcs[static_cast<std::size_t>(index)];
@@ -1362,13 +1400,31 @@ namespace sta::delaycalc
                                                                util::MessageLog *messages, DelayChanges &changes)
     {
         changes = {};
-        if (previous && previous->graph_ == inputs.graph && previous->binding_[early] == inputs.binding[early] && previous->binding_[late] == inputs.binding[late] &&
+        // The leaves with another cell in either binding.
+        const auto swapped = [&]() -> std::optional<std::vector<Index>>
+        {
+            std::vector<Index> out;
+            for (int mm : {early, late})
+            {
+                if (previous->binding_[mm] == inputs.binding[mm])
+                    continue;
+                const auto leaves = graph::rebound_leaves(*previous->binding_[mm], *inputs.binding[mm]);
+                if (!leaves)
+                    return std::nullopt;
+                std::vector<Index> both;
+                std::ranges::set_union(out, *leaves, std::back_inserter(both));
+                out = std::move(both);
+            }
+            return out;
+        };
+        std::optional<std::vector<Index>> leaves;
+        if (previous && previous->graph_ == inputs.graph &&
             previous->library_owner_ == inputs.library_owner && previous->libraries_ == inputs.libraries && previous->options_ == inputs.options &&
-            previous->passes_ == inputs.passes && previous->rc_corner_[early] == inputs.rc_corner[early] && previous->rc_corner_[late] == inputs.rc_corner[late])
+            previous->passes_ == inputs.passes && previous->rc_corner_[early] == inputs.rc_corner[early] && previous->rc_corner_[late] == inputs.rc_corner[late] && (leaves = swapped()))
         {
             std::shared_ptr<DelayCalc> out = util::reuse(std::move(previous));
             util::HeldMessages held;
-            const auto done = Calculator(root, inputs, &held, *out).update(nets, full_above, executor, changes);
+            const auto done = Calculator(root, inputs, &held, *out).update(nets, *leaves, full_above, executor, changes);
             if (!done || *done)
                 held.send(messages);
             if (!done)

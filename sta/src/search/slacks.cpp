@@ -128,10 +128,10 @@ namespace sta::search
             for (int mm : {early, late})
             {
                 const graph::CornerBinding &binding = *in_.binding[mm];
-                if (!(mm == late ? in_.setup : in_.hold) || binding.check_arcs[c] < 0)
+                if (!(mm == late ? in_.setup : in_.hold) || binding.check_arc(c) < 0)
                     continue;
                 const liberty::CompiledCell &cell = *binding.cells[arc.instance];
-                const liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arcs[c])];
+                const liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arc(c))];
                 const auto type = type_of(timing.timing_type);
                 if (!type || type->mm() != mm)
                     continue;
@@ -362,7 +362,8 @@ namespace sta::search
 
         // Brings out_, the last result, up to date with its inputs, which it already
         // has. False when it has to be made anew: out_ is then good for nothing.
-        Result<bool> update(const ClockNetwork &before, const delaycalc::DelayChanges &delays, const ClockChanges &clocks, const ArrivalChanges &arrivals,
+        // `swapped`: the leaves with another cell.
+        Result<bool> update(const ClockNetwork &before, const std::vector<Index> &swapped, const delaycalc::DelayChanges &delays, const ClockChanges &clocks, const ArrivalChanges &arrivals,
                             std::size_t full_above, util::Executor *executor, SlackChanges &changes)
         {
             const bool same_sdc = before.sdc_ptr() == network_.sdc_ptr();
@@ -414,6 +415,15 @@ namespace sta::search
             }
             for (VertexId v : clocks.vertices)
                 checked_against(v);
+            // Another cell's checks have other values.
+            for (const Index leaf : swapped)
+            {
+                const netlist::FlatInstance &cell = n_.instances()[leaf];
+                for (Index pin = cell.first_pin; pin < cell.first_pin + cell.pin_count; ++pin)
+                    for (const bool driver : {false, true})
+                        if (const VertexId v = graph_.vertex(pin, driver); !graph_.checks_at(v).empty())
+                            queue(v);
+            }
             // A required time is kept where there is an arrival, which may come or go.
             for (VertexId v : arrivals.vertices)
                 queue(v);
@@ -1041,9 +1051,9 @@ namespace sta::search
             {
                 const graph::CheckArc &arc = graph_.checks()[c];
                 const graph::CornerBinding &binding = *out_.in_.binding[late];
-                if (arc.related == graph::none || binding.check_arcs[c] < 0 || network_.arcs_ptr()->check_disabled(c))
+                if (arc.related == graph::none || binding.check_arc(c) < 0 || network_.arcs_ptr()->check_disabled(c))
                     continue;
-                const auto type = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arcs[c])].timing_type;
+                const auto type = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))].timing_type;
                 others += !type_of(type) && type != le::LibertyTimingType::MIN_PULSE_WIDTH && type != le::LibertyTimingType::MINIMUM_PERIOD;
             }
             if (others)
@@ -1217,14 +1227,29 @@ namespace sta::search
                                                          std::size_t full_above, util::Executor *executor, util::MessageLog *messages, SlackChanges &changes)
     {
         changes = {};
-        // Whatever arrivals it had.
+        // Whatever arrivals and cells it had.
         const auto same_inputs = [](SlackInputs a, const SlackInputs &b)
         {
             a.arrivals = b.arrivals;
+            for (int mm : {early, late})
+                a.binding[mm] = b.binding[mm];
             return a == b;
         };
+        std::vector<Index> swapped;
+        const auto same_arcs = [&](const SlackInputs &a, const SlackInputs &b)
+        {
+            for (int mm : {early, late})
+                if (a.binding[mm] != b.binding[mm])
+                {
+                    const auto leaves = graph::rebound_leaves(*a.binding[mm], *b.binding[mm]);
+                    if (!leaves)
+                        return false;
+                    swapped.insert(swapped.end(), leaves->begin(), leaves->end());
+                }
+            return true;
+        };
         if (previous && !delays.full && !clocks.full && !arrivals.full && previous->network_->same_content(inputs.arrivals->clocks().network()) &&
-            same_inputs(previous->in_, inputs))
+            same_inputs(previous->in_, inputs) && same_arcs(previous->in_, inputs))
         {
             std::shared_ptr<Slacks> out = util::reuse(std::move(previous));
             // Not changed under another result that has it too.
@@ -1232,7 +1257,7 @@ namespace sta::search
                 out->crpr_ = std::make_shared<Crpr>(*out->crpr_);
             out->in_ = inputs;
             const auto before = std::exchange(out->network_, inputs.arrivals->clocks().network_ptr());
-            const auto done = SlackBuilder(root, *out).update(*before, delays, clocks, arrivals, full_above, executor, changes);
+            const auto done = SlackBuilder(root, *out).update(*before, swapped, delays, clocks, arrivals, full_above, executor, changes);
             if (!done || *done)
                 out->said_.send(messages);
             if (!done)
