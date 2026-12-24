@@ -196,8 +196,10 @@ namespace sta::search
             }
 
             // Where a way that starts here starts, and the transition there.
-            static VertexId start_of(const Fanin &f, VertexId v)
+            VertexId start_of(const Fanin &f, VertexId v) const
             {
+                if (f.kind == Fanin::Kind::borrow)
+                    return graph_.edges()[f.edge].from;
                 return f.kind == Fanin::Kind::launch || f.kind == Fanin::Kind::clock ? f.from : v;
             }
             bool starts_from(const Fanin &f, VertexId v) const
@@ -205,7 +207,8 @@ namespace sta::search
                 if (!query_.from)
                     return true;
                 const Tag tag = Arrivals::tag(f.tag);
-                if (query_.from->has_clock(tag.clock, tag.edge) || query_.from->has(start_of(f, v), f.from_rf))
+                // (A latch's paths start at its enable, borrowed time or not.)
+                if (query_.from->has_clock(tag.clock, tag.edge) || query_.from->has(f.kind == Fanin::Kind::borrow ? f.from : start_of(f, v), f.from_rf))
                     return true;
                 if (f.kind != Fanin::Kind::clock)
                     return false;
@@ -214,7 +217,7 @@ namespace sta::search
                 return !way.empty() && query_.from->has(clocks_.network().points(tag.clock)[static_cast<std::size_t>(way.front().point)].vertex, way.front().rf);
             }
             // -from names the output `v` a register launches this path through.
-            bool starts_through(const Fanin &f, VertexId v) const { return query_.from && f.kind == Fanin::Kind::launch && query_.from->has_output(v, f.rf); }
+            bool starts_through(const Fanin &f, VertexId v) const { return query_.from && (f.kind == Fanin::Kind::launch || f.kind == Fanin::Kind::borrow) && query_.from->has_output(v, f.rf); }
 
             // Calls fn(fanin, matched before v, matched at v) for every way into
             // `v` that the query lets through, but for data without the arrival.
@@ -238,7 +241,7 @@ namespace sta::search
                                              return;
                                          // From an output, the clock pin before it isn't on the way.
                                          const VertexId start = start_of(f, v);
-                                         const int k = start == v || !at_start ? 0 : meet(0, start, f.from_rf);
+                                         const int k = start == v || !at_start ? 0 : meet(0, start, f.kind == Fanin::Kind::borrow ? f.data_rf : f.from_rf);
                                          fn(f, k, meet(k, v, f.rf));
                                      },
                                      mm, rf);
@@ -612,6 +615,12 @@ namespace sta::search
                     out.points.push_back(point(start.from, first.mm, start.from_rf, graph::none, start.before, 0, PathUse::clock));
                     arrival = start.before;
                 }
+                if (start.kind == Fanin::Kind::borrow)
+                {
+                    out.points.push_back(point(start_of(start, first.v), first.mm, start.data_rf, graph::none, start.before, 0, PathUse::data));
+                    arrival = start.before;
+                    out.borrowed = start.external;
+                }
                 if (start.kind == Fanin::Kind::start)
                 {
                     out.input_reference = start.reference;
@@ -619,8 +628,10 @@ namespace sta::search
                 }
                 else if (!tag.no_latency)
                 {
-                    out.launch_clock = clock_way(tag.clock, start.point, first.mm, tag.edge, start.from_rf, start.before);
-                    out.launch_origin = origin(tag.clock, out.launch_clock, first.mm, tag.edge);
+                    const bool borrows = start.kind == Fanin::Kind::borrow;
+                    const int mm = borrows ? early : first.mm;
+                    out.launch_clock = clock_way(tag.clock, start.point, mm, tag.edge, start.from_rf, borrows ? start.reference : start.before);
+                    out.launch_origin = origin(tag.clock, out.launch_clock, mm, tag.edge);
                 }
                 for (auto s = back.rbegin(); s != back.rend(); ++s)
                 {

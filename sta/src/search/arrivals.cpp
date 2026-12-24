@@ -1,6 +1,9 @@
 #include "search/arrivals.hpp"
 
+#include "search/clock_groups.hpp"
+
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <set>
@@ -126,6 +129,92 @@ namespace sta::search
         return out;
     }
 
+    template <typename Give>
+    void Arrivals::each_borrow(VertexId v, std::span<const int> rfs, Give give) const
+    {
+        const auto arcs = latch_outputs_.find(v);
+        if (arcs == latch_outputs_.end())
+            return;
+        const ClockNetwork &network = clocks_->network();
+        constexpr double never = -std::numeric_limits<double>::infinity();
+        for (const LatchArc &arc : arcs->second)
+        {
+            const VertexId data = graph().edges()[arc.edge].from;
+            const int opening = arc.enable.opening;
+            for (const ClockNetwork::At &c : network.at(arc.enable.pin))
+            {
+                const Clock &clock = network.clocks()[static_cast<std::size_t>(c.clock)];
+                const ClockPoint &point = network.points(c.clock)[static_cast<std::size_t>(c.point)];
+                if (!clock.valid)
+                    continue;
+                for (int closes : {rise, fall})
+                {
+                    const int opens = opening_edge(point, closes, opening);
+                    if (opens < 0 || !point.reaches(closes, 1 - opening))
+                        continue;
+                    // After the edge that opens the latch.
+                    const double opened = clocks_->arrival(c.clock, c.point, early, opens, opening);
+                    const double closed = clocks_->arrival(c.clock, c.point, late, closes, 1 - opening);
+                    for (int i : {rise, fall})
+                    {
+                        double worst = never;
+                        TagId from = 0;
+                        if (borrowing_ != Borrowing::tags)
+                            for (const Arrival &a : at(data))
+                            {
+                                const Tag tag = Arrivals::tag(a.tag);
+                                // (The paths of a tag without latency have one with it too.)
+                                if (tag.clock < 0 || tag.no_latency || !is_set(a.v[late][i]))
+                                    continue;
+                                const LatchPair &pair = latch_pair(tag, c.clock, opens, closes);
+                                if (!pair.timed)
+                                    continue;
+                                double opening_after = pair.relation.opening;
+                                if (!exceptions_->empty())
+                                {
+                                    const Effect effect =
+                                        exceptions_->effect(states_[tag.state], pair.exceptions, tag.clock, tag.edge, c.clock, closes, data, i, late);
+                                    if (!effect.timed)
+                                        continue;
+                                    // A multicycle gives the data another opening.
+                                    opening_after += moved({}, effect.multicycle, network.clocks()[static_cast<std::size_t>(tag.clock)].period, clock.period).setup;
+                                }
+                                double comes = a.v[late][i] - opening_after;
+                                if (!(comes > opened))
+                                    continue;
+                                // The latch keeps nothing that comes after it closes.
+                                const double latest = std::max(opened, pair.relation.open_for + closed);
+                                comes = latch_unsettled_.contains(v) ? latest : std::min(comes, latest);
+                                if (comes > worst)
+                                {
+                                    worst = comes;
+                                    from = a.tag;
+                                }
+                            }
+                        if (worst == never && borrowing_ == Borrowing::done)
+                            continue;
+                        for (int o : rfs)
+                            give({.kind = Fanin::Kind::borrow,
+                                  .tag = id({c.clock, opens, false}),
+                                  .from_tag = from,
+                                  .mm = late,
+                                  .rf = o,
+                                  .from_rf = opening,
+                                  .edge = arc.edge,
+                                  .from = arc.enable.pin,
+                                  .point = c.point,
+                                  .before = worst,
+                                  .delay = clocks_->data_delay(arc.edge, late, i, o),
+                                  .data_rf = i,
+                                  .reference = opened,
+                                  .external = worst - opened},
+                                 worst - opened, worst - opened);
+                    }
+                }
+            }
+        }
+    }
+
     template <typename Intern, typename Fn>
     void Arrivals::each_fanin(VertexId v, Intern intern, Fn fn, int only_mm, int only_rf) const
     {
@@ -190,7 +279,7 @@ namespace sta::search
                     source_rf = way.front().rf;
                 }
             PathState state = exceptions.start(tag.clock, tag.edge, at, f.from_rf, source, source_rf);
-            if (f.kind == Fanin::Kind::launch)
+            if (f.kind == Fanin::Kind::launch || f.kind == Fanin::Kind::borrow)
                 exceptions.launch(state, v, f.rf);
             if (at != v)
                 exceptions.advance(state, tag.clock, tag.edge, v, f.rf);
@@ -306,6 +395,8 @@ namespace sta::search
                     break;
                 }
             });
+        if (only_mm != early)
+            each_borrow(v, rfs, give);
         if (const auto start = starts_.find(v); start != starts_.end())
             for (const Start &a : start->second)
                 for (int mm : mms)
@@ -376,6 +467,7 @@ namespace sta::search
                 start_unconstrained();
             read_stops();
             read_ideal_latencies();
+            find_latches();
 
             const std::size_t vertices = graph_.vertices().size();
             out_.first_.assign(vertices, 0);
@@ -415,6 +507,7 @@ namespace sta::search
                 for (const std::vector<Arrival> &part : parts)
                     out_.arrivals_.insert(out_.arrivals_.end(), part.begin(), part.end());
             }
+            borrow(executor);
             report_unused_stops();
             return {};
         }
@@ -637,6 +730,289 @@ namespace sta::search
                 },
                 [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay); });
             finish(v, out);
+        }
+
+        // Latches whose data may go on through them.
+        void find_latches()
+        {
+            for (EdgeId e = 0; e < graph_.edges().size(); ++e)
+            {
+                const graph::Edge &edge = graph_.edges()[e];
+                if (edge.removed || !edge.latch_d_q)
+                    continue;
+                if (const auto [it, added] = out_.latch_data_.try_emplace(edge.from); added)
+                    it->second = latch_enables_of(graph_, edge.from);
+                if (!network_.arcs_ptr()->disabled(e))
+                    for (const LatchEnable &enable : latch_enables(graph_, e))
+                        out_.latch_outputs_[edge.to].push_back({e, enable});
+            }
+        }
+
+        // The edges of what arrives at the latches against their clocks'.
+        void pair_latches()
+        {
+            const ClocksApart apart(root_, network_);
+            for (const auto &[data, enables] : out_.latch_data_)
+                for (const Arrival &a : out_.at(data))
+                {
+                    const Tag tag = Arrivals::tag(a.tag);
+                    if (tag.clock < 0)
+                        continue;
+                    for (const LatchEnable &enable : enables)
+                        for (const ClockNetwork::At &c : network_.at(enable.pin))
+                            for (int closes : {rise, fall})
+                            {
+                                const ClockPoint &point = network_.points(c.clock)[static_cast<std::size_t>(c.point)];
+                                const int opens = opening_edge(point, closes, enable.opening);
+                                if (!valid(c.clock) || opens < 0 || !point.reaches(closes, 1 - enable.opening))
+                                    continue;
+                                const auto [it, added] = out_.latch_pairs_.try_emplace(Arrivals::pair_key(tag, c.clock, opens, closes));
+                                if (!added)
+                                    continue;
+                                LatchPair &pair = it->second;
+                                pair.timed = !apart(tag.clock, c.clock);
+                                if (!pair.timed)
+                                    continue;
+                                const Clock &from = network_.clocks()[static_cast<std::size_t>(tag.clock)], &to = network_.clocks()[static_cast<std::size_t>(c.clock)];
+                                pair.relation = relate_latch({from.waveform, tag.edge, from.period}, {to.waveform, opens, to.period}, {to.waveform, closes, to.period},
+                                                             options_.edge_limit);
+                                pair.exceptions = out_.exceptions_->between(tag.clock, tag.edge, c.clock, closes);
+                            }
+                }
+        }
+
+        // An order to follow data in that goes through latches too: a vertex has a
+        // higher level than those before it, but where a loop of latches comes
+        // round again.
+        struct Order
+        {
+            std::vector<std::uint32_t> level;
+            // Vertices with one number are on loops together.
+            std::vector<std::uint32_t> loop;
+            std::uint32_t levels = 0;
+        };
+
+        template <typename Fn>
+        void each_next(VertexId v, Fn fn) const
+        {
+            graph_.for_each_out(v,
+                                [&](EdgeId e)
+                                {
+                                    const ClockEdge kind = network_.edge_kind(e);
+                                    if (kind == ClockEdge::combinational || kind == ClockEdge::preset_clear ||
+                                        (graph_.edges()[e].latch_d_q && !network_.arcs_ptr()->disabled(e)))
+                                        fn(graph_.edges()[e].to);
+                                });
+        }
+
+        // From the latches' outputs on: a depth-first walk (Tarjan's, which finds the
+        // loops) backwards; edges against that order are the loops' last ones.
+        Order order(std::span<const VertexId> outputs) const
+        {
+            const std::size_t n = graph_.vertices().size();
+            constexpr std::uint32_t unseen = graph::none;
+            Order out{std::vector<std::uint32_t>(n, 0), std::vector<std::uint32_t>(n, unseen)};
+            std::vector<std::uint32_t> index(n, unseen), low(n, 0), place(n, 0);
+            std::vector<VertexId> stack, finished;
+            struct Frame
+            {
+                VertexId v;
+                std::vector<VertexId> next;
+                std::size_t i = 0;
+            };
+            std::vector<Frame> frames;
+            std::uint32_t seen = 0;
+            const auto enter = [&](VertexId v)
+            {
+                index[v] = low[v] = seen++;
+                stack.push_back(v);
+                Frame frame{v, {}};
+                each_next(v, [&](VertexId to) { frame.next.push_back(to); });
+                frames.push_back(std::move(frame));
+            };
+            for (VertexId root : outputs)
+            {
+                if (index[root] != unseen)
+                    continue;
+                enter(root);
+                while (!frames.empty())
+                {
+                    Frame &frame = frames.back();
+                    const VertexId v = frame.v;
+                    if (frame.i < frame.next.size())
+                    {
+                        const VertexId to = frame.next[frame.i++];
+                        if (index[to] == unseen)
+                            enter(to);
+                        else if (out.loop[to] == unseen)
+                            low[v] = std::min(low[v], index[to]);
+                        continue;
+                    }
+                    frames.pop_back();
+                    if (!frames.empty())
+                        low[frames.back().v] = std::min(low[frames.back().v], low[v]);
+                    finished.push_back(v);
+                    if (low[v] != index[v])
+                        continue;
+                    while (out.loop[v] == unseen)
+                    {
+                        out.loop[stack.back()] = v;
+                        stack.pop_back();
+                    }
+                }
+            }
+            std::ranges::reverse(finished);
+            for (std::uint32_t i = 0; i < finished.size(); ++i)
+                place[finished[i]] = i;
+            for (VertexId v : finished)
+            {
+                out.levels = std::max(out.levels, out.level[v] + 1);
+                each_next(v,
+                          [&](VertexId to)
+                          {
+                              if (place[to] > place[v])
+                                  out.level[to] = std::max(out.level[to], out.level[v] + 1);
+                          });
+            }
+            return out;
+        }
+
+        // Passes data on through the latches that are open when it comes. Times only
+        // get later, and only what they change is worked out again: once, and once
+        // more each time round a loop of latches, until nothing changes.
+        void borrow(util::Executor *executor)
+        {
+            pair_latches();
+            if (out_.latch_outputs_.empty())
+            {
+                out_.borrowing_ = Arrivals::Borrowing::done;
+                return;
+            }
+            out_.borrowing_ = Arrivals::Borrowing::values;
+            std::vector<VertexId> outputs;
+            for (const auto &[v, arcs] : out_.latch_outputs_)
+                outputs.push_back(v);
+            std::ranges::sort(outputs);
+            const Order order = this->order(outputs);
+
+            std::vector<std::vector<VertexId>> pending(order.levels);
+            std::vector<std::uint8_t> queued(graph_.vertices().size(), 0);
+            std::size_t left = 0;
+            const auto queue = [&](VertexId v)
+            {
+                if (queued[v])
+                    return;
+                queued[v] = 1;
+                pending[order.level[v]].push_back(v);
+                ++left;
+            };
+            const auto work_out = [&](VertexId v, std::vector<Arrival> &into)
+            {
+                into.clear();
+                NewStates none; // every state has its number by now
+                vertex(v, into, none);
+            };
+            const auto loops = [&](VertexId v)
+            {
+                return std::ranges::any_of(out_.latch_outputs_.at(v), [&](const Arrivals::LatchArc &arc)
+                                           { return order.loop[graph_.edges()[arc.edge].from] == order.loop[v]; });
+            };
+            for (VertexId v : outputs)
+                queue(v);
+            std::vector<std::vector<Arrival>> values;
+            for (int pass = 0; left > 0; ++pass)
+                for (std::vector<VertexId> &at_level : pending)
+                {
+                    if (at_level.empty())
+                        continue;
+                    std::vector<VertexId> vs = std::move(at_level);
+                    at_level.clear();
+                    std::ranges::sort(vs);
+                    for (VertexId v : vs)
+                        queued[v] = 0;
+                    left -= vs.size();
+                    if (values.size() < vs.size())
+                        values.resize(vs.size());
+                    // Kept apart until the level is done: around a loop, one may read another.
+                    auto body = [&](std::size_t begin, std::size_t end)
+                    {
+                        for (std::size_t i = begin; i < end; ++i)
+                            work_out(vs[i], values[i]);
+                    };
+                    constexpr std::size_t grain = 64;
+                    if (executor && vs.size() > grain)
+                        executor->parallel_for(vs.size(), grain, body);
+                    else
+                        body(0, vs.size());
+                    for (std::size_t i = 0; i < vs.size(); ++i)
+                    {
+                        const VertexId v = vs[i];
+                        if (!later(v, values[i]))
+                            continue;
+                        if (pass >= options_.latch_passes && out_.latch_outputs_.contains(v) && loops(v) && out_.latch_unsettled_.insert(v).second)
+                            work_out(v, values[i]);
+                        store(v, values[i]);
+                        each_next(v, queue);
+                    }
+                }
+            forget_unused();
+            out_.borrowing_ = Arrivals::Borrowing::done;
+            report_unsettled();
+        }
+
+        // Whether some arrival at `v` is later than before, by more than rounding.
+        bool later(VertexId v, const std::vector<Arrival> &values) const
+        {
+            constexpr double tolerance = 1e-18;
+            for (const Arrival &a : values)
+                if (const Arrival *old = out_.find(v, a.tag))
+                    for (int rf : {rise, fall})
+                        if (is_set(a.v[late][rf]) && a.v[late][rf] > old->v[late][rf] + tolerance)
+                            return true;
+            return false;
+        }
+        void store(VertexId v, const std::vector<Arrival> &values)
+        {
+            for (Arrival &old : std::span(out_.arrivals_).subspan(out_.first_[v], out_.count_[v]))
+                if (const auto it = std::ranges::lower_bound(values, old.tag, {}, &Arrival::tag); it != values.end() && it->tag == old.tag)
+                    old = *it;
+        }
+
+        // Takes away the places nothing came to.
+        void forget_unused()
+        {
+            for (Arrival &a : out_.arrivals_)
+                for (int rf : {rise, fall})
+                    if (std::isinf(a.v[late][rf]))
+                        a.v[late][rf] = unset;
+            const auto empty = [](const Arrival &a) { return !is_set(a.v[0][0]) && !is_set(a.v[0][1]) && !is_set(a.v[1][0]) && !is_set(a.v[1][1]); };
+            for (VertexId v = 0; v < out_.count_.size(); ++v)
+                if (const auto here = std::span(out_.arrivals_).subspan(out_.first_[v], out_.count_[v]); std::ranges::any_of(here, empty))
+                {
+                    const auto rest = std::ranges::stable_partition(here, std::not_fn(empty));
+                    out_.count_[v] -= static_cast<std::uint32_t>(rest.size());
+                    out_.reached_ -= out_.count_[v] == 0;
+                }
+        }
+
+        void report_unsettled() const
+        {
+            if (out_.latch_unsettled_.empty())
+                return;
+            std::set<std::string> pins;
+            for (VertexId v : out_.latch_unsettled_)
+                for (const Arrivals::LatchArc &arc : out_.latch_outputs_.at(v))
+                    pins.insert(n_.pin_name(graph_.vertices()[graph_.edges()[arc.edge].from].pin));
+            std::string names;
+            std::size_t shown = 0;
+            for (auto it = pins.begin(); it != pins.end() && shown < 5; ++it, ++shown)
+                names += (shown ? ", " : "") + *it;
+            if (pins.size() > shown)
+                names += std::format(" and {} more", pins.size() - shown);
+            report("STA-SRC-028", util::Severity::warning,
+                   std::format("data going round a loop of open latches still gets later after {} passes (latch_max_iterations): at {} it counts as coming when "
+                               "the latch closes, which is never too early",
+                               options_.latch_passes, names));
         }
 
         // Gives a level's new states their numbers, in its arrivals too.

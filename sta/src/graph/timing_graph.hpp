@@ -130,6 +130,9 @@ namespace sta::graph
         EdgeId add_edge(Edge edge);
         /// @brief Deletes an edge: a tombstone until compaction.
         void remove_edge(EdgeId edge);
+        /// @brief Makes a latch's data-to-output arc an ordinary one: its enable
+        /// is always on. Levelize again afterwards.
+        void hold_open(EdgeId edge) { edges_[edge].latch_d_q = false; }
         /// @brief Rebuilds the CSR arrays from the live edges, dropping
         /// tombstones (edge ids are kept: removed edges stay as holes).
         void compact();

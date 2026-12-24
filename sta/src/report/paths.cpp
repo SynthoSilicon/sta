@@ -425,9 +425,9 @@ namespace sta::report
                 const search::Check &c = p.check;
                 const search::Tag tag = search::Arrivals::tag(c.launch);
                 // What the data starts after: the launching clock's arrival, and the
-                // delay outside an input.
+                // delay outside an input or the time borrowed from the latch it starts at.
                 const double launch = p.start == Fanin::Kind::start ? p.input_reference : p.launch_clock.empty() ? 0.0 : p.launch_clock.back().arrival;
-                const double outside = p.start == Fanin::Kind::start ? p.input_external : 0.0;
+                const double outside = p.start == Fanin::Kind::start ? p.input_external : p.borrowed;
 
                 Table table(columns());
                 table.section("Data path");
@@ -447,6 +447,8 @@ namespace sta::report
                 field("End:", t.name(c.endpoint));
                 field("Clocks:", t.clock_edge(tag.clock, tag.edge) + " to " + t.clock_edge(c.clock, c.clock_edge));
                 field("Check:", t.check_name(c));
+                if (some(c.borrowed()))
+                    field("Borrows:", std::format("{} of at most {} {} from the next path", value(c.borrowed()), value(c.required - c.opens), unit_));
                 field("Slack:", value(p.slack()) + " " + unit_);
                 field("Scenario:", r.scenario->name);
                 field("Group:", r.scenario->slacks->group_name(c.group));
@@ -694,6 +696,8 @@ namespace sta::report
                 lines.emplace_back(-sign * (c.arrival - launch - outside), "data path");
                 if (p.start == Fanin::Kind::start && (tag.clock >= 0 || some(outside)))
                     lines.emplace_back(-sign * outside, "input delay");
+                if (p.start == Fanin::Kind::borrow)
+                    lines.emplace_back(-sign * outside, "time borrowed before the start");
                 if (((tag.clock >= 0 || c.clock >= 0) && !c.no_latency) || some(launch) || some(c.clock_arrival))
                     lines.emplace_back(sign * (c.clock_arrival - launch), std::format("clock skew: {} at end, {} at start", value(c.clock_arrival), value(launch)));
                 if (some(c.credit))
@@ -705,6 +709,8 @@ namespace sta::report
                                                      (s_.derate && c.check != graph::none ? ", derate " + number(c.derate, s_.digits) : ""));
                 else if (c.clock >= 0 || some(c.value))
                     lines.emplace_back(-sign * c.value, "output delay");
+                if (some(c.limited))
+                    lines.emplace_back(-c.limited, "borrowing limit of " + value(c.borrow_limit));
                 lines.emplace_back(p.slack(), "slack");
                 std::size_t width = 8;
                 for (const auto &[amount, name] : lines)

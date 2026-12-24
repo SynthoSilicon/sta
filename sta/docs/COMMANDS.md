@@ -113,8 +113,7 @@ It gives no slack, but an error, when the number would be wrong because STA does
 apply something yet:
 - a mode with a `set_timing_derate` option STA can't apply (`STA-SRC-019`; "Timing derates" below), or with a
   `set_max_delay` or `set_min_delay` STA can't honour: one with `-probe`, or whose `-from` or
-  `-to` names a pin where paths don't start or end;
-- data going on through a latch while it is open (`STA-SRC-020`; STA-064).
+  `-to` names a pin where paths don't start or end.
 
 Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): `set_data_check`,
 clock gating by plain cells and `set_clock_gating_check`, `set_min_pulse_width`, skew and
@@ -377,7 +376,7 @@ SDC leaves some of this to the tool; these are STA's choices.
   through the pin, and a slow reset worsens the output's slew, even one with no input delay.
   Recovery and removal are checked either way. No clock goes on through them as a clock. A
   register that resets itself is then a combinational loop (`STA-GRF-005`).
-- **Not through:** a latch's `D` to `Q` while it is open (STA-064).
+- **Through a latch's `D` to `Q`** only while the latch is open: see "Latches".
 - **`set_ideal_latency`** adds to data arrivals at that pin, on ideal nets only (elsewhere
   `STA-SRC-017`).
 
@@ -413,9 +412,7 @@ SDC leaves some of this to the tool; these are STA's choices.
 - **`set_clock_groups`**: clocks in different groups aren't timed against each other, unless
   `-asynchronous` with `-allow_paths`. A single `-group` is apart from every other clock. A
   generated clock isn't in its master's group unless you name it.
-- **Latches** are checked at the edge that closes them. When data gets there before the latch
-  opens, the paths before and after it are timed apart, and right; when later, see
-  `STA-SRC-020`.
+- **Latches** are checked at the edge that closes them: see "Latches".
 - **Path groups.** A path is in its capturing clock's group; recovery and removal checks
   are in `auto_async`, and integrated clock-gating cells' checks in
   `auto_clock_gating`. `group_path` moves the paths it matches to its own group, also
@@ -427,6 +424,35 @@ SDC leaves some of this to the tool; these are STA's choices.
 - **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack, unless a
   `set_max_delay` or `set_min_delay` matches the path.
 - **Shared clock paths** don't count both early and late: see "Clock reconvergence pessimism".
+
+#### Latches
+
+A latch passes data on while its enable is on. Data that comes after the latch opened
+borrows time from the paths that start there: they start as late as the data came.
+
+- **Which opening.** Data belongs to the latch's first opening strictly after the edge that launched
+  it. Launched as the latch opens, or while it is open, it belongs to the next one, as for a flip-flop. With
+  a period of 4 and the clock high from 0 to 2, data launched at 0 to a latch that is open while the clock is
+  high must arrive by 6, borrows after 4, and mustn't arrive before 2. A `set_multicycle_path 0 -setup -to` the
+  latch moves it to the opening before.
+- **A path stops at the latch**, at `D`, and the next one starts there. So no exception with a `-from`
+  before the latch and a `-to` after it matches. Data on a false path to the latch isn't borrowed for.
+- **Slack at a latch** is the time left until the latest the data may come: when the latch closes, less setup and
+  uncertainty, or the borrowing limit when that is earlier. A latch that borrows and could borrow more
+  has positive slack.
+- **`set_max_time_borrow`** limits how long after the latch opened (its enable's early arrival; without
+  uncertainty) data may come. One on the latch's data or enable pin wins over one on the cell, and that over one on the
+  enable's clock; of both pins', the smaller counts. It changes the check at the latch, not when the next path starts. On
+  anything else it is ignored (`STA-SRC-029`).
+- **The next path** starts when the data came, plus the delay from `D` to `Q`; or when the clock opens the latch, plus the delay
+  from the enable, if that is later. Data that comes after the latch closed is a violation there, and starts
+  the next path as if it had come when the latch closed, at the latest. For hold, paths start when the latch opens.
+- **Loops of latches** are followed until nothing gets later. Where that takes more than
+  `latch_max_iterations` passes, data still getting later counts as coming when the latch
+  closes, with a warning (`STA-SRC-028`): never better than it should be. Latches in a row need only one pass, however many.
+- **A latch held open** by a constant enable is a buffer: paths and clocks go through it. One held closed passes nothing.
+- **`set_max_delay` to a latch** replaces the time until it closes, and has no borrowing limit. What the data borrows still
+  follows the clocks.
 
 #### Clock reconvergence pessimism
 
@@ -444,7 +470,8 @@ the difference between the late and the early arrival at the last pin the two sh
 - **`crpr_mode`.** `same_transition`: the last shared pin where both clocks have the same
   transition. `any`: the last shared pin; where the transitions there differ, the smaller of the two
   differences.
-- **Not given back:** paths from input ports and to output ports, clocks used as data, paths
+- **Not given back:** paths from input ports and to output ports, clocks used as data, paths that start
+  with time borrowed at a latch, what a borrowing limit doesn't leave, paths
   with `set_max_delay` or `set_min_delay` `-ignore_clock_latency`, and different clocks
   that only share a port.
 - **Which slacks.** What a path gets back depends on its startpoint, so an endpoint's worst path can

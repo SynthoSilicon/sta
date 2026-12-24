@@ -477,16 +477,20 @@ TEST(Derates, LeavesGivenTimesAlone)
     EXPECT_GT(c.arrival, plain.arrival);
 }
 
-// Derates can make data wait for no latch: then it goes through while it is open.
+// Derates can make data get to a latch after it opened: then it goes on as late.
 TEST(Derates, Latches)
 {
     Derated f("latchy");
     f.sdc({"create_clock -name clk -period 4 [get_ports clk]", "set_input_delay 0.2 -clock clk [get_ports d]"});
     EXPECT_EQ(f.refused(), "");
     f.sdc({"set_timing_derate -late -data 40"});
-    EXPECT_TRUE(f.refused().starts_with("STA-SRC-020")) << f.refused();
+    std::size_t borrowed = 0;
+    for (const EndpointSlack &e : f.slacks().endpoints())
+        f.slacks().for_each_check(e.endpoint, [&](const Check &c) { borrowed += c.borrowed() > 0; });
+    EXPECT_GT(borrowed, 0u);
     f.undo();
-    EXPECT_EQ(f.refused(), "");
+    for (const EndpointSlack &e : f.slacks().endpoints())
+        f.slacks().for_each_check(e.endpoint, [&](const Check &c) { EXPECT_EQ(c.borrowed(), 0); });
 }
 
 // Read, change one thing the kept factors depend on, read again; then undo it,

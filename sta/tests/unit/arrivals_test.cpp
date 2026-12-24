@@ -445,8 +445,8 @@ TEST(Arrivals, LoopTheModeBreaks)
     expect_near(at(*a, "v", "out", late, fall), n1.time + buf_fall(n1.slew, 0));
 }
 
-// A latch launches when it opens. What passes through while it is open is
-// STA-064's.
+// A latch launches when it opens. latches_test.cpp has what passes through while
+// it is open.
 TEST(Arrivals, Latches)
 {
     Data f("latchy");

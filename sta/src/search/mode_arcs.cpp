@@ -1,5 +1,7 @@
 #include "search/mode_arcs.hpp"
 
+#include "search/latches.hpp"
+
 #include "delaycalc/nldm.hpp"
 
 #include <algorithm>
@@ -431,15 +433,23 @@ namespace sta::search
 
     ModeGraph mode_graph(std::shared_ptr<const graph::TimingGraph> graph, std::shared_ptr<const ModeArcs> arcs)
     {
-        if (graph->loop_breaks().empty())
+        std::vector<EdgeId> open;
+        for (EdgeId e = 0; e < graph->edges().size(); ++e)
+            if (const graph::Edge &edge = graph->edges()[e]; edge.latch_d_q && !edge.removed && !arcs->disabled(e) &&
+                                                             std::ranges::any_of(latch_enables(*graph, e), [&](const LatchEnable &enable)
+                                                                                 { return arcs->value(enable.pin) == (enable.opening == delaycalc::rise); }))
+                open.push_back(e);
+        if (graph->loop_breaks().empty() && open.empty())
             return {std::move(graph), std::move(arcs)};
         std::vector<std::uint8_t> disabled(graph->edges().size());
         for (EdgeId e = 0; e < disabled.size(); ++e)
             disabled[e] = arcs->disabled(e);
         auto own = std::make_shared<graph::TimingGraph>(*graph);
+        for (EdgeId e : open)
+            own->hold_open(e);
         own->levelize(disabled);
         const auto same = [](const graph::LoopBreak &a, const graph::LoopBreak &b) { return a.edge == b.edge; };
-        if (std::ranges::equal(own->loop_breaks(), graph->loop_breaks(), same))
+        if (open.empty() && std::ranges::equal(own->loop_breaks(), graph->loop_breaks(), same))
             return {std::move(graph), std::move(arcs)};
         return {std::move(own), std::move(arcs)};
     }
