@@ -150,7 +150,8 @@ namespace sta::si
             }
         };
 
-        const double first = options_.first_step * std::min(ramp, slowest_);
+        // Long enough for its time to differ from the corner's.
+        const double first = options_.first_step * std::clamp(slowest_, 1e-9 * ramp, ramp);
         for (const bool ramping : {true, false})
         {
             const double corner = ramping ? 0 : ramp;

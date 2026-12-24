@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -409,6 +410,38 @@ TEST(VictimSolver, IdealDriver)
     const Pulse none = lumped.noise(10 * ps).front();
     EXPECT_EQ(none.peak, 0);
     EXPECT_EQ(none.at(5 * ps), 0);
+}
+
+// Networks no wire has: tiny and huge resistances, nodes without
+// capacitance, ramps far faster or slower than the net, cut-off parts.
+TEST(VictimSolver, ExtremeNetworks)
+{
+    std::mt19937 random(9);
+    const auto log_uniform = [&](double low, double high) { return low * std::pow(high / low, std::uniform_real_distribution<>(0, 1)(random)); };
+    const auto one_in = [&](int n) { return std::uniform_int_distribution<>(1, n)(random) == 1; };
+    const auto below = [&](std::uint32_t n) { return std::uniform_int_distribution<std::uint32_t>(0, n - 1)(random); };
+    for (int i = 0; i < 3000; ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto resistor = [&] { return one_in(8) ? 0 : one_in(7) ? log_uniform(1e-9, 1) : one_in(6) ? log_uniform(1e5, 1e12) : log_uniform(1, 1e4); };
+        Net net;
+        net.driver_ohms = one_in(10) ? 0 : log_uniform(1, 1e7);
+        const std::uint32_t nodes = 1 + below(20);
+        while (net.nodes < nodes)
+            net.add(below(net.nodes), resistor(), one_in(5) ? 0 : log_uniform(1e-22, 1e-13));
+        for (std::uint32_t k = below(5); k-- > 0;)
+            net.join(below(nodes), below(nodes), resistor());
+        for (int k = 0; k < 2; ++k)
+            net.couple(below(nodes), log_uniform(1e-19, 1e-14));
+        for (const Pulse &p : net.noise(one_in(8) ? 0 : log_uniform(1e-15, 1e-6)))
+        {
+            EXPECT_GE(p.peak, 0);
+            EXPECT_LE(p.peak, 1.001);
+            EXPECT_TRUE(std::isfinite(p.width()));
+            EXPECT_TRUE(std::ranges::all_of(p.volts, [](double v) { return std::isfinite(v); }));
+            EXPECT_TRUE(std::ranges::adjacent_find(p.times, std::greater_equal<>()) == p.times.end());
+        }
+    }
 }
 
 // Aggressors add up, and don't depend on what was solved before.
