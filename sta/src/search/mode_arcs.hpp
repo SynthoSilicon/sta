@@ -69,8 +69,8 @@ namespace sta::search
     struct ModeGraph
     {
         /// @brief The design's timing graph; or, where the mode's disabled edges
-        /// already break a combinational loop, a copy levelized with them (the
-        /// same vertex and edge ids).
+        /// already break a combinational loop or its constants hold a latch open, a
+        /// copy levelized with them (the same vertex and edge ids).
         std::shared_ptr<const graph::TimingGraph> graph;
         std::shared_ptr<const ModeArcs> arcs;
     };

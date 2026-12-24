@@ -835,11 +835,26 @@ TEST(Exceptions, Latches)
     EXPECT_EQ(f.refused(), "");
     f.undo();
     // A cycle earlier the latch is open already.
+    const auto to_la = [&]
+    {
+        Check out{.required = none};
+        const Slacks &s = f.slacks();
+        const auto &graph = s.arrivals().graph();
+        s.for_each_check(graph.vertex(graph.netlist().find_pin("la/D")),
+                         [&](const Check &c)
+                         {
+                             if (c.mm == late && c.slack() < out.slack())
+                                 out = c;
+                         });
+        return out;
+    };
+    const Check before = to_la();
+    EXPECT_EQ(before.borrowed(), 0);
     f.sdc({"set_multicycle_path 0 -setup -to [get_cells la]"});
-    EXPECT_TRUE(f.refused().starts_with("STA-SRC-020")) << f.refused();
-    f.undo();
-    f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]"});
-    EXPECT_TRUE(f.refused().starts_with("STA-SRC-020"));
+    const Check after = to_la();
+    expect_near(after.relation, before.relation - 4 * ns);
+    expect_near(after.opens, before.opens - 4 * ns);
+    expect_near(after.borrowed(), after.arrival + 2 * ns);
 }
 
 TEST(Exceptions, PathGroups)

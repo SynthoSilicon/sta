@@ -54,8 +54,18 @@ namespace sta::search
     /// whole periods later or earlier are edges again, so only the distances move.
     Relation moved(const Relation &relation, const Multicycle &multicycle, double launch_period, double capture_period);
 
-    /// @brief For a latch, whose setup edge is its closing one: how long after
-    /// the launch edge the opening edge before it comes, the smallest over the
-    /// launch edges.
-    double opening_relation(const EdgeTrain &launch, const EdgeTrain &closing, const EdgeTrain &opening, int edge_limit);
+    /// @brief The edges of a check at a latch, which opens at one of its clock's
+    /// edges and closes at the other.
+    struct LatchRelation
+    {
+        /// @brief The setup edge is the one that closes the latch after its first
+        /// opening strictly after the launch; the hold edge the closing one before.
+        Relation closing;
+        /// @brief How long after the launch edge that opening comes, the smallest
+        /// over the launch edges.
+        double opening = 0;
+        /// @brief The longest time from such an opening to its closing.
+        double open_for = 0;
+    };
+    LatchRelation relate_latch(const EdgeTrain &launch, const EdgeTrain &opening, const EdgeTrain &closing, int edge_limit);
 }

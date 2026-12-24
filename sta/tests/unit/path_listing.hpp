@@ -34,6 +34,8 @@ namespace sta::test
         double arrival = 0;
         // Launched by a register or latch: the first point is its clock pin.
         bool launched = false;
+        // Starts at a latch's data pin, where data came this much after it opened.
+        double borrowed = 0;
         // A clock that branches off its network as data: its source.
         Point source{sta::graph::none, 0, sta::graph::none};
 
@@ -80,6 +82,20 @@ namespace sta::test
             for (EdgeId e : graph.in_edges(v))
             {
                 const VertexId from = graph.edges()[e].from;
+                if (graph.edges()[e].latch_d_q)
+                {
+                    if (mm == late && !t.clock_as_data && !t.no_latency)
+                        for (int i : {rise, fall})
+                            if (const auto [comes, borrowed] = through_latch(from, i, t); borrowed > 0 && is_set(clocks.data_delay(e, late, i, rf)))
+                            {
+                                Whole w;
+                                w.points = {{from, i, sta::graph::none}, {v, rf, e}};
+                                w.arrival = comes + clocks.data_delay(e, late, i, rf) + (ideal ? (*ideal)[late][rf] : 0.0);
+                                w.borrowed = borrowed;
+                                out.push_back(w);
+                            }
+                    continue;
+                }
                 for (int i : {rise, fall})
                 {
                     const double delay = clocks.data_delay(e, mm, i, rf) + (ideal ? (*ideal)[mm][rf] : 0.0);
@@ -117,6 +133,59 @@ namespace sta::test
                 }
             }
             return out;
+        }
+
+        // Data at the data pin of a latch the edge `opened` opens (with a rising
+        // enable), from every path there: when the worst comes, after that edge, and how
+        // long after the latch opened. For loops, clock groups and exceptions
+        // to look at apart. The edges are found by going over many cycles.
+        std::pair<double, double> through_latch(VertexId data, int i, const Tag &opened) const
+        {
+            const Arrivals &arrivals = timed->arrivals();
+            const auto &clocks = arrivals.clocks();
+            const auto &network = clocks.network();
+            const auto &to = network.clocks()[static_cast<std::size_t>(opened.clock)];
+            double comes = 0, borrowed = 0;
+            for (std::uint32_t c : arrivals.graph().checks_at(data))
+            {
+                const int point = network.point(opened.clock, arrivals.graph().checks()[c].related);
+                if (point < 0)
+                    continue;
+                const double open = clocks.arrival(opened.clock, point, early, opened.edge, rise);
+                const double close = clocks.arrival(opened.clock, point, late, 1 - opened.edge, fall);
+                if (!is_set(open))
+                    continue;
+                // The first time after `t` that the clock has this edge.
+                const auto after = [&](double t, int edge)
+                {
+                    double out = to.waveform[static_cast<std::size_t>(edge)] - 100 * to.period;
+                    while (out < t + 1e-6 * to.period)
+                        out += to.period;
+                    return out;
+                };
+                for (const Arrival &a : arrivals.at(data))
+                {
+                    const Tag tag = Arrivals::tag(a.tag);
+                    if (tag.clock < 0 || tag.no_latency)
+                        continue;
+                    const auto &from = network.clocks()[static_cast<std::size_t>(tag.clock)];
+                    double gap = 1;
+                    for (int k = 0; k < 24; ++k)
+                    {
+                        const double launch = from.waveform[static_cast<std::size_t>(tag.edge)] + k * from.period;
+                        gap = std::min(gap, after(launch, opened.edge) - launch);
+                    }
+                    const double latest = after(0, 1 - opened.edge) - after(0, opened.edge);
+                    const double open_for = latest > 0 ? latest : latest + to.period;
+                    for (const Whole &w : this->to(data, a.tag, late, i))
+                        if (const double t = std::min(w.arrival - gap, open_for + close); w.arrival - gap > open && t - open > borrowed)
+                        {
+                            comes = t;
+                            borrowed = t - open;
+                        }
+                }
+            }
+            return {comes, borrowed};
         }
 
         // One pin on a clock's whole way from the first clock's source: the

@@ -368,7 +368,10 @@ namespace sta
             if (const auto &cached = arrivals_[scenario.index]; cached && cached->clocks_ptr() == *clocks)
                 return cached;
         }
-        const search::ArrivalOptions options{.unconstrained = model::options(view.root()).timing_report_unconstrained};
+        const le::StaAnalysisData analysis = model::options(view.root());
+        const search::ArrivalOptions options{.unconstrained = analysis.timing_report_unconstrained,
+                                             .edge_limit = static_cast<int>(analysis.clock_lcm_limit),
+                                             .latch_passes = static_cast<int>(analysis.latch_max_iterations)};
         auto built = search::Arrivals::run(view.root(), *clocks, options, &executor_, &messages_);
         if (!built)
             return std::unexpected(built.error());

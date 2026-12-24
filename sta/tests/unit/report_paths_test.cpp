@@ -639,6 +639,53 @@ TEST(ReportPaths, FromAnOutput)
     EXPECT_NE(g.report({"-from", "la/Q"}).find("End:      lb/"), std::string::npos);
 }
 
+// Time borrowed at a latch: said of the path into it, and in the amounts of the next.
+TEST(ReportPaths, Latches)
+{
+    Reports f("latch_in", R"(
+module latch_in (clk, d, q);
+  input clk, d;
+  output q;
+  wire a;
+  LATCH_X1 l (.D(d), .G(clk), .Q(a));
+  DFF_X1 r (.D(a), .CK(clk), .Q(q));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 4 [get_ports clk]", "set_clock_latency -source 0.25 clk",
+           "set_input_delay 3 -clock clk -clock_fall [get_ports d]"});
+    const std::string into = f.report({"-to", "l/D"}), out = f.report({"-to", "r/D"});
+    EXPECT_NE(into.find("\nBorrows:  1.000"), std::string::npos) << into;
+    EXPECT_NE(into.find(" from the next path\n"), std::string::npos) << into;
+    EXPECT_NE(out.find("\nStart:    l/D\n"), std::string::npos) << out;
+    EXPECT_NE(out.find("  time borrowed before the start\n"), std::string::npos) << out;
+    EXPECT_EQ(out.find("Borrows:"), std::string::npos) << out;
+    // The amounts add up, with a limit too.
+    f.sdc({"set_max_time_borrow 0.5 [get_clocks clk]"});
+    const std::string limited = f.report({"-to", "l/D"});
+    EXPECT_NE(limited.find("  borrowing limit of 0.5"), std::string::npos) << limited;
+    for (const std::string &text : {into, out, limited})
+    {
+        std::istringstream lines(text.substr(text.find("\nSlack\n") + 7));
+        double sum = 0;
+        bool added = false;
+        for (std::string line; std::getline(lines, line);)
+        {
+            double amount = 0;
+            if (std::istringstream(line) >> amount)
+            {
+                if (line.ends_with("  slack"))
+                {
+                    EXPECT_NEAR(sum, amount, 2e-3) << text;
+                    added = true;
+                    break;
+                }
+                sum += amount;
+            }
+        }
+        EXPECT_TRUE(added) << text;
+    }
+}
+
 TEST(ReportPaths, Status)
 {
     Reports f("reg2reg");

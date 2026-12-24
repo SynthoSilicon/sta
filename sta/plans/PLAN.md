@@ -1947,8 +1947,7 @@ and "Constants and disabled arcs"):
   doesn't reach) is an error, not a delay from 0. `-reference_pin` doesn't add latencies.
 - `set_ideal_latency` counts for data arrivals at its pin on ideal nets. SDC doesn't say
   more: STA's choice.
-- Latch D→Q waits for STA-064: until then paths through an open latch are missing, which
-  STA-062 must say wherever it reports slack in a design with latches.
+- Latch D→Q: §5.8.6.
 
 #### 5.8.4 Checks, relations and required times (STA-062)
 
@@ -2000,9 +1999,6 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- **No wrong numbers:** until STA-064, a mode with data borrowing through a latch gets an error instead of slack. A latch's setup edge is
-  the first closing edge after the launch; which cycle a same-phase latch pair belongs to is
-  STA-064's to settle, and always shows as borrowing until then.
 - Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
   no-change checks (STA-065) are listed in a warning.
 
@@ -2050,18 +2046,29 @@ How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `
 
 #### 5.8.6 Latches and time borrowing (STA-064)
 
-For a positive-level latch, the opening edge is `t_o` (enable rises) and the closing edge
-`t_c` (enable falls), with clock arrivals included:
+What users see is in `COMMANDS.md`, "Latches". SDC leaves three things open; decided:
+data belongs to the first opening strictly after its launch (the only reading that suits
+pulsed latches, and the one for flip-flops); a path stops at a latch and the next starts there;
+slack at a latch is the time left until the latest the data may come.
 
-- Setup check at D against the closing edge: `req(D) = t_c − setup − uncertainty`.
-- Borrowing:
-  - `arr(D) ≤ t_o`: no borrow; Q is launched from the opening edge (enable→Q arc).
-  - `t_o < arr(D) ≤ req(D)`: `borrow = arr(D) − t_o`, limited by `set_max_time_borrow`
-    (default `t_c − t_o − setup`). Q arrival = `arr(D) + delay(D→Q)`. Report lines:
-    "time borrowed from endpoint" (path to D) and "time given to startpoint" (path from Q).
-  - otherwise: a violation at D. Q uses the maximum borrow, so values stay bounded.
-- Loops through latches are solved by fixed-point iteration (at most
-  `latch_max_iterations`, default 10; warn if it doesn't converge).
+How STA-064 builds it:
+- **Edges** (`relations.hpp`, `relate_latch()`): the opening after the launch, the closing after
+  that for setup, and the closing before for hold. `opening_edge()` (`latches.hpp`) finds the clock's edge that
+  opens a latch, also behind a pulse generator, where one edge makes both.
+- **Borrowed starts** are ways to arrive (`Fanin::Kind::borrow`) at the latch's output, beside
+  the enable's launch and with the same tag: clock, opening edge and the exceptions' state from the enable pin. So
+  no tag is added, and the path search and exceptions need nothing new. Of the data there only the worst
+  counts, per data transition. `reference` is the enable's early arrival, `external` the time borrowed.
+- **Order.** Arrivals are first worked out without borrowing, with a place for each tag that
+  borrowing may bring. Then what changes is worked out again in one order that goes through latches too
+  (depth first from the latches' outputs), so latches in a row need one pass. Only loops need more. Times only get later
+  and a latch's closing bounds them; after `latch_max_iterations` passes the outputs in loops that still change take that
+  bound (`latch_unsettled_`), so it always ends, and never too early.
+- **Late data:** the next path starts at most when the latch closes, the clock late. Setup and
+  `set_max_time_borrow` don't count there, so arrivals don't depend on them.
+- **CRPR:** no credit for a path that starts with borrowed time (its launching clock is some earlier
+  path's). A borrowing limit isn't moved by the credit (`Check::most_credit`).
+- **Held open** by a constant: the mode's graph has D→Q as an ordinary arc (`TimingGraph::hold_open()`).
 
 #### 5.8.7 Other checks (STA-065)
 
@@ -2112,8 +2119,6 @@ reconvergence pessimism"):
   when its turn comes `give_back()` works out the arrivals behind it again with the credit in each start.
 - Required times and `Slacks::slack(vertex)` keep the pessimism, as one pin is on paths with
   different credits.
-- `check_latches()` uses arrivals without credit: it may refuse a latch that CRPR shows doesn't borrow
-  (STA-064).
 - SDC says nothing about any of this: the rules in `COMMANDS.md` are STA's choices.
 
 #### 5.8.9 DRV and `check_timing` (STA-068)

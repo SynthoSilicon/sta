@@ -20,11 +20,14 @@
 
 #include <le/extension.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace sta::search
@@ -81,6 +84,20 @@ namespace sta::search
         std::optional<le::StaExceptionId> delay;
         /// @brief Its -ignore_clock_latency: neither clock's latency counts.
         bool no_latency = false;
+        /// @brief Setup at a latch, whose capture edge is the one that closes it:
+        /// when its clock opens it at the earliest, after the launch edge. NaN for
+        /// any other check. Data that comes later borrows from the latch's next paths.
+        double opens = std::numeric_limits<double>::quiet_NaN();
+        /// @brief The set_max_time_borrow there (NaN: none), and by how much it makes
+        /// `required` earlier.
+        double borrow_limit = std::numeric_limits<double>::quiet_NaN();
+        double limited = 0;
+        /// @brief The most `credit` a path can get before that limit counts.
+        double most_credit = std::numeric_limits<double>::infinity();
+
+        bool at_latch() const { return opens == opens; }
+        /// @brief How long after the latch opened the data came; 0 when it waited.
+        double borrowed() const { return at_latch() ? std::max(0.0, arrival - opens) : 0.0; }
 
         double slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
         void add_credit(double more)
@@ -133,7 +150,7 @@ namespace sta::search
         /// @brief `root` is read while it runs (the constraint objects); nothing
         /// is kept from it. Errors: what would make the slack wrong because STA
         /// doesn't time it yet (some derates, set_max_delay and
-        /// set_min_delay, STA-SRC-019; paths through open latches, STA-SRC-020), and an output delay relative to
+        /// set_min_delay, STA-SRC-019), and an output delay relative to
         /// nothing (STA-SRC-014, -015).
         static Result<std::shared_ptr<const Slacks>> run(const le::Root &root, SlackInputs inputs, util::Executor *executor, util::MessageLog *messages);
 
@@ -183,6 +200,7 @@ namespace sta::search
         private:
             const Crpr *crpr_ = nullptr;
             bool late_ = false, same_edge_ = false;
+            double most_ = 0;
             Crpr::Way capture_, launch_;
         };
 
@@ -242,6 +260,11 @@ namespace sta::search
         std::vector<std::vector<Value>> pin_uncertainty_;
         // Sorted by vertex, then in the order they were set.
         std::vector<Output> outputs_;
+        // set_max_time_borrow: on latches' data and enable pins, on those of
+        // the cells it names, and by clock (NaN: none). The first wins.
+        std::unordered_map<graph::VertexId, double> pin_borrow_, cell_borrow_;
+        std::vector<double> clock_borrow_;
+        double borrow_limit(graph::VertexId data, graph::VertexId enable, int clock) const;
         std::vector<Value> required_;
         std::vector<EndpointSlack> endpoints_;
     };

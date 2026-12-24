@@ -5,11 +5,17 @@
 // tagged with the clock edge that launched it and is the time after that
 // edge: add Clock::waveform for an absolute time, as for ClockArrivals.
 //
+// Data that gets to a latch while it is open goes on through it (plan §5.8.6,
+// STA-064): it starts again at the latch, launched by the edge that opens it, but
+// as late as it came.
+//
 // Computed level by level in parallel, the same for any thread count.
 // Immutable once run: share it.
 
 #include "search/clock_arrivals.hpp"
 #include "search/exceptions.hpp"
+#include "search/latches.hpp"
+#include "search/relations.hpp"
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -20,6 +26,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sta::search
@@ -65,6 +72,9 @@ namespace sta::search
             launch, ///< a clock at a register's or latch's clock pin `from`
             clock,  ///< a clock leaving its network at `from`: data from here on
             source, ///< a clock that is data from its source, here, on
+            /// Data that got to a latch while it was open. `edge` is the latch's data
+            /// to output arc, `from` its enable pin: the tag is that of a launch there.
+            borrow,
         };
         Kind kind = Kind::data;
         TagId tag = 0;
@@ -80,8 +90,11 @@ namespace sta::search
         int point = -1;
         double before = 0;
         double delay = 0;
+        /// @brief borrow: the data's transition at the latch's data pin.
+        int data_rf = 0;
         /// @brief Of an input delay's `before`: the latency it is relative to
-        /// and the delay itself. The rest is the port's drive.
+        /// and the delay itself. The rest is the port's drive. borrow: when the
+        /// clock opens the latch at the earliest, and how much later the data came.
         double reference = 0;
         double external = 0;
     };
@@ -93,6 +106,21 @@ namespace sta::search
         /// (timing_report_unconstrained). Always done with a set_max_delay or
         /// set_min_delay, which need no clock.
         bool unconstrained = false;
+        /// @brief clock_lcm_limit.
+        int edge_limit = 1000;
+        /// @brief latch_max_iterations: passes around loops of latches before the
+        /// data still getting later there counts as coming when they close.
+        int latch_passes = 10;
+    };
+
+    /// @brief A launching clock edge against a latch's opening and closing ones.
+    struct LatchPair
+    {
+        /// @brief Not between clocks set_clock_groups keeps apart.
+        bool timed = true;
+        LatchRelation relation;
+        /// @brief Exceptions::between() the launching and the closing edge.
+        std::vector<std::uint32_t> exceptions;
     };
 
     class Arrivals
@@ -130,6 +158,16 @@ namespace sta::search
             return it == ideal_latency_.end() ? nullptr : &it->second;
         }
 
+        /// @brief The enables a latch's data pin is checked against; empty for
+        /// any other pin, and for a latch that a constant holds open.
+        std::span<const LatchEnable> latch_enables(graph::VertexId data) const
+        {
+            const auto it = latch_data_.find(data);
+            return it == latch_data_.end() ? std::span<const LatchEnable>() : it->second;
+        }
+        /// @brief For a tag with a clock that arrives at a latch's data pin.
+        const LatchPair &latch_pair(const Tag &launch, int clock, int opens, int closes) const { return latch_pairs_.at(pair_key(launch, clock, opens, closes)); }
+
         /// @brief Every way to the arrivals at a vertex, in a fixed order: the
         /// arrivals are the worst of them, where at(v) has them (set_sense and
         /// constants take some away). `mm`, `rf`: only early or late arrivals, of one
@@ -153,6 +191,10 @@ namespace sta::search
         // `intern(state)` gives a state's number, or none for one unknown.
         template <typename Intern, typename Fn>
         void each_fanin(graph::VertexId v, Intern intern, Fn fn, int only_mm = -1, int only_rf = -1) const;
+        // Calls give(fanin, before without the clock's latency, the borrowed part of
+        // that) for what gets to `v` through latches while they are open.
+        template <typename Give>
+        void each_borrow(graph::VertexId v, std::span<const int> rfs, Give give) const;
         std::uint32_t find_state(const PathState &state) const;
 
         std::shared_ptr<const ClockArrivals> clocks_;
@@ -174,6 +216,34 @@ namespace sta::search
         std::map<PathState, std::uint32_t> state_numbers_{{PathState{}, 0u}};
         std::unordered_map<graph::VertexId, std::vector<Start>> starts_;
         std::size_t reached_ = 0;
+
+        // A latch's data to output arc that isn't disabled, and an enable of it.
+        struct LatchArc
+        {
+            graph::EdgeId edge;
+            LatchEnable enable;
+        };
+        static std::uint64_t pair_key(const Tag &launch, int clock, int opens, int closes)
+        {
+            return ((static_cast<std::uint64_t>(launch.clock) << 32 | static_cast<std::uint32_t>(clock)) << 3) |
+                   static_cast<std::uint64_t>(4 * launch.edge + 2 * opens + closes);
+        }
+        // By output, and by data pin.
+        std::unordered_map<graph::VertexId, std::vector<LatchArc>> latch_outputs_;
+        std::unordered_map<graph::VertexId, std::vector<LatchEnable>> latch_data_;
+        std::unordered_map<std::uint64_t, LatchPair> latch_pairs_;
+        // Outputs in loops of latches that didn't settle: data that gets there
+        // while the latch is open counts as coming when it closes.
+        std::unordered_set<graph::VertexId> latch_unsettled_;
+        // While the arrivals are worked out: before anything is known at the
+        // latches, and until every tag that may go through them has a place.
+        enum class Borrowing : std::uint8_t
+        {
+            tags,   // each comes at -infinity
+            values, // the same, and what really comes
+            done,
+        };
+        Borrowing borrowing_ = Borrowing::tags;
     };
 
     /// @brief "the input delay on in1, in2", for messages.

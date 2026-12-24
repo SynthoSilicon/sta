@@ -135,12 +135,36 @@ namespace
         EXPECT_NEAR(many.hold, 0, 1e-17);
     }
 
-    TEST(Relations, LatchOpening)
+    TEST(Relations, Latches)
     {
-        // A latch open while the clock is high closes at the falling edge.
+        const auto near = [](const LatchRelation &r, double opening, double setup, double hold, double open_for)
+        {
+            EXPECT_NEAR(r.opening, opening, tiny);
+            EXPECT_NEAR(r.closing.setup, setup, tiny);
+            EXPECT_NEAR(r.closing.hold, hold, tiny);
+            EXPECT_NEAR(r.open_for, open_for, tiny);
+        };
         const EdgeTrain rise{clk10.edges, R, 10}, fall{clk10.edges, F, 10};
-        EXPECT_NEAR(opening_relation(rise, fall, rise, 1000), 0, tiny);  // caught at 5, open since 0
-        EXPECT_NEAR(opening_relation(fall, fall, rise, 1000), 5, tiny);  // caught at 15, open from 10
-        EXPECT_NEAR(opening_relation(rise, rise, fall, 1000), 5, tiny);  // open while low
+        // Open while the clock is high: launched as it opens, data belongs to the next opening.
+        near(relate_latch(rise, rise, fall, 1000), 10, 15, 5, 5);
+        near(relate_latch(fall, rise, fall, 1000), 5, 10, 0, 5);
+        // Open while it is low.
+        near(relate_latch(rise, fall, rise, 1000), 5, 10, 0, 5);
+        near(relate_latch(fall, fall, rise, 1000), 10, 15, 5, 5);
+        // A short pulse.
+        const std::vector<double> pulse{0, 1};
+        near(relate_latch({pulse, R, 10}, {pulse, R, 10}, {pulse, F, 10}, 1000), 10, 11, 1, 1);
+        // Launched while it is open: the next opening too.
+        const std::vector<double> later{2, 7};
+        near(relate_latch({later, R, 10}, rise, fall, 1000), 8, 13, 3, 5);
+        // From a clock twice as fast: launched at 5 for the setup; at 0, it mustn't get
+        // in before the latch closes at 5.
+        const std::vector<double> fast{0, 2.5};
+        near(relate_latch({fast, R, 5}, rise, fall, 1000), 5, 10, 5, 5);
+        // Two pulses of unlike width: the nearest opening, the longest stay open.
+        const std::vector<double> two{0, 1, 4, 7};
+        near(relate_latch(rise, {two, R, 10}, {two, F, 10}, 1000), 4, 7, 1, 3);
+        // One edge that makes both (a pulse generator).
+        near(relate_latch(rise, rise, rise, 1000), 10, 10, 0, 0);
     }
 }

@@ -89,7 +89,8 @@ namespace sta::search
         /// @brief The check, with this path's own arrival.
         Check check;
         /// @brief How the path starts: from an input delay, a register's
-        /// clock pin (points begin at that pin), or a clock used as data.
+        /// clock pin (points begin at that pin), a clock used as data, or a
+        /// latch's data pin, where data came while the latch was open (borrow).
         Fanin::Kind start = Fanin::Kind::start;
         /// @brief From the startpoint to the endpoint.
         std::vector<PathPoint> points;
@@ -106,6 +107,10 @@ namespace sta::search
         /// the delay. The rest of the first arrival is the port's drive.
         double input_reference = 0;
         double input_external = 0;
+        /// @brief How much later than the latch it starts at opened the data
+        /// came there (borrow). The launching clock's way is the early one to the
+        /// latch's enable, which that counts from.
+        double borrowed = 0;
 
         double slack() const { return check.slack(); }
     };

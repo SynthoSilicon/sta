@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,mode_arcs,paths,relations,slacks}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,latches,mode_arcs,paths,relations,slacks}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -33,9 +33,8 @@ launched, kept only when a max or min delay may time it.
 Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Slacks`:
 `required()` beside each arrival, `slack(vertex, mm)`, `endpoints()` and `summary()` per path
 group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
-wrong number, when something STA doesn't apply yet would change it: whoever adds
-borrowing takes it out of `SlackBuilder::check_latches()`, and whoever adds a check takes it out of `report_left_out()`. Edge arithmetic is
-only in `relations.hpp`.
+wrong number, when something STA doesn't apply yet would change it: whoever adds a check takes it out of
+`report_left_out()`. Edge arithmetic is only in `relations.hpp`.
 
 Paths (STA-067): `find_paths(slacks, query)` in `src/search/paths.hpp` lists the worst paths per
 endpoint and path group. It walks back over `Arrivals::for_each_fanin()`: a new way for data to
@@ -65,3 +64,10 @@ path's own check, and `required()` and `slack(vertex)` have none. `endpoints()` 
 `crpr_threshold` and for each group's worst; `find_paths()` always. `path_listing.hpp` works the credit
 out again from whole ways: a change to the rules goes in both. A new input needs a case in
 `crpr_test.cpp`'s `FollowsEachDependency`.
+
+Latches (STA-064, plan §5.8.6): data that comes while a latch is open is a `Fanin::Kind::borrow` start at its
+output, made in `Arrivals::each_borrow()`. `DataBuilder::borrow()` works it out after the plain arrivals, over
+loops too. `latches.hpp` says what opens a latch, `Arrivals::latch_pair()` which edges a check there compares.
+`Check::opens`, `borrowed()` and `limited` are for reports. `path_listing.hpp` finds borrowed starts again in
+`through_latch()`: a change to the rules goes in both. A new input needs a case in `latches_test.cpp`'s
+`FollowsEachDependency`.

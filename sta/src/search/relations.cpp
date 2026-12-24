@@ -85,35 +85,67 @@ namespace sta::search
         }
     }
 
+    namespace
+    {
+        // `setup_of(launch edge, capture steps)` is the setup edge of what is
+        // launched at an edge.
+        template <typename SetupOf>
+        Relation relate_by(const EdgeTrain &launch, const EdgeTrain &capture, int edge_limit, SetupOf setup_of)
+        {
+            Relation out{.setup = std::numeric_limits<double>::infinity(), .hold = -std::numeric_limits<double>::infinity()};
+            out.expanded = each_launch(launch, capture, edge_limit,
+                                       [&](double edge, const Steps &from, const Steps &to)
+                                       {
+                                           const double setup = setup_of(edge, to);
+                                           if (setup - edge < out.setup - from.tolerance)
+                                           {
+                                               out.setup = setup - edge;
+                                               out.setup_launch = edge;
+                                           }
+                                           // The capture edge before the setup edge must not catch this
+                                           // data, nor the setup edge the data launched at or after it.
+                                           if (const double hold = to.before(setup) - edge; hold > out.hold + from.tolerance)
+                                           {
+                                               out.hold = hold;
+                                               out.hold_launch = edge;
+                                           }
+                                           // A launch before the setup edge replaces this one's data
+                                           // there (a fast clock to a slow one): it has its own turn.
+                                           const double next = from.after(edge);
+                                           if (const double hold = setup - next; next > setup - from.tolerance && hold > out.hold + from.tolerance)
+                                           {
+                                               out.hold = hold;
+                                               out.hold_launch = next;
+                                           }
+                                       });
+            return out;
+        }
+    }
+
     Relation relate(const EdgeTrain &launch, const EdgeTrain &capture, const Multicycle &multicycle, int edge_limit)
     {
-        Relation out{.setup = std::numeric_limits<double>::infinity(), .hold = -std::numeric_limits<double>::infinity()};
-        out.expanded = each_launch(launch, capture, edge_limit,
-                                   [&](double edge, const Steps &from, const Steps &to)
-                                   {
-                                       const double setup = to.after(edge);
-                                       if (setup - edge < out.setup - from.tolerance)
-                                       {
-                                           out.setup = setup - edge;
-                                           out.setup_launch = edge;
-                                       }
-                                       // The capture edge before the setup edge must not catch this
-                                       // data, nor the setup edge the data launched at or after it.
-                                       if (const double hold = to.before(setup) - edge; hold > out.hold + from.tolerance)
-                                       {
-                                           out.hold = hold;
-                                           out.hold_launch = edge;
-                                       }
-                                       // A launch before the setup edge replaces this one's data
-                                       // there (a fast clock to a slow one): it has its own turn.
-                                       const double next = from.after(edge);
-                                       if (const double hold = setup - next; next > setup - from.tolerance && hold > out.hold + from.tolerance)
-                                       {
-                                           out.hold = hold;
-                                           out.hold_launch = next;
-                                       }
-                                   });
-        return moved(out, multicycle, launch.period, capture.period);
+        return moved(relate_by(launch, capture, edge_limit, [](double edge, const Steps &to) { return to.after(edge); }), multicycle, launch.period,
+                     capture.period);
+    }
+
+    LatchRelation relate_latch(const EdgeTrain &launch, const EdgeTrain &opening, const EdgeTrain &closing, int edge_limit)
+    {
+        // A pulse generator makes both from one edge.
+        if (opening.edge == closing.edge)
+        {
+            const Relation next = relate(launch, closing, {}, edge_limit);
+            return {.closing = next, .opening = next.setup};
+        }
+        LatchRelation out{.opening = std::numeric_limits<double>::infinity()};
+        out.closing = relate_by(launch, closing, edge_limit,
+                                [&](double edge, const Steps &to)
+                                {
+                                    const double opens = Steps{opening, to.period, to.tolerance}.after(edge), closes = to.after(opens);
+                                    out.opening = std::min(out.opening, opens - edge);
+                                    out.open_for = std::max(out.open_for, closes - opens);
+                                    return closes;
+                                });
+        return out;
     }
 
     Relation moved(const Relation &relation, const Multicycle &m, double launch_period, double capture_period)
@@ -122,15 +154,6 @@ namespace sta::search
         const double later = (m.setup - 1) * (m.setup_start ? launch_period : capture_period);
         out.setup += later;
         out.hold += later - m.hold * (m.hold_end ? capture_period : launch_period);
-        return out;
-    }
-
-    double opening_relation(const EdgeTrain &launch, const EdgeTrain &closing, const EdgeTrain &opening, int edge_limit)
-    {
-        double out = std::numeric_limits<double>::infinity();
-        each_launch(launch, closing, edge_limit,
-                    [&](double edge, const Steps &from, const Steps &to)
-                    { out = std::min(out, Steps{opening, to.period, from.tolerance}.before(to.after(edge)) - edge); });
         return out;
     }
 }

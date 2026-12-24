@@ -23,10 +23,12 @@ le_add_extension(sta
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
         src/search/clock_arrivals.cpp
+        src/search/clock_groups.cpp
         src/search/clock_network.cpp
         src/search/crpr.cpp
         src/search/derates.cpp
         src/search/exceptions.cpp
+        src/search/latches.cpp
         src/search/mode_arcs.cpp
         src/search/point_set.cpp
         src/search/relations.cpp
@@ -68,6 +70,7 @@ le_add_extension(sta
         tests/unit/slacks_test.cpp
         tests/unit/derates_test.cpp
         tests/unit/crpr_test.cpp
+        tests/unit/latches_test.cpp
         tests/unit/paths_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp

@@ -1,7 +1,7 @@
 #include "search/slacks.hpp"
 
 #include "model/path_groups.hpp"
-#include "util/tcl_list.hpp"
+#include "search/clock_groups.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -97,6 +97,9 @@ namespace sta::search
             int edge;
             int point = -1;
             int group;
+            // At a latch, `edge` closes it and this one opens it; else -1.
+            int opening = -1;
+            double opened = 0; // its early arrival at `vertex`
             double arrival;
             double value[2]; // by the data's transition, derated; NaN: no such check
             double derate[2] = {1, 1};
@@ -144,6 +147,8 @@ namespace sta::search
                     out.derate[rf] = clocks.derates().check_factor(arc.instance, mm, rf);
                     out.value[rf] *= out.derate[rf];
                 }
+                const auto enables = type->kind == CheckKind::setup || type->kind == CheckKind::hold ? data.latch_enables(v) : std::span<const LatchEnable>();
+                const bool latch = std::ranges::find(enables, LatchEnable{arc.related, 1 - out.rf}) != enables.end();
                 const auto group_of = [&](int own)
                 {
                     return type->kind == CheckKind::recovery || type->kind == CheckKind::removal ? async_group() : cell.is_clock_gate ? clock_gating_group() : own;
@@ -161,11 +166,15 @@ namespace sta::search
                     out.clock = at.clock;
                     out.point = at.point;
                     out.group = group_of(at.clock);
+                    const ClockPoint &point = network.points(at.clock)[static_cast<std::size_t>(at.point)];
                     for (int edge : {rise, fall})
                     {
                         out.edge = edge;
                         // NaN too for a clock with no waveform.
                         out.arrival = clocks.arrival(at.clock, at.point, clock_mm, edge, out.rf);
+                        out.opening = latch && point.reaches(edge, out.rf) ? opening_edge(point, edge, 1 - out.rf) : -1;
+                        if (out.opening >= 0)
+                            out.opened = clocks.arrival(at.clock, at.point, early, out.opening, 1 - out.rf);
                         if (is_set(out.arrival))
                             fn(out);
                     }
@@ -242,6 +251,14 @@ namespace sta::search
                                  if (tag.no_latency != (no_latency && tag.clock >= 0 && !tag.clock_as_data))
                                      continue;
                                  Relation r = pair.relation;
+                                 double opens = unset;
+                                 if (clocked && c.opening >= 0)
+                                 {
+                                     const LatchPair &latch = in_.arrivals->latch_pair(tag, c.clock, c.opening, c.edge);
+                                     r = latch.relation.closing;
+                                     if (mm == late)
+                                         opens = latch.relation.opening + moved({}, effect.multicycle, period(tag.clock), period(c.clock)).setup + c.opened;
+                                 }
                                  double launch_edge = 0;
                                  if (clocked)
                                  {
@@ -286,7 +303,22 @@ namespace sta::search
                                  // An output delay is the time needed outside: before the edge
                                  // for setup, and (negative for a hold time) for hold.
                                  if (mm == late)
+                                 {
                                      out.required -= out.value + out.uncertainty;
+                                     // A delay instead of the clocks' edges has no limit, and without
+                                     // latencies nothing to compare the opening with.
+                                     if (!no_latency)
+                                         out.opens = opens;
+                                     if (out.at_latch() && !effect.delay)
+                                         out.borrow_limit = borrow_limit(v, c.vertex, c.clock);
+                                     if (is_set(out.borrow_limit))
+                                     {
+                                         const double limit = out.opens + out.borrow_limit;
+                                         out.limited = std::max(0.0, out.required - limit);
+                                         out.most_credit = std::max(0.0, limit - out.required);
+                                         out.required -= out.limited;
+                                     }
+                                 }
                                  else
                                      out.required += (c.kind == CheckKind::output ? -out.value : out.value) + out.uncertainty;
                                  fn(i, out);
@@ -311,8 +343,7 @@ namespace sta::search
             if (auto read = read_outputs(); !read)
                 return read;
             make_pairs();
-            if (auto latches = check_latches(); !latches)
-                return latches;
+            read_borrow_limits();
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
                 need_pairs(v);
             report_unexpanded();
@@ -334,8 +365,7 @@ namespace sta::search
         const netlist::FlatNetlist &n_;
         const sdc::CompiledSdc &sdc_;
 
-        // By [clock][clock]: set_clock_groups keeps them apart.
-        std::vector<std::uint8_t> apart_;
+        ClocksApart apart_;
         // -cycle and -duty_cycle, by clock.
         std::vector<std::pair<double, double>> jitter_;
         struct Between
@@ -438,50 +468,17 @@ namespace sta::search
             return {};
         }
 
-        std::vector<int> indices(const std::vector<std::string> &names) const
-        {
-            std::vector<int> out;
-            for (const std::string &name : names)
-                if (const int c = network_.clock(name); c >= 0)
-                    out.push_back(c);
-            return out;
-        }
+        std::vector<int> indices(const std::vector<std::string> &names) const { return clock_indices(network_, names); }
 
         void make_pairs()
         {
             const std::size_t n = count();
             out_.pair_of_.assign(4 * (n + 1) * (n + 1), graph::none);
-            apart_.assign(n * n, 0);
+            apart_ = ClocksApart(root_, network_);
             jitter_.assign(n, {0, 0});
             out_.clock_uncertainty_.assign(n, {{{unset, unset}, {unset, unset}}});
             out_.pin_uncertainty_.resize(n);
 
-            each(le::ChangeKlass::StaClockGroups, [&](auto i, auto g) { return root_.get_sta_clock_groups(le::StaClockGroupsId{i, g}); },
-                 [&](const sdc::CompiledConstraint &, const le::StaClockGroupsData &d)
-                 {
-                     if (d.allow_paths)
-                         return;
-                     std::vector<std::vector<int>> groups;
-                     for (const std::string &text : d.groups)
-                         if (const auto names = util::split_tcl_list(text))
-                             groups.push_back(indices(*names));
-                     if (d.groups.size() == 1 && groups.size() == 1)
-                     {
-                         // Alone, against every other clock.
-                         std::vector<int> rest;
-                         for (int c = 0; c < static_cast<int>(n); ++c)
-                             if (std::ranges::find(groups[0], c) == groups[0].end())
-                                 rest.push_back(c);
-                         groups.push_back(std::move(rest));
-                     }
-                     for (std::size_t a = 0; a < groups.size(); ++a)
-                         for (std::size_t b = 0; b < groups.size(); ++b)
-                             if (a != b)
-                                 for (int x : groups[a])
-                                     for (int y : groups[b])
-                                         if (x != y)
-                                             apart_[static_cast<std::size_t>(x) * n + static_cast<std::size_t>(y)] = 1;
-                 });
             each(le::ChangeKlass::StaClockJitter, [&](auto i, auto g) { return root_.get_sta_clock_jitter(le::StaClockJitterId{i, g}); },
                  [&](const sdc::CompiledConstraint &c, const le::StaClockJitterData &d)
                  {
@@ -580,7 +577,7 @@ namespace sta::search
                 return out_.pairs_[at].timed;
             at = static_cast<std::uint32_t>(out_.pairs_.size());
             Slacks::Pair &pair = out_.pairs_.emplace_back();
-            pair.timed = from < 0 || to < 0 || !apart_[static_cast<std::size_t>(from) * count() + static_cast<std::size_t>(to)];
+            pair.timed = from < 0 || to < 0 || !apart_(from, to);
             if (!pair.timed)
                 return false;
             pair.exceptions = data_.exceptions().between(from, from_edge, to, to_edge);
@@ -640,115 +637,75 @@ namespace sta::search
                                    listed(names), out_.in_.edge_limit));
         }
 
-        // A latch passes data on while it is open (STA-064 times that). Until
-        // then slack is only right when data waits for the latch to open.
-        Result<void> check_latches()
+        // set_max_time_borrow. A later command wins on the same object.
+        void read_borrow_limits()
         {
-            std::vector<std::string> open;
+            out_.clock_borrow_.assign(count(), unset);
+            std::vector<std::string> ignored;
+            each(le::ChangeKlass::StaMaxTimeBorrow, [&](auto i, auto g) { return root_.get_sta_max_time_borrow(le::StaMaxTimeBorrowId{i, g}); },
+                 [&](const sdc::CompiledConstraint &c, const le::StaMaxTimeBorrowData &d)
+                 {
+                     if (c.targets.unresolved)
+                         report("STA-SRC-011", util::Severity::warning,
+                                std::format("the borrowing limit on {}: some of its objects are no longer in the design", listed(d.objects)));
+                     for (int k : clock_indices(network_, c.targets.clocks))
+                         out_.clock_borrow_[static_cast<std::size_t>(k)] = d.value;
+                     for (Index pin : c.targets.pins)
+                         if (!limit_at(pin, d.value, out_.pin_borrow_))
+                             ignored.push_back(n_.pin_name(pin));
+                     for (Index i : c.targets.instances)
+                     {
+                         const netlist::FlatInstance &instance = n_.instances()[i];
+                         bool latch = false;
+                         for (Index pin = instance.first_pin; pin < instance.first_pin + instance.pin_count; ++pin)
+                             latch |= limit_at(pin, d.value, out_.cell_borrow_);
+                         if (!latch)
+                             ignored.push_back(instance.name);
+                     }
+                 });
+            if (!ignored.empty())
+                report("STA-SRC-029", util::Severity::warning,
+                       std::format("set_max_time_borrow is ignored on what isn't a latch that opens and closes, or its data or enable pin: {}", listed(ignored)));
+        }
+
+        // Whether `pin` is a latch's data or enable pin.
+        bool limit_at(Index pin, double value, std::unordered_map<VertexId, double> &limits)
+        {
+            const VertexId v = graph_.vertex(pin, false);
+            if (data_.latch_enables(v).empty() && !latch_enable_pins().contains(v))
+                return false;
+            limits[v] = value;
+            return true;
+        }
+        std::optional<std::unordered_set<VertexId>> enable_pins_;
+        const std::unordered_set<VertexId> &latch_enable_pins()
+        {
+            if (!enable_pins_)
+            {
+                enable_pins_.emplace();
+                for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+                    for (const LatchEnable &enable : data_.latch_enables(v))
+                        enable_pins_->insert(enable.pin);
+            }
+            return *enable_pins_;
+        }
+
+        // Latches whose enable has neither a clock nor a constant: nothing times them.
+        void count_clockless_latches()
+        {
             for (EdgeId e = 0; e < graph_.edges().size(); ++e)
             {
                 const graph::Edge &edge = graph_.edges()[e];
                 if (edge.removed || !edge.latch_d_q || network_.arcs_ptr()->disabled(e) ||
                     std::ranges::none_of(data_.at(edge.from), [](const Arrival &a) { return Arrivals::tag(a.tag).clock >= 0; }))
                     continue;
-                bool clocked = false, passes = false, closed = false;
-                graph_.for_each_in(edge.to,
-                                   [&](EdgeId enable)
-                                   {
-                                       if (enable == e || clock_edge(graph_, enable) != ClockEdge::sequential)
-                                           return;
-                                       const delaycalc::Transitions t = clock_transitions(graph_, graph_.edges()[enable]);
-                                       const int opening = t.has[rise][rise] || t.has[rise][fall] ? rise : fall;
-                                       const VertexId pin = graph_.edges()[enable].from;
-                                       if (const auto constant = network_.arcs_ptr()->value(pin))
-                                       {
-                                           (*constant == (opening == rise) ? passes : closed) = true;
-                                           return;
-                                       }
-                                       for (const ClockNetwork::At &at : network_.at(pin))
-                                       {
-                                           if (!clock(at.clock).valid)
-                                               continue;
-                                           clocked = true;
-                                           passes = passes || (out_.in_.setup && borrows(e, at, opening));
-                                       }
-                                   });
-                if (passes)
-                    open.push_back(pin_name(edge.from));
-                else
-                    clockless_latches_ += !clocked && !closed;
+                clockless_latches_ += std::ranges::none_of(latch_enables(graph_, e),
+                                                           [&](const LatchEnable &enable)
+                                                           {
+                                                               return network_.arcs_ptr()->value(enable.pin) ||
+                                                                      std::ranges::any_of(network_.at(enable.pin), [&](const auto &at) { return clock(at.clock).valid; });
+                                                           });
             }
-            if (open.empty())
-                return {};
-            std::ranges::sort(open);
-            const auto rest = std::ranges::unique(open);
-            open.erase(rest.begin(), rest.end());
-            return fail("STA-SRC-020", std::format("slack isn't worked out: data goes on through {} latch(es) while they are open, which STA doesn't time yet: {}",
-                                                   open.size(), listed(open)));
-        }
-
-        // Whether data gets through an open latch later than the latch's opening
-        // would launch it.
-        bool borrows(EdgeId e, const ClockNetwork::At &at, int opening)
-        {
-            const graph::Edge &edge = graph_.edges()[e];
-            const ClockPoint &point = network_.points(at.clock)[static_cast<std::size_t>(at.point)];
-            const Cases *ideal = data_.ideal_latency(edge.to);
-            const Clock &c = clock(at.clock);
-            // The output when the enable opens it, whatever exceptions say of it.
-            auto launched = [&](int opens, int o)
-            {
-                double worst = unset;
-                graph_.for_each_in(edge.to,
-                                   [&](EdgeId enable)
-                                   {
-                                       if (graph_.edges()[enable].from != point.vertex || network_.edge_kind(enable) != ClockEdge::sequential)
-                                           return;
-                                       const double t = clocks_.arrival(at.clock, at.point, late, opens, opening) + clocks_.data_delay(enable, late, opening, o) +
-                                                        (ideal ? (*ideal)[late][o] : 0.0);
-                                       if (is_set(t) && !(worst >= t))
-                                           worst = t;
-                                   });
-                return worst;
-            };
-            for (const Arrival &a : data_.at(edge.from))
-            {
-                const Tag tag = Arrivals::tag(a.tag);
-                if (tag.clock < 0 || tag.no_latency)
-                    continue;
-                for (int closes : {rise, fall})
-                {
-                    if (!point.reaches(closes, 1 - opening) || !need(tag.clock, tag.edge, at.clock, closes))
-                        continue;
-                    for (int opens : {rise, fall})
-                    {
-                        // One edge makes both only through a pulse generator.
-                        if (!point.reaches(opens, opening) || (opens == closes && point.reaches(1 - closes, opening)))
-                            continue;
-                        const EdgeTrain from = train(clock(tag.clock), tag.edge);
-                        const double opened = opens == closes ? relate(from, train(c, closes), {}, out_.in_.edge_limit).setup
-                                                              : opening_relation(from, train(c, closes), train(c, opens), out_.in_.edge_limit);
-                        for (int i : {rise, fall})
-                        {
-                            // A multicycle gives the data other edges.
-                            double later = 0;
-                            if (const Exceptions &exceptions = data_.exceptions(); !exceptions.empty())
-                            {
-                                const auto &between = out_.pairs_[out_.pair_of_[out_.pair_index(tag.clock, tag.edge, at.clock, closes)]].exceptions;
-                                const Effect effect = exceptions.effect(data_.state(a.tag), between, tag.clock, tag.edge, at.clock, closes, edge.from, i, late);
-                                later = moved({}, effect.multicycle, clock(tag.clock).period, c.period).setup;
-                            }
-                            for (int o : {rise, fall})
-                            {
-                                const double through = a.v[late][i] + clocks_.data_delay(e, late, i, o) + (ideal ? (*ideal)[late][o] : 0.0) - opened - later;
-                                if (is_set(through) && !(through <= launched(opens, o)))
-                                    return true;
-                            }
-                        }
-                    }
-                }
-            }
-            return false;
         }
 
         void propagate(util::Executor *executor)
@@ -819,6 +776,7 @@ namespace sta::search
 
         void report_left_out()
         {
+            count_clockless_latches();
             auto constraints = [&](le::ChangeKlass klass, std::string_view name)
             {
                 if (const std::size_t n = sdc_.of(klass).size())
@@ -917,7 +875,7 @@ namespace sta::search
                 std::uint32_t capture;
                 bool operator>(const Entry &o) const { return std::tie(slack, capture, arrival) > std::tie(o.slack, o.capture, o.arrival); }
             };
-            using Key = std::tuple<int, int, VertexId, int, bool>;
+            using Key = std::tuple<int, int, VertexId, int, bool, double>;
             std::vector<std::pair<Key, Slacks::Credits>> captures;
             std::priority_queue<Entry, std::vector<Entry>, std::greater<>> next;
             double worst = std::numeric_limits<double>::infinity();
@@ -928,7 +886,7 @@ namespace sta::search
                             {
                                 if (c.mm != e.mm || c.group != e.group)
                                     return;
-                                const Key key{c.clock, c.clock_edge, c.no_latency ? graph::none : c.clock_vertex, c.clock_rf, c.same_edge};
+                                const Key key{c.clock, c.clock_edge, c.no_latency ? graph::none : c.clock_vertex, c.clock_rf, c.same_edge, c.most_credit};
                                 auto it = std::ranges::find(captures, key, &std::pair<Key, Slacks::Credits>::first);
                                 if (it == captures.end())
                                     it = captures.emplace(it, key, Slacks::Credits(out_, c));
@@ -978,11 +936,12 @@ namespace sta::search
     Slacks::Credits::Credits(const Slacks &slacks, const Check &check)
     {
         // Only between two clock pins, and not where their latency doesn't count.
-        if (!slacks.crpr_ || check.clock < 0 || check.clock_vertex == graph::none || check.no_latency)
+        if (!slacks.crpr_ || check.clock < 0 || check.clock_vertex == graph::none || check.no_latency || check.most_credit <= 0)
             return;
         crpr_ = slacks.crpr_.get();
         late_ = check.mm == late;
         same_edge_ = check.same_edge;
+        most_ = check.most_credit;
         const int point = slacks.arrivals().clocks().network().point(check.clock, check.clock_vertex);
         crpr_->way({check.clock, point, check.clock_edge, check.clock_rf}, 1 - check.mm, capture_);
     }
@@ -993,7 +952,21 @@ namespace sta::search
             return 0;
         const Tag tag = Arrivals::tag(start.tag);
         crpr_->way({tag.clock, start.point, tag.edge, start.from_rf}, start.mm, launch_);
-        return late_ ? crpr_->credit(launch_, capture_, same_edge_) : crpr_->credit(capture_, launch_, same_edge_);
+        return std::min(most_, late_ ? crpr_->credit(launch_, capture_, same_edge_) : crpr_->credit(capture_, launch_, same_edge_));
+    }
+
+    double Slacks::borrow_limit(VertexId data, VertexId enable, int clock) const
+    {
+        for (const auto *limits : {&pin_borrow_, &cell_borrow_})
+        {
+            double out = unset;
+            for (VertexId v : {data, enable})
+                if (const auto it = limits->find(v); it != limits->end())
+                    tighten(out, it->second, late);
+            if (is_set(out))
+                return out;
+        }
+        return clock_borrow_[static_cast<std::size_t>(clock)];
     }
 
     double Slacks::slack(VertexId v, int mm, int rf) const

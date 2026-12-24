@@ -695,23 +695,10 @@ TEST(Slacks, Latches)
     expect_near(worst(*s, "la/D", early).relation, 0);
     // lb, launched as la opens at 2, closes at 6.
     expect_near(worst(*s, "lb/D", late).relation, 4 * ns);
-    // At 0.2 a cycle the data gets to la after it opened, and goes on through it.
-    f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]"});
-    const std::string text = f.refused();
-    EXPECT_TRUE(text.starts_with("STA-SRC-020") && text.contains("la/D")) << text;
-    // Hold alone is right: data through an open latch only comes later.
-    {
-        le::ext::WriteView view = f.session.write("hold only");
-        ASSERT_TRUE(view.update_sta_scenario(f.scenario, {.setup = false}));
-    }
-    EXPECT_EQ(f.refused(), "");
-    f.undo();
-    f.undo();
-    EXPECT_EQ(f.refused(), "");
 }
 
-// From a flop to a latch: held up half a cycle by one on the other phase; through
-// one that is open at once.
+// From a flop to a latch: held up half a cycle by one on the other phase, and for
+// one that opens as the flop launches a whole cycle.
 TEST(Slacks, LatchAfterAFlop)
 {
     auto design = [](const char *name, const char *enable)
@@ -740,7 +727,10 @@ endmodule
 
     Timed same("same_phase", design("same_phase", "clk"));
     same.sdc({clock5});
-    EXPECT_TRUE(same.refused().starts_with("STA-SRC-020")) << same.refused();
+    const auto t = same.slacks();
+    ASSERT_TRUE(t);
+    expect_near(worst(*t, "l/D", late).relation, 7.5 * ns);
+    expect_near(worst(*t, "l/D", early).relation, 2.5 * ns);
 }
 
 TEST(Slacks, LatchesHeldOpenOrWithoutAClock)
@@ -759,7 +749,8 @@ endmodule
     f.slacks();
     EXPECT_TRUE(f.message("STA-SRC-022").contains("latches no clock gets to (1)"));
     f.sdc({"set_case_analysis 1 [get_ports en]"});
-    EXPECT_TRUE(f.refused().starts_with("STA-SRC-020")) << f.refused();
+    EXPECT_EQ(f.refused(), "");
+    EXPECT_EQ(f.message("STA-SRC-022"), "");
     f.sdc({"set_case_analysis 0 [get_ports en]"});
     EXPECT_EQ(f.refused(), "");
     EXPECT_EQ(f.message("STA-SRC-022"), "");
