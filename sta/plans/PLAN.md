@@ -84,8 +84,8 @@ an issue in §9.
 | R14 | LE features where needed | §6 | LE-1 … LE-10 | |
 | R15 | (Follow-up request) As many STA objects as possible in the database, so users script them with LE's generic commands (`get_properties $path .points`, `-filter`, `report_properties`) | §3.5 | LE-4 … LE-10, STA-006, and each issue that adds a class | |
 
-"Incremental delay" is covered both ways it is used in STA: the per-point **Incr**
-column of a path report, broken down into its components (§5.13.2), and **annotated
+"Incremental delay" is covered both ways it is used in STA: the cell and wire delay
+of each row of a path report (§5.13.2), and **annotated
 incremental delays** (`create_sta_annotated_delay -incremental`, §5.7.8).
 
 "Any more you can think of": besides the listed components, the plan includes clock
@@ -240,7 +240,7 @@ sta/
     variation/          derates, AOCV, POCV/LVF, moments, PBA
     si/                 coupling, timing windows, victim solver, delta delay, glitch
     incremental/        change tracker, invalidation
-    report/             formatter and each report
+    report/             tables, and each report
     spice/              subckt reader, dialects, sensitization, decks, runner, correlation
     engine/             engine (owns everything), update pipeline, options
     api/                implementation of include/sta/*.hpp
@@ -460,7 +460,7 @@ netlists, command, options, step, criteria) with child lists `models`
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaSnapshot` | root | `command` (the `sta_update_timing` line that made it), `timing_version`, `scenarios`, the path selection used (`max_paths`, `nworst`, `delay_type`, `groups`, `from`/`through`/`to`, `slack_lesser_than`, `pba_mode`), `keep` (exempt from retention); child lists `summaries`, `paths`, `violations`, `noise_results`. Computed: `stale` |
+| `StaSnapshot` | root | `command` (the `sta_update_timing` line that made it), `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `from`/`through`/`to`, `slack_below`, `pba`), `keep` (exempt from retention); child lists `summaries`, `paths`, `violations`, `noise_results`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `wns`, `tns`, `violating_endpoints`, `endpoints` (one per scenario, path group and delay type) |
 | `StaTimingPath` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `check_type` (setup, hold, recovery, removal, clock-gating, data check, max/min delay, output, unconstrained), `startpoint`, `endpoint` (occurrence pin or port), `launch_clock`, `capture_clock`, edges and edge times, `arrival`, `required`, `slack`, `crpr`, `uncertainty`, `check_value`, `borrowed`, `exception` (StaException), `mean`, `sigma`, `pba`; child lists `points`, `launch_clock_points`, `capture_clock_points`. Computed: `stale` |
 | `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (LibertyArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (as `.sta_rc_source`: `parasitics:<source>` or `none`); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
@@ -498,7 +498,7 @@ prefix); names on STA's own classes don't.
 #### 3.5.4 What users can write
 
 ```tcl
-sta_update_timing -check max -count 10      ;# compute, then write a snapshot
+sta_update_timing -check setup -count 10             ;# compute, then write a snapshot
 foreach path [get_sta_timing_paths] {
     puts "[get_properties $path .endpoint] slack [get_properties $path .slack]"
     foreach point [get_properties $path .points] {
@@ -508,7 +508,7 @@ foreach path [get_sta_timing_paths] {
 }
 get_sta_timing_paths -filter {.slack < 0}
 get_properties [get_sta_summaries -filter {.wns < 0}] {.scenario .path_group .wns .tns}
-sta_paths -paths [get_sta_timing_paths -filter {.check_type == hold}]
+sta_paths -stored [get_sta_timing_paths -filter {.check_type == hold}]
 get_pins -of [get_instances **] -filter {.sta_max_slack < -0.1}
 get_properties [get_liberty_cells slow/NAND2_X1] .pins.capacitance
 update_sta_clock [get_sta_clocks CLK] -period 1.2    ;# then: undo
@@ -2034,7 +2034,9 @@ How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `
   With a delay in the mode, inputs without an input delay start at 0 and checks or output ports without a clock
   are endpoints with clock -1, in `auto_default`, for the paths a delay matches.
 - **`set_clock_groups`** wins over every exception, a delay included.
-- **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too.
+- **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too. STA's three
+  names (`model/path_groups.hpp`) are refused for clocks and groups, when they are made and
+  again at timing, for older files: groups are found by name.
 - **Hierarchy:** a hierarchical pin in `-through` stands for the loads on its other side; a hierarchical cell in
   `-from`/`-to` for the leaf cells in it.
 - **`-from` a register's or latch's output** (provisional) means the
@@ -2120,9 +2122,9 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
     path spawns deviations at vertices before its last deviation (Eppstein-style).
   - Tags are followed: a deviation must keep the endpoint's tag reachable (same clock
     edge and exception state).
-- Queries: `-from/-through/-to` (pins, clocks, with rf), `-group`, `-count`,
-  `-per_endpoint` (per endpoint), `-distinct_routes`, `-slack_below/-above`,
-  scenarios, `-check max|min|min_max`.
+- Queries: `-from/-through/-to` (pins, clocks, with rf), path groups, how many
+  in all and per endpoint, distinct routes only, slack below and above a limit,
+  scenarios, setup or hold.
 - `TimingPath` = points (pin, rf, arrival, incr, slew, cap, fanout, derate, delta,
   mean/sigma, annotated flags) + launch/capture clock data + CRPR + uncertainty + check
   value + required + slack + scenario + GBA/PBA flag. This is the engine's form, used by
@@ -2136,13 +2138,13 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   - `-from` and `-through` need their own bounds: one pass over the design keeps the worst
     arrival per tag among the paths that match `-from` and have met the first k `-through`
     sets (met greedily, so a path has one k at each pin; one pin may meet several). `-to` and
-    `-group` only choose checks.
+    the path groups only choose checks.
   - `-from` matches a register's clock pin, an input, a clock's port when the clock is
     used as data, or the launching clock's edge; `-to` the endpoint or the capturing clock's edge.
   - `-distinct_routes` and `-slack_above` skip paths, which can be many: an endpoint is
     given up on after 10000, with a warning (STA-SRC-026).
   - Clock ways stop at the clock's own source: through a generated clock's master is for
-    STA-070 (`with_master_clocks`). Derate, delta, sigma and CRPR fields come with
+    STA-070 (`-with_master_clocks`). Derate, delta, sigma and CRPR fields come with
     the issues that compute them, unconstrained paths with STA-071.
 - **`sta_update_timing`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
@@ -2150,10 +2152,10 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
 
   ```
   sta_update_timing ?-full? ?-scenarios list? ?-no_paths?
-      ?-count n? ?-per_endpoint n? ?-check max|min|min_max? ?-group names?
+      ?-count n? ?-per_endpoint n? ?-check setup|hold|both? ?-in_group names?
       ?-from|-rise_from|-fall_from objs? ?-through|-rise_through|-fall_through objs?...
       ?-to|-rise_to|-fall_to objs? ?-slack_below v? ?-distinct_routes?
-      ?-pba_mode none|path|exhaustive? ?-delay_calculation? ?-max_violations n? ?-keep?
+      ?-pba none|path|exhaustive? ?-delay_calculation? ?-max_violations n? ?-keep?
   ```
 
   The snapshot holds: a `StaSummary` per active scenario, path group and delay type;
@@ -2166,7 +2168,7 @@ For a positive-level latch, the opening edge is `t_o` (enable rises) and the clo
   (`path_max_paths 10`, `path_nworst 1`, `path_delay_type min_max`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
 - `sta_paths` enumerates from the engine with its own options (§5.13.2), first
-  bringing timing up to date if anything changed. `-paths [get_sta_timing_paths …]`
+  bringing timing up to date if anything changed. `-stored [get_sta_timing_paths …]`
   prints path objects instead, from their stored values (marked stale when they are).
   Reports never write objects.
 
@@ -2329,8 +2331,8 @@ derates"):
   refinement.
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
-- Deltas are applied to net arcs (with `-dynamic` derates). The **Delta column** in
-  `report_paths` shows them; `sta_report_si_bottleneck` ranks nets by delta;
+- Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
+  `sta_paths` shows them; `sta_report_si_bottleneck` ranks nets by delta;
   `sta_report_delay_calculation -si` shows the aggressors, alignment and pulses.
 
 #### 5.10.4 Glitch analysis (STA-123)
@@ -2348,7 +2350,7 @@ derates"):
 - **Scope:** every receiver by default; `-endpoints_only` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
   through cells with CCSN `propagated_noise` tables is RES-02.
-- `sta_report_noise ?-all_violators? ?-per_endpoint n? ?-verbose?` reports net, receiver, type,
+- `sta_report_noise ?-all_violators? ?-count n? ?-verbose?` reports net, receiver, type,
   height, width, threshold, slack, top aggressors and their contributions.
   For scripts, `sta_update_timing` stores the same results for noise violations as
   `StaNoiseResult` objects with `StaAggressor` children in its snapshot.
@@ -2603,81 +2605,49 @@ required and slack, in every scenario) must equal a from-scratch run bit for bit
 
 #### 5.13.1 Framework (STA-070)
 
-- A `report::Formatter`: columns with widths, alignment and units; `significant_digits`
-  (default 3); `-wide`; long names wrap to their own line unless `-wide`. Output
+- `report::Table`: sections with the same columns, `significant_digits` (default 3), and names in
+  the last column, so long ones never move the numbers or need wrapping. Output
   goes to the console, or `-file f ?-append?`.
-- Header block for every report: report name, design, scenarios, STA version, date,
-  options that affect it.
+- Every report starts with the command as given, the design, scenarios and units, and STA's
+  version and the date, a line each.
+- Reports have layouts, words and option names of our own, not another tool's.
 
 #### 5.13.2 `sta_paths`
 
 Options: `-from/-rise_from/-fall_from`, `-through/-rise_through/-fall_through`
-(repeatable), `-to/-rise_to/-fall_to`, `-check max|min|min_max`, `-group`,
-`-count`, `-per_endpoint`, `-distinct_routes`, `-layout full|with_clocks|with_master_clocks|end|summary|short`,
-`-split_nets`, `-split_nets`, `-columns`, `-capacitance`, `-columns`,
-`-columns`, `-columns`, `-digits`, `-split_by`, `-split_by`, `-scenarios`,
-`-slack_below`, `-slack_above`, `-pba_mode`, `-wide`, `-file`,
-`-append`, `-paths $paths` (path objects, e.g. `[get_sta_timing_paths -filter {.slack < 0}]`).
+(repeatable), `-to/-rise_to/-fall_to`, `-check setup|hold|both`, `-in_group`, `-scenarios`,
+`-count`, `-per_endpoint`, `-distinct_routes`, `-slack_below`, `-slack_above`,
+`-split_by {group scenario}`, `-with_clocks`, `-with_master_clocks`, `-split_nets`,
+`-columns {slew load derate}`, `-list`, `-digits`, `-file`, `-append`.
 
-```
-****************************************
-Report : timing -layout with_clocks -check max -count 1
-Design : top          Scenario : func_ss0p72v125c
-****************************************
-Start: u_reg1 (rising edge-triggered flip-flop clocked by CLK)
-Endpoint:   u_reg5 (rising edge-triggered flip-flop clocked by CLK)
-Group: CLK       Check: max (GBA)
+`COMMANDS.md` shows a path. Its parts, in order:
 
-Point                                Fanout   Cap    Trans   Derate  Delta    Incr     Path
---------------------------------------------------------------------------------------------
-clock CLK (rise edge)                                                         0.000    0.000
-clock source latency                                                          0.050    0.050
-clk (in)                                              0.020                   0.000    0.050 r
-u_ckbuf/Z (CKBUF_X4)                       4  0.012   0.035   1.080          0.081    0.131 r
-u_reg1/CK (DFF_X1)                                    0.036   1.050  0.002   0.006 &  0.137 r
-u_reg1/Q (DFF_X1)                          3  0.004   0.052   1.080          0.118    0.255 f
-u_and1/A1 (AND2_X1)                                   0.055   1.050  0.004   0.007 &  0.262 f
-u_and1/ZN (AND2_X1)                        1  0.002   0.031   1.080          0.064    0.326 f
-u_reg5/D (DFF_X1)                                     0.031   1.050  0.000   0.002 &  0.328 f
-data path                                                                      0.328
+- What the path is: start, end, clocks, check, slack, scenario, group, status.
+- The data path, whose total starts at zero: a row per cell, with the cell's and the wire's
+  delay in columns of their own. `-split_nets` gives each net a row.
+- With `-with_clocks`, the start and the end clock path. Cells of both are marked `shared`.
+- The slack, as signed amounts that add up to it: the time between the clock edges, the data path,
+  input and output delays, clock skew, uncertainty and the check.
 
-clock CLK (rise edge)                                                         1.000    1.000
-clock source latency                                                          0.050    1.050
-clk (in)                                              0.020                   0.000    1.050 r
-u_ckbuf/Z (CKBUF_X4)                       4  0.012   0.035   0.950          0.071    1.121 r
-u_reg5/CK (DFF_X1)                                    0.036   0.950          0.005 &  1.126 r
-clock reconvergence pessimism                                                 0.010    1.136
-clock uncertainty                                                            -0.050    1.086
-setup time                                                   1.000   -0.031    1.055
-required time                                                                     1.055
---------------------------------------------------------------------------------------------
-required time                                                                     1.055
-data path                                                                     -0.328
---------------------------------------------------------------------------------------------
-slack: pass                                                                            0.727
-```
+Rules:
 
-- **Markers:** `r`/`f` edge; `&` the net has `NetParasitics`; `*`
-  annotated delay; `H` hierarchical boundary (with `-split_nets`).
-- **The Incr column is broken down** by the optional columns: `Derate` (factor),
-  `Delta` (SI), `Mean`/`Sigma` (POCV), and annotated increments. The invariant
-  `Incr = base × derate + increment + delta` (or μ for POCV) is tested.
-- POCV adds "statistical adjustment" and n-sigma slack lines. Latches add "time
-  borrowed from endpoint" / "time given to startpoint" lines. Max/min delay paths show
-  "max_delay" and the `-ignore_clock_latency` effect.
-- `-layout summary` and `end` give one line per path or endpoint.
+- **Everything adds up**, and is tested: each total is the one before plus the row's delays,
+  and the slack's lines give the slack.
+- Delays include their derates. A row that shows a derate has one delay, so the
+  derate column splits the nets.
+- What later issues add follows this: crosstalk deltas, annotated delays and POCV means and sigmas
+  as columns or properties, and corrections to the slack (time borrowed, statistical
+  adjustment) as lines of it.
+- `-list` gives one line per path.
 
-**How STA-070 builds it** (`src/report/`): `formatter.hpp` has the header, columns and
-number format every report uses; `timing.hpp` prints `search::find_paths()`' paths. Until
-their issues, `-columns`, `-columns`, `-pba_mode` and `-paths` are errors
-(`STA-RPT-002`), never ignored, and there is no `*` or `H` marker or Delta column. A
-sub-column's part of the invariant is tested by the issue that adds it; STA-070 tests that
-the increments add up to the arrival and required times. Unconstrained paths come with
+**How STA-070 builds it** (`src/report/`): `table.hpp` has the tables and
+number format every report uses; `paths.hpp` prints `search::find_paths()`' paths.
+Unconstrained paths come with
 STA-071. Units are the mode's `set_units` where it chose other than the defaults, else the
 session's: Layout Engine has units of its own that `set_units` doesn't change.
 `-count` defaults to `-per_endpoint`, and both count in each
 list. There is one, over all scenarios and path groups and ordered by slack, unless
-`-split_by` or `-split_by` splits it (decided in review; other timers list per group).
+`-split_by` splits it (decided in review).
 
 #### 5.13.3 Other reports (STA-071)
 
@@ -3737,7 +3707,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-067 · Path enumeration** · M6 · area:search · depends STA-062
 - Scope: §5.8.10 (the engine's `TimingPath`; database objects are STA-069).
 - Acceptance: on small designs, the k-worst list equals brute-force enumeration; filters;
-  `-distinct_routes`; deterministic order.
+  distinct routes; deterministic order.
 
 **STA-068 · DRV checks and `check_timing`** · M6 · area:search · depends STA-062
 - Scope: §5.8.9.
@@ -3747,8 +3717,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-070 · Report framework and `sta_paths`** · M7 · area:reports · depends STA-062, STA-067
 - Scope: §5.13.1–5.13.2.
-- Acceptance: golden reports for every `-layout` and optional column; the Incr
-  invariant test; `-file/-append`; units follow `set_units`.
+- Acceptance: reference reports for every option and column; a test that the
+  amounts add up; `-file/-append`; units follow `set_units`.
 
 **STA-071 · Constraint, QoR, clock and diagnostic reports** · M7 · area:reports · depends STA-070, STA-068
 - Scope: §5.13.3 (variation, SI, MV reports are added by their issues), and unconstrained
@@ -3758,7 +3728,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-069 · `sta_update_timing` snapshots: summaries, timing paths and points** · M7 · area:reports, area:api · depends STA-070, STA-006
 - Scope: the result classes `StaSnapshot`, `StaSummary`, `StaTimingPath`,
   `StaTimingPoint` (§3.5.2); the snapshot-writing options of `sta_update_timing`
-  (§5.8.10) and their `StaAnalysis` defaults; `sta_paths -paths`; retention
+  (§5.8.10) and their `StaAnalysis` defaults; `sta_paths -stored`; retention
   (`result_retention`, `keep`); `.stale`. (`sta_update_timing` itself exists from
   STA-061 as a plain update.)
 - Acceptance: the §3.5.4 script runs and prints the same points as `sta_paths`;

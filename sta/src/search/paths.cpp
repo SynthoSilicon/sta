@@ -462,6 +462,7 @@ namespace sta::search
                 for (const ClockArrivals::SourceStep &s : master.steps)
                 {
                     out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before, PathUse::clock));
+                    out.master.back().network_latency = s.network_latency;
                     before = s.arrival;
                 }
                 return out;
