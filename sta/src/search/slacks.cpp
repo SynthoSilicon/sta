@@ -1,5 +1,6 @@
 #include "search/slacks.hpp"
 
+#include "model/path_groups.hpp"
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
@@ -362,6 +363,17 @@ namespace sta::search
         Result<void> check_applied()
         {
             const Exceptions &exceptions = data_.exceptions();
+            // The commands refuse these names, but a file saved by an earlier
+            // version can have them.
+            std::vector<std::string> taken;
+            for (const Clock &c : network_.clocks())
+                if (model::is_auto_group(c.name))
+                    taken.push_back("clock " + c.name);
+            for (const std::string &group : exceptions.groups())
+                if (model::is_auto_group(group))
+                    taken.push_back("path group " + group);
+            if (!taken.empty())
+                return fail("STA-SDC-059", std::format("slack isn't worked out: STA keeps these names for its own path groups: {}", listed(taken)));
             std::string what = exceptions.unsupported();
             if (const std::string &derates = clocks_.derates().unsupported(); !derates.empty())
                 what += (what.empty() ? "" : ", ") + derates;
@@ -898,11 +910,11 @@ namespace sta::search
     std::string Slacks::group_name(int group) const
     {
         if (group == async_group())
-            return "auto_async";
+            return std::string(model::auto_async);
         if (group == clock_gating_group())
-            return "auto_clock_gating";
+            return std::string(model::auto_clock_gating);
         if (group == default_group())
-            return "auto_default";
+            return std::string(model::auto_default);
         if (group > default_group())
             return in_.arrivals->exceptions().groups()[static_cast<std::size_t>(group - default_group() - 1)];
         return in_.arrivals->clocks().network().clocks()[static_cast<std::size_t>(group)].name;

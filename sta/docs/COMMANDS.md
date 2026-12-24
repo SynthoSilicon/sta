@@ -420,7 +420,8 @@ SDC leaves some of this to the tool; these are STA's choices.
   are in `auto_async`, and integrated clock-gating cells' checks in
   `auto_clock_gating`. `group_path` moves the paths it matches to its own group, also
   out of those two; `-name` with a clock's name is that clock's group, and `-default` is
-  `auto_default`, where paths without a capturing clock are.
+  `auto_default`, where paths without a capturing clock are. No clock or `group_path` group
+  can have one of these three names (`STA-SDC-059`).
 - **Timing exceptions** (`set_false_path`, `set_multicycle_path`, `set_max_delay`,
   `set_min_delay`): see "Timing exceptions and path groups".
 - **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack, unless a
@@ -557,7 +558,7 @@ replaces an earlier one.
 | `set_false_path` | `-setup`, `-hold`, `-rise`, `-fall`, `-comment` |
 | `set_multicycle_path` | multiplier (an integer); `-setup`, `-hold`, `-start`, `-end`, `-rise`, `-fall`, `-comment` |
 | `set_max_delay`, `set_min_delay` | delay; `-rise`, `-fall`, `-ignore_clock_latency`, `-comment`, `-probe` (2.2; recorded, not applied: `STA-SDC-045`). A max delay is a setup check, a min delay a hold check |
-| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` changes it. Points put in another group move there. Names starting `**` are STA's own |
+| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` changes it. Points put in another group move there. `auto_async`, `auto_clock_gating` and `auto_default` are STA's own names (`STA-SDC-059`) |
 
 **Priority** (STA's rule; SDC has none): false path
 over max/min delay over multicycle; group paths are separate. Within a kind the more

@@ -2034,7 +2034,9 @@ How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `
   With a delay in the mode, inputs without an input delay start at 0 and checks or output ports without a clock
   are endpoints with clock -1, in `auto_default`, for the paths a delay matches.
 - **`set_clock_groups`** wins over every exception, a delay included.
-- **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too.
+- **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too. STA's three
+  names (`model/path_groups.hpp`) are refused for clocks and groups, when they are made and
+  again at timing, for older files: groups are found by name.
 - **Hierarchy:** a hierarchical pin in `-through` stands for the loads on its other side; a hierarchical cell in
   `-from`/`-to` for the leaf cells in it.
 - **`-from` a register's or latch's output** (provisional) means the
