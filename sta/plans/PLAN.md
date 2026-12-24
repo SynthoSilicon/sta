@@ -1726,7 +1726,7 @@ net, so wire delays to every load come from one reduction.
 - **Parallel.** Level by level: each vertex's incoming edges and its slew are one task,
   so the result is the same for any thread count. Latch D→Q edges are timed after every
   slew is known and add nothing to Q's slew. A scenario's result is kept until the
-  database changes (`Engine::delay_calc`); incremental updates are STA-090's.
+  database changes (`Engine::delay_calc`), then updated (§5.12.2).
 - **Three-state.** `three_state_enable` arcs use the cell_rise/fall tables.
   `three_state_disable` arcs are timed (the `timing_disable_tristate_arcs` option turns
   them off).
@@ -2602,26 +2602,39 @@ test checks every input class has one):
   Adding u → v with `level(v) ≤ level(u)` raises `level(v)` and pushes the increase
   forward (bounded BFS). Deletions leave levels as valid upper bounds. A new loop
   triggers SCC re-detection on the affected component only.
-- **Dirty seeds:** `delay_dirty` edges, `arrival_dirty` vertices (sources of change),
-  `required_dirty` vertices.
-- **Forward:** a bucket queue by level. At each vertex, recompute its fanin delays (if
-  dirty) and its arrivals and slews. If they are bitwise unchanged (values and tags),
-  stop: exact comparison is what keeps incremental results identical to a full run
-  (§5.12.3). Otherwise mark the fanout edges' delays dirty
-  (their input slew changed) and enqueue fanout vertices. Each level's batch runs in
+  (Not done yet: an edit of the netlist links again and times in full.)
+- **Each step updates its last result.** `DelayCalc`, `ClockArrivals`, `Arrivals` and
+  `Slacks` each have an `update()` beside `run()`. It takes the last result and what
+  changed in the steps before it, gives the next result, and says what changed in it.
+  It is equal to `run()` bit for bit.
+- **Dirty seeds come from comparing.** A step reads its constraints again and compares
+  them with what its last result read; that costs O(constraints), not O(design), and
+  needs no rule per command, so a new way to change an input can't be missed. Changed
+  RC networks come from the parasitic cache's list of dirty nets.
+- **Forward:** a queue by level. A vertex worked out again is compared bitwise with
+  what it was; only a difference goes on to its fanout. Exact comparison is what keeps
+  incremental results identical to a full run (§5.12.3). Each level's batch runs in
   parallel.
-- **Backward:** required times from changed endpoints (check value, clock arrival or
-  constraint changed) and from the fanin cones of edges whose delay changed, in reverse
+- **Backward:** required times from changed checks, arrivals and delays, in reverse
   level order, with the same early termination.
-- **Summaries:** WNS is kept per path group in a min-heap of endpoint slacks, updated
-  for the endpoints that changed. TNS is recomputed every update by the deterministic
-  reduction of §4.3 (O(endpoints), cheap), never as a running sum, whose rounding would
-  differ from a full run.
+- **In full:** a step runs in full when what it compares isn't local: another graph,
+  binding, option or derate; other clocks; arrivals with other tags somewhere (an
+  exception, a clock group, an input delay's clock); a change that gets to a latch that
+  passes data on, whose loops are solved together; another check or clock pair. So does
+  one that would work out more than `inc_full_threshold` (default 30 %) of the vertices.
+- **CRPR:** an endpoint's slack without pessimism is kept beside the one with it, and
+  forgotten wherever a change leads to. Which endpoints are gone back from is decided
+  anew each time, so the outcome is a full run's.
+- **Results stay immutable.** A result nobody else holds is moved into the next one and
+  changed there; one that someone holds is copied first, so a reader never sees it
+  change. The engine lets go of the later steps' hold on the earlier ones before it
+  updates them.
+- **Summaries:** WNS and TNS are worked out from the endpoints when asked for
+  (O(endpoints), cheap), never as a running sum, whose rounding would differ from a
+  full run.
 - **Lazy:** nothing propagates until a query or `sta_update_timing`. A query that needs
   only a local value (a pin's arrival) still runs the whole pending update, because
   correctness comes first.
-- A full rebuild happens on `everything`, a re-link, or more than `inc_full_threshold`
-  (default 30 %) of vertices dirty.
 
 #### 5.12.3 Proof by test (STA-092)
 

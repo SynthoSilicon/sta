@@ -54,6 +54,8 @@ namespace sta::search
         ClockEdges from_clocks, to_clocks;
         /// @brief How many -through sets it has.
         std::uint32_t throughs = 0;
+
+        bool operator==(const Exception &) const = default;
     };
 
     /// @brief Which exceptions the paths of an arrival are matching: (exception,
@@ -80,6 +82,8 @@ namespace sta::search
         /// only read while it runs.
         static std::shared_ptr<const Exceptions> build(const le::Root &root, const ClockNetwork &network,
                                                        const std::function<bool(graph::VertexId)> &starts);
+
+        bool operator==(const Exceptions &) const = default;
 
         bool empty() const { return all_.empty(); }
         const std::vector<Exception> &all() const { return all_; }
@@ -141,6 +145,7 @@ namespace sta::search
             std::uint32_t exception;
             std::uint32_t index;
             std::uint8_t mask;
+            bool operator==(const Hit &) const = default;
         };
         using Hits = std::unordered_map<graph::VertexId, std::vector<Hit>>;
 

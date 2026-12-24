@@ -64,6 +64,7 @@ namespace sta::search
         /// ([early/late][transition at the sink]).
         double latency[2][2] = {};
 
+        bool operator==(const ClockPoint &) const = default;
         bool reaches(int edge, int rf) const { return reach & reach_bit(edge, rf); }
     };
 
@@ -79,6 +80,8 @@ namespace sta::search
         /// @brief Which (master edge, transition here) launch each generated
         /// edge, as Reach bits: [rise, fall].
         Reach launch[2] = {};
+
+        bool operator==(const SourcePath &) const = default;
     };
 
     struct Clock
@@ -139,6 +142,8 @@ namespace sta::search
         graph::VertexId enable_pin = graph::none;
         graph::VertexId output = graph::none;
         Active active = Active::unknown;
+
+        bool operator==(const ClockGate &) const = default;
     };
 
     /// @brief How an edge passes a clock on.
@@ -156,9 +161,15 @@ namespace sta::search
         /// @brief Propagates every clock of `sdc`'s mode. `root` is read while
         /// it runs (the constraint objects); nothing is kept from it.
         /// Problems with generated clocks and settings go to `messages`
-        /// (STA-SRC-001…010, 012).
+        /// (STA-SRC-001…010, 012). `previous`: a network it may turn out the
+        /// same as (same_content()).
         static std::shared_ptr<const ClockNetwork> build(const le::Root &root, std::shared_ptr<const sdc::CompiledSdc> sdc,
-                                                         ModeGraph mode, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr);
+                                                         ModeGraph mode, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr,
+                                                         const ClockNetwork *previous = nullptr);
+
+        /// @brief Whether the two differ in sdc_ptr() at most: most constraint
+        /// edits don't change where the clocks go or when.
+        bool same_content(const ClockNetwork &other) const { return content_ == other.content_; }
 
         const graph::TimingGraph &graph() const { return *graph_; }
         const std::shared_ptr<const graph::TimingGraph> &graph_ptr() const { return graph_; }
@@ -185,6 +196,7 @@ namespace sta::search
         {
             int clock;
             int point;
+            bool operator==(const At &) const = default;
         };
         std::span<const At> at(graph::VertexId v) const
         {
@@ -212,6 +224,9 @@ namespace sta::search
         std::vector<At> at_;
         std::vector<std::uint8_t> is_source_;
         std::vector<ClockGate> gates_;
+        // Shared by networks that are the same but for sdc_.
+        std::shared_ptr<const int> content_;
+        bool equal(const ClockNetwork &other) const;
     };
 
     /// @brief By its arc's type alone, in any mode.

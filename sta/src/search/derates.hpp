@@ -54,12 +54,16 @@ namespace sta::search
         /// @brief The derates STA can't apply, for an error; empty for none.
         const std::string &unsupported() const { return unsupported_; }
 
+        /// @brief Whether every factor is the same.
+        bool operator==(const Derates &) const = default;
+
     private:
         friend class DerateBuilder;
         struct Factors
         {
             double arc[2][2][2]; // [early/late][transition][PathUse]
             double check[2][2];
+            bool operator==(const Factors &) const = default;
         };
         double arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const;
         // Not inline, so that every caller's product is rounded alike.
