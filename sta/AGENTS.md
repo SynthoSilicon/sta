@@ -141,7 +141,8 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   timers read: don't define your own. Build one with `<le/parasitics.hpp>`'s
   `le::ext::ParasiticsBuilder` (`add_node`, `add_pin`/`add_port`,
   `add_resistor`, `add_capacitor`, `add_coupling`, then `create(view, ...)`
-  or `data(...)` for a batch). Core reads and writes SPEF too: Tcl
+  or `data(...)` for a batch); `add_coupling(node, farads)` is for neighbours
+  that aren't known, and leaves `cc_other` unset. Core reads and writes SPEF too: Tcl
   `read_spef`/`write_spef`, C++ `view.read_spef(path, {.corner = "cworst"})`
   and `view.write_spef(path, corner)`.
 - **Compile options.** Every target compiles with `-Werror=return-type`.

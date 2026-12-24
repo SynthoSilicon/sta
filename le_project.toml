@@ -7,9 +7,10 @@ name = "sta"
 
 [layout_engine]
 github = "SynthoSilicon/layout_engine"
-# Unreleased: LE-1…LE-15 and the read_verilog fixes are on main but not yet in a release. Move back to
+# Unreleased: LE-1…LE-15, the read_verilog fixes and unset neighbours in
+# NetParasitics are not yet in a release. Move back to
 # version = ">=0.3, <0.4" once 0.3.2 is tagged (plan §6).
-rev = "0c1893c73db7e6312ca47800a09ff48c8709fc66"
+rev = "c070f397335ce8ac074dd0b809757be941a7791b"
 allow_unsigned = true
 
 [build]
