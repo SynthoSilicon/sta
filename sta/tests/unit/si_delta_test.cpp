@@ -33,16 +33,19 @@ namespace
 
     double crossing(const VictimTransition &v, double fraction) { return v.wire.crossing(fraction, v.ramp); }
 
-    // The last (or first) crossing of the threshold, sampled.
+    // The last (or first) crossing of the threshold, sampled. A pulse whose peak comes
+    // outside the victim's transition counts only during that.
     double sampled(const VictimTransition &v, std::span<const SwitchingAggressor> aggressors, std::span<const double> starts, bool late, double fraction)
     {
         const double dt = 0.05 * ps;
+        const double from = crossing(v, settled_fraction), to = crossing(v, 1 - settled_fraction);
         double found = -1;
         for (double t = -100 * ps; t < 300 * ps; t += dt)
         {
             double w = v.wire.response(t, v.ramp);
             for (std::size_t i = 0; i < aggressors.size(); ++i)
-                w += (late ? -1 : 1) * aggressors[i].swing * aggressors[i].pulse->at(t - starts[i]);
+                if (const double peak = starts[i] + aggressors[i].pulse->peak_time; (t >= from && t <= to) || (peak >= from && peak <= to))
+                    w += (late ? -1 : 1) * aggressors[i].swing * aggressors[i].pulse->at(t - starts[i]);
             if (late ? w < fraction : w >= fraction)
             {
                 found = t;
@@ -143,19 +146,13 @@ TEST(CrosstalkDelta, MatchesTryingEveryAlignment)
         {
             SCOPED_TRACE(late);
             const Delta d = crosstalk_delta(v, both, late);
-            const double from = crossing(v, settled_fraction), to = crossing(v, 1 - settled_fraction);
             const double quiet = crossing(v, 0.5);
-            const auto counts = [&](const Pulse &p, double start) { return start + p.peak_time >= from && start + p.peak_time <= to; };
             double worst = quiet;
             constexpr int tries = 6;
             for (int x = 0; x <= tries; ++x)
                 for (int y = 0; y <= tries; ++y)
                 {
                     double starts[] = {wa[0].first + (wa[0].last - wa[0].first) * x / tries, wb[0].first + (wb[0].last - wb[0].first) * y / tries};
-                    if (!counts(a, starts[0]))
-                        starts[0] = 1; // a second later
-                    if (!counts(b, starts[1]))
-                        starts[1] = 1;
                     const double t = sampled(v, both, starts, late, 0.5);
                     worst = late ? std::max(worst, t) : std::min(worst, t);
                 }
@@ -165,7 +162,7 @@ TEST(CrosstalkDelta, MatchesTryingEveryAlignment)
             double chosen[] = {d.starts[0], d.starts[1]};
             for (double &s : chosen)
                 if (std::isnan(s))
-                    s = 1;
+                    s = 1; // a second later
             EXPECT_NEAR(sampled(v, both, chosen, late, 0.5), quiet + d.delay, tolerance);
             const double slew = (sampled(v, both, chosen, late, 0.8) - sampled(v, both, chosen, late, 0.2)) / 0.6;
             const double before = (crossing(v, 0.8) - crossing(v, 0.2)) / 0.6;
@@ -174,6 +171,25 @@ TEST(CrosstalkDelta, MatchesTryingEveryAlignment)
         }
     }
     EXPECT_GT(moved, 50);
+}
+
+// Two nets that switch at the very same time disturb each other, although the noise is
+// highest only when the victim is nearly done.
+TEST(CrosstalkDelta, SwitchingTogether)
+{
+    const Pulse a = pulse(4 * ff, 40 * ps);
+    const VictimTransition v{WireModel::elmore(0), 40 * ps, middle};
+    ASSERT_GT(a.peak_time, crossing(v, 1 - settled_fraction));
+    const std::vector<SwitchingWindow> now{{0, 0}};
+    const SwitchingAggressor x{&a, 1, now};
+    const Delta late = crosstalk_delta(v, std::span(&x, 1), true), early = crosstalk_delta(v, std::span(&x, 1), false);
+    // The noise at the crossing itself puts it off.
+    const double t = crossing(v, 0.5) + late.delay, u = crossing(v, 0.5) + early.delay;
+    EXPECT_GT(late.delay, 1 * ps);
+    EXPECT_LT(early.delay, -1 * ps);
+    EXPECT_NEAR(v.wire.response(t, v.ramp) - a.at(t), 0.5, 1e-6);
+    EXPECT_NEAR(v.wire.response(u, v.ramp) + a.at(u), 0.5, 1e-6);
+    EXPECT_EQ(late.starts[0], 0);
 }
 
 // Noise large enough to undo the whole transition still gives a finite

@@ -2310,13 +2310,15 @@ derates"):
 - Aggressor filter: `Cc_a / C_total(victim) ≥ si_min_coupling_ratio` (default 0.03), at
   most `si_max_aggressors` per victim (default 10, largest first). The others stay
   grounded.
-- Exclusions: aggressors in a different, `-logically_exclusive` or
-  `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
+- Exclusions: aggressors in a different `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
   `StaSiExclusion` objects (`create_sta_si_exclusion -scenario s -victims nets
-  -aggressors nets`).
-- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival +
-  slew]` from the previous iteration, mapped onto the common base period of the clocks.
-  Nets of asynchronous clock groups get infinite windows. `si_infinite_windows` is an
+  -aggressors nets`). Clocks in `-logically_exclusive` groups are both there and do disturb
+  each other; only paths between them aren't real.
+- **Unknown neighbours** (a coupling with no net, as RC estimates before routing make): one
+  aggressor for all of them, at any time, with the victim's own slew.
+- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival]`
+  of the driver from the previous iteration, for the start of its ramp, repeated every common step of the two
+  clocks' periods (`si/windows.hpp`). Nets of asynchronous clock groups get infinite windows. `si_infinite_windows` is an
   option.
 - **Iteration:** pass 0 without deltas (coupling grounded) → windows → pass 1 computes
   deltas → re-time what changed → pass 2 recomputes windows and deltas. Stop at
@@ -2356,10 +2358,10 @@ derates"):
   each aggressor's noise pulse `n_a(t)` (§5.10.2, victim driver switching through
   `R_d`). Late analysis uses opposite-direction aggressors; early uses same-direction.
 - The composite is `w(t) = v(t) ∓ Σ n_a(t − δ_a)`. Choose the alignments δ_a, within each
-  aggressor's window relative to the victim's window, that maximize (late) or minimize
-  (early) the last threshold crossing of w. Use a grid search over the joint peak time
-  (all aggressors aligned to their worst offsets, limited by windows), then a golden-section
-  refinement.
+  aggressor's window relative to the victim's, that maximize (late) or minimize (early) the threshold crossing
+  of w. At a given crossing time each aggressor's best alignment doesn't depend on the others', so
+  they are chosen one by one there (`si/delta.hpp`). Noise counts only while the victim's own transition is
+  between 5 % and 95 %; what comes later is a glitch (§5.10.4).
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in

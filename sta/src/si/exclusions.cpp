@@ -31,7 +31,7 @@ namespace sta::si
             out.erase(same.begin(), same.end());
             return out;
         };
-        for (const le::StaSiExclusionId id : s->si_exclusions)
+        for (const le::StaSiExclusionId id : root.get_sta_scenario_si_exclusions(scenario))
         {
             const le::StaSiExclusionData *d = root.get_sta_si_exclusion(id);
             if (!d)

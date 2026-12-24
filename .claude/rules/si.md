@@ -19,3 +19,7 @@ missing: never take that for an ideal driver, which has no noise.
 
 `parasitics::Elimination` solves an RC network's equations for many right-hand sides, loops
 included; `parasitics::Topology` shorts its 0-ohm resistors first.
+
+`select_aggressors()` (`aggressors.hpp`) picks a net's neighbours, `Windows` (`windows.hpp`) says when they may
+switch with it, `Exclusions` (`exclusions.hpp`) holds the scenario's `StaSiExclusion` objects, and
+`crosstalk_delta()` (`delta.hpp`) lines the noise up.

@@ -18,6 +18,7 @@ namespace sta::si
         double min_ratio = 0.03;
         /// @brief si_max_aggressors, unknown neighbours apart.
         int most = 10;
+        bool operator==(const AggressorLimits &) const = default;
     };
 
     /// @brief One neighbour of a victim net.
