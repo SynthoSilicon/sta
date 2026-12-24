@@ -537,6 +537,62 @@ TEST(Parasitics, CouplingsAreMirroredAndDeduplicated)
     EXPECT_TRUE(p.dirty().empty());
 }
 
+// Of a net's two objects the one made last counts, whatever slot it is in and
+// whichever changed last, for a cache that followed the edits as for a new one.
+TEST(Parasitics, TheNewestOfTwoObjects)
+{
+    ParasiticsFixture p;
+    auto cache = p.cache();
+    const Index n3 = p.net("n3");
+    const auto make = [&](int count = 1)
+    {
+        le::ext::WriteView view = p.f.session.write("again");
+        const auto rc = Extractor{*p.netlist, 30}.build(n3);
+        le::NetParasiticsId last;
+        for (int i = 0; i < count; ++i)
+            if (const auto id = rc->create(view, p.corner, p.netlist->net_occurrence(n3), "mock"))
+                last = *id;
+            else
+                ADD_FAILURE() << id.error();
+        return last;
+    };
+    const auto counts = [&]
+    {
+        cache = p.cache();
+        ParasiticCache other(p.netlist);
+        other.rebuild(p.f.session.read().root());
+        const auto a = cache->find(n3, p.corner), b = other.find(n3, p.corner);
+        EXPECT_EQ(a->id, b->id);
+        return a->id;
+    };
+    // Undone, and their slots free after the next edit.
+    make(2);
+    ASSERT_TRUE(p.f.session.write().undo());
+    EXPECT_EQ(counts(), p.objects.at(n3));
+    {
+        le::ext::WriteView view = p.f.session.write("source");
+        le::NetParasiticsChanges changes;
+        changes.source = "mock2";
+        ASSERT_TRUE(view.update_net_parasitics(p.objects.at(n3), changes));
+    }
+    const le::NetParasiticsId first = make();
+    EXPECT_EQ(counts(), first);
+    const le::NetParasiticsId second = make();
+    EXPECT_LT(second.index, first.index);
+    EXPECT_EQ(counts(), second);
+    ASSERT_TRUE(p.f.session.write().undo());
+    EXPECT_EQ(counts(), first);
+    ASSERT_TRUE(p.f.session.write().redo());
+    EXPECT_EQ(counts(), second);
+    {
+        le::ext::WriteView view = p.f.session.write("change the older one");
+        le::NetParasiticsChanges changes;
+        changes.source = "mock3";
+        ASSERT_TRUE(view.update_net_parasitics(first, changes));
+    }
+    EXPECT_EQ(counts(), second);
+}
+
 // A coupling to neighbours that aren't known, as an estimate before routing
 // gives: scaled as coupling, never taken for another's other side, and its
 // net's alone.
