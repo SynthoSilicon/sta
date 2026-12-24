@@ -109,6 +109,7 @@ namespace sta::delaycalc
             out_.port_thresholds_ = transition_measure(in_.options);
             out_.passes_ = in_.passes;
             out_.libraries_ = in_.libraries;
+            previous_crosstalk_ = std::exchange(out_.crosstalk_, in_.crosstalk);
             for (int mm : {early, late})
                 out_.rc_corner_[mm] = in_.rc_corner[mm];
         }
@@ -149,6 +150,8 @@ namespace sta::delaycalc
             std::ranges::sort(nets);
             const auto repeated = std::ranges::unique(nets);
             nets.erase(repeated.begin(), repeated.end());
+
+            changes.nets = nets;
 
             start_queue();
             // Latch D -> Q edges are no part of the levels.
@@ -236,6 +239,14 @@ namespace sta::delaycalc
                             [](const IdealSlew &a, const IdealSlew &b) { return util::same_bits(a.transition, b.transition); }, seed);
             each_difference(starts, out_.starts_, std::identity(), std::equal_to(), seed);
             mark_vertices();
+            if (previous_crosstalk_ != in_.crosstalk)
+            {
+                static const std::vector<CrosstalkDelta> none;
+                each_difference(previous_crosstalk_ ? *previous_crosstalk_ : none, in_.crosstalk ? *in_.crosstalk : none, &CrosstalkDelta::edge,
+                                [](const CrosstalkDelta &a, const CrosstalkDelta &b)
+                                { return util::same_bits(a.delay, b.delay) && util::same_bits(a.slew, b.slew); },
+                                [&](EdgeId e) { queue(graph_.edges()[e].to); });
+            }
 
             if (!repropagate(full_above, latches, executor, changes))
                 return false;
@@ -263,6 +274,7 @@ namespace sta::delaycalc
         const Thresholds &measure_;
         // Driving cells whose effective capacitance didn't settle.
         std::size_t unsettled_drives_ = 0;
+        std::shared_ptr<const std::vector<CrosstalkDelta>> previous_crosstalk_; // of update()
 
         static Thresholds transition_measure(const Options &options)
         {
@@ -344,30 +356,7 @@ namespace sta::delaycalc
             }
         }
 
-        // A leaf pin's library pin in the corner's binding, or null.
-        const liberty::CompiledPin *lib_pin(int mm, Index pin) const
-        {
-            const netlist::FlatPin &p = n_.pins()[pin];
-            if (p.is_port())
-                return nullptr;
-            const liberty::CompiledCell *cell = in_.binding[mm]->cells[p.instance];
-            if (!cell)
-                return nullptr;
-            const liberty::CompiledCell *base = n_.instances()[p.instance].cell;
-            int index = cell == base ? p.lib_pin : cell->pin(p.name);
-            return index >= 0 && static_cast<std::size_t>(index) < cell->pins.size() ? &cell->pins[index] : nullptr;
-        }
-
-        double pin_cap(int mm, int rf, Index pin) const
-        {
-            if (n_.pins()[pin].is_port())
-            {
-                auto it = out_.read_.port_loads.find(pin);
-                return it == out_.read_.port_loads.end() ? 0.0 : it->second.pin[mm][rf];
-            }
-            const liberty::CompiledPin *lp = lib_pin(mm, pin);
-            return lp ? (rf == rise ? lp->rise_capacitance : lp->fall_capacitance) : 0.0;
-        }
+        double pin_cap(int mm, int rf, Index pin) const { return out_.pin_capacitance(pin, mm, rf); }
 
         void read_constraints(DelayCalc::Constraints &read)
         {
@@ -990,6 +979,7 @@ namespace sta::delaycalc
             const graph::Edge &edge = graph_.edges()[e];
             EdgeTiming t = no_timing();
             const VertexId u = edge.from, v = edge.to;
+            const CrosstalkDelta *noise = edge.kind == graph::EdgeKind::net ? out_.crosstalk(e) : nullptr;
             const auto passes = [mask = passes_of(e)](int in_rf, int out_rf) { return (mask >> (2 * in_rf + out_rf) & 1) != 0; };
             for (int mm : {early, late})
             {
@@ -1011,13 +1001,9 @@ namespace sta::delaycalc
                             continue;
                         }
                         // From the driver's threshold to the receiver's.
-                        const WireMoments *moments = out_.wire(e, mm, rf);
-                        const WireModel wire = !moments              ? WireModel{}
-                                             : in_.options.elmore ? WireModel::elmore(moments->m1)
-                                                                  : WireModel::of(*moments);
-                        const WireTiming w = wire_timing(wire, s, progress(drv.output[rf], rf), load_fractions(rcv, rf));
-                        t.delay[mm][rf][rf] = w.delay;
-                        t.slew[mm][rf][rf] = w.slew;
+                        const WireTiming w = wire_timing(out_.wire_model(e, mm, rf), s, progress(drv.output[rf], rf), load_fractions(rcv, rf));
+                        t.delay[mm][rf][rf] = w.delay + (noise ? noise->delay[mm][rf] : 0.0);
+                        t.slew[mm][rf][rf] = std::max(0.0, w.slew + (noise ? noise->slew[mm][rf] : 0.0));
                     }
                     continue;
                 }
@@ -1304,6 +1290,51 @@ namespace sta::delaycalc
         return net == netlist::none ? 0.0 : std::max(0.0, nets_[net].total[mm][rf] - own_cap_[driver].v[mm][rf]);
     }
 
+    const liberty::CompiledPin *DelayCalc::lib_pin(netlist::Index pin, int mm) const
+    {
+        const netlist::FlatNetlist &n = graph_->netlist();
+        const netlist::FlatPin &p = n.pins()[pin];
+        if (p.is_port())
+            return nullptr;
+        const liberty::CompiledCell *cell = binding_[mm]->cells[p.instance];
+        if (!cell)
+            return nullptr;
+        const liberty::CompiledCell *base = n.instances()[p.instance].cell;
+        const int index = cell == base ? p.lib_pin : cell->pin(p.name);
+        return index >= 0 && static_cast<std::size_t>(index) < cell->pins.size() ? &cell->pins[static_cast<std::size_t>(index)] : nullptr;
+    }
+
+    double DelayCalc::pin_capacitance(netlist::Index pin, int mm, int rf) const
+    {
+        if (graph_->netlist().pins()[pin].is_port())
+        {
+            const auto it = read_.port_loads.find(pin);
+            return it == read_.port_loads.end() ? 0.0 : it->second.pin[mm][rf];
+        }
+        const liberty::CompiledPin *lp = lib_pin(pin, mm);
+        return lp ? (rf == rise ? lp->rise_capacitance : lp->fall_capacitance) : 0.0;
+    }
+
+    double DelayCalc::port_wire_capacitance(netlist::Index port, int mm, int rf) const
+    {
+        const auto it = read_.port_loads.find(port);
+        return it == read_.port_loads.end() ? 0.0 : it->second.wire[mm][rf];
+    }
+
+    bool DelayCalc::wire_given(netlist::Index net, int mm, int rf) const
+    {
+        const auto it = read_.net_loads.find(net);
+        return it != read_.net_loads.end() && it->second.set[mm][rf];
+    }
+
+    const CrosstalkDelta *DelayCalc::crosstalk(graph::EdgeId e) const
+    {
+        if (!crosstalk_)
+            return nullptr;
+        const auto it = std::ranges::lower_bound(*crosstalk_, e, {}, &CrosstalkDelta::edge);
+        return it != crosstalk_->end() && it->edge == e ? &*it : nullptr;
+    }
+
     parasitics::PiModel DelayCalc::driver_load(graph::VertexId driver, int mm, int rf) const
     {
         if (const std::uint32_t i = driver_reduced_[driver]; i != graph::none && reduced_[i].resistive[mm][rf])
@@ -1317,6 +1348,14 @@ namespace sta::delaycalc
         if (i == graph::none || !reduced_[driver_reduced_[graph_->edges()[e].from]].resistive[mm][rf])
             return nullptr;
         return &load_moments_[i].at[mm][rf];
+    }
+
+    WireModel DelayCalc::wire_model(graph::EdgeId e, int mm, int rf) const
+    {
+        const WireMoments *moments = wire(e, mm, rf);
+        return !moments          ? WireModel{}
+               : options_.elmore ? WireModel::elmore(moments->m1)
+                                 : WireModel::of(*moments);
     }
 
     const liberty::CompiledArc *DelayCalc::arc(graph::EdgeId e, int mm) const
@@ -1376,7 +1415,7 @@ namespace sta::delaycalc
             if (*done)
                 return out;
         }
-        changes = {.full = true, .edges = {}, .slews = {}, .ports = {}, .vertices = inputs.graph->vertices().size()};
+        changes = {.full = true, .edges = {}, .slews = {}, .ports = {}, .nets = {}, .vertices = inputs.graph->vertices().size()};
         return run(root, inputs, executor, messages);
     }
 }

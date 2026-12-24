@@ -29,6 +29,8 @@ namespace
     struct Edited : Paths
     {
         le::RcCornerId corner;
+        // Whether edit() makes couplings and changes what crosstalk depends on.
+        bool crosstalk = false;
 
         explicit Edited(const std::string &design, const std::string &text = {}, const std::vector<std::string> &liberty_texts = {}) : Paths(design, text, liberty_texts)
         {
@@ -43,8 +45,10 @@ namespace
         }
 
         // RC on a net: from its driver a resistor to each other pin (0 ohms: one
-        // lumped capacitance), and `farads` spread over the nodes.
-        void wire(const std::string &name, double ohms, double farads)
+        // lumped capacitance), and `farads` spread over the nodes. `coupling` goes
+        // from its last node to `neighbour`'s first one, or to nets that aren't known
+        // when that has no RC.
+        void wire(const std::string &name, double ohms, double farads, double coupling = 0, const std::string &neighbour = {})
         {
             const Index net = netlist->find_net(name);
             ASSERT_NE(net, sta::netlist::none) << name;
@@ -69,6 +73,15 @@ namespace
                     continue;
                 rc.add_resistor(root, node, ohms * static_cast<double>(i));
                 rc.add_capacitor(node, farads / static_cast<double>(pins.size()));
+            }
+            if (coupling > 0)
+            {
+                le::NetParasiticsId other;
+                if (const Index near = netlist->find_net(neighbour); near != sta::netlist::none && near != net)
+                    for (const le::NetParasiticsId id : view.root().get_rc_corner(corner)->net_parasitics)
+                        if (view.root().get_net_parasitics(id)->net == netlist->net_occurrence(near))
+                            other = id;
+                rc.add_coupling(ohms == 0 ? root : root + static_cast<std::uint32_t>(pins.size()) - 1, other, 0, coupling);
             }
             const auto made = rc.create(view, corner, netlist->net_occurrence(net), "mock");
             ASSERT_TRUE(made) << made.error();
@@ -270,6 +283,37 @@ namespace
             SCOPED_TRACE(command);
             f.sdc({command.c_str()});
         };
+        if (f.crosstalk && pick(3) == 0)
+        {
+            const auto flat = [&] { return f.netlist->net_occurrence(f.netlist->find_net(net())); };
+            switch (pick(8))
+            {
+            case 0:
+                f.option("si_max_iterations", std::to_string(1 + pick(3)));
+                break;
+            case 1:
+                f.option("si_min_coupling_ratio", pick(2) ? "0.2" : "0.03");
+                break;
+            case 2:
+                f.option("si_max_aggressors", pick(2) ? "1" : "10");
+                break;
+            case 3:
+                f.option("si_infinite_windows", pick(2) ? "1" : "0");
+                break;
+            case 4:
+                f.option("si_enabled", pick(3) ? "1" : "0");
+                break;
+            case 5:
+                ASSERT_TRUE(f.session.write("exclusion").create_sta_si_exclusion({.scenario = f.scenario, .victims = {flat(), flat(), flat()}, .aggressors = {flat(), flat(), flat()}}));
+                break;
+            case 6:
+                sdc(std::format("set_clock_groups -{} -group clk -group half", pick(2) ? "asynchronous" : "physically_exclusive"));
+                break;
+            default:
+                sdc(std::format("set_timing_derate -late -dynamic {} [get_nets {}]", 1 + 10 * x, net()));
+            }
+            return;
+        }
         switch (pick(28))
         {
         case 0:
@@ -278,8 +322,15 @@ namespace
         case 3:
         case 4:
         case 5:
-            f.wire(net(), pick(4) ? 100.0 * static_cast<double>(1 + pick(30)) : 0, ff * static_cast<double>(1 + pick(30)));
+        {
+            const std::string name = net();
+            const double ohms = pick(4) ? 100.0 * static_cast<double>(1 + pick(30)) : 0, farads = ff * static_cast<double>(1 + pick(30));
+            if (f.crosstalk)
+                f.wire(name, ohms, farads, ff * static_cast<double>(1 + pick(12)), net());
+            else
+                f.wire(name, ohms, farads);
             break;
+        }
         case 6:
             sdc(std::format("set_load {} [get_ports {}]", x / 10, output()));
             break;
@@ -362,10 +413,15 @@ namespace
 }
 
 // Kept results, held by nobody or by someone, follow each edit; and those held
-// stay as they were.
-TEST(Incremental, SameAsAFullRunAfterEachEdit)
+// stay as they were. With crosstalk, its passes too.
+class IncrementalEdits : public testing::TestWithParam<bool>
 {
-    std::size_t updated[4] = {}, steps = 0;
+};
+INSTANTIATE_TEST_SUITE_P(Crosstalk, IncrementalEdits, testing::Bool(), [](const auto &info) { return info.param ? "On" : "Off"; });
+
+TEST_P(IncrementalEdits, SameAsAFullRun)
+{
+    std::size_t updated[4] = {}, steps = 0, disturbed = 0;
     for (unsigned seed = 1; seed <= 12; ++seed)
     {
         SCOPED_TRACE(std::format("seed {}", seed));
@@ -375,6 +431,12 @@ TEST(Incremental, SameAsAFullRunAfterEachEdit)
         Edited f(name, random_design(name, random, gates, flops, seed % 3 == 0));
         constrain(f);
         f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
+        if ((f.crosstalk = GetParam()))
+        {
+            f.option("si_enabled", "1");
+            for (int i = 0; i < gates; ++i)
+                f.wire(std::format("n{}", i), 100 * (1 + i % 9), 4 * ff, (1 + i % 5) * ff, std::format("n{}", i * 7 % gates));
+        }
         f.same_as_new();
         std::shared_ptr<const Slacks> held;
         std::vector<double> held_values;
@@ -410,6 +472,11 @@ TEST(Incremental, SameAsAFullRunAfterEachEdit)
                 return;
             const auto w = f.worked();
             ++steps;
+            {
+                const le::ext::ReadView view = f.session.read();
+                const auto now = f.engine->delay_calc(view, f.scenario);
+                disturbed += now && (*now)->crosstalk_ptr() && !(*now)->crosstalk_ptr()->empty();
+            }
             updated[0] += !w.delays_full;
             updated[1] += !w.clocks_full;
             updated[2] += !w.arrivals_full;
@@ -433,6 +500,7 @@ TEST(Incremental, SameAsAFullRunAfterEachEdit)
     std::cout << std::format("updated in place of {} steps: delays {}, clocks {}, arrivals {}, slack {}\n", steps, updated[0], updated[1], updated[2], updated[3]);
     for (const std::size_t n : updated)
         EXPECT_GT(n, steps / 5);
+    EXPECT_EQ(disturbed > steps / 2, GetParam());
 }
 
 namespace

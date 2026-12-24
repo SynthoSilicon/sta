@@ -42,6 +42,7 @@ namespace sta::si
         bool infinite = false;
         /// @brief clock_lcm_limit.
         int edge_limit = 1000;
+        bool operator==(const WindowOptions &) const = default;
     };
 
     /// @brief One scenario's switching times. Reads the arrivals when asked, so it

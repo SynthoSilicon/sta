@@ -10,6 +10,7 @@
 #include "delaycalc/delay_calc.hpp"
 #include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
+#include "si/crosstalk.hpp"
 #include "search/arrivals.hpp"
 #include "search/clock_arrivals.hpp"
 #include "search/clock_network.hpp"
@@ -116,6 +117,8 @@ namespace sta
             /// @brief Vertices, but for `refined`: endpoints gone back from for
             /// clock reconvergence pessimism.
             std::size_t delays = 0, arrivals = 0, required = 0, refined = 0;
+            /// @brief How many times crosstalk was worked out for it.
+            int passes = 0;
         };
         Worked worked(le::StaScenarioId scenario);
         /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
@@ -204,13 +207,32 @@ namespace sta
                 search::ClockChanges clocks;
                 search::ArrivalChanges arrivals;
             };
-            Unseen for_clocks, for_arrivals, for_slacks;
+            Unseen for_clocks, for_arrivals, for_slacks, for_crosstalk;
+            // What this pass' timing gives the next one, what else it was made
+            // from, and whether the arrivals are newer.
+            std::shared_ptr<const si::Crosstalk> crosstalk;
+            si::CrosstalkOptions crosstalk_options;
+            si::Exclusions exclusions;
+            std::uint64_t crosstalk_changes = 0;
+            bool crosstalk_old = false;
             Worked worked;
         };
         std::mutex timing_mutex_;
-        std::map<std::uint32_t, Timing> timing_;
-        Timing take_timing(le::StaScenarioId scenario);
-        void keep_timing(le::StaScenarioId scenario, Timing timing);
+        // By scenario and pass: pass 0 is timing without crosstalk, and each next
+        // one has the deltas worked out from the one before.
+        std::map<std::pair<std::uint32_t, int>, Timing> timing_;
+        std::map<std::pair<std::uint32_t, int>, std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>>> crosstalk_;
+        std::map<std::uint32_t, int> last_pass_;
+        Timing take_timing(le::StaScenarioId scenario, int pass);
+        void keep_timing(le::StaScenarioId scenario, int pass, Timing timing);
+        // Works the passes before the last out, and gives the last one: until the
+        // deltas settle, at most si_max_iterations.
+        Result<int> crosstalk_pass(const le::ReadView &view, le::StaScenarioId scenario);
+        // The deltas a pass' timing gives.
+        Result<std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>>> crosstalk(const le::ReadView &view, le::StaScenarioId scenario, int pass);
+        Result<std::shared_ptr<const delaycalc::DelayCalc>> delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass);
+        Result<std::shared_ptr<const search::ClockArrivals>> clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario, int pass);
+        Result<std::shared_ptr<const search::Arrivals>> arrivals(const le::ReadView &view, le::StaScenarioId scenario, int pass);
         // Each mode's clock network (what it was built from is in it).
         std::mutex clock_mutex_;
         std::map<std::uint32_t, std::shared_ptr<const search::ClockNetwork>> clock_networks_;
