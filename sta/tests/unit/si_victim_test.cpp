@@ -397,6 +397,12 @@ TEST(VictimSolver, IdealDriver)
     EXPECT_EQ(pulses[0].width(), 0);
     near_rel(pulses[1].peak, lumped_pulse(1000, 4 * ff, 6 * ff, 10 * ps).peak, 0.002);
 
+    // Injected at the driver, it goes no further.
+    Net near = net;
+    near.couple(0, 4 * ff);
+    near.couplings.erase(near.couplings.begin());
+    EXPECT_TRUE(near.noise(10 * ps)[1].times.empty());
+
     Net lumped;
     lumped.couple(0, 4 * ff);
     lumped.driver_ohms = 0;

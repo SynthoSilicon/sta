@@ -96,7 +96,8 @@ namespace sta::si
             if (!std::isfinite(c.farads) || c.farads < 0 || c.farads > node_caps_[c.node] * (1 + 1e-9))
                 return fail("STA-SI-001", std::format("a coupling of {} F is on a node with {} F in all", c.farads, node_caps_[c.node]));
             const std::uint32_t node = topology_.node[c.node];
-            if (node == Topology::none)
+            // An ideal driver takes what is injected at its own node.
+            if (node == Topology::none || (node == topology_.driver && std::isinf(driver_siemens_)))
                 continue;
             injected[node] += c.farads;
             any = any || c.farads > 0;
