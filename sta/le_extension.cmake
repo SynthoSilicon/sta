@@ -29,6 +29,7 @@ le_add_extension(sta
         src/si/holding.cpp
         src/si/victim.cpp
         src/si/windows.cpp
+        src/report/crosstalk.cpp
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
         src/search/clock_arrivals.cpp

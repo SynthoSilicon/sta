@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <format>
 #include <iterator>
+#include <optional>
 #include <set>
 
 namespace sta::report
@@ -42,7 +44,12 @@ namespace sta::report
                     cell(e, edge);
             }
 
-            std::string text() && { return std::move(out_); }
+            Result<std::string> text() &&
+            {
+                if (error_)
+                    return std::unexpected(*error_);
+                return std::move(out_);
+            }
 
         private:
             const DelayCalc &d_;
@@ -51,6 +58,7 @@ namespace sta::report
             const netlist::FlatNetlist &n_;
             int mm_;
             std::string out_;
+            std::optional<Error> error_;
 
             template <typename... Args>
             void line(std::format_string<Args...> format, Args &&...args)
@@ -168,6 +176,35 @@ namespace sta::report
                 line("    Output transition: {}", transition(d_.edge(e).slew[mm_][in_rf][out_rf], out_rf));
             }
 
+            void crosstalk(EdgeId e, int rf)
+            {
+                const auto detail = o_.crosstalk(e, mm_, rf);
+                if (!detail)
+                {
+                    error_ = detail.error();
+                    return;
+                }
+                if (detail->aggressors.empty())
+                {
+                    line("    Crosstalk: no neighbour disturbs this transition");
+                    return;
+                }
+                line("    Crosstalk: the driver's {} hold {}", ohms(detail->driver_ohms), cap(detail->victim_farads));
+                const int other_rf = mm_ == late ? 1 - rf : rf;
+                for (std::size_t i = 0; i < detail->aggressors.size(); ++i)
+                {
+                    const si::CaseAggressor &a = detail->aggressors[i];
+                    const double start = detail->delta.starts[i];
+                    line("      {} {}: coupling {}, noise up to {:.1f}% of the swing, {}", a.from.net == netlist::none ? "Unknown neighbours" : n_.nets()[a.from.net].name,
+                         rf_name(other_rf), cap(a.from.farads), detail->pulses[i].peak * a.swing * 100,
+                         std::isnan(start) ? "never during this transition"
+                                           : std::format("worst when it starts {} {} the driver", time(std::abs(start)), start < 0 ? "before" : "after"));
+                }
+                line("    Delay without crosstalk: {}", time(d_.edge(e).delay[mm_][rf][rf] - detail->delta.delay));
+                line("    Added by crosstalk: {} to the delay, {} to the transition", time(detail->delta.delay),
+                     time(d_.transition_measure().to_table(detail->delta.slew, rf)));
+            }
+
             void net(EdgeId e, const graph::Edge &edge)
             {
                 const Index net = n_.pins()[graph_.vertices()[edge.from].pin].net;
@@ -193,6 +230,8 @@ namespace sta::report
                     }
                     else
                         line("    Wire: {}, no resistance", cap(d_.wire_capacitance(net, mm_, rf)));
+                    if (o_.crosstalk)
+                        crosstalk(e, rf);
                     line("    Delay: {}", time(d_.edge(e).delay[mm_][rf][rf]));
                     line("    Load transition: {}", transition(d_.edge(e).slew[mm_][rf][rf], rf));
                 }

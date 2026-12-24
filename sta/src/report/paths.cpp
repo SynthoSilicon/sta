@@ -75,7 +75,7 @@ namespace sta::report
             int digits = 3;
             bool list = false;
             bool clocks = false, master_clocks = false;
-            bool split_nets = false, slew = false, load = false, derate = false;
+            bool split_nets = false, slew = false, load = false, derate = false, crosstalk = false;
             std::optional<double> below, above;
         };
 
@@ -114,12 +114,13 @@ namespace sta::report
                 return std::unexpected(split.error());
             out.by_group = (*split)[0];
             out.by_scenario = (*split)[1];
-            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate"});
+            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate", "crosstalk"});
             if (!columns)
                 return std::unexpected(columns.error());
             out.slew = (*columns)[0];
             out.load = (*columns)[1];
             out.derate = (*columns)[2];
+            out.crosstalk = (*columns)[3];
             for (const char *flag : {"-count", "-per_endpoint"})
                 if (args.has(flag) && args.integer(flag) < 1)
                     return fail("STA-RPT-001", std::format("{} {}: expected 1 or more", flag, args.integer(flag)));
@@ -507,6 +508,8 @@ namespace sta::report
                 numbers("Wire");
                 if (s_.derate)
                     numbers("Derate");
+                if (s_.crosstalk)
+                    numbers("Crosstalk");
                 if (s_.slew)
                     numbers("Slew");
                 if (s_.load)
@@ -520,7 +523,7 @@ namespace sta::report
 
             struct Row
             {
-                std::optional<double> cell, wire, derate, slew, load;
+                std::optional<double> cell, wire, derate, crosstalk, slew, load;
                 double total;
                 std::string properties, reference, name;
             };
@@ -530,6 +533,8 @@ namespace sta::report
                 std::vector<std::string> cells{shown(r.cell), shown(r.wire)};
                 if (s_.derate)
                     cells.push_back(r.derate ? number(*r.derate, s_.digits) : "");
+                if (s_.crosstalk)
+                    cells.push_back(shown(r.crosstalk));
                 if (s_.slew)
                     cells.push_back(r.slew ? value(*r.slew * transition_) : "");
                 if (s_.load)
@@ -554,15 +559,16 @@ namespace sta::report
 
                 void pin(const PathPoint &p, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
-                    printer.add(table, {.cell = cell, .wire = wire, .slew = p.slew, .load = load(p), .total = p.arrival - zero,
+                    printer.add(table, {.cell = cell, .wire = wire, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
+                                        .load = load(p), .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
 
                 void walk(const std::vector<PathPoint> &points, bool first_printed) const
                 {
                     const bool split = printer.s_.split_nets;
-                    // The wire to the pin before, for that pin's cell's row.
-                    std::optional<double> wire;
+                    // The wire to the pin before, for that pin's cell's row, and its crosstalk.
+                    std::optional<double> wire, crosstalk;
                     for (std::size_t i = 0; i < points.size(); ++i)
                     {
                         const PathPoint &p = points[i];
@@ -576,27 +582,33 @@ namespace sta::report
                             if (!enters || some(drive))
                                 pin(p, some(drive) ? std::optional(drive) : std::nullopt, std::nullopt);
                             else if (!split)
-                                wire = 0;
+                                wire = crosstalk = 0;
                         }
                         else if (t.through_cell(p))
                         {
-                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .slew = p.slew, .load = load(p), .total = p.arrival - zero,
+                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
+                                                .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : ""), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
                             wire.reset();
+                            crosstalk.reset();
                         }
                         else
                         {
                             const bool ideal = some(p.network_latency);
                             const double delay = p.incr - p.network_latency;
                             if (split)
-                                printer.add(table, {.wire = delay, .derate = p.derate, .slew = p.slew, .total = p.arrival - p.network_latency - zero,
+                                printer.add(table, {.wire = delay, .derate = p.derate, .crosstalk = p.crosstalk, .slew = p.slew,
+                                                    .total = p.arrival - p.network_latency - zero,
                                                     .properties = std::format("{}, fanout {}{}", edge_name(p.rf), points[i - 1].fanout, p.rc ? ", RC" : ""),
                                                     .name = t.net(points[i - 1].vertex)});
                             if (!enters || ideal)
                                 pin(p, std::nullopt, split ? std::nullopt : std::optional(delay), ideal ? printer.ideal_latency(p.network_latency) : "");
                             else if (!split)
+                            {
                                 wire = delay;
+                                crosstalk = p.crosstalk;
+                            }
                         }
                     }
                 }

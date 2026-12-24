@@ -60,6 +60,8 @@ namespace sta::search
         double network_latency = 0;
         /// @brief The derate in `incr`, of the edge's delay.
         double derate = 1;
+        /// @brief The part of `incr` that is crosstalk, with its own derate.
+        double crosstalk = 0;
         /// @brief Canonical, the worst at the pin.
         double slew = 0;
         /// @brief A pin that drives a net: what it drives.

@@ -2093,7 +2093,7 @@ How STA-064 builds it:
   the two rfs is used when they differ.
   - SI deltas on the clock network are excluded from the credit when launch and capture
     edges differ (cycle-to-cycle effects need not repeat), and included for same-edge
-    (hold) checks.
+    (hold) checks. That is the net delays' deltas; what the changed slews do to the cells behind them stays in.
   - Statistical credit with POCV: §5.9.3.
 - **GBA endpoint slack with CRPR, exactly** (credit ≥ 0, so it only helps):
   1. Compute GBA slacks without CRPR.
@@ -2310,17 +2310,21 @@ derates"):
 - Aggressor filter: `Cc_a / C_total(victim) ≥ si_min_coupling_ratio` (default 0.03), at
   most `si_max_aggressors` per victim (default 10, largest first). The others stay
   grounded.
-- Exclusions: aggressors in a different, `-logically_exclusive` or
-  `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
+- Exclusions: aggressors in a different `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
   `StaSiExclusion` objects (`create_sta_si_exclusion -scenario s -victims nets
-  -aggressors nets`).
-- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival +
-  slew]` from the previous iteration, mapped onto the common base period of the clocks.
-  Nets of asynchronous clock groups get infinite windows. `si_infinite_windows` is an
+  -aggressors nets`). Clocks in `-logically_exclusive` groups are both there and do disturb
+  each other; only paths between them aren't real.
+- **Unknown neighbours** (a coupling with no net, as RC estimates before routing make): one
+  aggressor for all of them, at any time, with the victim's own slew.
+- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival]`
+  of the driver from the previous iteration, for the start of its ramp, repeated every common step of the two
+  clocks' periods (`si/windows.hpp`). Nets of asynchronous clock groups get infinite windows. `si_infinite_windows` is an
   option.
 - **Iteration:** pass 0 without deltas (coupling grounded) → windows → pass 1 computes
   deltas → re-time what changed → pass 2 recomputes windows and deltas. Stop at
-  `si_max_iterations` (default 2) or when the largest delta change is < 1 ps.
+  `si_max_iterations` (default 2) or when the largest delta change is < 1 ps. Every update starts from
+  pass 0, so that a result depends on the design alone; each pass keeps its own timing
+  (`Engine::timing_`), so that an update works out only what changed in it, at the cost of memory for each.
 
 #### 5.10.2 Victim network solver (STA-121)
 
@@ -2356,15 +2360,16 @@ derates"):
   each aggressor's noise pulse `n_a(t)` (§5.10.2, victim driver switching through
   `R_d`). Late analysis uses opposite-direction aggressors; early uses same-direction.
 - The composite is `w(t) = v(t) ∓ Σ n_a(t − δ_a)`. Choose the alignments δ_a, within each
-  aggressor's window relative to the victim's window, that maximize (late) or minimize
-  (early) the last threshold crossing of w. Use a grid search over the joint peak time
-  (all aggressors aligned to their worst offsets, limited by windows), then a golden-section
-  refinement.
+  aggressor's window relative to the victim's, that maximize (late) or minimize (early) the threshold crossing
+  of w. At a given crossing time each aggressor's best alignment doesn't depend on the others', so
+  they are chosen one by one there (`si/delta.hpp`). Noise counts only while the victim's own transition is
+  between 5 % and 95 %; what comes later is a glitch (§5.10.4).
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
-  `sta_paths` shows them; `sta_report_si_bottleneck` ranks nets by delta;
-  `sta_report_delay_calculation -si` shows the aggressors, alignment and pulses.
+  `sta_paths` shows them; `sta_crosstalk_nets` ranks nets by delta;
+  `sta_report_delay_calculation` shows the aggressors, their alignment and noise.
+- With crosstalk on, `coupling_cap_factor` counts as 1: it stands in for what is worked out.
 
 #### 5.10.4 Glitch analysis (STA-123)
 
@@ -2707,7 +2712,7 @@ and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch co
 `sta_report_disable_timing`, `sta_report_annotated_parasitics ?-list_not_annotated?`,
 `sta_report_analysis_coverage` (checked vs unchecked, untested reasons),
 `sta_report_units`, `sta_report_scenarios`, `sta_report_crpr -from -to`,
-`sta_report_aocv`, `sta_report_noise`, `sta_report_si_bottleneck`, `sta_report_mv`,
+`sta_report_aocv`, `sta_report_noise`, `sta_crosstalk_nets`, `sta_report_mv`,
 `liberty_report`, `sta_report_messages`.
 
 #### 5.13.4 LE integration (STA-072)
@@ -3923,7 +3928,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   networks with loops match a dense solution; R_h from CCSN vs NLDM.
 
 **STA-122 · Crosstalk delta delay and delta slew** · M12 · area:si · depends STA-121
-- Scope: §5.10.3; the Delta column; `sta_report_si_bottleneck`;
+- Scope: §5.10.3; the Delta column; `sta_crosstalk_nets`;
   `report_delay_calculation -si`.
 - Acceptance: deltas positive for opposite-direction aggressors (late) and negative for
   same-direction (early); alignment honours windows; dynamic derates applied.

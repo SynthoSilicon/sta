@@ -190,22 +190,44 @@ namespace sta::test
 
         // One pin on a clock's whole way from the first clock's source: the
         // way's own arrival, and the late one less the early one there (unset
-        // past a divider).
+        // past a divider), and the crosstalk in both.
         struct OnWay
         {
             VertexId v;
             int clock, edge, rf;
             double arrival, spread;
+            double noise, noise_spread;
         };
+        double step_noise(EdgeId e, int mm, int rf) const
+        {
+            const auto &clocks = timed->arrivals().clocks();
+            return e == sta::graph::none ? 0.0 : clocks.derates().crosstalk(*clocks.delays_ptr(), e, mm, rf, PathUse::clock);
+        }
+        // All the crosstalk on a clock's way to a point.
+        double way_noise(int clock, int point, int mm, int edge, int rf) const
+        {
+            const auto &clocks = timed->arrivals().clocks();
+            const auto way = clocks.way(clock, point, mm, edge, rf);
+            double out = 0;
+            if (way.empty())
+                return out;
+            if (const int k = clocks.source_index(clock, clocks.network().points(clock)[static_cast<std::size_t>(way.front().point)].vertex); k >= 0)
+                for (const auto &s : clocks.source_way(clock, static_cast<std::size_t>(k), mm, edge).steps)
+                    out += step_noise(s.edge, mm, s.rf);
+            for (const auto &s : way)
+                out += step_noise(s.edge, mm, s.rf);
+            return out;
+        }
         std::vector<OnWay> whole_way(int clock, VertexId v, int mm, int edge, int rf) const
         {
             const auto &clocks = timed->arrivals().clocks();
             const auto &network = clocks.network();
             std::vector<OnWay> out;
+            double noise = 0;
             auto add = [&](int c, int point, VertexId at, int e, int r, double arrival)
             {
                 const double spread = point < 0 ? std::nan("") : clocks.raw(c, point, late, e, r) - clocks.raw(c, point, early, e, r);
-                out.push_back({at, point < 0 ? -1 - c : c, e, r, arrival, spread});
+                out.push_back({at, point < 0 ? -1 - c : c, e, r, arrival, spread, noise, point < 0 ? std::nan("") : way_noise(c, point, late, e, r) - way_noise(c, point, early, e, r)});
             };
             const auto way = clocks.way(clock, network.point(clock, v), mm, edge, rf);
             const VertexId first = network.points(clock)[static_cast<std::size_t>(way.front().point)].vertex;
@@ -213,10 +235,18 @@ namespace sta::test
             {
                 const auto master = clocks.source_way(clock, static_cast<std::size_t>(k), mm, edge);
                 for (std::size_t i = 0; i + 1 < master.steps.size(); ++i)
+                {
+                    noise += step_noise(master.steps[i].edge, mm, master.steps[i].rf);
                     add(master.steps[i].clock, master.steps[i].point, master.steps[i].vertex, master.steps[i].clock_edge, master.steps[i].rf, master.steps[i].arrival);
+                }
+                if (!master.steps.empty())
+                    noise += step_noise(master.steps.back().edge, mm, master.steps.back().rf);
             }
             for (const auto &s : way)
+            {
+                noise += step_noise(s.edge, mm, s.rf);
                 add(clock, s.point, network.points(clock)[static_cast<std::size_t>(s.point)].vertex, edge, s.rf, clocks.raw(clock, s.point, mm, edge, s.rf));
+            }
             return out;
         }
         // What clock reconvergence pessimism removal gives one path back (but for
@@ -236,10 +266,12 @@ namespace sta::test
                 {
                     if (a.v != b.v || a.clock != b.clock || (a.rf != b.rf && !any_transition))
                         continue;
+                    // Crosstalk is given back only between one and the same edge.
+                    const double kept = c.same_edge && a.edge == b.edge ? 0 : 1;
                     if (a.rf == b.rf && a.edge == b.edge)
-                        out = std::max(0.0, c.mm == late ? a.arrival - b.arrival : b.arrival - a.arrival);
+                        out = std::max(0.0, (c.mm == late ? 1 : -1) * (a.arrival - b.arrival - kept * (a.noise - b.noise)));
                     else if (a.clock >= 0)
-                        out = std::max(0.0, std::min(a.spread, b.spread));
+                        out = std::max(0.0, std::min(a.spread - kept * a.noise_spread, b.spread - kept * b.noise_spread));
                 }
             return out;
         }

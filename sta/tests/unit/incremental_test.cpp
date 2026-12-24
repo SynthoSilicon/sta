@@ -78,7 +78,7 @@ namespace
             {
                 le::NetParasiticsId other;
                 if (const Index near = netlist->find_net(neighbour); near != sta::netlist::none && near != net)
-                    for (const le::NetParasiticsId id : view.root().get_rc_corner(corner)->net_parasitics)
+                    for (const le::NetParasiticsId id : view.root().get_rc_corner_net_parasitics(corner))
                         if (view.root().get_net_parasitics(id)->net == netlist->net_occurrence(near))
                             other = id;
                 rc.add_coupling(ohms == 0 ? root : root + static_cast<std::uint32_t>(pins.size()) - 1, other, 0, coupling);

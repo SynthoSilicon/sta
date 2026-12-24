@@ -479,6 +479,32 @@ the difference between the late and the early arrival at the last pin the two sh
   every endpoint with slack below `crpr_refine_threshold` before anything is given back (default 0:
   all violations). Other endpoints' slack may keep some pessimism; it is never better than it should be.
 
+#### Crosstalk
+
+With the option `si_enabled`, or in the scenarios whose `si` is set (`update_sta_scenario`), STA works out what a
+net's neighbours do to its delay when they switch at the same time. It needs RC with
+coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before routing).
+
+- **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
+  ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
+  there. Setup slack and hold slack both get worse.
+- **Which neighbours.** Those with at least `si_min_coupling_ratio` of the net's whole capacitance, at most
+  `si_max_aggressors`, the largest first. The others' coupling is capacitance to ground.
+- **When.** Only neighbours that may switch while the net does, from their earliest and latest
+  arrivals and clocks. Clocks that are asynchronous (`set_clock_groups -asynchronous`), have no common period within
+  `clock_lcm_limit`, or are ideal may switch at any time. `si_infinite_windows` says so of all neighbours.
+- **Who doesn't count:** constant nets, clocks in `-physically_exclusive` groups, and what
+  `create_sta_si_exclusion` names. `-logically_exclusive` clocks do count: both run, and
+  only the paths between them aren't real.
+- **Before routing** an estimate can give a net's whole coupling without saying to what. It then
+  counts as one neighbour that may switch at any time, as fast as the net itself. `coupling_cap_factor` is
+  for timing without crosstalk; with it, the factor counts as 1.
+- **Passes.** The deltas depend on when nets switch, and that on the deltas. STA starts without crosstalk and
+  works them out again from each result, until no net's delay changes by 1 ps or more, or `si_max_iterations` times.
+- **Shared clock paths.** Neighbours may do something else in the next cycle, so crosstalk on the
+  shared part of two clock paths is given back only when launch and capture are the very same edge.
+- **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_report_delay_calculation` for one net.
+
 #### Constants and disabled arcs
 
 - **Constants** come from `set_case_analysis`, `set_logic_zero`, `set_logic_one` and tie
@@ -579,8 +605,8 @@ they mean together, so these are STA's choices:
   object counts: a cell's, its library cell's, its blocks' and the design's.
 - **Library cells** are matched by the corner's own library. When no derate names the cell in that library,
   one that names the same cell in another library counts.
-- **`-static`** is every delay without crosstalk, so all of today's. `-dynamic` alone is crosstalk's
-  deltas, which STA doesn't work out yet: it changes nothing.
+- **`-static`** is every delay without crosstalk, and **`-dynamic`** what crosstalk adds to it (see
+  "Crosstalk"), or takes from it in early analysis. With neither, a derate is for both.
 - **Not derated:** latencies, uncertainty, input and output delays, `set_ideal_latency`, `set_max_delay` values, and the
   drive of an input port (`set_drive`, `set_driving_cell`). Negative numbers are multiplied like others.
 - `sta_report_delay_calculation` shows delays before derates; `sta_paths -columns derate` shows the factors.
@@ -675,7 +701,7 @@ sta_paths [-help]
     [-check setup|hold|both] [-in_group list] [-scenarios list]
     [-count n] [-per_endpoint n] [-distinct_routes]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
-    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate}]
+    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk}]
     [-list] [-digits n] [-file name [-append]]
 ```
 
@@ -808,12 +834,13 @@ whole report.
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
 | `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire`. |
-| `-columns` | More columns before `Total`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`). |
+| `-columns` | More columns before `Total`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_significant_digits`. |
 
 Delays are shown with their derates in them. A net and a cell can have different ones, so
-`-columns derate` splits the nets too, and it adds the check's derate to its line of the slack.
+`-columns derate` splits the nets too, and it adds the check's derate to its line of the slack. A
+net's factor there is the one for its delay without crosstalk.
 
 `-file` writes the report to a file instead of printing it, and `-append` adds it to the end of
 that file; when the command fails, the file is left as it was.
@@ -833,6 +860,34 @@ sta_paths -list -count 100 -file worst.rpt
 sta_paths -list -count 10 -split_by {group scenario}
 ```
 
+### sta_crosstalk_nets
+
+```
+sta_crosstalk_nets [-help] [-check setup|hold|both] [-scenarios list] [-count n] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and prints the nets whose delay crosstalk changes most, the largest change
+first: made slower for setup (the default), faster for hold. At most `-count` nets for each (default 10). Each net has one row, for the load,
+transition and scenario where it changes most:
+
+| Column | |
+|---|---|
+| `Delay`, `Slew` | What crosstalk adds to the net's delay, and to the transition time at the load; negative for hold. Without derates. |
+| `Slack` | The load's worst slack, with crosstalk in it; `-` where nothing constrains it. It may keep some clock reconvergence pessimism. |
+| `Edge` | The net's transition. |
+| `Neighbours` | How many neighbours were counted. |
+| `Net`, `Load` | |
+| `Strongest neighbour` | The one with the highest noise; `(unknown)` for an estimate's. |
+
+Without crosstalk in any of the scenarios it is an error (`STA-RPT-006`). `-scenarios`, `-digits`, `-file`
+and `-append` are as in `sta_paths`, and so are the units.
+
+```tcl
+sta_set_option si_enabled true
+sta_crosstalk_nets
+sta_crosstalk_nets -check both -count 50 -file crosstalk.rpt
+```
+
 ### sta_report_delay_calculation
 
 ```
@@ -850,7 +905,9 @@ updating delays first if anything changed.
 For a cell's arc it shows, per transition, the net's load as a pi model, the
 effective capacitances and the passes they took, each table lookup with the axis points
 around it, and the driver's resistance. For a net's arc it shows the load's Elmore delay,
-and the poles its wire response was fitted with. Values have three more digits than
+and the poles its wire response was fitted with; with crosstalk also the driver's
+resistance, each neighbour's coupling, the height of its noise and when it does most, and what they add to
+the delay and the transition. Values have three more digits than
 `report_significant_digits`. Unknown pins and pins no arc joins are errors
 (`STA-DLY-008`).
 
@@ -907,7 +964,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
 | `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
 | `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
-| `si_enabled` | `false` | switch | Crosstalk delta delay and slew |
+| `si_enabled` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
 | `si_max_iterations` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
 | `si_min_coupling_ratio` | `0.03` | 0 to 1 | Ignore an aggressor whose coupling is less than this fraction of the victim's total capacitance |
 | `si_max_aggressors` | `10` | ≥ 1 | Most aggressors kept per victim net |

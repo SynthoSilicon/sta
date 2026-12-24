@@ -327,6 +327,34 @@ namespace sta
         return (*made)->deltas();
     }
 
+    Result<Engine::CrosstalkDetails> Engine::crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const auto pass = crosstalk_pass(view, scenario);
+        if (!pass)
+            return std::unexpected(pass.error());
+        if (*pass == 0)
+            return CrosstalkDetails();
+        auto data = arrivals(view, scenario, *pass - 1);
+        if (!data)
+            return std::unexpected(data.error());
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        struct Behind
+        {
+            std::shared_ptr<const parasitics::ParasiticCache> rc;
+            si::Exclusions exclusions;
+            si::CrosstalkCalculator calculator;
+            Behind(const le::ReadView &view, le::StaScenarioId scenario, std::shared_ptr<const search::Arrivals> data, std::shared_ptr<const parasitics::ParasiticCache> parasitics)
+                : rc(std::move(parasitics)), exclusions(view.root(), scenario, data->graph().netlist()),
+                  calculator(view.root(), std::move(data), *rc, exclusions, crosstalk_options(model::options(view.root())))
+            {
+            }
+        };
+        const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
+        return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+    }
+
     Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass)
     {
         const le::Root &root = view.root();

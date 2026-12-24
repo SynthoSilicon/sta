@@ -21,6 +21,7 @@
 
 #include <le/extension.hpp>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -109,6 +110,12 @@ namespace sta
         /// on top of arrivals(view, scenario), and up to date with them. An error
         /// when the slack would be wrong (Slacks::run()).
         Result<std::shared_ptr<const search::Slacks>> slacks(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief What is behind the crosstalk in one net edge's delays, early or
+        /// late, for the transition `rf`: si::CrosstalkCalculator::detail().
+        using CrosstalkDetails = std::function<Result<si::CaseDetail>(graph::EdgeId edge, int mm, int rf)>;
+        /// @brief That for the deltas in delay_calc(view, scenario); null when the
+        /// scenario has no crosstalk. To call only while `view` is there.
+        Result<CrosstalkDetails> crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief How much each step of a scenario's timing last worked out.
         struct Worked
         {

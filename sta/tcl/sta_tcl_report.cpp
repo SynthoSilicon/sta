@@ -92,11 +92,15 @@ int sta_report_delay_calculation_cmd(const char *from, const char *to, const cha
                 return std::unexpected(u.error());
             if (!v)
                 return std::unexpected(v.error());
+            auto crosstalk = engine->crosstalk_details(view, *id);
+            if (!crosstalk)
+                return std::unexpected(crosstalk.error());
             auto body = sta::report::delay_calculation(
                 **delays, *u, *v,
                 {.min_max = min ? sta::delaycalc::early : sta::delaycalc::late,
                  .units = view.user_units(),
-                 .digits = sta::model::options(view.root()).report_significant_digits + 3});
+                 .digits = sta::model::options(view.root()).report_significant_digits + 3,
+                 .crosstalk = std::move(*crosstalk)});
             if (!body)
                 return body;
             return std::format("Delay calculation from {} to {}\nScenario {}, {} delays\n{}", netlist.pin_name(*u), netlist.pin_name(*v),
