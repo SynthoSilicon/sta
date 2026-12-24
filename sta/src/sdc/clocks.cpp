@@ -120,8 +120,8 @@ namespace sta::sdc
                 auto said = [](const std::string &master) { return master.empty() ? std::string("not known yet") : master; };
                 return fail("STA-SDC-057",
                             std::format("create_generated_clock: {} would replace generated clock {} on the same source, but their masters aren't the same clock "
-                                        "({}: {}; {}: {}). To keep both, use -add with -master_clock; to replace it, use old_undo_generated_clock {} first",
-                                        clock.name, old.name, clock.name, said(now), old.name, said(before), old.name));
+                                        "({}: {}; {}: {}). To keep both, use -add with -master_clock; to replace it, use delete_sta_clock sta_clock:{}/{} first",
+                                        clock.name, old.name, clock.name, said(now), old.name, said(before), context.root().get_sta_mode(context.mode())->name, old.name));
             }
             return {};
         }

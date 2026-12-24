@@ -158,6 +158,22 @@ delete_sta_clock $half
 expect "deleted" [llength [get_sta_clocks -of sta_mode:clk]] 1
 undo
 expect "undo restores" [llength [get_sta_clocks -of sta_mode:clk]] 2
+
+# A second master's clock on the same source is refused; the command the error
+# suggests makes room for it.
+sta_sdc_eval -mode masters {
+    create_clock -name core -period 2 [get_ports clk]
+    create_clock -name other -period 3 -add [get_ports clk]
+    create_generated_clock -name half -source [get_ports clk] -master_clock core -divide_by 2 [get_pins u_mid1/u_leaf/u_ff/Q]
+}
+set second {create_generated_clock -name slow -source [get_ports clk] -master_clock other -divide_by 2 [get_pins u_mid1/u_leaf/u_ff/Q]}
+if {![catch { sta_sdc_eval -mode masters $second } message] || ![regexp {STA-SDC-057.*to replace it, use (.+) first} $message -> hint]} {
+    error "masters: expected STA-SDC-057 with a suggestion, got \"$message\""
+}
+expect "the suggestion" $hint "delete_sta_clock sta_clock:masters/half"
+eval $hint
+sta_sdc_eval -mode masters $second
+expect "replaced" [lsort [get_properties [get_sta_clocks -of sta_mode:masters] .name]] "core other slow"
 expect "get_clocks in SDC" [get_properties [sta_sdc_eval -mode clk {get_clocks}] .name] "core half"
 expect "registers of a clock" [get_properties [sta_sdc_eval -mode clk {all_registers -rise_clock core -clock_pins}] .full_name] \
     "u_mid1/u_leaf/u_ff/CK u_mid2/u_leaf/u_ff/CK"
