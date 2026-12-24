@@ -20,6 +20,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <random>
 #include <thread>
 
@@ -461,7 +462,9 @@ INSTANTIATE_TEST_SUITE_P(Crosstalk, IncrementalEdits, testing::Bool(), [](const 
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
     std::size_t updated[4] = {}, steps = 0, disturbed = 0;
-    for (unsigned seed = 1; seed <= 12; ++seed)
+    // STA_SEEDS=400 for a longer search.
+    const char *seeds = std::getenv("STA_SEEDS");
+    for (unsigned seed = 1, last = seeds ? static_cast<unsigned>(std::atoi(seeds)) : 12; seed <= last; ++seed)
     {
         SCOPED_TRACE(std::format("seed {}", seed));
         std::mt19937 random(seed);
@@ -653,6 +656,58 @@ TEST(Incremental, FollowsEachDependency)
             });
 }
 
+// What needs other constraints to count: an ideal clock's transition, an ideal
+// net's transition and latency, drives for one clock, a clock used as data, a
+// port's fanout, path groups and the libraries.
+TEST(Incremental, FollowsWhatOtherConstraintsMakeCount)
+{
+    std::string design = rows("others", 3);
+    design.replace(design.find("  BUF_X1 o0 (.A(q0)"), 19, "  wire g;\n  NAND2_X1 cg (.A(clk), .B(q0), .Z(g));\n  BUF_X1 o0 (.A(g)");
+    Edited f("others", design);
+    f.sdc({"create_clock -name clk -period 0.9 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports {d e}]", "set_output_delay 0.1 -clock clk [get_ports y0]",
+           "set_output_delay 0.1 -clock clk [get_ports y1]", "set_ideal_network -no_propagate [get_nets a1_2]", "set_input_transition 0.05 [get_ports {d e}]"});
+    f.option("inc_full_threshold", "1");
+    f.option("crpr_refine_threshold", "9");
+    const auto see = [&]
+    {
+        std::vector<double> out;
+        const Slacks &s = f.slacks();
+        for (const EndpointSlack &e : s.endpoints())
+            out.insert(out.end(), {e.slack, static_cast<double>(e.group)});
+        const auto &delays = *s.arrivals().clocks().delays_ptr();
+        for (VertexId v = 0; v < delays.graph().vertices().size(); ++v)
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    out.push_back(delays.slew(v, mm, rf));
+        for (Index net = 0; net < delays.graph().netlist().nets().size(); ++net)
+            out.push_back(delays.fanout(net));
+        out.push_back(static_cast<double>(s.arrivals().size()));
+        std::ranges::replace_if(out, [](double x) { return !is_set(x); }, -1);
+        f.timed = nullptr;
+        return out;
+    };
+    const std::vector<double> base = see();
+    for (const char *command :
+         {"set_clock_transition 0.2 [get_clocks clk]", "set_ideal_transition 0.2 [get_pins g1_2/A]", "set_ideal_latency 0.2 [get_pins g1_2/A]",
+          "set_input_transition 0.3 -clock clk [get_ports e]", "set_driving_cell -lib_cell INV_X1 -clock clk [get_ports e]", "set_port_fanout_number 7 [get_ports y1]",
+          "set_sense -type data -stop_propagation [get_pins cg/Z]", "group_path -name late -to [get_ports y1]", "set_propagated_clock clk",
+          "set_clock_latency 0.1 [get_pins c1/A]", "set_clock_uncertainty 0.07 [get_pins c1/Z]", "set_clock_jitter -clock clk -cycle 0.02"})
+    {
+        SCOPED_TRACE(command);
+        f.sdc({command});
+        const std::vector<double> changed = see();
+        EXPECT_FALSE(changed == base);
+        f.same_as_new();
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_TRUE(see() == base);
+        f.same_as_new();
+        ASSERT_TRUE(f.session.write().redo());
+        EXPECT_TRUE(see() == changed);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_TRUE(see() == base);
+    }
+}
+
 // One net's RC works out the few vertices after it, an endpoint's constraint
 // no delay, and a change that alters nothing no arrival.
 TEST(Incremental, ALocalEditWorksOutItsConeOnly)
@@ -793,17 +848,20 @@ TEST(Incremental, SavedAfterEditsAndReopened)
     Edited f("reread", rows("reread", 4));
     constrain_rows(f);
     f.slacks();
-    f.wire("a1_1", 300, 7 * ff);
+    // (Parasitics are never saved.)
+    f.sdc({"set_load 0.01 [get_nets a1_1]"});
     f.slacks();
     f.sdc({"set_output_delay 0.3 -clock clk [get_ports y1]"});
+    // By name: the new session numbers its pins its own way.
     const auto look = [](const Slacks &s)
     {
-        std::vector<double> out;
+        const auto &graph = s.arrivals().graph();
+        std::map<std::tuple<std::string, int, int>, double> out;
         for (const EndpointSlack &e : s.endpoints())
-            out.push_back(e.slack);
+            out[{graph.netlist().pin_name(graph.vertices()[e.endpoint].pin), e.mm, e.group}] = e.slack;
         return out;
     };
-    const std::vector<double> before = look(f.slacks());
+    const auto before = look(f.slacks());
     EXPECT_FALSE(f.worked().slacks_full);
     const auto path = std::filesystem::temp_directory_path() / std::format("sta_incremental_{}.led", getpid());
     ASSERT_TRUE(f.session.write().write_db(path.string()));
@@ -825,7 +883,13 @@ TEST(Incremental, SavedAfterEditsAndReopened)
     le::ext::ReadView view = reopened.read();
     const auto after = sta::engine(ctx)->slacks(view, scenario);
     ASSERT_TRUE(after) << after.error().text;
-    EXPECT_TRUE(std::ranges::equal(look(**after), before, [](double a, double b) { return same_bits(a, b); }));
+    const auto now = look(**after);
+    EXPECT_EQ(now.size(), before.size());
+    for (const auto &[key, slack] : before)
+    {
+        ASSERT_TRUE(now.contains(key)) << std::get<0>(key);
+        EXPECT_EQ(now.at(key), slack) << std::get<0>(key) << " " << std::get<1>(key);
+    }
 }
 
 // Two threads that read after each edit get the same numbers.
