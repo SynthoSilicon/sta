@@ -417,10 +417,11 @@ SDC leaves some of this to the tool; these are STA's choices.
   opens, the paths before and after it are timed apart, and right; when later, see
   `STA-SRC-020`.
 - **Path groups.** A path is in its capturing clock's group; recovery and removal checks
-  are in `**async_default**`, and integrated clock-gating cells' checks in
-  `**clock_gating_default**`. `group_path` moves the paths it matches to its own group, also
+  are in `auto_async`, and integrated clock-gating cells' checks in
+  `auto_clock_gating`. `group_path` moves the paths it matches to its own group, also
   out of those two; `-name` with a clock's name is that clock's group, and `-default` is
-  `**default**`, where paths without a capturing clock are.
+  `auto_default`, where paths without a capturing clock are. No clock or `group_path` group
+  can have one of these three names (`STA-SDC-059`).
 - **Timing exceptions** (`set_false_path`, `set_multicycle_path`, `set_max_delay`,
   `set_min_delay`): see "Timing exceptions and path groups".
 - **Unconstrained.** Data no clock launched, and pins no clock checks, have no slack, unless a
@@ -533,7 +534,7 @@ they mean together, so these are STA's choices:
   deltas, which STA doesn't work out yet: it changes nothing.
 - **Not derated:** latencies, uncertainty, input and output delays, `set_ideal_latency`, `set_max_delay` values, and the
   drive of an input port (`set_drive`, `set_driving_cell`). Negative numbers are multiplied like others.
-- `sta_report_delay_calculation` shows delays before derates; `sta_report_timing -derate` shows the factors.
+- `sta_report_delay_calculation` shows delays before derates; `sta_paths -columns derate` shows the factors.
 
 STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, for:
 - `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`,
@@ -557,7 +558,7 @@ replaces an earlier one.
 | `set_false_path` | `-setup`, `-hold`, `-rise`, `-fall`, `-comment` |
 | `set_multicycle_path` | multiplier (an integer); `-setup`, `-hold`, `-start`, `-end`, `-rise`, `-fall`, `-comment` |
 | `set_max_delay`, `set_min_delay` | delay; `-rise`, `-fall`, `-ignore_clock_latency`, `-comment`, `-probe` (2.2; recorded, not applied: `STA-SDC-045`). A max delay is a setup check, a min delay a hold check |
-| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` changes it. Points put in another group move there. Names starting `**` are STA's own |
+| `group_path` | `-name group` or `-default` (one, `STA-SDC-051`), `-weight` (default 1), `-comment`. The first `-name` makes the `StaPathGroup`; a later `-weight` changes it. Points put in another group move there. `auto_async`, `auto_clock_gating` and `auto_default` are STA's own names (`STA-SDC-059`) |
 
 **Priority** (STA's rule; SDC has none): false path
 over max/min delay over multicycle; group paths are separate. Within a kind the more
@@ -615,20 +616,18 @@ Library object names are checked against the loaded libraries when any are loade
 
 ## Reports
 
-### sta_report_timing
+### sta_paths
 
 ```
-sta_report_timing [-help]
+sta_paths [-help]
     [-from list | -rise_from list | -fall_from list]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
-    [-delay_type max|min|min_max] [-group list] [-scenarios list]
-    [-max_paths n] [-nworst n] [-unique_pins]
-    [-slack_lesser_than time] [-slack_greater_than time]
-    [-path_type full|full_clock|full_clock_expanded|short|end|summary]
-    [-input_pins] [-nets] [-transition_time] [-capacitance] [-derate]
-    [-per_group] [-per_scenario] [-significant_digits n] [-nosplit]
-    [-file name [-append]]
+    [-check setup|hold|both] [-in_group list] [-scenarios list]
+    [-count n] [-per_endpoint n] [-distinct_routes]
+    [-slack_below time] [-slack_above time] [-split_by {group scenario}]
+    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate}]
+    [-list] [-digits n] [-file name [-append]]
 ```
 
 Brings timing up to date and prints the worst paths of the active scenarios, worst first. By
@@ -641,13 +640,13 @@ gives an error instead of slack, so does this.
 |---|---|
 | `-from`, `-through`, `-to` | Only paths from, through and to these. `-through` can be repeated: the path passes one object of each, in that order. |
 | `-rise_...`, `-fall_...` | The same, with that transition at the object. For a clock: launched (`-rise_from`) or captured (`-rise_to`) by that edge of it. |
-| `-delay_type` | `max` (setup and recovery, the default), `min` (hold and removal) or `min_max`. A scenario that is off for setup or hold has no such paths. |
-| `-group` | Only these path groups: the capturing clock's name, or `**async_default**` for recovery and removal, `**clock_gating_default**` for clock gating cells. |
+| `-check` | `setup` (with recovery; the default), `hold` (with removal) or `both`. A scenario that is off for setup or hold has no such paths. |
+| `-in_group` | Only these path groups: the capturing clock's name, or `auto_async` for recovery and removal, `auto_clock_gating` for clock gating cells. |
 | `-scenarios` | Only these active scenarios. |
-| `-max_paths` | The most paths in each list (below); by default there is one list. Default: `-nworst`. |
-| `-nworst` | The most paths to each endpoint in a list. Default 1. |
-| `-unique_pins` | Of paths over the same pins with other transitions, only the worst. |
-| `-slack_lesser_than`, `-slack_greater_than` | Only paths with slack below or above this. |
+| `-count` | The most paths in each list (below); by default there is one list. Default: `-per_endpoint`. |
+| `-per_endpoint` | The most paths to each endpoint in a list. Default 1. |
+| `-distinct_routes` | Of paths over the same pins with other transitions, only the worst. |
+| `-slack_below`, `-slack_above` | Only paths with slack below or above this. |
 
 Objects are tokens (`[get_pins u1/Z]`, `sta_clock:func/CLK`) or full names. A name is looked
 up as a clock (not in `-through`), a port or pin, a cell, a hierarchical cell, then a net
@@ -659,62 +658,128 @@ an output port, or the capturing clock. A hierarchical cell there means the cell
 object that doesn't exist is an error (`STA-RPT-003`), not an empty report.
 
 The paths are one list over all the active scenarios and path groups, ordered by slack, and each
-says which scenario and group it is from. `-per_group` and `-per_scenario` split it into lists
-of their own. `-max_paths` and `-nworst` count in each list:
+says which scenario and group it is from. `-split_by` makes lists of their own. `-count` and
+`-per_endpoint` count in each list:
 
-| | `-max_paths N` gives |
+| | `-count N` gives |
 |---|---|
 | (neither) | the N worst paths of all |
-| `-per_group` | N per path group, over all scenarios; groups of the same name are one |
-| `-per_scenario` | N per scenario, over all its path groups |
-| both | N per path group in each scenario |
+| `-split_by group` | N per path group, over all scenarios; groups of the same name are one |
+| `-split_by scenario` | N per scenario, over all its path groups |
+| `-split_by {group scenario}` | N per path group in each scenario |
 
-Setup and hold paths (`-delay_type min_max`) are always lists of their own. With `-per_scenario`, a
-scenario with no paths to list says so.
+Setup and hold paths (`-check both`) are always lists of their own. With `-split_by scenario`, a
+scenario with no paths to show says so.
 
-**What is shown**
+**What a path looks like**
 
-| `-path_type` | |
+```
+Path 0
+============================================================
+Start:    r1/CK
+End:      r3/D
+Clocks:   clk rise to clk rise
+Check:    setup
+Slack:    0.685 ns
+Scenario: default
+Group:    mine
+Status:   pass
+============================================================
+
+Data path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+0.105   0.000   0.105   rise                  DFFR_X1    r1/CK -> Q
+0.048   0.000   0.153   fall                  NAND2_X1   g1/A -> Z
+0.063   0.000   0.216   rise                  AOI21_X1   g2/A1 -> Z
+        0.000   0.216   rise                  DFFR_X1    r3/D
+============================================================
+
+Start clock path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.050   rise, source latency             clk
+0.050   0.000   0.100   rise, shared          CKBUF_X1   ckb/A -> Z
+        0.000   0.100   rise                  DFFR_X1    r1/CK
+============================================================
+
+End clock path
+============================================================
+Cell    Wire    Total   Properties            Reference  Pin
+============================================================
+                0.030   rise, source latency             clk
+0.050   0.000   0.080   rise, shared          CKBUF_X1   ckb/A -> Z
+        0.000   0.080   rise                  DFFR_X1    r3/CK
+============================================================
+
+Slack
+============================================================
+   1.000   one period of clk
+  -0.216   data path
+  -0.020   clock skew: 0.080 at end, 0.100 at start
+  -0.020   clock uncertainty
+  -0.059   setup time of end
+   0.685   slack
+============================================================
+```
+
+This one is from `sta_paths -in_group mine -with_clocks`. Paths are numbered from 0 through the
+whole report.
+
+- **The first block** says what the path is. `Clocks` are the launching and the capturing clock's
+  edges. `Status` is `pass` for a slack of zero or more. A failure too small for the digits
+  shown says so.
+- **Data path**: a row for each cell, from its input to its output pin, and one for the pin at the
+  end. `Cell` is the cell's delay, and `Wire` that of the net before it. `Total` adds them up
+  from zero at the start. A start at a port has a row too, with the port's drive
+  (`set_drive`, `set_driving_cell`) under `Cell`. `Properties` has the transition at the row's
+  last pin, and `Reference` the cell's name in its library.
+- **Start clock path** and **End clock path**: the clocks' ways to the start and to the check, from
+  their source latency on. A cell both go through is marked `shared`. An ideal clock has one row
+  after its source, with its latency. An ideal master's latency has a row where the
+  master's way ends.
+- **Slack**: amounts that add up to it, each with the sign it counts with. Rounded, they can be one
+  off in the last digit.
+
+| Line of the slack | |
 |---|---|
-| `full` | Every cell the data goes through; the clocks as one line, "clock network delay". |
-| `full_clock` | Also the clocks' ways, pin by pin. An ideal clock stays one line. |
-| `full_clock_expanded` | Also a generated clock's way from its master's source, unless its source latency was set. |
-| `short` | Only the start and end of the data path. |
-| `end` | A line per path: endpoint, delay, required time and slack. |
-| `summary` | A line per path: startpoint, endpoint, path group and slack. |
+| the time between the edges | From the launching to the capturing one: `one period of clk`, `same edge of clk`, or both edges with their times. `maximum delay` and `minimum delay` are `set_max_delay`'s and `set_min_delay`'s |
+| `data path` | Its total |
+| `input delay`, `output delay` | `set_input_delay` at the start, `set_output_delay` at the end |
+| `clock skew` | The clock's arrival at the end less the one at the start. For a port, the arrival its delay is relative to. Not there when a delay ignores clock latency |
+| `clock uncertainty` | `set_clock_uncertainty` and `set_clock_jitter`, when there is any |
+| `setup time of end` | The library's check: also `hold`, `recovery`, `removal` and `clock gating setup` or `hold` |
 
-| Option | Adds |
+| Option | |
 |---|---|
-| `-input_pins` | A line for each input pin. Without it, a net's delay is in the next cell's line. |
-| `-nets` | A line for each net, with its fanout. |
-| `-transition_time` | `Trans`: the transition time at the pin, between the thresholds of `transition_lower_pct` and `transition_upper_pct`. |
-| `-capacitance` | `Fanout` and `Cap`: what the pin drives, wire and pins. |
-| `-derate` | `Derate`: the factor in each delay and library check (`set_timing_derate`). Also shows each input pin, as `-input_pins` does: a net and a cell can have different derates. With `-path_type short`, a line of several delays shows none. |
+| `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
+| `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
+| `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire`. |
+| `-columns` | More columns before `Total`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`). |
+| `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
+| `-digits` | 0 to 15; by default the option `report_significant_digits`. |
 
-`Incr` is what a line adds and `Path` the time so far, from the clock's time zero; each `Path`
-is the one before it plus its `Incr`. `r` or `f` after `Path` is the pin's transition, and `&`
-after `Incr` says that the delay goes over a net with RC. `slack (MET)` is zero or more. A
-violation too small for the digits shown says "increase significant digits".
+Delays are shown with their derates in them. A net and a cell can have different ones, so
+`-columns derate` splits the nets too, and it adds the check's derate to its line of the slack.
 
-`-significant_digits` (0 to 15) is by
-default the option `report_significant_digits`. A name too long for its column has a line of
-its own, unless `-nosplit`. `-file` writes the report to a file instead of printing it, and
-`-append` adds it to the end of that file; when the command fails, the file is left as it was.
+`-file` writes the report to a file instead of printing it, and `-append` adds it to the end of
+that file; when the command fails, the file is left as it was.
 
-**Units:** times and capacitances, `-slack_...` limits included, are in the units of the
+**Units:** times and loads, `-slack_...` limits included, are in the units of the
 mode's `set_units` where that chose other than ns and pF, else in the session's
-(`set_user_units`). With several modes, the first scenario's decides. The header names them.
+(`set_user_units`). With several modes, the first scenario's decides. The report's second line names them.
 `sta_update_timing` uses the same units for each scenario's slack.
 
-Not yet: `-crosstalk_delta`, `-variation`, `-pba_mode` and `-paths` are errors
-(`STA-RPT-002`), and unconstrained paths aren't listed.
+Unconstrained paths aren't shown yet.
 
 ```tcl
-sta_report_timing
-sta_report_timing -delay_type min -max_paths 10 -slack_lesser_than 0
-sta_report_timing -from [get_ports in*] -to u_core/r1 -path_type full_clock -nets -capacitance
-sta_report_timing -path_type summary -max_paths 100 -file worst.rpt
-sta_report_timing -path_type summary -max_paths 10 -per_group -per_scenario
+sta_paths
+sta_paths -check hold -count 10 -slack_below 0
+sta_paths -from [get_ports in*] -to u_core/r1 -with_clocks -split_nets -columns load
+sta_paths -list -count 100 -file worst.rpt
+sta_paths -list -count 10 -split_by {group scenario}
 ```
 
 ### sta_report_delay_calculation

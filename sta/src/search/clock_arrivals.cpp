@@ -357,6 +357,7 @@ namespace sta::search
                 at = network_.point(m, v);
                 entering = value;
             }
+            const double network = entering - out_.raw(m, at, mm, from, rf);
             // The rest is the master's own network, after its own source.
             ClockArrivals::SourceWay out;
             const auto way = out_.way(m, at, mm, from, rf);
@@ -378,6 +379,8 @@ namespace sta::search
             for (std::size_t i = 1; i < way.size(); ++i)
                 out.steps.push_back({points[static_cast<std::size_t>(way[i].point)].vertex, way[i].rf, way[i].edge,
                                      way[i].point == at ? entering : out_.raw(m, way[i].point, mm, from, way[i].rf)});
+            // The way ends at `at`; a master's own steps can have some there too.
+            out.steps.back().network_latency += network;
             // The master's -source pin can be the generated clock's own source.
             for (auto s = back.rbegin(); s != back.rend(); ++s)
                 if (s->vertex != out.steps.back().vertex)

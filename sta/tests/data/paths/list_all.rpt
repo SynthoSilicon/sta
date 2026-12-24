@@ -1,0 +1,14 @@
+sta_paths -list -count 4 -per_endpoint 2
+Design multiclock, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Setup paths
+==========================================
+Path  Slack  Check  Group  Start       End
+==========================================
+0     0.069  setup  clk_b  rm/CK rise  rb/D rise
+1     0.070  setup  clk_b  rm/CK rise  rb/D fall
+2     0.835  setup  clk_a  div/Q rise  div/D fall
+3     0.848  setup  clk_a  div/Q fall  div/D rise
+==========================================
+

@@ -156,7 +156,19 @@ TEST(SdcExceptions, GroupPath)
     EXPECT_TRUE(all[1].default_group);
     EXPECT_EQ(f.error("group_path -to q1"), "STA-SDC-051");
     EXPECT_EQ(f.error("group_path -name a -default -to q1"), "STA-SDC-051");
-    EXPECT_EQ(f.error("group_path -name **default** -to q1"), "STA-SDC-051");
+    // STA's own groups' names; only those.
+    for (const char *name : {"auto_async", "auto_clock_gating", "auto_default"})
+        EXPECT_EQ(f.error(std::string("group_path -name ") + name + " -to q1"), "STA-SDC-059") << name;
+    EXPECT_EQ(STA_ALL(f, path_group, path_groups).size(), 2u);
+    EXPECT_EQ(STA_ALL(f, exception, exceptions).size(), 2u);
+    {
+        le::ext::WriteView view = f.session.write("rename");
+        const auto id = view.root().get_sta_mode_exceptions(f.mode)[0];
+        const auto renamed = view.update_sta_exception(id, {.group = "auto_async"});
+        ASSERT_FALSE(renamed);
+        EXPECT_NE(renamed.error().find("STA-SDC-059"), std::string::npos);
+    }
+    ASSERT_TRUE(f.run("group_path -name auto_scan -to q1"));
     EXPECT_EQ(f.error("group_path -name a"), "STA-SDC-050");
     EXPECT_EQ(f.error("group_path -name a -weight -1 -to q1"), "STA-SDC-038");
 }
