@@ -1,10 +1,17 @@
 #include "delaycalc/delay_calc.hpp"
 
+#include "util/held_messages.hpp"
+#include "util/reuse.hpp"
+#include "util/same_bits.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <set>
+#include <span>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace sta::delaycalc
 {
@@ -44,12 +51,54 @@ namespace sta::delaycalc
             else
                 into = mm == late ? std::max(into, value) : std::min(into, value);
         }
+
+        EdgeTiming no_timing()
+        {
+            EdgeTiming t;
+            std::ranges::fill(std::span(&t.delay[0][0][0], 8), no_value);
+            std::ranges::fill(std::span(&t.slew[0][0][0], 8), no_value);
+            return t;
+        }
+
+        bool same(const EdgeTiming &a, const EdgeTiming &b)
+        {
+            return util::same_bits(a.delay, b.delay) && util::same_bits(a.slew, b.slew) && util::same_bits(a.beyond, b.beyond) && a.unsettled == b.unsettled;
+        }
+
+        // The keys whose values differ, or that only one of the two has.
+        template <typename Map, typename Fn>
+        void each_difference(const Map &a, const Map &b, Fn fn)
+        {
+            for (const auto &[key, value] : a)
+                if (const auto it = b.find(key); it == b.end() || !(it->second == value))
+                    fn(key);
+            for (const auto &[key, value] : b)
+                if (!a.contains(key))
+                    fn(key);
+        }
+
+        // Of two lists sorted by `key`, the keys whose items differ or that only one has.
+        template <typename T, typename Key, typename Same, typename Fn>
+        void each_difference(const std::vector<T> &a, const std::vector<T> &b, Key key, Same same, Fn fn)
+        {
+            for (std::size_t i = 0, j = 0; i < a.size() || j < b.size();)
+                if (j == b.size() || (i < a.size() && std::invoke(key, a[i]) < std::invoke(key, b[j])))
+                    fn(std::invoke(key, a[i++]));
+                else if (i == a.size() || std::invoke(key, b[j]) < std::invoke(key, a[i]))
+                    fn(std::invoke(key, b[j++]));
+                else
+                {
+                    if (!same(a[i], b[j]))
+                        fn(std::invoke(key, a[i]));
+                    ++i, ++j;
+                }
+        }
     }
 
     class Calculator
     {
     public:
-        Calculator(const le::Root &root, const Inputs &in, util::MessageLog *messages, DelayCalc &out)
+        Calculator(const le::Root &root, const Inputs &in, util::HeldMessages *messages, DelayCalc &out)
             : root_(root), in_(in), messages_(messages), out_(out), graph_(*in.graph), n_(graph_.netlist()), measure_(out.port_thresholds_)
         {
             out_.graph_ = in_.graph;
@@ -58,26 +107,154 @@ namespace sta::delaycalc
             out_.library_owner_ = in_.library_owner;
             out_.options_ = in_.options;
             out_.port_thresholds_ = transition_measure(in_.options);
+            out_.passes_ = in_.passes;
+            out_.libraries_ = in_.libraries;
+            for (int mm : {early, late})
+                out_.rc_corner_[mm] = in_.rc_corner[mm];
         }
 
         Result<void> run(util::Executor *executor)
         {
             cache_thresholds();
-            read_port_constraints();
+            read_constraints(out_.read_);
+            read_vertices(out_.clock_slews_, out_.starts_);
             compute_loads(executor);
-            mark_ideal();
             if (auto reduced = reduce_nets(executor); !reduced)
                 return reduced;
             compute_drives();
             propagate(executor);
+            count();
             report();
             return {};
+        }
+
+        // Brings out_, the last result, up to date. False when that takes more
+        // than `full_above` vertices: out_ is then good for nothing.
+        Result<bool> update(std::span<const Index> rc_changed, std::size_t full_above, util::Executor *executor, DelayChanges &changes)
+        {
+            // Nets whose loads or wires may have changed.
+            std::vector<Index> nets(rc_changed.begin(), rc_changed.end());
+            DelayCalc::Constraints before = std::exchange(out_.read_, {});
+            read_constraints(out_.read_);
+            const auto net_of = [&](Index pin)
+            {
+                if (const Index net = n_.pins()[pin].net; net != netlist::none)
+                    nets.push_back(net);
+            };
+            const auto net = [&](Index k) { nets.push_back(k); };
+            each_difference(before.port_loads, out_.read_.port_loads, net_of);
+            each_difference(before.port_fanouts, out_.read_.port_fanouts, net_of);
+            each_difference(before.net_loads, out_.read_.net_loads, net);
+            each_difference(before.ideal, out_.read_.ideal, net);
+            std::ranges::sort(nets);
+            const auto repeated = std::ranges::unique(nets);
+            nets.erase(repeated.begin(), repeated.end());
+
+            start_queue();
+            // Latch D -> Q edges are no part of the levels.
+            std::vector<EdgeId> latches;
+            const auto driver_changed = [&](VertexId v)
+            {
+                queue(v);
+                graph_.for_each_in(v,
+                                   [&](EdgeId e)
+                                   {
+                                       if (graph_.edges()[e].latch_d_q)
+                                           latches.push_back(e);
+                                   });
+            };
+
+            std::vector<Reduction> work;
+            for (Index k : nets)
+            {
+                const DelayCalc::NetLoad old = out_.nets_[k];
+                net_load(k);
+                const DelayCalc::NetLoad &now = out_.nets_[k];
+                out_.stats_.nets_without_rc += without_rc(now);
+                out_.stats_.nets_without_rc -= without_rc(old);
+                const bool ideal = old.ideal != now.ideal || !util::same_bits(old.ideal_slew, now.ideal_slew);
+                const bool load = ideal || !util::same_bits(old.total, now.total);
+                for (Index pin : n_.nets()[k].pins)
+                    each_vertex(pin,
+                                [&](VertexId v)
+                                {
+                                    const graph::Vertex &vertex = graph_.vertices()[v];
+                                    const DelayCalc::Slews own = out_.own_cap_[v];
+                                    own_cap(v);
+                                    if (ideal || (vertex.drives && (load || !util::same_bits(own.v, out_.own_cap_[v].v))))
+                                        driver_changed(v);
+                                    if (!vertex.drives)
+                                        return;
+                                    if (Reduction r = reduction(v, k); r.rc[early] || r.rc[late])
+                                    {
+                                        place(r);
+                                        work.push_back(std::move(r));
+                                    }
+                                    else if (const std::uint32_t slot = out_.driver_reduced_[v]; slot != graph::none)
+                                    {
+                                        // The slot stays, for the next network here.
+                                        if (std::ranges::any_of(std::span(&out_.reduced_[slot].resistive[0][0], 4), std::identity()))
+                                            wires_changed(v, driver_changed);
+                                        out_.reduced_[slot] = {};
+                                    }
+                                });
+            }
+            std::ranges::sort(work, {}, &Reduction::driver);
+            if (work.size() > full_above)
+                return false;
+            std::vector<std::uint8_t> different(work.size(), 0);
+            if (auto done = reduce_all(work, executor, &different); !done)
+                return std::unexpected(done.error());
+            for (std::size_t i = 0; i < work.size(); ++i)
+                if (different[i])
+                    wires_changed(work[i].driver, driver_changed);
+
+            // The ports' drives, by the loads there.
+            const auto drives = std::exchange(out_.drives_, {});
+            const auto clock_drives = std::exchange(out_.clock_drives_, {});
+            compute_drives();
+            std::set<Index> ports;
+            const auto port = [&](Index p) { ports.insert(p); };
+            each_difference(drives, out_.drives_, &std::pair<Index, PortDrive>::first,
+                            [](const auto &a, const auto &b) { return same_drive(a.second, b.second); }, port);
+            if (!std::ranges::equal(clock_drives, out_.clock_drives_,
+                                    [](const ClockDrive &a, const ClockDrive &b)
+                                    { return a.port == b.port && a.clock == b.clock && a.clock_fall == b.clock_fall && same_drive(a.drive, b.drive); }))
+                for (const auto &list : {std::span(clock_drives), std::span(std::as_const(out_.clock_drives_))})
+                    for (const ClockDrive &d : list)
+                        ports.insert(d.port);
+            changes.ports.assign(ports.begin(), ports.end());
+            each_difference(before.launches, out_.read_.launches, port);
+            for (Index p : ports)
+                queue(graph_.vertex(p, true));
+
+            const auto clock_slews = std::exchange(out_.clock_slews_, {});
+            const auto starts = std::exchange(out_.starts_, {});
+            read_vertices(out_.clock_slews_, out_.starts_);
+            const auto seed = [&](VertexId v) { queue(v); };
+            each_difference(clock_slews, out_.clock_slews_, &IdealSlew::vertex,
+                            [](const IdealSlew &a, const IdealSlew &b) { return util::same_bits(a.transition, b.transition); }, seed);
+            each_difference(starts, out_.starts_, std::identity(), std::equal_to(), seed);
+            mark_vertices();
+
+            if (!repropagate(full_above, latches, executor, changes))
+                return false;
+            std::ranges::sort(latches);
+            const auto again = std::ranges::unique(latches);
+            latches.erase(again.begin(), again.end());
+            for (EdgeId e : latches)
+                if (passes_of(e) && retime(e))
+                    changes.edges.push_back(e);
+            for (EdgeId e : changes.edges)
+                mark_poor(e);
+            report();
+            return true;
         }
 
     private:
         const le::Root &root_;
         const Inputs &in_;
-        util::MessageLog *messages_;
+        util::HeldMessages *messages_;
         DelayCalc &out_;
         const graph::TimingGraph &graph_;
         const netlist::FlatNetlist &n_;
@@ -99,25 +276,56 @@ namespace sta::delaycalc
             return t;
         }
 
-        // set_load on ports (pin load, wire load) and nets, by flat pin / net.
-        struct PortLoad
-        {
-            double pin[2][2] = {};
-            double wire[2][2] = {};
-        };
-        struct NetSetLoad
-        {
-            double value[2][2] = {};
-            bool set[2][2] = {};
-            bool subtract[2][2] = {};
-        };
-        std::unordered_map<Index, PortLoad> port_loads_;
-        std::unordered_map<Index, NetSetLoad> net_loads_;
-        std::unordered_map<Index, int> port_fanouts_;
+        using PortLoad = DelayCalc::PortLoad;
+        using NetSetLoad = DelayCalc::NetSetLoad;
+        using Launch = DelayCalc::Launch;
 
         // Each vertex's index into the ideal clock networks' slews, or none.
         std::vector<std::uint32_t> clock_slew_;
         std::vector<std::uint8_t> starts_;
+
+        static bool same_drive(const PortDrive &a, const PortDrive &b)
+        {
+            return std::ranges::equal(std::span(&a.kind[0][0], 4), std::span(&b.kind[0][0], 4)) && util::same_bits(a.delay, b.delay) &&
+                   util::same_bits(a.slew, b.slew);
+        }
+
+        // A pin's vertices: both sides of a bidirectional one.
+        template <typename Fn>
+        void each_vertex(Index pin, Fn fn) const
+        {
+            const VertexId load = graph_.vertex(pin, false), driver = graph_.vertex(pin, true);
+            fn(load);
+            if (driver != load)
+                fn(driver);
+        }
+
+        // The vertices to work out again, by level.
+        std::vector<std::vector<VertexId>> pending_;
+        std::vector<std::uint8_t> queued_;
+        void start_queue()
+        {
+            pending_.assign(graph_.level_count(), {});
+            queued_.assign(graph_.vertices().size(), 0);
+        }
+        void queue(VertexId v)
+        {
+            if (std::exchange(queued_[v], std::uint8_t(1)) == 0)
+                pending_[graph_.level(v)].push_back(v);
+        }
+
+        // What a driver sees of its net and what its loads get changed.
+        template <typename Fn>
+        void wires_changed(VertexId driver, Fn driver_changed)
+        {
+            driver_changed(driver);
+            graph_.for_each_out(driver,
+                                [&](EdgeId e)
+                                {
+                                    if (graph_.edges()[e].kind == graph::EdgeKind::net)
+                                        queue(graph_.edges()[e].to);
+                                });
+        }
 
         void cache_thresholds()
         {
@@ -154,15 +362,18 @@ namespace sta::delaycalc
         {
             if (n_.pins()[pin].is_port())
             {
-                auto it = port_loads_.find(pin);
-                return it == port_loads_.end() ? 0.0 : it->second.pin[mm][rf];
+                auto it = out_.read_.port_loads.find(pin);
+                return it == out_.read_.port_loads.end() ? 0.0 : it->second.pin[mm][rf];
             }
             const liberty::CompiledPin *lp = lib_pin(mm, pin);
             return lp ? (rf == rise ? lp->rise_capacitance : lp->fall_capacitance) : 0.0;
         }
 
-        void read_port_constraints()
+        void read_constraints(DelayCalc::Constraints &read)
         {
+            auto &port_loads_ = read.port_loads;
+            auto &net_loads_ = read.net_loads;
+            auto &port_fanouts_ = read.port_fanouts;
             const sdc::CompiledSdc *sdc = in_.sdc.get();
             each<le::StaPortLoadData>(
                 sdc, le::ChangeKlass::StaPortLoad, [&](auto i, auto g) { return root_.get_sta_port_load(le::StaPortLoadId{i, g}); },
@@ -192,6 +403,21 @@ namespace sta::delaycalc
                     for (Index pin : c.targets.pins)
                         port_fanouts_[pin] = d.value;
                 });
+            mark_ideal(read.ideal);
+        }
+
+        // Inputs' lists of vertices, in order.
+        void read_vertices(std::vector<IdealSlew> &slews, std::vector<VertexId> &starts) const
+        {
+            slews = in_.clock_slews;
+            std::ranges::stable_sort(slews, {}, &IdealSlew::vertex);
+            // The last one of a vertex counts.
+            const auto from = std::ranges::unique(slews.rbegin(), slews.rend(), {}, &IdealSlew::vertex);
+            slews.erase(slews.begin(), from.begin().base());
+            starts = in_.starts;
+            std::ranges::sort(starts);
+            const auto rest = std::ranges::unique(starts);
+            starts.erase(rest.begin(), rest.end());
         }
 
         void compute_loads(util::Executor *executor)
@@ -201,47 +427,7 @@ namespace sta::delaycalc
             auto body = [&](std::size_t begin, std::size_t end)
             {
                 for (std::size_t k = begin; k < end; ++k)
-                {
-                    const Index net = static_cast<Index>(k);
-                    DelayCalc::NetLoad &load = out_.nets_[k];
-                    for (int mm : {early, late})
-                    {
-                        double rc_wire = 0;
-                        if (in_.parasitics && in_.rc_corner[mm])
-                            if (auto rc = in_.parasitics->find(net, *in_.rc_corner[mm]))
-                            {
-                                rc_wire = rc->total_capacitance(in_.options.coupling_factor);
-                                load.rc[mm] = true;
-                            }
-                        for (int rf : {rise, fall})
-                        {
-                            double pins = 0, port_wire = 0;
-                            for (Index pin : nets[k].pins)
-                            {
-                                pins += pin_cap(mm, rf, pin);
-                                if (auto it = port_loads_.find(pin); it != port_loads_.end())
-                                    port_wire += it->second.wire[mm][rf];
-                            }
-                            double wire = rc_wire;
-                            if (auto it = net_loads_.find(net); it != net_loads_.end() && it->second.set[mm][rf])
-                            {
-                                wire = it->second.value[mm][rf] - (it->second.subtract[mm][rf] ? pins : 0.0);
-                                wire = std::max(wire, 0.0);
-                                load.rc[mm] = true;
-                            }
-                            load.wire[mm][rf] = wire + port_wire;
-                            load.total[mm][rf] = load.wire[mm][rf] + pins;
-                        }
-                    }
-                    for (Index pin : nets[k].pins)
-                    {
-                        const netlist::FlatPin &p = n_.pins()[pin];
-                        if (!p.loads())
-                            continue;
-                        auto it = port_fanouts_.find(pin);
-                        load.fanout += p.is_port() && it != port_fanouts_.end() ? static_cast<std::uint32_t>(std::max(it->second, 0)) : 1;
-                    }
-                }
+                    net_load(static_cast<Index>(k));
             };
             if (executor)
                 executor->parallel_for(nets.size(), 256, body);
@@ -250,27 +436,85 @@ namespace sta::delaycalc
             // Each driver's own pin capacitance, which its load leaves out.
             out_.own_cap_.assign(graph_.vertices().size(), {});
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+                own_cap(v);
+        }
+
+        void own_cap(VertexId v)
+        {
+            const graph::Vertex &vertex = graph_.vertices()[v];
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    out_.own_cap_[v].v[mm][rf] = vertex.drives ? pin_cap(mm, rf, vertex.pin) : 0.0;
+        }
+
+        static bool without_rc(const DelayCalc::NetLoad &load) { return !load.rc[late] && !load.ideal; }
+
+        void net_load(Index net)
+        {
+            const auto &port_loads_ = out_.read_.port_loads;
+            const auto &net_loads_ = out_.read_.net_loads;
+            const auto &port_fanouts_ = out_.read_.port_fanouts;
+            const auto &nets = n_.nets();
+            const std::size_t k = net;
+            DelayCalc::NetLoad load;
+            for (int mm : {early, late})
             {
-                const graph::Vertex &vertex = graph_.vertices()[v];
-                for (int mm : {early, late})
-                    for (int rf : {rise, fall})
-                        out_.own_cap_[v].v[mm][rf] = vertex.drives ? pin_cap(mm, rf, vertex.pin) : 0.0;
+                double rc_wire = 0;
+                if (in_.parasitics && in_.rc_corner[mm])
+                    if (auto rc = in_.parasitics->find(net, *in_.rc_corner[mm]))
+                    {
+                        rc_wire = rc->total_capacitance(in_.options.coupling_factor);
+                        load.rc[mm] = true;
+                    }
+                for (int rf : {rise, fall})
+                {
+                    double pins = 0, port_wire = 0;
+                    for (Index pin : nets[k].pins)
+                    {
+                        pins += pin_cap(mm, rf, pin);
+                        if (auto it = port_loads_.find(pin); it != port_loads_.end())
+                            port_wire += it->second.wire[mm][rf];
+                    }
+                    double wire = rc_wire;
+                    if (auto it = net_loads_.find(net); it != net_loads_.end() && it->second.set[mm][rf])
+                    {
+                        wire = it->second.value[mm][rf] - (it->second.subtract[mm][rf] ? pins : 0.0);
+                        wire = std::max(wire, 0.0);
+                        load.rc[mm] = true;
+                    }
+                    load.wire[mm][rf] = wire + port_wire;
+                    load.total[mm][rf] = load.wire[mm][rf] + pins;
+                }
             }
+            for (Index pin : nets[k].pins)
+            {
+                const netlist::FlatPin &p = n_.pins()[pin];
+                if (!p.loads())
+                    continue;
+                auto it = port_fanouts_.find(pin);
+                load.fanout += p.is_port() && it != port_fanouts_.end() ? static_cast<std::uint32_t>(std::max(it->second, 0)) : 1;
+            }
+            if (const auto it = out_.read_.ideal.find(net); it != out_.read_.ideal.end())
+            {
+                load.ideal = it->second.ideal;
+                std::ranges::copy(std::span(&it->second.slew[0][0], 4), &load.ideal_slew[0][0]);
+            }
+            out_.nets_[k] = load;
         }
 
         // set_ideal_network: the nets of its pins and ports, its nets, and
         // (without -no_propagate) every net reached from them through
         // combinational cells. set_ideal_transition on a pin of an ideal net
         // gives the net's slew.
-        void mark_ideal()
+        void mark_ideal(std::unordered_map<Index, DelayCalc::IdealNet> &nets)
         {
             const sdc::CompiledSdc *sdc = in_.sdc.get();
             std::vector<Index> work;
             auto mark = [&](Index net, bool propagate)
             {
-                if (net == netlist::none || out_.nets_[net].ideal)
+                if (net == netlist::none || nets[net].ideal)
                     return;
-                out_.nets_[net].ideal = true;
+                nets[net].ideal = true;
                 if (propagate)
                     work.push_back(net);
             };
@@ -317,7 +561,7 @@ namespace sta::delaycalc
                         for (int mm : {early, late})
                             for (int rf : {rise, fall})
                                 if (applies(d.min_max, mm) && applies(d.rf, rf))
-                                    out_.nets_[net].ideal_slew[mm][rf] = measure_.to_canonical(d.value, rf);
+                                    nets[net].slew[mm][rf] = measure_.to_canonical(d.value, rf);
                     }
                 });
         }
@@ -364,6 +608,35 @@ namespace sta::delaycalc
             }
         };
 
+        // The networks with resistance that `v` drives; none on an ideal net.
+        Reduction reduction(VertexId v, Index net) const
+        {
+            Reduction r{v, net, {}};
+            if (in_.parasitics && !out_.nets_[net].ideal)
+                for (int mm : {early, late})
+                    if (in_.rc_corner[mm])
+                        if (auto rc = in_.parasitics->find(net, *in_.rc_corner[mm]); rc && (!rc->res_a.empty() || rc->reduced_only()))
+                            r.rc[mm] = std::move(rc);
+            return r;
+        }
+
+        // Gives a driver a place in reduced_ and its loads theirs, once.
+        void place(const Reduction &r)
+        {
+            if (out_.driver_reduced_[r.driver] != graph::none)
+                return;
+            out_.driver_reduced_[r.driver] = static_cast<std::uint32_t>(out_.reduced_.size());
+            out_.reduced_.emplace_back();
+            graph_.for_each_out(r.driver,
+                                [&](EdgeId e)
+                                {
+                                    if (graph_.edges()[e].kind != graph::EdgeKind::net)
+                                        return;
+                                    out_.edge_moments_[e] = static_cast<std::uint32_t>(out_.load_moments_.size());
+                                    out_.load_moments_.emplace_back();
+                                });
+        }
+
         // Reduces every net with resistance, once per driver.
         Result<void> reduce_nets(util::Executor *executor)
         {
@@ -372,37 +645,60 @@ namespace sta::delaycalc
             if (!in_.parasitics)
                 return {};
             std::vector<Reduction> work;
-            std::uint32_t loads = 0;
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
             {
                 const graph::Vertex &vertex = graph_.vertices()[v];
                 const Index net = n_.pins()[vertex.pin].net;
-                if (!vertex.drives || net == netlist::none || out_.nets_[net].ideal)
+                if (!vertex.drives || net == netlist::none)
                     continue;
-                Reduction r{v, net, {}};
-                for (int mm : {early, late})
-                    if (in_.rc_corner[mm])
-                        if (auto rc = in_.parasitics->find(net, *in_.rc_corner[mm]); rc && (!rc->res_a.empty() || rc->reduced_only()))
-                            r.rc[mm] = std::move(rc);
+                Reduction r = reduction(v, net);
                 if (!r.rc[early] && !r.rc[late])
                     continue;
-                out_.driver_reduced_[v] = static_cast<std::uint32_t>(work.size());
+                place(r);
                 work.push_back(std::move(r));
-                graph_.for_each_out(v,
-                                    [&](EdgeId e)
-                                    {
-                                        if (graph_.edges()[e].kind == graph::EdgeKind::net)
-                                            out_.edge_moments_[e] = loads++;
-                                    });
             }
-            out_.reduced_.assign(work.size(), {});
-            out_.load_moments_.assign(loads, {});
+            return reduce_all(work, executor, nullptr);
+        }
+
+        // `different`: which of them the driver or a load sees another wire of.
+        Result<void> reduce_all(const std::vector<Reduction> &work, util::Executor *executor, std::vector<std::uint8_t> *different)
+        {
             std::vector<std::optional<Error>> errors(work.size());
             auto body = [&](std::size_t begin, std::size_t end)
             {
                 for (std::size_t i = begin; i < end; ++i)
-                    if (auto done = reduce(work[i], out_.reduced_[i]); !done)
+                {
+                    DelayCalc::Reduced &reduced = out_.reduced_[out_.driver_reduced_[work[i].driver]];
+                    const DelayCalc::Reduced old = std::exchange(reduced, {});
+                    std::vector<DelayCalc::LoadMoments> loads;
+                    if (different)
+                        for_each_load(work[i].driver, [&](EdgeId e, auto &) { loads.push_back(out_.load_moments_[out_.edge_moments_[e]]); });
+                    if (auto done = reduce(work[i], reduced); !done)
                         errors[i] = std::move(done.error());
+                    if (!different)
+                        continue;
+                    bool same = true;
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                        {
+                            const parasitics::PiModel &a = old.pi[mm][rf], &b = reduced.pi[mm][rf];
+                            same = same && old.resistive[mm][rf] == reduced.resistive[mm][rf] && util::same_bits(a.c_near, b.c_near) && util::same_bits(a.r, b.r) &&
+                                   util::same_bits(a.c_far, b.c_far);
+                        }
+                    std::size_t k = 0;
+                    for_each_load(work[i].driver,
+                                  [&](EdgeId, WireMoments(&at)[2][2])
+                                  {
+                                      for (int mm : {early, late})
+                                          for (int rf : {rise, fall})
+                                          {
+                                              const WireMoments &a = loads[k].at[mm][rf], &b = at[mm][rf];
+                                              same = same && util::same_bits(a.m1, b.m1) && util::same_bits(a.m2, b.m2) && util::same_bits(a.m3, b.m3);
+                                          }
+                                      ++k;
+                                  });
+                    (*different)[i] = !same;
+                }
             };
             if (executor)
                 executor->parallel_for(work.size(), 64, body);
@@ -422,6 +718,8 @@ namespace sta::delaycalc
 
         Result<void> reduce(const Reduction &r, DelayCalc::Reduced &out)
         {
+            const auto &port_loads_ = out_.read_.port_loads;
+            const auto &net_loads_ = out_.read_.net_loads;
             const Index driver = graph_.vertices()[r.driver].pin;
             // Cases with the same network and capacitances share a solution.
             struct Solved
@@ -563,13 +861,9 @@ namespace sta::delaycalc
             return out_.clock_drives_.back().drive;
         }
 
-        // The clock edges arrivals at each port with a clocked drive come from
-        // (an empty name: no clock).
-        using Launch = std::pair<std::string, bool>;
-        std::unordered_map<Index, std::set<Launch>> launches_;
-
         void read_launches(const sdc::CompiledSdc &sdc)
         {
+            auto &launches_ = out_.read_.launches;
             for (const ClockDrive &d : out_.clock_drives_)
                 launches_[d.port];
             auto add = [&](Index port, Launch launch)
@@ -589,30 +883,6 @@ namespace sta::delaycalc
                 for (Index pin : clock.sources)
                     for (bool clock_fall : {false, true})
                         add(pin, {clock.name, clock_fall});
-        }
-
-        // A port's slew: the worst of the drives its arrivals use, which are
-        // those set for their clock edge, else the one set for any.
-        void port_slew(Index port, double (&s)[2][2]) const
-        {
-            const PortDrive *any = out_.drive(port);
-            const auto launches = launches_.find(port);
-            for (int mm : {early, late})
-                for (int rf : {rise, fall})
-                {
-                    const double general = any && any->kind[mm][rf] != DriveKind::none ? any->slew[mm][rf] : 0.0;
-                    double worst = no_value;
-                    if (launches != launches_.end())
-                        for (const auto &[clock, clock_fall] : launches->second)
-                        {
-                            double own = general;
-                            for (const ClockDrive &d : out_.clock_drives_)
-                                if (d.port == port && d.clock == clock && d.clock_fall == clock_fall && d.drive.kind[mm][rf] != DriveKind::none)
-                                    own = d.drive.slew[mm][rf];
-                            merge(worst, own, mm);
-                        }
-                    s[mm][rf] = worst == worst ? worst : general;
-                }
         }
 
         void compute_drives()
@@ -705,14 +975,20 @@ namespace sta::delaycalc
 
         std::uint8_t passes_of(EdgeId e) const { return in_.passes ? (*in_.passes)[e] : std::uint8_t(0b1111); }
 
-        // Which transitions happen at each vertex: bit `2 * mm + rf`. Case
-        // analysis can leave only one, and the other's slew isn't merged.
-        std::vector<std::uint8_t> happens_;
+        // Works an edge out again; whether it changed.
+        bool retime(EdgeId e)
+        {
+            const EdgeTiming now = edge_timing(e);
+            if (same(now, out_.edges_[e]))
+                return false;
+            out_.edges_[e] = now;
+            return true;
+        }
 
-        void edge_timing(EdgeId e)
+        EdgeTiming edge_timing(EdgeId e) const
         {
             const graph::Edge &edge = graph_.edges()[e];
-            EdgeTiming &t = out_.edges_[e];
+            EdgeTiming t = no_timing();
             const VertexId u = edge.from, v = edge.to;
             const auto passes = [mask = passes_of(e)](int in_rf, int out_rf) { return (mask >> (2 * in_rf + out_rf) & 1) != 0; };
             for (int mm : {early, late})
@@ -771,10 +1047,13 @@ namespace sta::delaycalc
                     }
                 }
             }
+            return t;
         }
 
-        void vertex(VertexId v)
+        // `changed`: gets the edges into `v` whose timing changed.
+        void vertex(VertexId v, std::vector<EdgeId> *changed = nullptr)
         {
+            std::vector<std::uint8_t> &happens_ = out_.happens_;
             DelayCalc::Slews &s = out_.slews_[v];
             for (auto &mm : s.v)
                 for (double &x : mm)
@@ -789,7 +1068,10 @@ namespace sta::delaycalc
                                    if (edge.latch_d_q || !graph_.is_delay_edge(e) || !passes_of(e))
                                        return;
                                    fed = true;
-                                   edge_timing(e);
+                                   if (!changed)
+                                       out_.edges_[e] = edge_timing(e);
+                                   else if (retime(e))
+                                       changed->push_back(e);
                                    const EdgeTiming &t = out_.edges_[e];
                                    for (int mm : {early, late})
                                        for (int i : {rise, fall})
@@ -804,12 +1086,11 @@ namespace sta::delaycalc
                     else
                         s.v[mm][rf] = unlikely.v[mm][rf];
             // A startpoint makes both transitions.
-            if (fed && !starts_[v])
-                happens_[v] = happens;
+            happens_[v] = fed && !starts_[v] ? happens : std::uint8_t(0b1111);
             const graph::Vertex &vx = graph_.vertices()[v];
             const netlist::FlatPin &pin = n_.pins()[vx.pin];
             if (pin.is_port() && vx.drives)
-                port_slew(vx.pin, s.v);
+                out_.port_slew(vx.pin, s.v);
             if (pin.net != netlist::none && out_.nets_[pin.net].ideal)
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
@@ -819,7 +1100,7 @@ namespace sta::delaycalc
                 const bool ideal_net = pin.net != netlist::none && out_.nets_[pin.net].ideal;
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        if (const double t = in_.clock_slews[i].transition[mm][rf]; t == t)
+                        if (const double t = out_.clock_slews_[i].transition[mm][rf]; t == t)
                             s.v[mm][rf] = measure_.to_canonical(t, rf);
                         else if (!ideal_net)
                             s.v[mm][rf] = 0;
@@ -830,27 +1111,80 @@ namespace sta::delaycalc
                         x = 0;
         }
 
+        void mark_vertices()
+        {
+            const std::size_t vertices = graph_.vertices().size();
+            starts_.assign(vertices, 0);
+            for (VertexId v : out_.starts_)
+                starts_[v] = 1;
+            clock_slew_.assign(vertices, graph::none);
+            for (std::size_t i = 0; i < out_.clock_slews_.size(); ++i)
+                clock_slew_[out_.clock_slews_[i].vertex] = static_cast<std::uint32_t>(i);
+        }
+
+        // Works the queued vertices out, and those after them while something
+        // changes. False when they are more than `full_above`.
+        bool repropagate(std::size_t full_above, std::vector<EdgeId> &latches, util::Executor *executor, DelayChanges &changes)
+        {
+            constexpr std::size_t grain = 64;
+            for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
+            {
+                const std::vector<VertexId> vs = std::move(pending_[level]);
+                if (vs.empty())
+                    continue;
+                if ((changes.vertices += vs.size()) > full_above)
+                    return false;
+                struct Part
+                {
+                    std::vector<EdgeId> edges;
+                    std::vector<VertexId> slews, happens;
+                };
+                std::vector<Part> parts(util::Executor::chunk_count(vs.size(), grain));
+                auto body = [&](std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t i = begin; i < end; ++i)
+                    {
+                        const VertexId v = vs[i];
+                        const DelayCalc::Slews slews = out_.slews_[v];
+                        const std::uint8_t happens = out_.happens_[v];
+                        Part &part = parts[i / grain];
+                        vertex(v, &part.edges);
+                        if (!util::same_bits(slews.v, out_.slews_[v].v))
+                            part.slews.push_back(v);
+                        else if (happens != out_.happens_[v])
+                            part.happens.push_back(v);
+                    }
+                };
+                if (executor && vs.size() > grain)
+                    executor->parallel_for(vs.size(), grain, body);
+                else
+                    body(0, vs.size());
+                for (const Part &part : parts)
+                {
+                    changes.edges.insert(changes.edges.end(), part.edges.begin(), part.edges.end());
+                    changes.slews.insert(changes.slews.end(), part.slews.begin(), part.slews.end());
+                    for (const auto *list : {&part.slews, &part.happens})
+                        for (VertexId v : *list)
+                            graph_.for_each_out(v,
+                                                [&](EdgeId e)
+                                                {
+                                                    if (graph_.edges()[e].latch_d_q)
+                                                        latches.push_back(e);
+                                                    else if (graph_.is_delay_edge(e) && passes_of(e))
+                                                        queue(graph_.edges()[e].to);
+                                                });
+                }
+            }
+            return true;
+        }
+
         void propagate(util::Executor *executor)
         {
             const std::size_t vertices = graph_.vertices().size();
             out_.slews_.assign(vertices, {});
-            happens_.assign(vertices, 0b1111);
-            starts_.assign(vertices, 0);
-            for (VertexId v : in_.starts)
-                starts_[v] = 1;
-            clock_slew_.assign(vertices, graph::none);
-            for (std::size_t i = 0; i < in_.clock_slews.size(); ++i)
-                clock_slew_[in_.clock_slews[i].vertex] = static_cast<std::uint32_t>(i);
-            EdgeTiming empty;
-            for (auto &a : empty.delay)
-                for (auto &b : a)
-                    for (double &x : b)
-                        x = no_value;
-            for (auto &a : empty.slew)
-                for (auto &b : a)
-                    for (double &x : b)
-                        x = no_value;
-            out_.edges_.assign(graph_.edges().size(), empty);
+            out_.happens_.assign(vertices, 0b1111);
+            mark_vertices();
+            out_.edges_.assign(graph_.edges().size(), no_timing());
             std::vector<EdgeId> latch_edges;
             for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
             {
@@ -876,48 +1210,64 @@ namespace sta::delaycalc
                                    });
             for (EdgeId e : latch_edges)
                 if (passes_of(e))
-                    edge_timing(e);
+                    out_.edges_[e] = edge_timing(e);
         }
 
-        void report()
+        enum : std::uint8_t
+        {
+            extrapolated = 1,
+            unsettled = 2,
+        };
+
+        // Keeps poor_ and the counts with an edge's timing.
+        void mark_poor(EdgeId e)
+        {
+            const EdgeTiming &t = out_.edges_[e];
+            const std::uint8_t now = static_cast<std::uint8_t>((t.beyond > in_.options.extrapolation_warn ? extrapolated : 0) | (t.unsettled ? unsettled : 0));
+            const std::uint8_t old = std::exchange(out_.poor_[e], now);
+            out_.stats_.extrapolated_edges += now & extrapolated;
+            out_.stats_.extrapolated_edges -= old & extrapolated;
+            out_.stats_.unsettled_edges += (now & unsettled) / unsettled;
+            out_.stats_.unsettled_edges -= (old & unsettled) / unsettled;
+        }
+
+        void count()
         {
             Stats &stats = out_.stats_;
             stats.nets = n_.nets().size();
-            std::string first_extrapolated, first_unsettled;
-            const auto name = [&](EdgeId e)
-            {
-                return std::format("{} -> {}", n_.pin_name(graph_.vertices()[graph_.edges()[e].from].pin),
-                                   n_.pin_name(graph_.vertices()[graph_.edges()[e].to].pin));
-            };
+            out_.poor_.assign(graph_.edges().size(), 0);
             for (EdgeId e = 0; e < graph_.edges().size(); ++e)
-            {
-                if (graph_.edges()[e].removed)
-                    continue;
-                ++stats.edges;
-                if (out_.edges_[e].beyond > in_.options.extrapolation_warn)
+                if (!graph_.edges()[e].removed)
                 {
-                    if (stats.extrapolated_edges++ == 0)
-                        first_extrapolated = name(e);
+                    ++stats.edges;
+                    mark_poor(e);
                 }
-                if (out_.edges_[e].unsettled && stats.unsettled_edges++ == 0)
-                    first_unsettled = name(e);
-            }
-            for (std::size_t k = 0; k < n_.nets().size(); ++k)
-                if (!out_.nets_[k].rc[late] && !out_.nets_[k].ideal)
-                    ++stats.nets_without_rc;
+            for (const DelayCalc::NetLoad &load : out_.nets_)
+                stats.nets_without_rc += without_rc(load);
+        }
+
+        void report() const
+        {
+            const Stats &stats = out_.stats_;
             if (!messages_)
                 return;
+            const auto first = [&](std::uint8_t what)
+            {
+                const auto it = std::ranges::find_if(out_.poor_, [&](std::uint8_t p) { return (p & what) != 0; });
+                const graph::Edge &edge = graph_.edges()[static_cast<std::size_t>(it - out_.poor_.begin())];
+                return std::format("{} -> {}", n_.pin_name(graph_.vertices()[edge.from].pin), n_.pin_name(graph_.vertices()[edge.to].pin));
+            };
             if (stats.extrapolated_edges)
                 messages_->report("STA-DLY-001", util::Severity::warning,
                                   std::format("{} arc(s) were looked up more than {:g}% of an axis beyond their tables (first {}); "
                                               "their values are extrapolated",
-                                              stats.extrapolated_edges, in_.options.extrapolation_warn * 100, first_extrapolated));
+                                              stats.extrapolated_edges, in_.options.extrapolation_warn * 100, first(extrapolated)));
             if (stats.unsettled_edges || unsettled_drives_)
                 messages_->report("STA-DLY-007", util::Severity::warning,
                                   std::format("the effective capacitance of {} arc(s) and {} driving cell case(s) didn't settle in {} "
                                               "passes{}; the last value is used",
                                               stats.unsettled_edges, unsettled_drives_, max_ceff_iterations,
-                                              first_unsettled.empty() ? "" : std::format(" (first {})", first_unsettled)));
+                                              !stats.unsettled_edges ? "" : std::format(" (first {})", first(unsettled))));
             if (stats.nets_without_rc)
                 messages_->report("STA-DLY-002", util::Severity::info,
                                   std::format("{} of {} net(s) have no RC (no NetParasitics at the RC corner, no set_load): "
@@ -925,6 +1275,28 @@ namespace sta::delaycalc
                                               stats.nets_without_rc, stats.nets));
         }
     };
+
+    void DelayCalc::port_slew(Index port, double (&s)[2][2]) const
+    {
+        const PortDrive *any = drive(port);
+        const auto launches = read_.launches.find(port);
+        for (int mm : {early, late})
+            for (int rf : {rise, fall})
+            {
+                const double general = any && any->kind[mm][rf] != DriveKind::none ? any->slew[mm][rf] : 0.0;
+                double worst = no_value;
+                if (launches != read_.launches.end())
+                    for (const auto &[clock, clock_fall] : launches->second)
+                    {
+                        double own = general;
+                        for (const ClockDrive &d : clock_drives_)
+                            if (d.port == port && d.clock == clock && d.clock_fall == clock_fall && d.drive.kind[mm][rf] != DriveKind::none)
+                                own = d.drive.slew[mm][rf];
+                        merge(worst, own, mm);
+                    }
+                s[mm][rf] = worst == worst ? worst : general;
+            }
+    }
 
     double DelayCalc::load(graph::VertexId driver, int mm, int rf) const
     {
@@ -977,8 +1349,34 @@ namespace sta::delaycalc
                                                             util::MessageLog *messages)
     {
         auto out = std::make_shared<DelayCalc>();
-        if (auto done = Calculator(root, inputs, messages, *out).run(executor); !done)
+        util::HeldMessages held;
+        const auto done = Calculator(root, inputs, &held, *out).run(executor);
+        held.send(messages);
+        if (!done)
             return std::unexpected(done.error());
         return out;
+    }
+
+    Result<std::shared_ptr<const DelayCalc>> DelayCalc::update(const le::Root &root, std::shared_ptr<const DelayCalc> previous, const Inputs &inputs,
+                                                               std::span<const netlist::Index> nets, std::size_t full_above, util::Executor *executor,
+                                                               util::MessageLog *messages, DelayChanges &changes)
+    {
+        changes = {};
+        if (previous && previous->graph_ == inputs.graph && previous->binding_[early] == inputs.binding[early] && previous->binding_[late] == inputs.binding[late] &&
+            previous->library_owner_ == inputs.library_owner && previous->libraries_ == inputs.libraries && previous->options_ == inputs.options &&
+            previous->passes_ == inputs.passes && previous->rc_corner_[early] == inputs.rc_corner[early] && previous->rc_corner_[late] == inputs.rc_corner[late])
+        {
+            std::shared_ptr<DelayCalc> out = util::reuse(std::move(previous));
+            util::HeldMessages held;
+            const auto done = Calculator(root, inputs, &held, *out).update(nets, full_above, executor, changes);
+            if (!done || *done)
+                held.send(messages);
+            if (!done)
+                return std::unexpected(done.error());
+            if (*done)
+                return out;
+        }
+        changes = {.full = true, .edges = {}, .slews = {}, .ports = {}, .vertices = inputs.graph->vertices().size()};
+        return run(root, inputs, executor, messages);
     }
 }

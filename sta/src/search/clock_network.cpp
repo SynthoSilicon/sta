@@ -1,6 +1,7 @@
 #include "search/clock_network.hpp"
 
 #include "sdc/waveform.hpp"
+#include "util/same_bits.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -966,14 +967,37 @@ namespace sta::search
     }
 
     std::shared_ptr<const ClockNetwork> ClockNetwork::build(const le::Root &root, std::shared_ptr<const sdc::CompiledSdc> sdc, ModeGraph mode,
-                                                            util::Executor *executor, util::MessageLog *messages)
+                                                            util::Executor *executor, util::MessageLog *messages, const ClockNetwork *previous)
     {
         auto out = std::make_shared<ClockNetwork>();
         out->graph_ = std::move(mode.graph);
         out->arcs_ = std::move(mode.arcs);
         out->sdc_ = std::move(sdc);
         ClockBuilder(root, messages, *out).run(executor);
+        out->content_ = previous && out->equal(*previous) ? previous->content_ : std::make_shared<const int>(0);
         return out;
+    }
+
+    bool ClockNetwork::equal(const ClockNetwork &other) const
+    {
+        // Values not set are NaN.
+        const auto cases = [](const Cases &a, const Cases &b)
+        {
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    if (!util::same_bits(a[mm][rf], b[mm][rf]))
+                        return false;
+            return true;
+        };
+        const auto same = [&](const Clock &a, const Clock &b)
+        {
+            return a.name == b.name && a.id == b.id && a.valid == b.valid && a.period == b.period && a.waveform == b.waveform && a.generated == b.generated &&
+                   a.combinational == b.combinational && a.shifted == b.shifted && a.master == b.master && a.master_vertex == b.master_vertex &&
+                   a.sources == b.sources && a.paths == b.paths && a.propagated == b.propagated && std::ranges::equal(a.source_latency, b.source_latency, cases) &&
+                   std::ranges::equal(a.source_dynamic, b.source_dynamic, cases) && cases(a.network_latency, b.network_latency) && cases(a.transition, b.transition);
+        };
+        return graph_ == other.graph_ && arcs_ == other.arcs_ && std::ranges::equal(clocks_, other.clocks_, same) && ranks_ == other.ranks_ &&
+               points_ == other.points_ && at_offsets_ == other.at_offsets_ && at_ == other.at_ && is_source_ == other.is_source_ && gates_ == other.gates_;
     }
 
     int ClockNetwork::clock(std::string_view name) const

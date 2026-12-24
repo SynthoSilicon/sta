@@ -11,7 +11,9 @@
 //
 // Computed level by level in parallel (each vertex's incoming edges and
 // slew in one task), so the result is the same for any thread count.
-// Immutable once run: share it.
+// Immutable once run: share it. update() makes the next result out of the
+// last one, working out again only what a change gets to; it is equal bit for
+// bit to a run().
 
 #include "delaycalc/ceff.hpp"
 #include "delaycalc/nldm.hpp"
@@ -29,7 +31,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <span>
 #include <string_view>
+#include <unordered_map>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace sta::delaycalc
@@ -91,6 +97,8 @@ namespace sta::delaycalc
         double transition_upper = 0.9;
         /// @brief Wires as one pole at the Elmore delay (wire_delay_model elmore).
         bool elmore = false;
+
+        bool operator==(const Options &) const = default;
     };
 
     /// @brief A vertex of an ideal clock network (search::ClockNetwork):
@@ -140,6 +148,20 @@ namespace sta::delaycalc
         std::size_t unsettled_edges = 0;
     };
 
+    /// @brief What an update changed, for what is worked out from the delays.
+    struct DelayChanges
+    {
+        /// @brief Everything may have: it was a full run.
+        bool full = false;
+        /// @brief Edges whose EdgeTiming changed, and vertices whose slew did.
+        std::vector<graph::EdgeId> edges;
+        std::vector<graph::VertexId> slews;
+        /// @brief Top ports (flat pins) whose drive_delay() changed.
+        std::vector<netlist::Index> ports;
+        /// @brief How many vertices were worked out.
+        std::size_t vertices = 0;
+    };
+
     class DelayCalc
     {
     public:
@@ -153,6 +175,16 @@ namespace sta::delaycalc
         /// be worked out (STA-PAR-001, STA-PAR-002).
         static Result<std::shared_ptr<const DelayCalc>> run(const le::Root &root, const Inputs &inputs, util::Executor *executor,
                                                             util::MessageLog *messages);
+
+        /// @brief run(), from the `previous` result: `nets` are those whose RC
+        /// network changed since it was made. Every other input is compared with
+        /// what `previous` read. Falls back to a full run when an input of
+        /// everything changed (the graph, a binding, the options, the RC corners),
+        /// or when more than `full_above` vertices would be worked out. Uses up
+        /// `previous` when nobody else holds it, and copies it otherwise.
+        static Result<std::shared_ptr<const DelayCalc>> update(const le::Root &root, std::shared_ptr<const DelayCalc> previous, const Inputs &inputs,
+                                                               std::span<const netlist::Index> nets, std::size_t full_above, util::Executor *executor,
+                                                               util::MessageLog *messages, DelayChanges &changes);
 
         const graph::TimingGraph &graph() const { return *graph_; }
         /// @brief A vertex's slew (canonical): the worst over the transitions
@@ -226,6 +258,42 @@ namespace sta::delaycalc
             WireMoments at[2][2];
         };
 
+        // What was read from the constraints, compared by update().
+        // set_load on ports (pin load, wire load) and nets, by flat pin / net.
+        struct PortLoad
+        {
+            double pin[2][2] = {};
+            double wire[2][2] = {};
+            bool operator==(const PortLoad &) const = default;
+        };
+        struct NetSetLoad
+        {
+            double value[2][2] = {};
+            bool set[2][2] = {};
+            bool subtract[2][2] = {};
+            bool operator==(const NetSetLoad &) const = default;
+        };
+        struct IdealNet
+        {
+            bool ideal = false;
+            double slew[2][2] = {};
+            bool operator==(const IdealNet &) const = default;
+        };
+        // A clock edge arrivals at a port with a clocked drive come from (an
+        // empty name: no clock).
+        using Launch = std::pair<std::string, bool>;
+        struct Constraints
+        {
+            std::unordered_map<netlist::Index, PortLoad> port_loads;
+            std::unordered_map<netlist::Index, NetSetLoad> net_loads;
+            std::unordered_map<netlist::Index, int> port_fanouts;
+            std::unordered_map<netlist::Index, IdealNet> ideal;
+            std::unordered_map<netlist::Index, std::set<Launch>> launches;
+        };
+        // A port's slew: the worst of the drives its arrivals use, which are
+        // those set for their clock edge, else the one set for any.
+        void port_slew(netlist::Index port, double (&s)[2][2]) const;
+
         std::shared_ptr<const graph::TimingGraph> graph_;
         std::shared_ptr<const graph::CornerBinding> binding_[2];
         std::shared_ptr<const liberty::CompiledLibraries> library_owner_;
@@ -249,6 +317,19 @@ namespace sta::delaycalc
         std::vector<std::pair<netlist::Index, PortDrive>> drives_;
         std::vector<ClockDrive> clock_drives_;
         Stats stats_;
+        Constraints read_;
+        std::shared_ptr<const std::vector<std::uint8_t>> passes_;
+        std::optional<le::RcCornerId> rc_corner_[2];
+        std::vector<const liberty::CompiledLibrary *> libraries_;
+        // Vertices of the ideal clock networks with their slews, by vertex, and
+        // Inputs::starts, sorted.
+        std::vector<IdealSlew> clock_slews_;
+        std::vector<graph::VertexId> starts_;
+        // Which transitions happen at each vertex: bit `2 * mm + rf`. Case
+        // analysis can leave only one, and the other's slew isn't merged.
+        std::vector<std::uint8_t> happens_;
+        // Edges for the warnings: bit 0 extrapolated too far, bit 1 unsettled.
+        std::vector<std::uint8_t> poor_;
         friend class Calculator;
     };
 }

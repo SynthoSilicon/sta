@@ -11,6 +11,69 @@
 
 namespace sta
 {
+    namespace
+    {
+        // Adds one update's changes to those a step hasn't seen. Past `most` they
+        // are as good as everything.
+        template <typename T>
+        void add(std::vector<T> &to, const std::vector<T> &more, std::size_t most, bool &full)
+        {
+            if (to.size() + more.size() > most)
+                full = true;
+            else
+                to.insert(to.end(), more.begin(), more.end());
+        }
+        void add(delaycalc::DelayChanges &to, const delaycalc::DelayChanges &more, std::size_t most)
+        {
+            to.full = to.full || more.full;
+            add(to.edges, more.edges, most, to.full);
+            add(to.slews, more.slews, most, to.full);
+            add(to.ports, more.ports, most, to.full);
+        }
+        void add(search::ClockChanges &to, const search::ClockChanges &more, std::size_t most)
+        {
+            to.full = to.full || more.full;
+            to.ways = to.ways || more.ways;
+            add(to.vertices, more.vertices, most, to.full);
+        }
+        void add(search::ArrivalChanges &to, const search::ArrivalChanges &more, std::size_t most)
+        {
+            to.full = to.full || more.full;
+            add(to.vertices, more.vertices, most, to.full);
+            add(to.ideal, more.ideal, most, to.full);
+        }
+
+        // How many vertices an update may work out before a full run is better.
+        std::size_t full_above(const le::Root &root, const graph::TimingGraph &graph)
+        {
+            return static_cast<std::size_t>(model::options(root).inc_full_threshold * static_cast<double>(graph.vertices().size()));
+        }
+    }
+
+    Engine::Timing Engine::take_timing(le::StaScenarioId scenario)
+    {
+        std::lock_guard lock(timing_mutex_);
+        const auto it = timing_.find(scenario.index);
+        if (it == timing_.end())
+            return {.generation = scenario.generation};
+        Timing out = std::move(it->second);
+        timing_.erase(it);
+        return out.generation == scenario.generation ? std::move(out) : Timing{.generation = scenario.generation};
+    }
+
+    void Engine::keep_timing(le::StaScenarioId scenario, Timing timing)
+    {
+        std::lock_guard lock(timing_mutex_);
+        timing_[scenario.index] = std::move(timing);
+    }
+
+    Engine::Worked Engine::worked(le::StaScenarioId scenario)
+    {
+        std::lock_guard lock(timing_mutex_);
+        const auto it = timing_.find(scenario.index);
+        return it == timing_.end() ? Worked{} : it->second.worked;
+    }
+
     void Engine::note_changes(const le::ext::MutationEvent &event)
     {
         changes_.note(event);
@@ -71,6 +134,9 @@ namespace sta
         {
             parasitics_ = std::make_shared<parasitics::ParasiticCache>(*linked);
             parasitics_->rebuild(view.root(), &messages_);
+            parasitics_->take_dirty();
+            rc_changed_.clear();
+            ++rc_epoch_;
         }
         else if (parasitics_everything_)
             parasitics_->rebuild(view.root(), &messages_);
@@ -78,6 +144,14 @@ namespace sta
             parasitics_->update(view.root(), parasitics_log_, &messages_);
         parasitics_log_.clear();
         parasitics_everything_ = false;
+        const std::vector<netlist::Index> dirty = parasitics_->take_dirty();
+        if (rc_changed_.size() + dirty.size() > 2 * (*linked)->nets().size())
+        {
+            rc_changed_.clear();
+            ++rc_epoch_;
+        }
+        else
+            rc_changed_.insert(rc_changed_.end(), dirty.begin(), dirty.end());
         return parasitics_;
     }
 
@@ -98,11 +172,11 @@ namespace sta
         {
             // The graph too: a forced link or another current design makes a
             // new one without a database change.
-            std::lock_guard lock(delay_mutex_);
-            auto it = delays_.find(scenario.index);
-            if (it != delays_.end() && it->second.changes == changes_seen_ && it->second.generation == scenario.generation
-                && &it->second.result->graph() == mode->graph.get())
-                return it->second.result;
+            std::scoped_lock lock(delay_mutex_, timing_mutex_);
+            const auto it = timing_.find(scenario.index);
+            if (it != timing_.end() && it->second.delays && it->second.changes == changes_seen_ && it->second.generation == scenario.generation
+                && &it->second.delays->graph() == mode->graph.get())
+                return it->second.delays;
         }
         delaycalc::Inputs in;
         in.graph = mode->graph;
@@ -158,11 +232,34 @@ namespace sta
                                                  "so they don't affect timing",
                                                  mode->name));
         }
-        auto result = delaycalc::DelayCalc::run(root, in, &executor_, &messages_);
+        Timing timing = take_timing(scenario);
+        std::vector<netlist::Index> nets;
+        {
+            std::lock_guard lock(parasitics_mutex_);
+            if (timing.rc != in.parasitics || timing.rc_epoch != rc_epoch_)
+                timing.delays = nullptr;
+            else
+                nets.assign(rc_changed_.begin() + static_cast<std::ptrdiff_t>(timing.rc_seen), rc_changed_.end());
+            timing.rc = in.parasitics;
+            timing.rc_epoch = rc_epoch_;
+            timing.rc_seen = rc_changed_.size();
+        }
+        // What was made of the last delays lets go of them, the last step first.
+        search::Slacks::release(timing.slacks);
+        search::Arrivals::release(timing.arrivals);
+        search::ClockArrivals::release(timing.clocks);
+        delaycalc::DelayChanges changes;
+        auto result = delaycalc::DelayCalc::update(root, std::move(timing.delays), in, nets, full_above(root, *in.graph), &executor_, &messages_, changes);
         if (!result)
             return result;
-        std::lock_guard lock(delay_mutex_);
-        delays_[scenario.index] = {seen, scenario.generation, *result};
+        const std::size_t most = in.graph->vertices().size();
+        for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks})
+            add(unseen->delays, changes, most);
+        timing.worked.delays_full = changes.full;
+        timing.worked.delays = changes.vertices;
+        timing.changes = seen;
+        timing.delays = *result;
+        keep_timing(scenario, std::move(timing));
         return result;
     }
 
@@ -313,14 +410,17 @@ namespace sta
         auto sdc = compiled_sdc(view, mode);
         if (!sdc)
             return std::shared_ptr<const search::ClockNetwork>();
+        std::shared_ptr<const search::ClockNetwork> previous;
         {
             std::lock_guard lock(clock_mutex_);
-            if (const auto &cached = clock_networks_[mode.index]; cached && cached->graph_ptr() == timing->graph && cached->arcs_ptr() == timing->arcs && cached->sdc_ptr() == sdc)
+            const auto &cached = clock_networks_[mode.index];
+            previous = cached;
+            if (cached && cached->graph_ptr() == timing->graph && cached->arcs_ptr() == timing->arcs && cached->sdc_ptr() == sdc)
                 return cached;
         }
         // Built unlocked: a thread waiting in a parallel loop may take on
         // another task that asks for a clock network.
-        auto built = search::ClockNetwork::build(view.root(), std::move(sdc), *timing, &executor_, &messages_);
+        auto built = search::ClockNetwork::build(view.root(), std::move(sdc), *timing, &executor_, &messages_, previous.get());
         std::lock_guard lock(clock_mutex_);
         return clock_networks_[mode.index] = std::move(built);
     }
@@ -335,11 +435,6 @@ namespace sta
             return std::unexpected(network.error());
         if (!*network)
             return fail("STA-SCN-007", "the scenario has no mode");
-        {
-            std::lock_guard lock(clock_mutex_);
-            if (const auto &cached = clock_arrivals_[scenario.index]; cached && cached->network_ptr() == *network && cached->delays_ptr() == *delays)
-                return cached;
-        }
         const le::StaCornerId corner = view.root().get_sta_scenario(scenario)->corner;
         std::shared_ptr<const graph::CornerBinding> binding[2];
         for (bool late : {false, true})
@@ -349,12 +444,42 @@ namespace sta
                 return std::unexpected(bound.error());
             binding[late] = *bound;
         }
-        // Kept with the arrivals: the delays are new after any database change, so
-        // after one to a derate, what it names, or the corner's libraries.
-        auto derates = search::Derates::build(view.root(), *(*network)->sdc_ptr(), (*network)->graph_ptr(), binding, &messages_);
-        auto built = search::ClockArrivals::run(*network, *delays, std::move(derates), &executor_);
-        std::lock_guard lock(clock_mutex_);
-        return clock_arrivals_[scenario.index] = std::move(built);
+        const auto &sdc = (*network)->sdc_ptr();
+        const auto &graph = (*network)->graph_ptr();
+        const auto same_derates = [&](const Timing &t)
+        { return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates_binding[0] == binding[0] && t.derates_binding[1] == binding[1]; };
+        {
+            std::lock_guard lock(timing_mutex_);
+            if (const auto it = timing_.find(scenario.index); it != timing_.end())
+                if (const Timing &t = it->second; t.clocks && t.clocks->delays_ptr() == *delays && t.clocks->network_ptr() == *network && same_derates(t))
+                    return t.clocks;
+        }
+        Timing timing = take_timing(scenario);
+        if (!same_derates(timing))
+        {
+            auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_);
+            // Most constraint edits change no derate.
+            if (!timing.derates || !(*timing.derates == *derates))
+                timing.derates = std::move(derates);
+            timing.derates_sdc = sdc;
+            timing.derates_graph = graph;
+            for (int mm : {0, 1})
+                timing.derates_binding[mm] = binding[mm];
+        }
+        // Another thread's timing says nothing about these delays.
+        timing.for_clocks.delays.full |= timing.delays != *delays;
+        search::ClockChanges changes;
+        auto built = search::ClockArrivals::update(std::move(timing.clocks), *network, *delays, timing.derates, timing.for_clocks.delays, &executor_, changes);
+        if (timing.delays != *delays)
+            return built;
+        timing.for_clocks = {};
+        const std::size_t most = graph->vertices().size();
+        for (Timing::Unseen *unseen : {&timing.for_arrivals, &timing.for_slacks})
+            add(unseen->clocks, changes, most);
+        timing.worked.clocks_full = changes.full;
+        timing.clocks = built;
+        keep_timing(scenario, std::move(timing));
+        return built;
     }
 
     Result<std::shared_ptr<const search::Arrivals>> Engine::arrivals(const le::ReadView &view, le::StaScenarioId scenario)
@@ -362,21 +487,41 @@ namespace sta
         auto clocks = clock_arrivals(view, scenario);
         if (!clocks)
             return std::unexpected(clocks.error());
-        {
-            // The clock arrivals are new after any database change.
-            std::lock_guard lock(clock_mutex_);
-            if (const auto &cached = arrivals_[scenario.index]; cached && cached->clocks_ptr() == *clocks)
-                return cached;
-        }
         const le::StaAnalysisData analysis = model::options(view.root());
         const search::ArrivalOptions options{.unconstrained = analysis.timing_report_unconstrained,
                                              .edge_limit = static_cast<int>(analysis.clock_lcm_limit),
                                              .latch_passes = static_cast<int>(analysis.latch_max_iterations)};
-        auto built = search::Arrivals::run(view.root(), *clocks, options, &executor_, &messages_);
+        {
+            // The clock arrivals are new after a change of the delays or of any constraint.
+            std::lock_guard lock(timing_mutex_);
+            if (const auto it = timing_.find(scenario.index); it != timing_.end())
+                if (const Timing &t = it->second; t.arrivals && t.arrivals->clocks_ptr() == *clocks && t.arrivals->options() == options)
+                    return t.arrivals;
+        }
+        Timing timing = take_timing(scenario);
+        const bool own = timing.clocks == *clocks;
+        search::Slacks::release(timing.slacks);
+        const std::size_t most = (*clocks)->network().graph().vertices().size();
+        search::ArrivalChanges changes;
+        auto built = search::Arrivals::update(view.root(), own ? std::move(timing.arrivals) : nullptr, *clocks, options, timing.for_arrivals.delays, timing.for_arrivals.clocks,
+                                              full_above(view.root(), (*clocks)->network().graph()), &executor_, &messages_, changes);
+        if (!own)
+            return built; // another thread's timing
         if (!built)
+        {
+            timing.arrivals = nullptr;
+            timing.for_arrivals = {};
+            timing.for_slacks.arrivals.full = true;
+            keep_timing(scenario, std::move(timing));
             return std::unexpected(built.error());
-        std::lock_guard lock(clock_mutex_);
-        return arrivals_[scenario.index] = std::move(*built);
+        }
+        timing.for_arrivals = {};
+        add(timing.for_slacks.arrivals, changes, most);
+        timing.worked.arrivals_full = changes.full;
+        timing.worked.arrivals = changes.worked_out;
+        timing.arrivals = *built;
+        keep_timing(scenario, std::move(timing));
+        return *built;
     }
 
     Result<std::shared_ptr<const search::Slacks>> Engine::slacks(const le::ReadView &view, le::StaScenarioId scenario)
@@ -384,14 +529,6 @@ namespace sta
         auto data = arrivals(view, scenario);
         if (!data)
             return std::unexpected(data.error());
-        {
-            // The arrivals are new after any database change (so after one to the
-            // scenario, the options, the constraints or the libraries), a forced
-            // link and a change of the current design.
-            std::lock_guard lock(clock_mutex_);
-            if (const auto &cached = slacks_[scenario.index]; cached && cached->arrivals_ptr() == *data)
-                return cached;
-        }
         const le::Root &root = view.root();
         const le::StaScenarioData &s = *root.get_sta_scenario(scenario);
         const le::StaAnalysisData options = model::options(root);
@@ -410,11 +547,27 @@ namespace sta
                 return std::unexpected(binding.error());
             in.binding[late] = *binding;
         }
-        auto built = search::Slacks::run(root, std::move(in), &executor_, &messages_);
-        if (!built)
-            return std::unexpected(built.error());
-        std::lock_guard lock(clock_mutex_);
-        return slacks_[scenario.index] = std::move(*built);
+        {
+            // The arrivals are new after a change of the delays or of any constraint.
+            std::lock_guard lock(timing_mutex_);
+            if (const auto it = timing_.find(scenario.index); it != timing_.end() && it->second.slacks && it->second.slacks->inputs() == in)
+                return it->second.slacks;
+        }
+        Timing timing = take_timing(scenario);
+        const bool own = timing.arrivals == *data;
+        const Timing::Unseen &unseen = timing.for_slacks;
+        search::SlackChanges changes;
+        auto built = search::Slacks::update(root, own ? std::move(timing.slacks) : nullptr, std::move(in), unseen.delays, unseen.clocks, unseen.arrivals,
+                                            full_above(root, (*data)->graph()), &executor_, &messages_, changes);
+        if (!own)
+            return built; // another thread's timing
+        timing.for_slacks = {};
+        timing.slacks = built ? *built : nullptr;
+        timing.worked.slacks_full = changes.full;
+        timing.worked.required = changes.worked_out;
+        timing.worked.refined = changes.refined;
+        keep_timing(scenario, std::move(timing));
+        return built;
     }
 
     Result<std::shared_ptr<const graph::CornerBinding>> Engine::corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late)

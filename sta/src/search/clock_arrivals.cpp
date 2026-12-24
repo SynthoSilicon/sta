@@ -1,8 +1,12 @@
 #include "search/clock_arrivals.hpp"
 
+#include "util/reuse.hpp"
+#include "util/same_bits.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace sta::search
 {
@@ -401,6 +405,50 @@ namespace sta::search
         out->delays_ = std::move(delays);
         out->derates_ = std::move(derates);
         ArrivalBuilder(*out).run(executor);
+        return out;
+    }
+
+    void ClockArrivals::release(const std::shared_ptr<const ClockArrivals> &result)
+    {
+        if (ClockArrivals *own = util::sole_owner(result))
+            own->delays_.reset();
+    }
+
+    std::shared_ptr<const ClockArrivals> ClockArrivals::update(std::shared_ptr<const ClockArrivals> previous, std::shared_ptr<const ClockNetwork> network,
+                                                               std::shared_ptr<const delaycalc::DelayCalc> delays, std::shared_ptr<const Derates> derates,
+                                                               const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes)
+    {
+        changes = {};
+        if (changed.full || !previous || !previous->network_->same_content(*network) || previous->derates_ != derates)
+        {
+            changes.full = changes.ways = true;
+            return run(std::move(network), std::move(delays), std::move(derates), executor);
+        }
+        // Pins on the way to a generated clock's source, past a register too.
+        std::unordered_set<VertexId> ways;
+        for (const Clock &clock : network->clocks())
+            for (const SourcePath &path : clock.paths)
+                ways.insert(path.vertices.begin(), path.vertices.end());
+        const auto on_way = [&](VertexId v) { return !network->at(v).empty() || ways.contains(v); };
+        const graph::TimingGraph &graph = network->graph();
+        const bool again = std::ranges::any_of(changed.edges, [&](EdgeId e) { return on_way(graph.edges()[e].from) && on_way(graph.edges()[e].to); }) ||
+                           std::ranges::any_of(changed.ports, [&](netlist::Index port) { return network->is_clock_source(graph.vertex(port, true)); });
+        std::shared_ptr<ClockArrivals> out = util::reuse(std::move(previous));
+        out->network_ = std::move(network);
+        out->delays_ = std::move(delays);
+        if (!again)
+            return out;
+        changes.ways = true;
+        const auto before = std::exchange(out->raw_, {});
+        out->source_latency_.clear();
+        ArrivalBuilder(*out).run(executor);
+        for (std::size_t c = 0; c < before.size(); ++c)
+            for (std::size_t p = 0; p < before[c].size(); ++p)
+                if (!util::same_bits(before[c][p].v, out->raw_[c][p].v))
+                    changes.vertices.push_back(out->network_->points(static_cast<int>(c))[p].vertex);
+        std::ranges::sort(changes.vertices);
+        const auto rest = std::ranges::unique(changes.vertices);
+        changes.vertices.erase(rest.begin(), rest.end());
         return out;
     }
 

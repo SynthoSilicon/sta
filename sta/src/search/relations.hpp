@@ -45,6 +45,8 @@ namespace sta::search
         /// @brief False when the clocks' common period has more edges than the
         /// limit: only the launch edges of one period were looked at.
         bool expanded = true;
+
+        bool operator==(const Relation &) const = default;
     };
 
     /// @brief Both trains need a positive period and an edge of their kind.
