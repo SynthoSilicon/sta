@@ -80,7 +80,7 @@ namespace sta::incremental
     bool is_scenario_class(le::ChangeKlass klass)
     {
         using K = le::ChangeKlass;
-        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaScenario;
+        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaScenario || klass == K::StaSiExclusion;
     }
 
     bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }

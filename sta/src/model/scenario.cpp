@@ -242,6 +242,13 @@ namespace sta::model
             return std::nullopt;
         }
 
+        std::optional<std::string> check_exclusion(const le::StaSiExclusionData &d)
+        {
+            if (d.victims.empty() || d.aggressors.empty())
+                return message("STA-SCN-012", "a crosstalk exclusion needs at least one victim and one aggressor net");
+            return std::nullopt;
+        }
+
         // An optional field after an update that may set or clear it.
         template <typename T>
         void set(std::optional<T> &field, const std::optional<T> &change, bool clear)
@@ -290,6 +297,14 @@ namespace sta::model
                 if (x.voltage.value_or(d.voltage) < 0)
                     return message("STA-SCN-002", std::format("supply {}: the voltage can't be negative", d.name));
                 return std::nullopt;
+            });
+        registry.add_create_check<le::StaSiExclusionData>([](const le::Root &, const le::StaSiExclusionData &d) { return check_exclusion(d); });
+        registry.add_update_check<le::StaSiExclusionData, le::StaSiExclusionChanges>(
+            [](const le::Root &, const le::StaSiExclusionData &d, const le::StaSiExclusionChanges &x) {
+                le::StaSiExclusionData n = d;
+                set(n.victims, x.victims);
+                set(n.aggressors, x.aggressors);
+                return check_exclusion(n);
             });
         // A mode or corner a scenario uses stays.
         registry.add_delete_check<le::StaModeId>([](const le::Root &root, le::StaModeId id) -> std::optional<std::string> {

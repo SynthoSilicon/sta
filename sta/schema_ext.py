@@ -729,8 +729,15 @@ def _scenario_classes():
         Field(name="si", description="Crosstalk delay analysis", type="bool", example=True),
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
         Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
+        _children("si_exclusions", "StaSiExclusion", "Nets that don't disturb each other"),
     ], has_current_access=True)
-    return [corner, supply, scenario]
+    exclusion = input_class("StaSiExclusion", "Nets whose switching a scenario's crosstalk leaves out: their coupling to the victims "
+                            "counts as capacitance to ground", [
+        Field(name="scenario", description="The scenario", type="StaScenario", parent="si_exclusions"),
+        Field(name="victims", description="The nets not disturbed", type="Net", is_list=True, occurrence=True),
+        Field(name="aggressors", description="The nets that don't disturb them", type="Net", is_list=True, occurrence=True),
+    ])
+    return [corner, supply, scenario, exclusion]
 
 
 def _children(name, type, description):

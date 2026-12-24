@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario` |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaSiExclusion` |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -86,9 +86,25 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
 | `si`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
 | `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
+| `si_exclusions` | StaSiExclusion list | Nets that don't disturb each other |
 
 `current_sta_scenario` is the scenario computed properties read (STA-090);
 `get_sta_scenarios` lists every one whichever is current.
+
+### StaSiExclusion
+
+Nets that don't disturb each other in one scenario's crosstalk, whatever their timing says:
+`create_sta_si_exclusion -scenario s -victims nets -aggressors nets`. It holds one way
+round: make another for the other way. The coupling stays, as capacitance to ground.
+
+| Field | Type | |
+|---|---|---|
+| `scenario` | StaScenario | Its scenario; deleting that deletes it |
+| `victims` | Net list | The nets not disturbed |
+| `aggressors` | Net list | The nets that don't disturb them |
+
+Both lists need a net (`STA-SCN-012`). A net that is gone, or isn't in the linked design, is
+left out with a warning (`STA-SI-002`).
 
 ## Modes and constraints
 

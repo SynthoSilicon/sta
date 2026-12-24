@@ -24,6 +24,7 @@ le_add_extension(sta
         src/parasitics/topology.cpp
         src/si/aggressors.cpp
         src/si/delta.cpp
+        src/si/exclusions.cpp
         src/si/holding.cpp
         src/si/victim.cpp
         src/si/windows.cpp
@@ -72,6 +73,7 @@ le_add_extension(sta
         tests/unit/rc_delay_test.cpp
         tests/unit/si_aggressors_test.cpp
         tests/unit/si_delta_test.cpp
+        tests/unit/si_exclusions_test.cpp
         tests/unit/si_holding_test.cpp
         tests/unit/si_victim_test.cpp
         tests/unit/si_windows_test.cpp

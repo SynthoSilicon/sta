@@ -49,6 +49,7 @@ namespace sta::incremental
         case K::StaOperatingConditions:
         case K::StaWireLoadSetting:
         case K::StaVoltage:
+        case K::StaSiExclusion:
             return Scope::delays;
         case K::StaVoltageArea:
         case K::StaLevelShifterRule:
