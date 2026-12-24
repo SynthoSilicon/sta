@@ -61,7 +61,6 @@ TEST(CrosstalkExclusions, OnlyTheirScenario)
         le::ext::WriteView view = f.session.write("scenario");
         le::StaScenarioData d = *view.root().get_sta_scenario(f.scenario);
         d.name = "other";
-        d.si_exclusions.clear();
         other = *view.create_sta_scenario(d);
     }
     const auto view = f.session.read();
@@ -117,7 +116,7 @@ TEST(CrosstalkExclusions, SavedWithTheDesign)
     const auto view = reopened.read();
     const auto scenarios = sta::model::scenarios(view.root());
     ASSERT_EQ(scenarios.size(), 1u);
-    const auto &ids = view.root().get_sta_scenario(scenarios[0])->si_exclusions;
+    const auto &ids = view.root().get_sta_scenario_si_exclusions(scenarios[0]);
     ASSERT_EQ(ids.size(), 1u);
     const le::StaSiExclusionData *d = view.root().get_sta_si_exclusion(ids[0]);
     ASSERT_TRUE(d);

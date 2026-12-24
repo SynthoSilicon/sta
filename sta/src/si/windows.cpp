@@ -11,6 +11,7 @@
 namespace sta::si
 {
     using namespace delaycalc;
+    using Relation = Windows::Pairs::Relation;
     using graph::VertexId;
 
     Windows::Windows(const le::Root &root, std::shared_ptr<const search::Arrivals> arrivals, const WindowOptions &options)
@@ -19,20 +20,20 @@ namespace sta::si
         const search::ClockNetwork &network = arrivals_->clocks().network();
         const auto &clocks = network.clocks();
         clocks_ = clocks.size();
-        relations_.assign(clocks_ * clocks_, Relation::timed);
-        steps_.assign(clocks_ * clocks_, 0.0);
+        pairs_.relations.assign(clocks_ * clocks_, Relation::timed);
+        pairs_.steps.assign(clocks_ * clocks_, 0.0);
         for (std::size_t a = 0; a < clocks_; ++a)
             for (std::size_t b = 0; b < clocks_; ++b)
             {
                 const std::size_t pair = a * clocks_ + b;
-                steps_[pair] = search::common_step(clocks[a].period, clocks[b].period, options_.edge_limit);
-                if (!(steps_[pair] > 0) || !clocks[a].valid || !clocks[b].valid)
-                    relations_[pair] = Relation::any_time;
+                pairs_.steps[pair] = search::common_step(clocks[a].period, clocks[b].period, options_.edge_limit);
+                if (!(pairs_.steps[pair] > 0) || !clocks[a].valid || !clocks[b].valid)
+                    pairs_.relations[pair] = Relation::any_time;
             }
         search::for_each_clock_group_pair(root, network,
                                           [&](const le::StaClockGroupsData &groups, int a, int b)
                                           {
-                                              Relation &r = relations_[static_cast<std::size_t>(a) * clocks_ + static_cast<std::size_t>(b)];
+                                              Relation &r = pairs_.relations[index(a, b)];
                                               if (groups.kind == le::StaClockGroupsKind::PHYSICALLY_EXCLUSIVE)
                                                   r = Relation::apart;
                                               else if (groups.kind == le::StaClockGroupsKind::ASYNCHRONOUS && r != Relation::apart)
@@ -137,12 +138,12 @@ namespace sta::si
         for (const SwitchingRange &v : victim.ranges)
             for (const SwitchingRange &a : aggressor.ranges)
             {
-                const Relation how = relation(v.clock, a.clock);
+                const Relation how = pairs_.relations[index(v.clock, a.clock)];
                 if (how == Relation::apart)
                     continue;
                 if (how == Relation::any_time || options_.infinite)
                     return any_time;
-                const double step = steps_[static_cast<std::size_t>(v.clock) * clocks_ + static_cast<std::size_t>(a.clock)];
+                const double step = pairs_.steps[index(v.clock, a.clock)];
                 const double first = a.first - v.last, last = a.last - v.first;
                 if (last - first >= step)
                     return any_time;

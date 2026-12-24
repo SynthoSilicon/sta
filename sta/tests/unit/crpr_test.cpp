@@ -365,7 +365,8 @@ TEST(Crpr, Crosstalk)
 {
     std::string deep = tree;
     deep.replace(deep.find("  CKBUF_X1 c0 (.A(clk), .Z(k));"), 31, "  wire k0;\n  CKBUF_X1 c (.A(clk), .Z(k0));\n  CKBUF_X1 c0 (.A(k0), .Z(k));");
-    Crprs f("tree", deep);
+    deep.replace(deep.find("module tree"), 11, "module deep");
+    Crprs f("deep", deep);
     f.sdc({clk2, propagated, "set_input_transition 0.05 [get_ports clk]"});
     f.couple("k0", 0.01 * pf);
     for (int mm : {early, late})

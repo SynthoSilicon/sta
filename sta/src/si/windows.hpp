@@ -66,21 +66,30 @@ namespace sta::si
 
         const search::Arrivals &arrivals() const { return *arrivals_; }
 
+        /// @brief How the clocks' edges are to one another. It depends on the
+        /// clocks, their groups and the options, not on arrivals.
+        struct Pairs
+        {
+            enum class Relation : std::uint8_t
+            {
+                timed,    ///< their edges stay at fixed distances
+                any_time, ///< at any distance
+                apart,    ///< never both there
+            };
+            std::vector<Relation> relations; // by [clock][clock]
+            std::vector<double> steps;       // common_step() of the pair, where timed
+            bool operator==(const Pairs &) const = default;
+        };
+        const Pairs &pairs() const { return pairs_; }
+
     private:
         Switching driver_switching(graph::VertexId driver, int rf) const;
 
-        enum class Relation : std::uint8_t
-        {
-            timed,    ///< their edges stay at fixed distances
-            any_time, ///< at any distance
-            apart,    ///< never both there
-        };
-        Relation relation(int from, int to) const { return relations_[static_cast<std::size_t>(from) * clocks_ + static_cast<std::size_t>(to)]; }
+        std::size_t index(int from, int to) const { return static_cast<std::size_t>(from) * clocks_ + static_cast<std::size_t>(to); }
 
         std::shared_ptr<const search::Arrivals> arrivals_;
         WindowOptions options_;
         std::size_t clocks_ = 0;
-        std::vector<Relation> relations_; // by [clock][clock]
-        std::vector<double> steps_;       // common_step() of the pair, where timed
+        Pairs pairs_;
     };
 }

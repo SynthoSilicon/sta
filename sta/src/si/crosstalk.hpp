@@ -60,6 +60,9 @@ namespace sta::si
         /// @brief One edge's case; empty where the net has no aggressor then.
         Result<CaseDetail> detail(graph::EdgeId edge, int mm, int rf) const;
 
+        /// @brief Another set of them means other windows for every net.
+        const Windows::Pairs &clock_pairs() const { return windows_.pairs(); }
+
     private:
         struct Load
         {

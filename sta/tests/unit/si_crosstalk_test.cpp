@@ -190,6 +190,39 @@ TEST(Crosstalk, ScenarioAndExclusions)
     EXPECT_EQ(f.delta("u2/A").delay[late][rise], all.delay[late][rise]);
 }
 
+// A net's neighbour can go and come back without a change to the net's own RC.
+TEST(Crosstalk, NeighbourWithoutRc)
+{
+    Rows f;
+    f.option("si_enabled", "1");
+    const CrosstalkDelta all = f.delta("u2/A");
+    EXPECT_FALSE(none(all));
+    {
+        le::ext::WriteView view = f.session.write("delete");
+        const auto objects = view.root().get_rc_corner_net_parasitics(f.corner);
+        const auto g = std::ranges::find_if(objects, [&](le::NetParasiticsId id)
+                                            { return view.root().get_net_parasitics(id)->net == f.netlist->net_occurrence(f.netlist->find_net("g")); });
+        ASSERT_NE(g, objects.end());
+        ASSERT_TRUE(view.delete_net_parasitics(*g));
+    }
+    EXPECT_TRUE(none(f.delta("u2/A")));
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(f.delta("u2/A").delay[late][rise], all.delay[late][rise]);
+}
+
+// A net's coupling to an older extraction of its neighbour is still one to that net.
+TEST(Crosstalk, NeighbourExtractedTwice)
+{
+    Rows f;
+    f.option("si_enabled", "1");
+    f.wire("g", "w1/Z", "w2/A", {}, 0);
+    EXPECT_FALSE(none(f.delta("u2/A")));
+    f.at(1, 3);
+    EXPECT_TRUE(none(f.delta("u2/A")));
+    f.at(1, 1);
+    EXPECT_FALSE(none(f.delta("u2/A")));
+}
+
 // Constants and clocks that are never both there.
 TEST(Crosstalk, NeighboursThatNeverSwitchTogether)
 {
@@ -246,15 +279,22 @@ TEST(Crosstalk, Derates)
     };
     const auto [all, noise] = delay();
     ASSERT_GT(noise, 0);
+    const double still = all - noise;
+    // Without derates: these move the neighbour too, and with it the noise.
+    const auto raw = [&]
+    {
+        const auto d = f.delays();
+        return d->crosstalk(Rows::edge(*d, "u2/A"))->delay[late][rise];
+    };
     f.sdc({"set_timing_derate -late -dynamic 2"});
-    EXPECT_NEAR(delay().first, all + noise, 1e-18);
-    EXPECT_NEAR(delay().second, 2 * noise, 1e-18);
+    EXPECT_NEAR(delay().first, still + 2 * raw(), 1e-18);
+    EXPECT_NEAR(delay().second, 2 * raw(), 1e-18);
     f.sdc({"set_timing_derate -late -static 1.5"});
-    EXPECT_NEAR(delay().first, 1.5 * (all - noise) + 2 * noise, 1e-18);
+    EXPECT_NEAR(delay().first, 1.5 * still + 2 * raw(), 1e-18);
     STA_DELETE(f, derate, derates, all_objects);
     f.sdc({"set_timing_derate -late 1.5"});
-    EXPECT_NEAR(delay().first, 1.5 * all, 1e-18);
-    EXPECT_NEAR(delay().second, 1.5 * noise, 1e-18);
+    EXPECT_NEAR(delay().first, 1.5 * (still + raw()), 1e-18);
+    EXPECT_NEAR(delay().second, 1.5 * raw(), 1e-18);
 }
 
 // Each pass starts from the last one's windows, until nothing moves.
@@ -339,7 +379,7 @@ TEST(Crosstalk, PathColumn)
         const std::string split = report({"-split_nets", "-check", mm == late ? "setup" : "hold"});
         const auto net = lines(split, "fanout 1, RC").at(0);
         EXPECT_NEAR(std::stod(net[1]) * ns, noise, 1e-18);
-        EXPECT_NEAR(std::stod(row(split)[1]) * ns, d->edge(d->graph().in_edges(d->graph().vertex(f.netlist->find_pin("u2/Z"), true)).front()).delay[mm][rf][1 - rf], 1e-18);
+        EXPECT_NEAR(std::stod(row(split)[0]) * ns, d->edge(d->graph().in_edges(d->graph().vertex(f.netlist->find_pin("u2/Z"), true)).front()).delay[mm][rf][1 - rf], 1e-18);
     }
 }
 
@@ -440,5 +480,7 @@ TEST(Crosstalk, DelayCalculationReport)
         EXPECT_EQ(lines(text, mm == late ? "g fall: coupling 0.006000000 pF" : "g rise: coupling 0.006000000 pF").size(), 1u) << text;
     }
     f.at(1, 3);
+    EXPECT_EQ(lines(report(late), "never during this transition").size(), 2u);
+    f.sdc({"set_case_analysis 0 [get_ports b]"});
     EXPECT_EQ(lines(report(late), "no neighbour disturbs this transition").size(), 2u);
 }

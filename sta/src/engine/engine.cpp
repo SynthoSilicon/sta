@@ -229,10 +229,8 @@ namespace sta
             for (std::size_t i = 0, own = out.size(); i < own; ++i)
                 for (int mm : {0, 1})
                     if (const auto corner = calc.rc_corner(mm))
-                        if (const auto rc = parasitics.find(out[i], *corner))
-                            for (const parasitics::Coupling &c : rc->couplings)
-                                if (c.other.valid())
-                                    mark(parasitics.net_of(c.other));
+                        for (const netlist::Index net : parasitics.neighbours(out[i], *corner))
+                            mark(net);
             std::ranges::sort(out);
             return out;
         }
@@ -304,9 +302,11 @@ namespace sta
         const bool full = !own || !timing.crosstalk || other_exclusions || timing.crosstalk_options != options || unseen.delays.full || unseen.clocks.full ||
                           unseen.arrivals.full;
         Result<std::shared_ptr<const si::Crosstalk>> made = std::unexpected(Error{});
+        si::Windows::Pairs clock_pairs;
         {
             const si::CrosstalkCalculator calculator(view.root(), *data, **rc, exclusions, options);
-            if (full)
+            clock_pairs = calculator.clock_pairs();
+            if (full || !(clock_pairs == timing.clock_pairs))
                 made = si::Crosstalk::run(calculator, graph.netlist().nets().size(), &executor_);
             else
                 made = si::Crosstalk::update(std::move(timing.crosstalk), calculator,
@@ -320,6 +320,7 @@ namespace sta
             timing.crosstalk_changes = seen;
             timing.crosstalk_options = options;
             timing.exclusions = std::move(exclusions);
+            timing.clock_pairs = std::move(clock_pairs);
             keep_timing(scenario, pass, std::move(timing));
         }
         if (!made)

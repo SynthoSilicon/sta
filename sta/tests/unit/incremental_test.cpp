@@ -616,7 +616,7 @@ TEST(Incremental, FollowsEachDependency)
 // no delay, and a change that alters nothing no arrival.
 TEST(Incremental, ALocalEditWorksOutItsConeOnly)
 {
-    Edited f("local", rows("local", 40));
+    Edited f("nearby", rows("nearby", 40));
     constrain_rows(f);
     f.same_as_new();
     EXPECT_TRUE(f.worked().delays_full && f.worked().clocks_full && f.worked().arrivals_full && f.worked().slacks_full);

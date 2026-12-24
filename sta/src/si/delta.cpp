@@ -39,8 +39,10 @@ namespace sta::si
                     if (const double v = a.swing * a.pulse->at(t - start); v > best.volts)
                         best = {v, start};
                 };
-                // The peak has to come while the victim switches.
+                // The peak has to come while the victim switches; of one that comes
+                // before or after that, what there is of the pulse while it does.
                 const double low = from_ - peak_at, high = to_ - peak_at;
+                const bool switching = t >= from_ && t <= to_;
                 const double wanted = std::clamp(t - peak_at, low, high);
                 for (const SwitchingWindow &w : a.windows)
                 {
@@ -51,7 +53,7 @@ namespace sta::si
                     for (const double move : {shift, shift + (again ? w.period : 0)})
                     {
                         const double start = std::clamp(wanted, w.first + move, std::max(w.first, w.last) + move);
-                        if (start >= low && start <= high)
+                        if (switching || (start >= low && start <= high))
                             take(start);
                         if (!again)
                             break;
@@ -80,7 +82,8 @@ namespace sta::si
 
             // The last (or first) time in [low, high] at which `below(t)` still (or
             // no longer) holds, looked for in steps of `step`: `below` holds
-            // at `low` and not at `high`.
+            // at `low` and not at `high`. On the side with the noise that gives it,
+            // which can end there.
             template <typename Below>
             static double boundary(Below below, double low, double high, double step, bool last)
             {
@@ -111,7 +114,7 @@ namespace sta::si
                     }
                 for (int i = 0; i < 60 && b - a > 1e-9 * (high - low); ++i)
                     (below((a + b) / 2) ? a : b) = (a + b) / 2;
-                return (a + b) / 2;
+                return last ? a : b;
             }
 
             // How long after the victim has settled noise that counts can go on,

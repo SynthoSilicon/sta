@@ -220,6 +220,7 @@ namespace sta
             std::shared_ptr<const si::Crosstalk> crosstalk;
             si::CrosstalkOptions crosstalk_options;
             si::Exclusions exclusions;
+            si::Windows::Pairs clock_pairs;
             std::uint64_t crosstalk_changes = 0;
             bool crosstalk_old = false;
             Worked worked;
