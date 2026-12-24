@@ -151,6 +151,12 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_report_delay_calculation`; check the cell's transition tables, which should rise with load. |
 | `STA-DLY-008` | error | `sta_report_delay_calculation` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
 
+## SI: Crosstalk and glitch
+
+| Id | Severity | Meaning | What to do |
+|---|---|---|---|
+| `STA-SI-001` | error | The noise on a net can't be worked out: a coupling is on a node the net doesn't have or is larger than that node's whole capacitance, a receiver isn't connected to the driver, or an aggressor's transition isn't a non-negative number. | Fix the extractor or the SPEF file that wrote the net's RC. |
+
 ## SRC: Search
 
 | Id | Severity | When | What to do |

@@ -1,40 +1,15 @@
 #include "parasitics/network.hpp"
 
+#include "parasitics/topology.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <numeric>
 
 namespace sta::parasitics
 {
     namespace
     {
-        struct UnionFind
-        {
-            std::vector<std::uint32_t> parent;
-            explicit UnionFind(std::uint32_t n) : parent(n) { std::iota(parent.begin(), parent.end(), 0u); }
-            std::uint32_t find(std::uint32_t x)
-            {
-                while (parent[x] != x)
-                    x = parent[x] = parent[parent[x]];
-                return x;
-            }
-            void join(std::uint32_t a, std::uint32_t b)
-            {
-                a = find(a);
-                b = find(b);
-                if (a != b)
-                    parent[std::max(a, b)] = std::min(a, b);
-            }
-        };
-
-        // A resistor between two distinct super-nodes, as a conductance.
-        struct Edge
-        {
-            std::uint32_t a, b;
-            double ohms;
-        };
-
         // The tree recursions from the driver: downstream sums, then
         // path-resistance sums. O(N), two traversals per moment.
         void solve_tree(std::uint32_t n, const std::vector<Edge> &edges, const std::vector<double> &caps, std::uint32_t driver,
@@ -231,98 +206,28 @@ namespace sta::parasitics
     Result<Moments> moments(std::uint32_t node_count, const Resistors &resistors, std::span<const double> caps, std::uint32_t driver,
                             const MomentOptions &options)
     {
-        if (driver >= node_count)
-            return fail("STA-PAR-001", std::format("the driver node {} isn't below the node count {}", driver, node_count));
-        if (caps.size() != node_count)
-            return fail("STA-PAR-001", std::format("{} capacitances for {} nodes", caps.size(), node_count));
-        if (resistors.a.size() != resistors.b.size() || resistors.a.size() != resistors.ohms.size())
-            return fail("STA-PAR-001", "the resistor arrays have different lengths");
-        if (!(resistors.scale >= 0) || !std::isfinite(resistors.scale))
-            return fail("STA-PAR-001", std::format("resistance scale {} isn't a non-negative number", resistors.scale));
-        for (double c : caps)
-            if (!std::isfinite(c) || c < 0)
-                return fail("STA-PAR-001", std::format("capacitance {} isn't a non-negative number", c));
+        const auto topology = Topology::of(node_count, resistors, driver);
+        if (!topology)
+            return std::unexpected(topology.error());
+        if (auto ok = check_caps(node_count, caps); !ok)
+            return std::unexpected(ok.error());
 
         Moments out;
         out.m1.assign(node_count, 0.0);
         out.m2.assign(node_count, 0.0);
         out.m3.assign(node_count, 0.0);
         out.connected.assign(node_count, true);
+        out.tree = topology->tree;
+        out.disconnected = topology->disconnected;
 
         // Lumped: every node is at the driver.
         if (resistors.a.empty())
             return out;
 
-        // Short 0-ohm resistors into super-nodes.
-        UnionFind nodes(node_count);
-        for (std::size_t i = 0; i < resistors.a.size(); ++i)
-        {
-            const std::uint32_t a = resistors.a[i], b = resistors.b[i];
-            const double ohms = resistors.ohms[i] * resistors.scale;
-            if (a >= node_count || b >= node_count)
-                return fail("STA-PAR-001", std::format("resistor {} joins node {} and {}, not below the node count {}", i, a, b, node_count));
-            if (!std::isfinite(ohms) || ohms < 0)
-                return fail("STA-PAR-001", std::format("resistor {} has resistance {}", i, ohms));
-            if (ohms == 0)
-                nodes.join(a, b);
-        }
-        std::vector<std::uint32_t> super(node_count, UINT32_MAX);
-        std::uint32_t n = 0;
-        for (std::uint32_t k = 0; k < node_count; ++k)
-        {
-            const std::uint32_t root = nodes.find(k);
-            if (super[root] == UINT32_MAX)
-                super[root] = n++;
-            super[k] = super[root];
-        }
-        std::vector<Edge> edges;
-        for (std::size_t i = 0; i < resistors.a.size(); ++i)
-        {
-            const double ohms = resistors.ohms[i] * resistors.scale;
-            const std::uint32_t a = super[resistors.a[i]], b = super[resistors.b[i]];
-            if (ohms > 0 && a != b)
-                edges.push_back({a, b, ohms});
-        }
-        const std::uint32_t source = super[driver];
-
-        // Which super-nodes reach the driver.
-        std::vector<std::vector<std::uint32_t>> adjacent(n);
-        for (const Edge &e : edges)
-        {
-            adjacent[e.a].push_back(e.b);
-            adjacent[e.b].push_back(e.a);
-        }
-        std::vector<bool> reached(n, false);
-        std::vector<std::uint32_t> stack{source};
-        reached[source] = true;
-        std::uint32_t reached_count = 1;
-        while (!stack.empty())
-        {
-            const std::uint32_t at = stack.back();
-            stack.pop_back();
-            for (std::uint32_t next : adjacent[at])
-                if (!reached[next])
-                {
-                    reached[next] = true;
-                    ++reached_count;
-                    stack.push_back(next);
-                }
-        }
-        std::vector<double> super_caps(n, 0.0);
-        for (std::uint32_t k = 0; k < node_count; ++k)
-        {
-            if (reached[super[k]])
-                super_caps[super[k]] += caps[k];
-            else
-            {
-                out.connected[k] = false;
-                ++out.disconnected;
-            }
-        }
-        std::erase_if(edges, [&](const Edge &e) { return !reached[e.a]; });
-
+        const std::uint32_t n = topology->count, source = topology->driver;
+        const std::vector<Edge> &edges = topology->edges;
+        const std::vector<double> super_caps = topology->lump(caps);
         std::vector<double> m1, m2, m3;
-        out.tree = edges.size() + 1 == reached_count;
         if (out.tree && !options.force_mesh)
             solve_tree(n, edges, super_caps, source, m1, m2, m3);
         else
@@ -330,7 +235,7 @@ namespace sta::parasitics
             std::vector<std::uint32_t> row(n, UINT32_MAX);
             std::size_t rows = 0;
             for (std::uint32_t k = 0; k < n; ++k)
-                if (reached[k] && k != source)
+                if (k != source)
                     row[k] = static_cast<std::uint32_t>(rows++);
             const Matrix g = conductance(rows, edges, row);
             const bool dense = rows <= options.dense_limit;
@@ -357,12 +262,14 @@ namespace sta::parasitics
             }
         }
         for (std::uint32_t k = 0; k < node_count; ++k)
-            if (out.connected[k])
+            if (const std::uint32_t at = topology->node[k]; at != Topology::none)
             {
-                out.m1[k] = m1[super[k]];
-                out.m2[k] = m2[super[k]];
-                out.m3[k] = m3[super[k]];
+                out.m1[k] = m1[at];
+                out.m2[k] = m2[at];
+                out.m3[k] = m3[at];
             }
+            else
+                out.connected[k] = false;
         return out;
     }
 

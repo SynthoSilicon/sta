@@ -2329,12 +2329,21 @@ derates"):
   nodes inject current `Cc·dV_a/dt`, with `V_a` the aggressor's ramp (its canonical slew
   from timing; the early slew for worst noise). All coupling caps of the victim are also
   grounded in the matrix.
-- **Holding resistance R_h:** from CCSN `dc_current` (the slope dV/dI at the held rail),
-  else Liberty `steady_state_resistance_*`, else `R_d` from NLDM (§5.7.3).
-- **Solver:** backward-Euler transient on `(G + C/h)`. The matrix is constant for a
-  fixed step, so factor it once: O(N) for trees (leaf-first elimination, no fill-in),
-  PCG for meshes. Step `h = min(slew_a)/50`, until the response decays below 1 % of its
-  peak.
+- **Holding resistance R_h** (`si/holding.hpp`): from the CCSN `dc_current` of the output's
+  last stage (dV/dI over the tenth of the supply next to the held rail, on the side the noise
+  is), else Liberty `steady_state_resistance_*`, else `R_d` from NLDM (§5.7.3). What holds the
+  net depends on the cell's inputs, so it is the largest over the pin's stages or arcs. It is a
+  small-signal value: a transistor saturates on a large bump and holds it less.
+- **Solver** (`si/victim.hpp`): a transient on `G + C/h` by a two-stage, L-stable, second-order
+  Runge-Kutta method (Alexander 1977), both stages with the same matrix. Steps start at 1/50 of
+  the ramp or of the largest Elmore delay after each corner of the ramp, and grow with the time
+  since it, until every node is below 1 % of each receiver's peak. Against very fine steps on
+  1500 random RC trees peaks are within 0.4 % and widths within 0.9 %, in 31 us each; backward
+  Euler at 1/50 of the ramp takes 16 times as long (its fixed step crawls through the decay of a
+  weakly driven net) and is within 1.9 %.
+- **Matrix** (`parasitics/elimination.hpp`): nodes are eliminated fewest neighbours first, each
+  one's resistors replaced by ones between its neighbours. In a tree none are made, so it is
+  O(N); loops cost little more, so there is no separate mesh solver.
 - **Closed form**, used to screen and to test: a lumped victim with an aggressor ramp of
   time `t_a` and `τ = R_h(Cc + C_v)`:
   - peak `V_p = V_a·(R_h·Cc/t_a)·(1 − e^(−t_a/τ))` at `t = t_a`;
@@ -3897,8 +3906,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-121 · Victim network solver and driver/holding resistance** · M12 · area:si · depends STA-120, STA-015
 - Scope: §5.10.2.
-- Acceptance: the closed form matches the solver on a lumped case within 1 %; tree and
-  mesh solvers agree; R_h from CCSN vs NLDM.
+- Acceptance: the closed form matches the solver on a lumped case within 1 %; trees and
+  networks with loops match a dense solution; R_h from CCSN vs NLDM.
 
 **STA-122 · Crosstalk delta delay and delta slew** · M12 · area:si · depends STA-121
 - Scope: §5.10.3; the Delta column; `sta_report_si_bottleneck`;
@@ -4081,6 +4090,8 @@ Signal integrity:
 
 - A. Devgan, "Efficient coupled noise estimation for on-chip interconnects", ICCAD 1997.
 - A. Vittal, M. Marek-Sadowska, "Crosstalk reduction for VLSI", IEEE TCAD 1997.
+- R. Alexander, "Diagonally implicit Runge-Kutta methods for stiff O.D.E.'s", SIAM J.
+  Numerical Analysis 1977.
 - J. Cong, D. Z. Pan, P. V. Srinivas, "Improved crosstalk modeling for noise constrained
   interconnect optimization", ASP-DAC 2001 (2-π model).
 - S. Sirichotiyakul et al., "Driver modeling and alignment for worst-case delay noise",

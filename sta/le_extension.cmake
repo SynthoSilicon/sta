@@ -19,7 +19,11 @@ le_add_extension(sta
         src/delaycalc/nldm.cpp
         src/delaycalc/wire.cpp
         src/parasitics/cache.cpp
+        src/parasitics/elimination.cpp
         src/parasitics/network.cpp
+        src/parasitics/topology.cpp
+        src/si/holding.cpp
+        src/si/victim.cpp
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
         src/search/clock_arrivals.cpp
@@ -63,6 +67,8 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
         tests/unit/rc_delay_test.cpp
+        tests/unit/si_holding_test.cpp
+        tests/unit/si_victim_test.cpp
         tests/unit/arrivals_test.cpp
         tests/unit/clock_network_test.cpp
         tests/unit/mode_arcs_test.cpp
