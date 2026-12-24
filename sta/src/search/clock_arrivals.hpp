@@ -72,6 +72,9 @@ namespace sta::search
             int rf = 0;
             graph::EdgeId edge = graph::none;
             double arrival = 0;
+            /// @brief The ideal network latency that `arrival` gained here: an
+            /// ideal master's, where it enters a register or a -source pin.
+            double network_latency = 0;
         };
         struct SourceWay
         {

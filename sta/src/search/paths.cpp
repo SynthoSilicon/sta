@@ -59,7 +59,7 @@ namespace sta::search
                 if (gave_up && messages)
                     messages->report("STA-SRC-026", util::Severity::warning,
                                      std::format("paths are missing: the search gave up on {} endpoint(s) (first {}) after skipping {} paths there that the "
-                                                 "query leaves out (-unique_pins, -slack_greater_than); narrow it with -from, -through or -to",
+                                                 "query leaves out (-distinct_routes, -slack_above); narrow it with -from, -through or -to",
                                                  gave_up, graph_.netlist().pin_name(graph_.vertices()[example].pin), query_.skip_limit));
                 return out;
             }
@@ -462,6 +462,7 @@ namespace sta::search
                 for (const ClockArrivals::SourceStep &s : master.steps)
                 {
                     out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before, PathUse::clock));
+                    out.master.back().network_latency = s.network_latency;
                     before = s.arrival;
                 }
                 return out;

@@ -97,7 +97,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-045` | warning | An option STA records (and writes back) but doesn't apply yet. | None, or leave it out. |
 | `STA-SDC-046` | error | `set_case_analysis` with a value other than 0, 1, zero, one, rising, falling. | Fix the value. |
 | `STA-SDC-050` | error | A timing exception or `group_path` without any `-from`, `-through` or `-to`. | Give the paths it applies to. |
-| `STA-SDC-051` | error | `group_path` without `-name` or `-default`, with both, with a name starting `**`, or `-default` with `-weight`. | Fix the options. |
+| `STA-SDC-051` | error | `group_path` without `-name` or `-default`, with both, or `-default` with `-weight`. | Fix the options. |
 | `STA-SDC-052` | error | An operating condition, wire load model, selection group or library that no loaded library has. | Check the name, or read the library first. |
 | `STA-SDC-053` | error | A bad value or combination for the operating-condition, wire-load, voltage-area, level-shifter or power commands (the text says which). | Fix the options. |
 | `STA-SDC-054` | info | `set_min_porosity`, dropped from SDC 2.2, was ignored. | None. |
@@ -105,6 +105,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-056` | error | `create_generated_clock` without `-master_clock`, and several clocks are defined on its `-source` pin. Nothing is changed. | Choose one with `-master_clock`. |
 | `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or delete the first (`delete_sta_clock`) to replace it. |
 | `STA-SDC-058` | error | `set_timing_derate` with an empty list of objects, as from a `[get_cells ...]` that found nothing. Without a list it would be the whole design's derate. | Fix the pattern, or leave the objects out to derate the design. |
+| `STA-SDC-059` | error | A clock, or `group_path -name`, has the name of a path group STA makes itself: `auto_async`, `auto_clock_gating` or `auto_default`. Nothing is changed. Timing stops with it too, for a design saved before STA kept these names. | Choose another name. For a clock named after its port, add `-name`. |
 
 ## SCN: Scenarios
 
@@ -114,11 +115,11 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing`, `sta_report_timing` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing`, `sta_paths` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner`, `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
-| `STA-SCN-009` | error | `sta_update_timing` or `sta_report_timing` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-009` | error | `sta_update_timing` or `sta_paths` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
 | `STA-SCN-010` | error | A corner doesn't name its RC corner, for early or late analysis, and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner <rc corner>`, or `-rc_corner_early` and `-rc_corner_late` when they differ. With no corner defined yet, `create_sta_corner -name default -rc_corner <rc corner>`. |
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 
@@ -179,7 +180,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-023` | warning | `set_clock_uncertainty` on a pin no clock gets to; it is ignored. | Set it on a pin of the clock's network, or on the clock. |
 | `STA-SRC-024` | info | `crpr_enabled` is on, but STA doesn't remove clock reconvergence pessimism yet: slack with propagated clocks is the same as or worse than the real one. | None needed. |
 | `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
-| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-unique_pins` or `-slack_greater_than` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
+| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
 | `STA-SRC-027` | warning | A `set_false_path`, `set_multicycle_path` or `group_path` names a pin or cell in `-from` or `-to` where no path starts or ends. That object is ignored. | Name what the message suggests. |
 
 ## RPT: Reports
@@ -187,7 +188,6 @@ liberty extension's `LIB-<nnn>` messages
 | Id | Severity | When | What to do |
 |---|---|---|---|
 | `STA-RPT-001` | error | A report option has a value it can't have, or an empty list. | The message gives the values it takes. |
-| `STA-RPT-002` | error | A report option needs an analysis STA doesn't have yet (the message says which). | Leave it out. |
 | `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
-| `STA-RPT-004` | error | `-group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `**default**`, `**async_default**` or `**clock_gating_default**`. |
+| `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |

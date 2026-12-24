@@ -1,12 +1,12 @@
 // SWIG-facing C functions for timing (plan §5.8.10, §5.13.2):
-// sta_update_timing and sta_report_timing. Built
+// sta_update_timing and sta_paths. Built
 // into the le_tcl module only.
 
 #include "engine/engine.hpp"
 #include "model/analysis.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
-#include "report/timing.hpp"
+#include "report/paths.hpp"
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
 
@@ -88,20 +88,20 @@ int sta_update_timing_cmd(int full, const char *scenarios)
     return 0;
 }
 
-int sta_report_timing_cmd(const char *args, const char *date)
+int sta_paths_cmd(const char *args, const char *date)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto words = sta::util::split_tcl_list(args);
     if (!words)
         return sta::tcl::error(ctx, sta::model::describe(words.error()));
-    if (auto made = ensure_scenarios(ctx, "sta_report_timing"); !made)
+    if (auto made = ensure_scenarios(ctx, "sta_paths"); !made)
         return sta::tcl::error(ctx, sta::model::describe(made.error()));
     auto engine = sta::engine(ctx);
     sta::Result<std::string> text;
     {
         le::ext::ReadView view = ctx.read();
         engine->sync_concurrency(view);
-        text = sta::report::report_timing(*engine, view, *words, date);
+        text = sta::report::report_paths(*engine, view, *words, date);
     }
     if (!text)
         return sta::tcl::error(ctx, sta::model::describe(text.error()));

@@ -351,8 +351,8 @@ endmodule
         }
         case Kind::GROUP_PATH:
             r.rf = RF::BOTH;
-            r.group = variant % 4 == 0 ? "clk" : variant % 4 == 1 ? "**default**" : std::format("g{}", variant % 4);
-            r.command = r.group == "**default**" ? "group_path -default" : "group_path -name " + r.group;
+            r.group = variant % 4 == 0 ? "clk" : variant % 4 == 1 ? "auto_default" : std::format("g{}", variant % 4);
+            r.command = r.group == "auto_default" ? "group_path -default" : "group_path -name " + r.group;
             break;
         }
         return r;
@@ -571,7 +571,7 @@ TEST(Exceptions, DelaysWithoutClocks)
         EXPECT_EQ(p.check.clock, -1);
         EXPECT_EQ(f.name(p.points.front().vertex), "in");
         expect_near(p.check.required, p.check.mm == late ? 1 * ns : 0.05 * ns);
-        EXPECT_EQ(f.timed->group_name(p.check.group), "**default**");
+        EXPECT_EQ(f.timed->group_name(p.check.group), "auto_default");
         EXPECT_GT(p.check.arrival, 0);
     }
     const double free = f.slack("out", late);
@@ -836,7 +836,7 @@ TEST(Exceptions, PathGroups)
     std::map<std::string, std::string> groups;
     for (const TimingPath &p : f.paths())
         groups[f.name(p.check.endpoint)] = s.group_name(p.check.group);
-    EXPECT_EQ(groups, (std::map<std::string, std::string>{{"r1/D", "in"}, {"r2/D", "**default**"}, {"q", "clk"}}));
+    EXPECT_EQ(groups, (std::map<std::string, std::string>{{"r1/D", "in"}, {"r2/D", "auto_default"}, {"q", "clk"}}));
     EXPECT_EQ(s.group_count(), 5);
     EXPECT_EQ(s.summary(late, 4).endpoints, 1u);
     EXPECT_EQ(s.summary(late).endpoints, 3u);
