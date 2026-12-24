@@ -36,7 +36,10 @@ objects with `take()`/`objects()`, fill the class's target fields with
 create it with `STA_PUT(snake, list, data, same)` (`src/sdc/constraint_util.hpp`),
 which first deletes the mode's objects `same` says it supersedes, or
 `STA_PUT_SPLIT` for a class with `rf`/`min_max`, which replaces only the cases the
-new setting covers. Unit tests use `tests/unit/sdc_fixture.hpp` (`SdcFixture`,
+new setting covers. A class whose overlapping constraints add up in timing uses
+`STA_PUT_EACH`, which replaces object by object (its `same` compares only options);
+with the other two, readers must let the later one win on each object. `objects`
+names a constraint's references in the order of its fields (`each_target_field`). Unit tests use `tests/unit/sdc_fixture.hpp` (`SdcFixture`,
 `STA_ALL(f, snake, list)`). Checks that `update_sta_*` must share go in
 `src/model/constraints.cpp`; a new constraint class also goes in
 `incremental::is_constraint_class`.

@@ -81,7 +81,7 @@ namespace sta::sdc
 
     /// @brief The objects a constraint applies to, as its saved fields hold
     /// them (schema_ext.py's _targets): clock names, occurrence references,
-    /// and every object's full name.
+    /// and every object's full name, field by field in the order below.
     struct Targets
     {
         std::vector<std::string> clocks;

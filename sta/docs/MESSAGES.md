@@ -106,6 +106,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or delete the first (`delete_sta_clock`) to replace it. |
 | `STA-SDC-058` | error | `set_timing_derate` with an empty list of objects, as from a `[get_cells ...]` that found nothing. Without a list it would be the whole design's derate. | Fix the pattern, or leave the objects out to derate the design. |
 | `STA-SDC-059` | error | A clock, or `group_path -name`, has the name of a path group STA makes itself: `auto_async`, `auto_clock_gating` or `auto_default`. Nothing is changed. Timing stops with it too, for a design saved before STA kept these names. | Choose another name. For a clock named after its port, add `-name`. |
+| `STA-SDC-060` | warning | A command replaced part of an earlier constraint, and what was to stay of it names objects that are no longer in the design (deleted, or made again by reading the netlist again). It is dropped on those. | Set it again if the objects are back. |
 
 ## SCN: Scenarios
 
