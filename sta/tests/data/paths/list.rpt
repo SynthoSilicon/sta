@@ -7,7 +7,7 @@ Setup paths in group clk
 Path  Slack  Check  Group  Start       End
 ==========================================
 0     0.493  setup  clk    r3/CK rise  out rise
-1     0.685  setup  clk    r1/CK rise  r3/D rise
+1     0.705  setup  clk    r1/CK rise  r3/D rise
 2     0.753  setup  clk    b fall      r2/D fall
 3     0.754  setup  clk    a fall      r1/D fall
 ==========================================
@@ -26,7 +26,7 @@ Path  Slack  Check  Group  Start       End
 ==========================================
 6     0.103  hold   clk    b fall      r2/D fall
 7     0.108  hold   clk    a fall      r1/D fall
-8     0.113  hold   clk    r1/CK rise  r3/D rise
+8     0.133  hold   clk    r1/CK rise  r3/D rise
 9     0.413  hold   clk    r3/CK rise  out fall
 ==========================================
 

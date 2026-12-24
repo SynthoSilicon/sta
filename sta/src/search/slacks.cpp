@@ -9,8 +9,10 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <queue>
 #include <set>
 #include <tuple>
+#include <unordered_set>
 
 namespace sta::search
 {
@@ -254,6 +256,10 @@ namespace sta::search
                                  // The very same edge has no jitter against itself.
                                  const bool same = mm == early && !effect.delay && clocked && tag.clock == c.clock && tag.edge == c.edge &&
                                                    std::abs(r.hold) < 1e-6 * period(tag.clock);
+                                 // Of one clock, or of two that keep their source's times.
+                                 const auto shifted = [&](int clock) { return clocks[static_cast<std::size_t>(clock)].shifted; };
+                                 const bool same_edge = mm == early && !effect.delay && clocked && std::abs(r.hold) < 1e-6 * std::min(period(tag.clock), period(c.clock)) &&
+                                                        (tag.clock == c.clock || (!shifted(tag.clock) && !shifted(c.clock)));
                                  Check out{.kind = c.kind,
                                            .mm = mm,
                                            .endpoint = v,
@@ -272,6 +278,7 @@ namespace sta::search
                                            .value = c.value[rf],
                                            .derate = c.derate[rf],
                                            .arrival = arrivals[i].v[mm][rf],
+                                           .same_edge = same_edge,
                                            .no_latency = no_latency};
                                  if (effect.delay)
                                      out.delay = effect.delay->id;
@@ -310,6 +317,8 @@ namespace sta::search
                 need_pairs(v);
             report_unexpanded();
             propagate(executor);
+            if (out_.in_.crpr && (out_.crpr_ = Crpr::build(data_.clocks_ptr(), out_.in_.crpr_any_transition, executor)))
+                refine(executor);
             report_left_out();
             return {};
         }
@@ -848,11 +857,112 @@ namespace sta::search
                     text += (text.empty() ? "" : ", ") + what;
                 report("STA-SRC-022", util::Severity::warning, std::format("the slack leaves out what STA doesn't check yet: {}", text));
             }
-            if (out_.in_.crpr && std::ranges::any_of(network_.clocks(), [&](const Clock &c) {
-                    return std::ranges::any_of(network_.points(static_cast<int>(&c - network_.clocks().data())), &ClockPoint::propagated);
-                }))
-                report("STA-SRC-024", util::Severity::info,
-                       "clock paths' shared part counts both early and late: crpr_enabled isn't applied yet, so slack between propagated clocks is pessimistic");
+        }
+
+        // Takes clock reconvergence pessimism out of the endpoints' slacks: of those
+        // below the threshold, and then of the next worst of each group until
+        // its worst can't change.
+        void refine(util::Executor *executor)
+        {
+            std::vector<EndpointSlack> &all = out_.endpoints_;
+            std::vector<std::size_t> below;
+            std::map<std::pair<int, int>, std::vector<std::size_t>> above;
+            std::map<std::pair<int, int>, double> worst;
+            for (std::size_t i = 0; i < all.size(); ++i)
+                if (all[i].slack < out_.in_.crpr_threshold)
+                    below.push_back(i);
+                else
+                    above[{all[i].mm, all[i].group}].push_back(i);
+            auto body = [&](std::size_t begin, std::size_t end)
+            {
+                for (std::size_t i = begin; i < end; ++i)
+                    all[below[i]].slack = exact(all[below[i]]);
+            };
+            constexpr std::size_t grain = 8;
+            if (executor && below.size() > grain)
+                executor->parallel_for(below.size(), grain, body);
+            else
+                body(0, below.size());
+            for (const std::size_t i : below)
+            {
+                const auto it = worst.try_emplace({all[i].mm, all[i].group}, all[i].slack).first;
+                it->second = std::min(it->second, all[i].slack);
+            }
+            for (auto &[key, list] : above)
+            {
+                double &least = worst.try_emplace(key, std::numeric_limits<double>::infinity()).first->second;
+                const auto later = [&](std::size_t a, std::size_t b) { return std::pair(all[a].slack, a) > std::pair(all[b].slack, b); };
+                std::ranges::make_heap(list, later);
+                while (!list.empty() && all[list.front()].slack < least)
+                {
+                    std::ranges::pop_heap(list, later);
+                    EndpointSlack &e = all[list.back()];
+                    list.pop_back();
+                    e.slack = exact(e);
+                    least = std::min(least, e.slack);
+                }
+            }
+        }
+
+        // The worst slack of an endpoint's paths, each with its own credit. Goes back
+        // from the endpoint by ways in the order of their slack without credit, so
+        // each arrival is passed once and it stops where nothing worse can come.
+        double exact(const EndpointSlack &e) const
+        {
+            struct Entry
+            {
+                double slack;
+                std::uint64_t arrival; // 2 * its place in the list of every arrival + its transition
+                VertexId v;
+                std::uint32_t capture;
+                bool operator>(const Entry &o) const { return std::tie(slack, capture, arrival) > std::tie(o.slack, o.capture, o.arrival); }
+            };
+            using Key = std::tuple<int, int, VertexId, int, bool>;
+            std::vector<std::pair<Key, Slacks::Credits>> captures;
+            std::priority_queue<Entry, std::vector<Entry>, std::greater<>> next;
+            double worst = std::numeric_limits<double>::infinity();
+            const auto place = [&](VertexId v, const Arrival *a, int rf)
+            { return 2 * (data_.first(v) + static_cast<std::uint64_t>(a - data_.at(v).data())) + static_cast<std::uint64_t>(rf); };
+            out_.each_check(e.endpoint,
+                            [&](std::size_t i, const Check &c)
+                            {
+                                if (c.mm != e.mm || c.group != e.group)
+                                    return;
+                                const Key key{c.clock, c.clock_edge, c.no_latency ? graph::none : c.clock_vertex, c.clock_rf, c.same_edge};
+                                auto it = std::ranges::find(captures, key, &std::pair<Key, Slacks::Credits>::first);
+                                if (it == captures.end())
+                                    it = captures.emplace(it, key, Slacks::Credits(out_, c));
+                                if (it->second.any())
+                                    next.push({c.slack(), place(e.endpoint, &data_.at(e.endpoint)[i], c.rf), e.endpoint, static_cast<std::uint32_t>(it - captures.begin())});
+                                else
+                                    worst = std::min(worst, c.slack());
+                            });
+            std::vector<std::unordered_set<std::uint64_t>> passed(captures.size());
+            while (!next.empty() && next.top().slack < worst)
+            {
+                const Entry here = next.top();
+                next.pop();
+                if (!passed[here.capture].insert(here.arrival).second)
+                    continue;
+                const Arrival &a = data_.at(here.v)[here.arrival / 2 - data_.first(here.v)];
+                const int rf = static_cast<int>(here.arrival % 2);
+                const Cases *ideal = data_.ideal_latency(here.v);
+                data_.for_each_fanin(here.v,
+                                     [&](const Fanin &f)
+                                     {
+                                         if (f.tag != a.tag)
+                                             return;
+                                         const double slack = here.slack + std::abs(a.v[f.mm][rf] - (f.before + f.delay + (ideal ? (*ideal)[f.mm][rf] : 0.0)));
+                                         if (!(slack < worst))
+                                             return;
+                                         if (f.kind == Fanin::Kind::data)
+                                             next.push({slack, place(f.from, data_.find(f.from, f.from_tag), f.from_rf), f.from, here.capture});
+                                         else
+                                             worst = std::min(worst, slack + captures[here.capture].second.of(f));
+                                     },
+                                     e.mm, rf);
+            }
+            return worst;
         }
     };
 
@@ -863,6 +973,27 @@ namespace sta::search
         if (auto done = SlackBuilder(root, messages, *out).run(executor); !done)
             return std::unexpected(done.error());
         return out;
+    }
+
+    Slacks::Credits::Credits(const Slacks &slacks, const Check &check)
+    {
+        // Only between two clock pins, and not where their latency doesn't count.
+        if (!slacks.crpr_ || check.clock < 0 || check.clock_vertex == graph::none || check.no_latency)
+            return;
+        crpr_ = slacks.crpr_.get();
+        late_ = check.mm == late;
+        same_edge_ = check.same_edge;
+        const int point = slacks.arrivals().clocks().network().point(check.clock, check.clock_vertex);
+        crpr_->way({check.clock, point, check.clock_edge, check.clock_rf}, 1 - check.mm, capture_);
+    }
+
+    double Slacks::Credits::of(const Fanin &start)
+    {
+        if (!crpr_ || start.kind != Fanin::Kind::launch)
+            return 0;
+        const Tag tag = Arrivals::tag(start.tag);
+        crpr_->way({tag.clock, start.point, tag.edge, start.from_rf}, start.mm, launch_);
+        return late_ ? crpr_->credit(launch_, capture_, same_edge_) : crpr_->credit(capture_, launch_, same_edge_);
     }
 
     double Slacks::slack(VertexId v, int mm, int rf) const

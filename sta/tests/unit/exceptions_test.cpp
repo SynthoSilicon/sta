@@ -102,6 +102,9 @@ endmodule
     {
         constrain(f);
         f.sdc({"set_input_delay -fall 0.21 -clock slow -clock_fall [get_ports b]", "set_output_delay -min 0.05 -clock clk [get_ports z]"});
+        // Every endpoint's slack exact.
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "crpr_refine_threshold", "1000"));
     }
 
     // An object named in an exception: how SDC says it, and what it is.
@@ -177,9 +180,16 @@ endmodule
         }
     }
 
-    // A path as the listing without exceptions has it, with the rules applied:
-    // its slack and group; nothing for a false path.
-    std::optional<std::pair<double, std::string>> apply(const Timed &f, const Slacks &base, const Whole &w, const std::vector<Rule> &rules)
+    struct Applied
+    {
+        double slack;
+        std::string group;
+        // The clock reconvergence pessimism given back in `slack`.
+        double credit;
+    };
+    // A path as the listing without exceptions has it, with the rules applied;
+    // nothing for a false path.
+    std::optional<Applied> apply(const Timed &f, const Slacks &base, const Whole &w, const std::vector<Rule> &rules)
     {
         const bool setup = w.check.mm == late;
         auto best = [&](auto wanted) -> const Rule *
@@ -197,13 +207,16 @@ endmodule
         const std::string in = group ? group->group : base.group_name(w.check.group);
         const auto &clocks = base.arrivals().clocks();
         const Tag tag = Arrivals::tag(w.check.launch);
-        double required = w.check.required, arrival = w.arrival;
+        double required = w.check.required, arrival = w.arrival, credit = w.check.credit;
         if (const Rule *d = best([&](const Rule &r) { return r.kind == (setup ? Kind::MAX_DELAY : Kind::MIN_DELAY); }))
         {
             required += d->value - w.check.relation;
             if (d->ignore)
             {
                 required -= w.check.clock_arrival;
+                // Nothing of the clocks is left to share.
+                required -= setup ? credit : -credit;
+                credit = 0;
                 const Point &first = w.points.front();
                 if (first.edge == sta::graph::none && w.points.size() > 1 && !tag.clock_as_data)
                 {
@@ -231,7 +244,7 @@ endmodule
             if (h && !h->setup && !setup)
                 required -= h->multiplier * (h->end ? to : from);
         }
-        return std::pair{setup ? required - arrival : arrival - required, in};
+        return Applied{setup ? required - arrival : arrival - required, in, credit};
     }
 
     // The paths found with the rules in force against the listing's.
@@ -252,7 +265,7 @@ endmodule
             tag.no_latency = false;
             return std::tuple(c.mm, Arrivals::id(tag), c.clock, c.clock_edge, c.kind, points);
         };
-        std::map<decltype(key(all.front().check, {})), std::pair<double, std::string>> expected;
+        std::map<decltype(key(all.front().check, {})), Applied> expected;
         std::map<std::pair<VertexId, int>, double> through;
         std::map<std::tuple<VertexId, int, std::string>, double> ends;
         for (const Whole &w : all)
@@ -261,11 +274,13 @@ endmodule
                 expected[key(w.check, w.points)] = *timed;
                 for (const Point &p : w.points)
                 {
-                    const auto at = through.try_emplace({p.v, w.check.mm}, timed->first).first;
-                    at->second = std::min(at->second, timed->first);
+                    // A pin's slack keeps what its paths get back.
+                    const double plain = timed->slack - timed->credit;
+                    const auto at = through.try_emplace({p.v, w.check.mm}, plain).first;
+                    at->second = std::min(at->second, plain);
                 }
-                const auto at = ends.try_emplace({w.points.back().v, w.check.mm, timed->second}, timed->first).first;
-                at->second = std::min(at->second, timed->first);
+                const auto at = ends.try_emplace({w.points.back().v, w.check.mm, timed->group}, timed->slack).first;
+                at->second = std::min(at->second, timed->slack);
             }
         const auto found = f.paths();
         EXPECT_EQ(found.size(), expected.size());
@@ -289,8 +304,8 @@ endmodule
                 ADD_FAILURE() << "a path to " << f.name(p.check.endpoint) << " is false or came twice";
                 continue;
             }
-            EXPECT_NEAR(p.slack(), it->second.first, 1e-19) << f.name(p.points.front().vertex) << " to " << f.name(p.check.endpoint) << " " << p.check.mm;
-            EXPECT_EQ(s.group_name(p.check.group), it->second.second);
+            EXPECT_NEAR(p.slack(), it->second.slack, 1e-19) << f.name(p.points.front().vertex) << " to " << f.name(p.check.endpoint) << " " << p.check.mm;
+            EXPECT_EQ(s.group_name(p.check.group), it->second.group);
             expected.erase(it);
         }
         // Slack at each pin is that of the worst path through it.
@@ -1083,7 +1098,11 @@ TEST(Exceptions, BenchManyExceptions)
     for (int s = 0; s < stages; ++s)
         for (int b = 0; b < bits; ++b)
         {
-            body += std::format("  DFF_X1 r{0}_{1} (.D(s{0}_{1}), .CK(clk), .Q(n{0}_0_{1}));\n", s, b);
+            if (b == 0)
+                body += std::format("  wire ks{0};\n  CKBUF_X1 cs{0} (.A({1}), .Z(ks{0}));\n", s, s < 2 ? "clk" : std::format("ks{}", s / 2));
+            if (b % 16 == 0)
+                body += std::format("  wire k{0}_{1};\n  CKBUF_X1 c{0}_{1} (.A(ks{0}), .Z(k{0}_{1}));\n", s, b / 16);
+            body += std::format("  DFF_X1 r{0}_{1} (.D(s{0}_{1}), .CK(k{0}_{2}), .Q(n{0}_0_{1}));\n", s, b, b / 16);
             for (int l = 0; l < 8; ++l)
                 body += std::format("  NAND2_X1 g{0}_{1}_{2} (.A(n{0}_{1}_{2}), .B(n{0}_{1}_{3}), .Z({4}));\n", s, l, b, (b + (1 << (l % 7))) % bits,
                                     l == 7 ? std::format("s{}_{}", s + 1, b) : std::format("n{}_{}_{}", s, l + 1, b));
@@ -1126,6 +1145,26 @@ TEST(Exceptions, BenchManyExceptions)
     f.sdc({"set_timing_derate -late 1.1 [get_cells g*]"});
     time("and of 61440 cells");
     f.undo(3);
+    // Clock reconvergence pessimism: with no violations, some and only violations.
+    for (const char *period : {"5", "0.55", "0.3"})
+    {
+        f.sdc({std::format("create_clock -name clk -period {} [get_ports clk]", period).c_str(), "set_input_delay 0.1 -clock clk [all_inputs]", "set_output_delay 0.1 -clock clk [all_outputs]",
+               "set_propagated_clock clk", "set_timing_derate -late 1.05", "set_timing_derate -early 0.95"});
+        for (const char *enabled : {"false", "true"})
+        {
+            {
+                le::ext::WriteView view = f.session.write("option");
+                ASSERT_TRUE(sta::model::set_option(view, "crpr_enabled", enabled));
+            }
+            time(std::format("period {}, crpr_enabled {}", period, enabled).c_str());
+            const Slacks &s = f.slacks();
+            const auto start = std::chrono::steady_clock::now();
+            const std::size_t found = find_paths(s, {.max_paths = 1000, .nworst = 10}).size();
+            std::cout << std::format("{:40} {} of {} endpoints violated, {} paths in {:.1f} ms\n", "", s.summary(late).violations, s.endpoints().size(), found,
+                                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        f.undo(8);
+    }
     int made = 0;
     auto add = [&](int count, auto command)
     {

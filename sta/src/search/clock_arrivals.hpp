@@ -63,6 +63,9 @@ namespace sta::search
         /// the clock's sources (or the pin whose network latency starts
         /// again) to `point`. Empty when the edge doesn't arrive as `rf`.
         std::vector<Step> way(int clock, int point, int mm, int edge, int rf) const;
+        /// @brief The step of that way before `point`, with the edge from it
+        /// to `point`; point -1 where the way starts.
+        Step before(int clock, int point, int mm, int edge, int rf) const;
 
         /// @brief One pin on the way to a generated clock's source, and when the
         /// clock gets there, in the frame of the generated clock's edge.
@@ -72,6 +75,11 @@ namespace sta::search
             int rf = 0;
             graph::EdgeId edge = graph::none;
             double arrival = 0;
+            /// @brief The clock whose edge `clock_edge` this is, and its point here;
+            /// point -1 past a register, off that clock's network.
+            int clock = -1;
+            int point = -1;
+            int clock_edge = 0;
             /// @brief The ideal network latency that `arrival` gained here: an
             /// ideal master's, where it enters a register or a -source pin.
             double network_latency = 0;

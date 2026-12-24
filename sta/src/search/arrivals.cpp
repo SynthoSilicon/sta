@@ -4,6 +4,7 @@
 #include <format>
 #include <limits>
 #include <set>
+#include <span>
 #include <unordered_map>
 
 namespace sta::search
@@ -126,8 +127,11 @@ namespace sta::search
     }
 
     template <typename Intern, typename Fn>
-    void Arrivals::each_fanin(VertexId v, Intern intern, Fn fn) const
+    void Arrivals::each_fanin(VertexId v, Intern intern, Fn fn, int only_mm, int only_rf) const
     {
+        static constexpr int both[] = {0, 1};
+        const auto some = [](int only) { return only < 0 ? std::span<const int>(both) : std::span<const int>(both).subspan(static_cast<std::size_t>(only), 1); };
+        const std::span<const int> mms = some(only_mm), rfs = some(only_rf);
         const ClockNetwork &network = clocks_->network();
         const graph::TimingGraph &graph = network.graph();
         const delaycalc::DelayCalc &delays = *clocks_->delays_ptr();
@@ -213,9 +217,9 @@ namespace sta::search
                     continue;
                 // An ideal clock's arrival leaves out the port's drive.
                 const bool driven = !clock.generated && !p.propagated && graph.netlist().pins()[pin].is_port();
-                for (int mm : {early, late})
+                for (int mm : mms)
                     for (int ce : {rise, fall})
-                        for (int rf : {rise, fall})
+                        for (int rf : rfs)
                             give({.kind = Fanin::Kind::source,
                                   .tag = id({at.clock, ce, true}),
                                   .mm = mm,
@@ -240,9 +244,9 @@ namespace sta::search
                 case ClockEdge::combinational:
                 case ClockEdge::preset_clear:
                     for (const Arrival &a : at(from))
-                        for (int mm : {early, late})
+                        for (int mm : mms)
                             for (int i : {rise, fall})
-                                for (int o : {rise, fall})
+                                for (int o : rfs)
                                     data({.kind = Fanin::Kind::data,
                                           .tag = a.tag,
                                           .mm = mm,
@@ -263,10 +267,10 @@ namespace sta::search
                         if (kind == ClockEdge::combinational && (next < 0 || network.points(c.clock)[static_cast<std::size_t>(next)].clock_path))
                             continue;
                         const delaycalc::Transitions t = network.transitions(e);
-                        for (int mm : {early, late})
+                        for (int mm : mms)
                             for (int ce : {rise, fall})
                                 for (int i : {rise, fall})
-                                    for (int o : {rise, fall})
+                                    for (int o : rfs)
                                         if (t.has[i][o])
                                             give({.kind = Fanin::Kind::clock,
                                                   .tag = id({c.clock, ce, true}),
@@ -284,10 +288,10 @@ namespace sta::search
                     // A register's or latch's clock to output.
                     for (const ClockNetwork::At &c : network.at(from))
                         if (valid(c))
-                            for (int mm : {early, late})
+                            for (int mm : mms)
                                 for (int ce : {rise, fall})
                                     for (int i : {rise, fall})
-                                        for (int o : {rise, fall})
+                                        for (int o : rfs)
                                             give({.kind = Fanin::Kind::launch,
                                                   .tag = id({c.clock, ce, false}),
                                                   .mm = mm,
@@ -304,8 +308,8 @@ namespace sta::search
             });
         if (const auto start = starts_.find(v); start != starts_.end())
             for (const Start &a : start->second)
-                for (int mm : {early, late})
-                    for (int rf : {rise, fall})
+                for (int mm : mms)
+                    for (int rf : rfs)
                         give({.kind = Fanin::Kind::start,
                               .tag = a.tag,
                               .mm = mm,
@@ -325,9 +329,9 @@ namespace sta::search
         return it == state_numbers_.end() ? graph::none : it->second;
     }
 
-    void Arrivals::for_each_fanin(VertexId v, const std::function<void(const Fanin &)> &fn) const
+    void Arrivals::for_each_fanin(VertexId v, const std::function<void(const Fanin &)> &fn, int mm, int rf) const
     {
-        each_fanin(v, [&](const PathState &state) { return find_state(state); }, fn);
+        each_fanin(v, [&](const PathState &state) { return find_state(state); }, fn, mm, rf);
     }
 
     TagId Arrivals::next(TagId id, VertexId v, int rf) const

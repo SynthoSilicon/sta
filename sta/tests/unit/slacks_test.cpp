@@ -765,20 +765,6 @@ endmodule
     EXPECT_EQ(f.message("STA-SRC-022"), "");
 }
 
-TEST(Slacks, PropagatedClocksSayTheyArePessimistic)
-{
-    Timed f("stage", stage);
-    f.sdc({clock5});
-    f.slacks();
-    EXPECT_EQ(f.reported("STA-SRC-024"), 0u);
-    f.sdc({"set_propagated_clock clk"});
-    f.slacks();
-    EXPECT_EQ(f.reported("STA-SRC-024"), 1u);
-    f.option("crpr_enabled", "false");
-    f.slacks();
-    EXPECT_EQ(f.reported("STA-SRC-024"), 1u);
-}
-
 TEST(Slacks, SameForAnyThreadCount)
 {
     std::string ports, outs, body;

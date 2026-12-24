@@ -132,8 +132,9 @@ namespace sta::search
 
         /// @brief Every way to the arrivals at a vertex, in a fixed order: the
         /// arrivals are the worst of them, where at(v) has them (set_sense and
-        /// constants take some away).
-        void for_each_fanin(graph::VertexId v, const std::function<void(const Fanin &)> &fn) const;
+        /// constants take some away). `mm`, `rf`: only early or late arrivals, of one
+        /// transition at `v` (-1: both).
+        void for_each_fanin(graph::VertexId v, const std::function<void(const Fanin &)> &fn, int mm = -1, int rf = -1) const;
 
         const Exceptions &exceptions() const { return *exceptions_; }
         const PathState &state(TagId id) const { return states_[tag(id).state]; }
@@ -151,7 +152,7 @@ namespace sta::search
         friend class DataBuilder;
         // `intern(state)` gives a state's number, or none for one unknown.
         template <typename Intern, typename Fn>
-        void each_fanin(graph::VertexId v, Intern intern, Fn fn) const;
+        void each_fanin(graph::VertexId v, Intern intern, Fn fn, int only_mm = -1, int only_rf = -1) const;
         std::uint32_t find_state(const PathState &state) const;
 
         std::shared_ptr<const ClockArrivals> clocks_;

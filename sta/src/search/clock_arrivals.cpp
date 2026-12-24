@@ -302,7 +302,7 @@ namespace sta::search
                     return {};
                 entering = arrival.v[mm][from][rf];
                 // No way is known from the -source pin on: it jumps.
-                back.push_back({clock.sources[k], edge, graph::none, entering});
+                back.push_back({clock.sources[k], edge, graph::none, entering, m, -1, from});
             }
             else
             {
@@ -315,7 +315,7 @@ namespace sta::search
                 while (registered || !all.at(v).point)
                 {
                     bool found = false;
-                    Step step{v, rf, graph::none, value};
+                    Step step{v, rf, graph::none, value, m, -1, from};
                     graph_.for_each_in(v,
                                        [&](EdgeId e)
                                        {
@@ -373,12 +373,15 @@ namespace sta::search
                     out = std::move(master);
                     out.steps.back().rf = way.front().rf;
                     out.steps.back().arrival = start;
+                    out.steps.back().clock = m;
+                    out.steps.back().point = way.front().point;
+                    out.steps.back().clock_edge = from;
                 }
             if (out.steps.empty())
-                out.steps.push_back({first, way.front().rf, graph::none, start});
+                out.steps.push_back({first, way.front().rf, graph::none, start, m, way.front().point, from});
             for (std::size_t i = 1; i < way.size(); ++i)
                 out.steps.push_back({points[static_cast<std::size_t>(way[i].point)].vertex, way[i].rf, way[i].edge,
-                                     way[i].point == at ? entering : out_.raw(m, way[i].point, mm, from, way[i].rf)});
+                                     way[i].point == at ? entering : out_.raw(m, way[i].point, mm, from, way[i].rf), m, way[i].point, from});
             // The way ends at `at`; a master's own steps can have some there too.
             out.steps.back().network_latency += network;
             // The master's -source pin can be the generated clock's own source.
@@ -407,40 +410,40 @@ namespace sta::search
         return raw(clock, point, mm, edge, rf) + (p.sink && !p.propagated ? p.latency[mm][rf] : 0.0);
     }
 
-    std::vector<ClockArrivals::Step> ClockArrivals::way(int clock, int point, int mm, int edge, int rf) const
+    ClockArrivals::Step ClockArrivals::before(int clock, int point, int mm, int edge, int rf) const
     {
+        Step out;
         const auto points = network_->points(clock);
         const graph::TimingGraph &graph = network_->graph();
+        const ClockPoint &p = points[static_cast<std::size_t>(point)];
+        const double value = raw(clock, point, mm, edge, rf);
+        if (!is_set(value) || p.source || p.restart)
+            return out;
+        graph.for_each_in(p.vertex,
+                          [&](EdgeId e)
+                          {
+                              const int u = out.point >= 0 ? -1 : network_->point(clock, graph.edges()[e].from);
+                              if (u < 0 || network_->edge_kind(e) != ClockEdge::combinational)
+                                  return;
+                              const delaycalc::Transitions t = network_->transitions(e);
+                              const bool computed = points[static_cast<std::size_t>(u)].propagated;
+                              for (int i : {rise, fall})
+                                  if (out.point < 0 && t.has[i][rf] && raw(clock, u, mm, edge, i) + (computed ? clock_delay(e, mm, i, rf) : 0.0) == value)
+                                      out = {u, i, e};
+                          });
+        return out;
+    }
+
+    std::vector<ClockArrivals::Step> ClockArrivals::way(int clock, int point, int mm, int edge, int rf) const
+    {
         std::vector<Step> out;
-        while (is_set(raw(clock, point, mm, edge, rf)))
+        if (!is_set(raw(clock, point, mm, edge, rf)))
+            return out;
+        out.push_back({point, rf, graph::none});
+        for (Step from = before(clock, point, mm, edge, rf); from.point >= 0; from = before(clock, from.point, mm, edge, from.rf))
         {
-            Step &here = out.emplace_back(Step{point, rf, graph::none});
-            const ClockPoint &p = points[static_cast<std::size_t>(point)];
-            if (p.source || p.restart)
-                break;
-            const double value = raw(clock, point, mm, edge, rf);
-            int from = -1, from_rf = 0;
-            graph.for_each_in(p.vertex,
-                              [&](EdgeId e)
-                              {
-                                  const int u = network_->point(clock, graph.edges()[e].from);
-                                  if (from >= 0 || u < 0 || network_->edge_kind(e) != ClockEdge::combinational)
-                                      return;
-                                  const delaycalc::Transitions t = network_->transitions(e);
-                                  const bool computed = points[static_cast<std::size_t>(u)].propagated;
-                                  for (int i : {rise, fall})
-                                      if (from < 0 && t.has[i][here.rf] &&
-                                          raw(clock, u, mm, edge, i) + (computed ? clock_delay(e, mm, i, here.rf) : 0.0) == value)
-                                      {
-                                          from = u;
-                                          from_rf = i;
-                                          here.edge = e;
-                                      }
-                              });
-            if (from < 0)
-                break;
-            point = from;
-            rf = from_rf;
+            out.back().edge = from.edge;
+            out.push_back({from.point, from.rf, graph::none});
         }
         std::ranges::reverse(out);
         return out;
