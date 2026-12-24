@@ -13,6 +13,7 @@
 // Immutable once run: share it.
 
 #include "search/clock_arrivals.hpp"
+#include "search/clock_groups.hpp"
 #include "search/exceptions.hpp"
 #include "search/latches.hpp"
 #include "search/relations.hpp"
@@ -230,6 +231,7 @@ namespace sta::search
         // What it was made from, for update().
         std::shared_ptr<const ClockNetwork> network_;
         ArrivalOptions options_;
+        ClocksApart apart_;
         // set_sense -type data -stop_propagation at a vertex.
         struct Stop
         {

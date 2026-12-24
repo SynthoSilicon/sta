@@ -113,8 +113,15 @@ namespace sta::parasitics
         /// coupling to an object that came, went or is another net's now. A bulk
         /// change or an RcCorner change rebuilds.
         void update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages = nullptr);
-        /// @brief The nets whose network changed since the last call, sorted.
-        std::vector<netlist::Index> take_dirty();
+        /// @brief How far a reader has read which nets changed: at first, not at all.
+        struct Position
+        {
+            std::uint64_t epoch = 0;
+            std::size_t seen = 0;
+        };
+        /// @brief The nets whose network changed since `position`, sorted, and moves
+        /// it on; nothing when they are too many to have been kept.
+        std::optional<std::vector<netlist::Index>> changed_since(Position &position) const;
 
         std::shared_ptr<const NetRc> find(netlist::Index net, le::RcCornerId corner) const;
         /// @brief The RC corners, in database order.
@@ -171,6 +178,10 @@ namespace sta::parasitics
         // (corner, net) -> its objects (normally one).
         std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> by_net_;
         std::size_t skipped_ = 0;
+        // The nets that became dirty, in order, for each reader to go on from where
+        // it was; another epoch means they were dropped.
         std::vector<netlist::Index> dirty_;
+        std::uint64_t epoch_ = 0;
+        void drop_dirty();
     };
 }

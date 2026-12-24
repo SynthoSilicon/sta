@@ -1,6 +1,5 @@
 #include "search/arrivals.hpp"
 
-#include "search/clock_groups.hpp"
 #include "util/held_messages.hpp"
 #include "util/reuse.hpp"
 #include "util/same_bits.hpp"
@@ -530,6 +529,9 @@ namespace sta::search
             // (Starts at other pins show below.)
             if (!same_sdc && !(*Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); }) == *out_.exceptions_))
                 return false;
+            // The edges paired at the latches are of the clocks not kept apart.
+            if (!same_sdc && !(ClocksApart(root_, network_) == out_.apart_))
+                return false;
             if (options_.unconstrained || out_.exceptions_->has_delays())
                 start_unconstrained();
             if (!same_sdc)
@@ -884,7 +886,7 @@ namespace sta::search
         // The edges of what arrives at the latches against their clocks'.
         void pair_latches()
         {
-            const ClocksApart apart(root_, network_);
+            out_.apart_ = ClocksApart(root_, network_);
             for (const auto &[data, enables] : out_.latch_data_)
                 for (const Arrival &a : out_.at(data))
                 {
@@ -903,7 +905,7 @@ namespace sta::search
                                 if (!added)
                                     continue;
                                 LatchPair &pair = it->second;
-                                pair.timed = !apart(tag.clock, c.clock);
+                                pair.timed = !out_.apart_(tag.clock, c.clock);
                                 if (!pair.timed)
                                     continue;
                                 const Clock &from = network_.clocks()[static_cast<std::size_t>(tag.clock)], &to = network_.clocks()[static_cast<std::size_t>(c.clock)];
