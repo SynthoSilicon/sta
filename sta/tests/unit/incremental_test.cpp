@@ -11,8 +11,11 @@
 
 #include <gtest/gtest.h>
 
+#include <unistd.h>
+
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <random>
@@ -94,8 +97,21 @@ namespace
                     same(**a, **b);
                 return;
             }
+            // What the kept engine says each time it brings the timing up to date is
+            // what a full run says.
+            const char *const said[] = {"STA-DLY-002", "STA-DLY-001", "STA-DLY-007", "STA-SRC-016", "STA-SRC-022", "STA-SRC-024", "STA-SRC-028", "STA-SRC-029"};
+            std::vector<std::uint64_t> before;
+            for (const char *id : said)
+                before.push_back(reported(id));
             const auto a = engine->slacks(view, scenario), b = fresh.slacks(view, scenario);
             ASSERT_EQ(a.has_value(), b.has_value()) << (a ? b.error().text : a.error().text);
+            // (Some nets never have RC: said whenever the delays are.)
+            if (reported(said[0]) != before[0])
+                for (std::size_t i = 0; i < before.size(); ++i)
+                {
+                    const auto count = fresh.messages().count(said[i]);
+                    ASSERT_EQ(reported(said[i]) - before[i], count ? count->count : 0) << said[i];
+                }
             if (!a)
             {
                 ASSERT_EQ(a.error().text, b.error().text);
@@ -667,6 +683,78 @@ TEST(Incremental, RecoversFromAnError)
     f.same_as_new();
     f.wire("a2_2", 200, 6 * ff);
     f.same_as_new();
+}
+
+// Each scenario follows the edits on its own, however long it wasn't asked for.
+TEST(Incremental, TwoScenarios)
+{
+    Edited f("scenarios", rows("scenarios", 6));
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    const le::StaScenarioId first = f.scenario;
+    le::StaScenarioId second;
+    {
+        le::ext::WriteView view = f.session.write("scenario");
+        const auto corner = view.create_sta_corner(sta::model::default_corner("other"));
+        ASSERT_TRUE(corner);
+        const auto made = view.create_sta_scenario(sta::model::default_scenario("second", f.mode, *corner));
+        ASSERT_TRUE(made);
+        second = *made;
+    }
+    for (int i = 0; i < 24; ++i)
+    {
+        SCOPED_TRACE(i);
+        f.wire(std::format("a{}_{}", i % 6, i % 5), 100 + 50 * i, (3 + i) * ff);
+        if (i % 4 == 0)
+            f.sdc({std::format("set_output_delay {} -clock clk [get_ports y0]", 0.01 * i).c_str()});
+        f.scenario = i % 5 == 4 ? second : first;
+        f.same_as_new();
+        EXPECT_FALSE(i > 4 && f.worked().delays_full);
+        if (HasFatalFailure())
+            return;
+    }
+}
+
+// Saved after edits it was brought up to date with, and read into a new session:
+// the same slack.
+TEST(Incremental, SavedAfterEditsAndReopened)
+{
+    Edited f("reread", rows("reread", 4));
+    constrain_rows(f);
+    f.slacks();
+    f.wire("a1_1", 300, 7 * ff);
+    f.slacks();
+    f.sdc({"set_output_delay 0.3 -clock clk [get_ports y1]"});
+    const auto look = [](const Slacks &s)
+    {
+        std::vector<double> out;
+        for (const EndpointSlack &e : s.endpoints())
+            out.push_back(e.slack);
+        return out;
+    };
+    const std::vector<double> before = look(f.slacks());
+    EXPECT_FALSE(f.worked().slacks_full);
+    const auto path = std::filesystem::temp_directory_path() / std::format("sta_incremental_{}.led", getpid());
+    ASSERT_TRUE(f.session.write().write_db(path.string()));
+
+    le::Session reopened;
+    le::StaScenarioId scenario;
+    {
+        le::ext::WriteView view = reopened.write("reopen");
+        const auto read = view.read_db(path.string());
+        std::filesystem::remove(path);
+        ASSERT_TRUE(read) << read.error();
+        const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
+        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        const le::Root &root = view.root();
+        ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_reread"), "reread"))));
+        scenario = (*sta::model::ensure_scenarios(view)).front();
+    }
+    le::ext::ExtensionContext ctx{reopened.handle(), "sta"};
+    le::ext::ReadView view = reopened.read();
+    const auto after = sta::engine(ctx)->slacks(view, scenario);
+    ASSERT_TRUE(after) << after.error().text;
+    EXPECT_TRUE(std::ranges::equal(look(**after), before, [](double a, double b) { return same_bits(a, b); }));
 }
 
 // Two threads that read after each edit get the same numbers.
