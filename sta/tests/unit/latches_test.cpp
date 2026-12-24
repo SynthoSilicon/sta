@@ -602,50 +602,67 @@ namespace
                                 i ? std::format("y{}", i / 2) : "d", (i * 7 + 3) % n, i % 2 ? "n" : "clk");
         return std::format("module tangle (clk, d, q);\n  input clk, d;\n  output q;\n{}  BUF_X1 b (.A(y{}), .Z(q));\nendmodule\n", body, n - 1);
     }
+
+    // Rings of two latches side by side: enough at one level for several threads.
+    std::string rings(int n)
+    {
+        std::string body = "  wire n;\n  INV_X1 c (.A(clk), .Z(n));\n";
+        for (int i = 0; i < n; ++i)
+            body += std::format("  wire x{0}, y{0}, z{0}, w{0};\n  NAND2_X1 g{0} (.A({1}), .B(w{0}), .Z(x{0}));\n  LATCH_X1 a{0} (.D(x{0}), .G(clk), .Q(y{0}));\n"
+                                "  NAND2_X1 h{0} (.A(y{0}), .B(y{2}), .Z(z{0}));\n  LATCH_X1 b{0} (.D(z{0}), .G(n), .Q(w{0}));\n",
+                                i, i % 3 ? "d" : "d2", i - i % 2);
+        return std::format("module rings (clk, d, d2, q);\n  input clk, d, d2;\n  output q;\n{}  BUF_X1 b (.A(w0), .Z(q));\nendmodule\n", body);
+    }
+
+    void same_for_any_thread_count(Latched &f)
+    {
+        f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", "set_input_delay 0.12 -clock clk -clock_fall [get_ports d*]"});
+        const Arrivals &kept = f.slacks().arrivals();
+        std::size_t borrowing = 0;
+        for (const EndpointSlack &e : f.timed->endpoints())
+            f.timed->for_each_check(e.endpoint, [&](const Check &c) { borrowing += c.borrowed() > 0; });
+        EXPECT_GT(borrowing, 100u);
+        for (int threads : {1, 8})
+            for (int passes : {1, 10})
+            {
+                sta::util::Executor executor(threads);
+                le::ext::ReadView view = f.session.read();
+                const auto again = Arrivals::run(view.root(), kept.clocks_ptr(), {.latch_passes = passes}, &executor, nullptr);
+                const auto serial = Arrivals::run(view.root(), kept.clocks_ptr(), {.latch_passes = passes}, nullptr, nullptr);
+                ASSERT_TRUE(again && serial);
+                for (VertexId v = 0; v < kept.graph().vertices().size(); ++v)
+                {
+                    const auto a = (*again)->at(v), b = (*serial)->at(v);
+                    ASSERT_EQ(a.size(), b.size());
+                    for (std::size_t i = 0; i < a.size(); ++i)
+                        for (int rf : {rise, fall})
+                        {
+                            ASSERT_EQ(a[i].tag, b[i].tag);
+                            ASSERT_TRUE(a[i].v[late][rf] == b[i].v[late][rf] || (!is_set(a[i].v[late][rf]) && !is_set(b[i].v[late][rf])));
+                            if (is_set(a[i].v[late][rf]))
+                            {
+                                // Settled or not, never earlier than what gets there.
+                                double worst = -1;
+                                (*again)->for_each_fanin(v,
+                                                         [&](const Fanin &x)
+                                                         {
+                                                             if (x.tag == a[i].tag)
+                                                                 worst = std::max(worst, x.before + x.delay);
+                                                         },
+                                                         late, rf);
+                                ASSERT_NEAR(a[i].v[late][rf], worst, 2e-18);
+                            }
+                        }
+                }
+            }
+    }
 }
 
 TEST(Latches, SameForAnyThreadCount)
 {
-    Latched f("tangle", tangle(700));
-    f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", "set_input_delay 0.12 -clock clk -clock_fall [get_ports d]"});
-    const Arrivals &kept = f.slacks().arrivals();
-    std::size_t borrowing = 0;
-    for (const EndpointSlack &e : f.timed->endpoints())
-        f.timed->for_each_check(e.endpoint, [&](const Check &c) { borrowing += c.borrowed() > 0; });
-    EXPECT_GT(borrowing, 100u);
-    for (int threads : {1, 8})
-        for (int passes : {1, 10})
-        {
-            sta::util::Executor executor(threads);
-            le::ext::ReadView view = f.session.read();
-            const auto again = Arrivals::run(view.root(), kept.clocks_ptr(), {.latch_passes = passes}, &executor, nullptr);
-            const auto serial = Arrivals::run(view.root(), kept.clocks_ptr(), {.latch_passes = passes}, nullptr, nullptr);
-            ASSERT_TRUE(again && serial);
-            for (VertexId v = 0; v < kept.graph().vertices().size(); ++v)
-            {
-                const auto a = (*again)->at(v), b = (*serial)->at(v);
-                ASSERT_EQ(a.size(), b.size());
-                for (std::size_t i = 0; i < a.size(); ++i)
-                    for (int rf : {rise, fall})
-                    {
-                        ASSERT_EQ(a[i].tag, b[i].tag);
-                        ASSERT_TRUE(a[i].v[late][rf] == b[i].v[late][rf] || (!is_set(a[i].v[late][rf]) && !is_set(b[i].v[late][rf])));
-                        if (is_set(a[i].v[late][rf]))
-                        {
-                            // Settled or not, never earlier than what gets there.
-                            double worst = -1;
-                            (*again)->for_each_fanin(v,
-                                                     [&](const Fanin &x)
-                                                     {
-                                                         if (x.tag == a[i].tag)
-                                                             worst = std::max(worst, x.before + x.delay);
-                                                     },
-                                                     late, rf);
-                            ASSERT_NEAR(a[i].v[late][rf], worst, 2e-18);
-                        }
-                    }
-            }
-        }
+    Latched deep("tangle", tangle(700)), wide("rings", rings(300));
+    same_for_any_thread_count(deep);
+    same_for_any_thread_count(wide);
 }
 
 // Read, change one thing the kept results depend on, read again; then undo it,
