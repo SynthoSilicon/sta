@@ -3929,7 +3929,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-122 · Crosstalk delta delay and delta slew** · M12 · area:si · depends STA-121
 - Scope: §5.10.3; the Delta column; `sta_crosstalk_nets`;
-  `report_delay_calculation -si`.
+  the neighbours in `sta_report_delay_calculation`.
 - Acceptance: deltas positive for opposite-direction aggressors (late) and negative for
   same-direction (early); alignment honours windows; dynamic derates applied.
 

@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <random>
@@ -955,4 +956,62 @@ TEST(Incremental, BenchEditToSlack)
     bench("an output delay", [&](int i) { f.sdc({std::format("set_output_delay {} -clock clk [get_ports y0]", 0.1 + 0.001 * i).c_str()}); });
     bench("one cell's derate", [&](int i) { f.sdc({std::format("set_timing_derate -late {} [get_cells g5_2]", 1.1 + 0.001 * i).c_str()}); });
     bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
+}
+
+// What crosstalk costs: every net of a row next to the same one of the row before.
+TEST(Incremental, BenchCrosstalk)
+{
+    if (!std::getenv("STA_BENCH"))
+        GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
+    const char *size = std::getenv("STA_BENCH_ROWS");
+    const int n = size ? std::atoi(size) : 3000;
+    Edited f("bench_noise", rows("bench_noise", n));
+    constrain_rows(f, 2);
+    for (int i = 0; i < n; ++i)
+        for (int l = 0; l < 6; ++l)
+            f.wire(std::format("a{}_{}", i, l), 300, 6 * ff, i ? 4 * ff : 0, std::format("a{}_{}", i - 1, l));
+    const auto time = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_TRUE(f.engine->slacks(view, f.scenario));
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    // Resident memory in MB.
+    const auto memory = []
+    {
+        std::ifstream in("/proc/self/statm");
+        long all = 0, resident = 0;
+        in >> all >> resident;
+        return static_cast<double>(resident * sysconf(_SC_PAGESIZE)) / 1e6;
+    };
+    const auto edits = [&]
+    {
+        std::vector<double> out;
+        for (int i = 0; i < 9; ++i)
+        {
+            f.wire(std::format("a{}_2", 37 * (i % 40)), 100 + i, (5 + 0.1 * i) * ff, 4 * ff, std::format("a{}_2", 37 * (i % 40) + 1));
+            out.push_back(time());
+        }
+        std::ranges::sort(out);
+        return out[4];
+    };
+    double before = memory();
+    const auto show = [&](const std::string &what)
+    {
+        const double full = time(), now = memory();
+        std::cout << std::format("{:12} in full {:8.1f} ms, {:+6.1f} MB, one net's RC {:7.2f} ms, passes {}\n", what, full, now - before, edits(), f.worked().passes);
+        before = memory();
+    };
+    std::cout << std::format("{} cells\n", 7 * n + 4);
+    show("without");
+    for (const char *passes : {"1", "2"})
+    {
+        f.option("si_enabled", "0");
+        time();
+        f.option("si_max_iterations", passes);
+        time();
+        f.option("si_enabled", "1");
+        show(std::format("{} passes", passes));
+    }
 }

@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <iterator>
 #include <sstream>
 
@@ -33,28 +34,32 @@ namespace
     struct Rows : Clocks
     {
         le::RcCornerId corner;
+        le::NetParasiticsId neighbour;
 
         explicit Rows(bool known = true) : Clocks("rows", two_rows)
         {
             corner = *session.write("corner").create_rc_corner({.name = "typ"});
-            const auto g = known ? wire("g", "w1/Z", "w2/A", {}, 0) : le::NetParasiticsId{};
-            wire("v", "u1/Z", "u2/A", g, 6);
+            neighbour = known ? wire("g", "w1/Z", "w2/A", {}, 0) : le::NetParasiticsId{};
+            wire("v", "u1/Z", "u2/A", neighbour, 6);
             sdc({"create_clock -name c -period 10", "set_input_transition 0.05 [get_ports {a b}]"});
             at(1, 1);
         }
 
-        le::NetParasiticsId wire(const char *net, const char *from, const char *to, le::NetParasiticsId other, double coupling)
+        // `coupling` and `unknown` (to nobody knows what) in fF.
+        le::NetParasiticsId wire(const char *net, const char *from, const char *to, le::NetParasiticsId other, double coupling, double ohms = 400, double unknown = 0)
         {
             le::ext::WriteView view = session.write("extract");
             le::ext::ParasiticsBuilder rc;
             const std::uint32_t x = rc.add_node(), y = rc.add_node();
             rc.add_pin(x, netlist->pin_occurrence(netlist->find_pin(from)));
             rc.add_pin(y, netlist->pin_occurrence(netlist->find_pin(to)));
-            rc.add_resistor(x, y, 400);
+            rc.add_resistor(x, y, ohms);
             rc.add_capacitor(x, 0.003 * pf);
             rc.add_capacitor(y, 0.003 * pf);
             if (coupling > 0)
                 rc.add_coupling(y, other, 0, coupling * 0.001 * pf);
+            if (unknown > 0)
+                rc.add_coupling(y, {}, 0, unknown * 0.001 * pf);
             const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(net)), "mock");
             EXPECT_TRUE(made);
             return *made;
@@ -188,6 +193,89 @@ TEST(Crosstalk, ScenarioAndExclusions)
     EXPECT_FALSE(none(f.delta("w2/A")));
     ASSERT_TRUE(f.session.write().undo());
     EXPECT_EQ(f.delta("u2/A").delay[late][rise], all.delay[late][rise]);
+}
+
+// A read after a change to one thing a kept delta depends on, its undo and its
+// redo gives what a new engine gives, and not what was there before.
+TEST(Crosstalk, FollowsEachDependency)
+{
+    Rows f;
+    f.option("inc_full_threshold", "1");
+    f.option("si_enabled", "1");
+    f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 400, 2);
+    // The same time, as long as the period is 10.
+    f.at(1, 11);
+    const auto see = [&]
+    {
+        const CrosstalkDelta d = f.delta("u2/A");
+        const auto fresh = [&]
+        {
+            const le::ext::ReadView view = f.session.read();
+            sta::Engine engine(f.ctx.other("liberty").value());
+            const auto timed = engine.delay_calc(view, f.scenario);
+            EXPECT_TRUE(timed) << (timed ? "" : timed.error().text);
+            const CrosstalkDelta *found = (*timed)->crosstalk(Rows::edge(**timed, "u2/A"));
+            return found ? *found : CrosstalkDelta{};
+        }();
+        std::vector<double> out, expected;
+        for (int mm : {early, late})
+            for (int rf : {rise, fall})
+            {
+                out.insert(out.end(), {d.delay[mm][rf], d.slew[mm][rf]});
+                expected.insert(expected.end(), {fresh.delay[mm][rf], fresh.slew[mm][rf]});
+            }
+        EXPECT_EQ(out, expected);
+        return out;
+    };
+    const std::vector<double> base = see();
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const std::vector<double> changed = see();
+        EXPECT_NE(changed, base);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(see(), base);
+        ASSERT_TRUE(f.session.write().redo());
+        EXPECT_EQ(see(), changed);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(see(), base);
+    };
+    const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
+    const auto option = [&](const char *name, const char *value) { return [&f, name, value] { f.option(name, value); }; };
+    follows("the net's RC", [&] { f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 700, 2); });
+    follows("its coupling", [&] { f.wire("v", "u1/Z", "u2/A", f.neighbour, 9, 400, 2); });
+    follows("the neighbour's RC", [&] { f.wire("g", "w1/Z", "w2/A", {}, 0, 3000); });
+    follows("the RC corner's scales",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("scale");
+                ASSERT_TRUE(view.update_rc_corner(f.corner, {.coupling_scale = 1.5}));
+            });
+    follows("the slew at the net's driver", sdc("set_input_transition 0.2 [get_ports a]"));
+    follows("the slew at the neighbour's driver", sdc("set_input_transition 0.2 [get_ports b]"));
+    follows("the net's load", sdc("set_load 0.03 [get_nets v]"));
+    follows("the neighbour's load", sdc("set_load 0.03 [get_nets g]"));
+    follows("when the net switches", sdc("set_input_delay 3 -clock c [get_ports a]"));
+    follows("when the neighbour switches", sdc("set_input_delay 13 -clock c [get_ports b]"));
+    follows("the period", sdc("create_clock -name c -period 12"));
+    follows("a constant neighbour", sdc("set_case_analysis 0 [get_ports b]"));
+    follows("an exclusion",
+            [&]
+            {
+                const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
+                ASSERT_TRUE(f.session.write("exclusion").create_sta_si_exclusion({.scenario = f.scenario, .victims = net("v"), .aggressors = net("g")}));
+            });
+    follows("si_enabled", option("si_enabled", "0"));
+    follows("si_max_iterations", option("si_max_iterations", "1"));
+    follows("si_min_coupling_ratio", option("si_min_coupling_ratio", "0.2"));
+    follows("si_max_aggressors", option("si_max_aggressors", "1"));
+    f.at(1, 13);
+    const std::vector<double> apart = see();
+    f.option("si_infinite_windows", "1");
+    EXPECT_NE(see(), apart);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(see(), apart);
 }
 
 // A net's neighbour can go and come back without a change to the net's own RC.
