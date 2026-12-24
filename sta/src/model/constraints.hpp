@@ -11,7 +11,8 @@
 
 namespace sta::model
 {
-    /// @brief What's wrong with a clock: no name (STA-SDC-033); a
+    /// @brief What's wrong with a clock: no name (STA-SDC-033), or
+    /// one of STA's own path groups' (STA-SDC-059); a
     /// non-positive period or bad waveform (STA-SDC-030); a generated clock
     /// without exactly one of divide_by, multiply_by, edges, or with
     /// inconsistent options (STA-SDC-031), or without a master (STA-SDC-032).

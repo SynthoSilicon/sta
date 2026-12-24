@@ -524,7 +524,7 @@ register_command_help sta_paths \
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
         {-check {type str required 0 description {setup (the default), hold or both}}}
-        {-in_group {type str required 0 description {Only these path groups: clock names, **async_default**, **clock_gating_default**}}}
+        {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most paths, or with -split_by the most in each part (default: -per_endpoint)}}}
         {-per_endpoint {type int required 0 description {The most paths to one endpoint (default 1)}}}

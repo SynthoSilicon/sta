@@ -1,4 +1,4 @@
-sta_paths -in_group **async_default** -check both -from rst_n
+sta_paths -in_group auto_async -check both -from rst_n
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
 
@@ -10,7 +10,7 @@ Clocks:   clk rise to clk rise
 Check:    recovery
 Slack:    0.763 ns
 Scenario: default
-Group:    **async_default**
+Group:    auto_async
 Status:   pass
 ============================================================
 
@@ -41,7 +41,7 @@ Clocks:   clk rise to clk rise
 Check:    removal
 Slack:    0.073 ns
 Scenario: default
-Group:    **async_default**
+Group:    auto_async
 Status:   pass
 ============================================================
 

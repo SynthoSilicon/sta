@@ -1985,8 +1985,8 @@ and "Constants and disabled arcs"):
 - **Required propagation** (reverse levels, per tag): `req(u,tag) = min over fanout e
   (req(v,tag′) − delay(e))` (max for early). Slack(v) = the worst over tags of
   `req − arr` (setup) or `arr − req` (hold).
-- **Path groups:** one per capture clock; `**async_default**`,
-  `**clock_gating_default**`, `**default**` (unclocked); `group_path` groups (with
+- **Path groups:** one per capture clock; `auto_async`,
+  `auto_clock_gating`, `auto_default` (unclocked); `group_path` groups (with
   `-weight`, recorded).
 
 How STA-062 builds it (`src/search/`; what users see is in `COMMANDS.md`, "How slack is
@@ -2032,9 +2032,11 @@ How STA-063 builds it (`src/search/exceptions.{hpp,cpp}`; what users see is in `
 - **Max/min delays** replace the relation only. `-ignore_clock_latency` needs launch
   arrivals without latency, so arrivals that may meet one are kept twice (`Tag::no_latency`).
   With a delay in the mode, inputs without an input delay start at 0 and checks or output ports without a clock
-  are endpoints with clock -1, in `**default**`, for the paths a delay matches.
+  are endpoints with clock -1, in `auto_default`, for the paths a delay matches.
 - **`set_clock_groups`** wins over every exception, a delay included.
-- **`group_path`** takes a path out of `**async_default**` and `**clock_gating_default**` too.
+- **`group_path`** takes a path out of `auto_async` and `auto_clock_gating` too. STA's three
+  names (`model/path_groups.hpp`) are refused for clocks and groups, when they are made and
+  again at timing, for older files: groups are found by name.
 - **Hierarchy:** a hierarchical pin in `-through` stands for the loads on its other side; a hierarchical cell in
   `-from`/`-to` for the leaf cells in it.
 - **`-from` a register's or latch's output** (provisional) means the

@@ -144,7 +144,7 @@ namespace
         {"load", false, {"-columns", "load", "-to", "r3/D"}},
         {"derates", false, {"-columns", "derate", "-with_clocks", "-to", "r3/D", "-check", "both"}, false, {"set_timing_derate -late -cell_delay -cell_check 1.1", "set_timing_derate -late -net_delay 1.05"}},
         {"every_column", false, {"-with_clocks", "-columns", "slew load derate", "-digits", "5", "-split_by", "group"}, true},
-        {"async", false, {"-in_group", "**async_default**", "-check", "both", "-from", "rst_n"}},
+        {"async", false, {"-in_group", "auto_async", "-check", "both", "-from", "rst_n"}},
         {"output", false, {"-to", "out", "-check", "both"}},
         {"input", false, {"-from", "a", "-with_clocks", "-check", "both"}},
         {"wires", false, {"-with_clocks", "-columns", "slew load"}, true},
@@ -723,7 +723,7 @@ TEST(ReportPaths, Filters)
     EXPECT_EQ(paths({"-rise_through", "g1/Z"}) + paths({"-fall_through", "g1/Z"}), paths({"-through", "g1/Z"}));
     EXPECT_GT(paths({"-through", "g1/Z", "-through", "g2/Z"}), 0u);
     EXPECT_EQ(paths({"-through", "g2/Z", "-through", "g1/Z"}), 0u);
-    EXPECT_EQ(paths({"-in_group", "clk"}) + paths({"-in_group", "**async_default**"}), all);
+    EXPECT_EQ(paths({"-in_group", "clk"}) + paths({"-in_group", "auto_async"}), all);
     EXPECT_LT(paths({"-distinct_routes"}), all);
     // One path, or one per group, unless asked; and an abbreviated option.
     EXPECT_EQ(shown({}), 1u);
@@ -905,7 +905,7 @@ TEST(ReportPaths, SplitByScenario)
     // The limits count in each list: the worst path overall, or of each scenario.
     const auto worst = [](const Slacks &all) { return std::ranges::min(all, {}, &Slacks::value_type::second).second; };
     const Slacks grouped = slacks({"-count", "1", "-split_by", "group"}, false), overall = slacks({"-count", "1"}, false);
-    EXPECT_EQ(grouped.size(), 2u); // clk, **async_default**
+    EXPECT_EQ(grouped.size(), 2u); // clk, auto_async
     ASSERT_EQ(overall.size(), 1u);
     EXPECT_EQ(overall[0].second, worst(grouped));
     EXPECT_EQ(slacks({"-count", "1", "-split_by", "scenario group"}, false).size(), 3u); // the second has no reset paths

@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace
@@ -188,7 +189,7 @@ TEST(Slacks, RecoveryAndRemoval)
     for (const Check &c : checks(*s, "r1/RN"))
     {
         ++seen;
-        EXPECT_EQ(s->group_name(c.group), "**async_default**");
+        EXPECT_EQ(s->group_name(c.group), "auto_async");
         if (c.kind == CheckKind::recovery)
             expect_near(c.slack(), 4.8 * ns - (c.rf == rise ? 0.03 : 0.035) * ns);
         else
@@ -555,7 +556,7 @@ TEST(Slacks, GroupsAndSummary)
     EXPECT_EQ(none_there.endpoints, 0u);
     EXPECT_EQ(none_there.worst, none);
     EXPECT_EQ(none_there.total_negative, 0);
-    EXPECT_EQ(s->group_name(s->default_group()), "**default**");
+    EXPECT_EQ(s->group_name(s->default_group()), "auto_default");
 }
 
 TEST(Slacks, ClockGates)
@@ -564,10 +565,63 @@ TEST(Slacks, ClockGates)
     f.sdc({clock5, "set_input_delay 0.2 -clock clk [get_ports {en en2 d}]"});
     const auto s = f.slacks();
     const Check c = worst(*s, "icg/E", late);
-    EXPECT_EQ(s->group_name(c.group), "**clock_gating_default**");
+    EXPECT_EQ(s->group_name(c.group), "auto_clock_gating");
     expect_near(c.slack(), 4.8 * ns - 0.035 * ns);
     // The gate made of plain logic has no check yet, and that is said.
     EXPECT_TRUE(f.message("STA-SRC-022").contains("clock gating by plain cells (1)"));
+}
+
+// A design saved before STA kept its own groups' names can have a clock or a
+// group with one: an error, not two groups with the same name.
+TEST(Slacks, AutoGroupNamesInASavedDesign)
+{
+    const auto unchecked = [](Timed &f, std::vector<const char *> commands)
+    {
+        auto clocks = std::exchange(le::edit::create_checks<le::StaClockData>(), {});
+        auto groups = std::exchange(le::edit::create_checks<le::StaPathGroupData>(), {});
+        auto exceptions = std::exchange(le::edit::create_checks<le::StaExceptionData>(), {});
+        for (const char *command : commands)
+            f.sdc({command});
+        le::edit::create_checks<le::StaClockData>() = std::move(clocks);
+        le::edit::create_checks<le::StaPathGroupData>() = std::move(groups);
+        le::edit::create_checks<le::StaExceptionData>() = std::move(exceptions);
+    };
+    struct Case
+    {
+        const char *clock, *group, *taken;
+    };
+    for (const Case &c : {Case{"clk", "auto_async", "path group auto_async"}, {"auto_default", "mine", "clock auto_default"}, {"clk", "mine", nullptr}})
+    {
+        Timed f("stage", stage);
+        const std::string clock = std::string("create_clock -period 5 [get_ports clk] -name ") + c.clock;
+        const std::string group = std::string("group_path -to [get_ports q] -name ") + c.group;
+        unchecked(f, {clock.c_str(), "set_output_delay 1 -clock [all_clocks] [get_ports q]", group.c_str()});
+        const auto path = std::filesystem::temp_directory_path() / std::format("sta_slacks_{}.led", getpid());
+        ASSERT_TRUE(f.session.write().write_db(path.string()));
+
+        le::Session reopened;
+        le::StaScenarioId scenario;
+        {
+            le::ext::WriteView view = reopened.write("reopen");
+            const auto read = view.read_db(path.string());
+            std::filesystem::remove(path);
+            ASSERT_TRUE(read) << read.error();
+            const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
+            ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+            const le::Root &root = view.root();
+            ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_stage"), "stage"))));
+            scenario = (*sta::model::ensure_scenarios(view)).front();
+        }
+        le::ext::ExtensionContext ctx{reopened.handle(), "sta"};
+        le::ext::ReadView view = reopened.read();
+        const auto after = sta::engine(ctx)->slacks(view, scenario);
+        EXPECT_EQ(after.has_value(), !c.taken);
+        if (!after && c.taken)
+        {
+            EXPECT_EQ(after.error().id, "STA-SDC-059");
+            EXPECT_TRUE(after.error().text.ends_with(std::string(": ") + c.taken)) << after.error().text;
+        }
+    }
 }
 
 TEST(Slacks, ScenarioAnalyses)

@@ -1,6 +1,7 @@
 #include "model/constraints.hpp"
 
 #include "model/analysis.hpp"
+#include "model/path_groups.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,14 @@ namespace sta::model
         bool increasing(const auto &values)
         {
             return std::ranges::adjacent_find(values, [](auto a, auto b) { return !(a < b); }) == values.end();
+        }
+
+        // A clock is a path group too.
+        std::optional<Error> check_group_name(const std::string &name, std::string_view what)
+        {
+            if (!is_auto_group(name))
+                return std::nullopt;
+            return Error{"STA-SDC-059", std::format("{} {}: STA keeps this name for a path group of its own", what, name)};
         }
 
         // An increment is added to a derate, so it may be negative.
@@ -47,6 +56,8 @@ namespace sta::model
     {
         if (c.name.empty())
             return Error{"STA-SDC-033", "a clock needs a name"};
+        if (auto taken = check_group_name(c.name, "clock"))
+            return taken;
         if (!c.generated)
         {
             if (!(c.period > 0))
@@ -209,7 +220,12 @@ namespace sta::model
         STA_NON_NEGATIVE(StaDrvLimit, "a design-rule limit");
         STA_NON_NEGATIVE(StaDesignLimit, "a power or area limit");
 #undef STA_NON_NEGATIVE
+        registry.add_create_check<le::StaExceptionData>([](const le::Root &, const le::StaExceptionData &d) { return message(check_group_name(d.group, "path group")); });
+        registry.add_update_check<le::StaExceptionData, le::StaExceptionChanges>(
+            [](const le::Root &, const le::StaExceptionData &d, const le::StaExceptionChanges &x) { return message(check_group_name(x.group.value_or(d.group), "path group")); });
         registry.add_create_check<le::StaPathGroupData>([](const le::Root &, const le::StaPathGroupData &d) {
+            if (auto taken = check_group_name(d.name, "path group"))
+                return message(taken);
             return d.weight >= 0 && d.critical_range >= 0 ? std::nullopt
                                                           : message(Error{"STA-SDC-038", "a path group's weight and critical range can't be negative"});
         });

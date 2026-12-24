@@ -139,6 +139,23 @@ TEST(SdcClocks, GeneratedClocks)
     EXPECT_EQ(f.error("create_generated_clock -source clk -divide_by 2 -master_clock nope u_out/Z"), "STA-SDC-025");
 }
 
+// A clock is a path group, so it can't have the name of one of STA's own; the
+// clock it would have replaced stays.
+TEST(SdcClocks, AutoGroupNames)
+{
+    Fixture f;
+    ASSERT_TRUE(f.run("create_clock -name c -period 10 [get_ports clk]"));
+    for (const char *name : {"auto_async", "auto_clock_gating", "auto_default"})
+    {
+        EXPECT_EQ(f.error(std::string("create_clock -period 5 [get_ports clk] -name ") + name), "STA-SDC-059");
+        EXPECT_EQ(f.error(std::string("create_generated_clock -source clk -divide_by 2 u_out/Z -name ") + name), "STA-SDC-059");
+        const auto clocks = STA_ALL(f, clock, clocks);
+        ASSERT_EQ(clocks.size(), 1u) << name;
+        EXPECT_EQ(clocks[0].name, "c");
+    }
+    EXPECT_TRUE(f.run("create_clock -name auto_clk -period 5 [get_ports clk]"));
+}
+
 TEST(SdcClocks, UpdateChecks)
 {
     Fixture f;

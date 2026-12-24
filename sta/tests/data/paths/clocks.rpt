@@ -49,7 +49,7 @@ Clocks:   clk rise to clk rise
 Check:    recovery
 Slack:    0.763 ns
 Scenario: default
-Group:    **async_default**
+Group:    auto_async
 Status:   pass
 ============================================================
 
@@ -129,7 +129,7 @@ Clocks:   clk rise to clk rise
 Check:    removal
 Slack:    0.073 ns
 Scenario: default
-Group:    **async_default**
+Group:    auto_async
 Status:   pass
 ============================================================
 

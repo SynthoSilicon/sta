@@ -52,7 +52,7 @@ Clocks:   clk rise to clk rise
 Check:    recovery
 Slack:    0.77844 ns
 Scenario: default
-Group:    **async_default**
+Group:    auto_async
 Status:   pass
 ==============================================================================================
 
