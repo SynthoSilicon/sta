@@ -95,7 +95,7 @@ namespace sta::model
         if (names.empty())
         {
             if (active.empty())
-                return fail("STA-SCN-009", "no scenario is active: use sta_set_active_scenarios");
+                return fail("STA-SCN-009", "no scenario is active: use sta_use_scenarios");
             return active;
         }
         std::vector<le::StaScenarioId> out;
@@ -107,7 +107,7 @@ namespace sta::model
             if (!id)
                 return fail("STA-SCN-005", std::format("there is no scenario {}", plain));
             if (std::ranges::find(active, *id) == active.end())
-                return fail("STA-SCN-009", std::format("scenario {} isn't active: use sta_set_active_scenarios", plain));
+                return fail("STA-SCN-009", std::format("scenario {} isn't active: use sta_use_scenarios", plain));
             if (std::ranges::find(out, *id) == out.end())
                 out.push_back(*id);
         }
@@ -134,7 +134,7 @@ namespace sta::model
         return std::vector{*scenario};
     }
 
-    Result<void> set_active_scenarios(le::ext::WriteView &view, const std::vector<std::string> &names)
+    Result<void> use_scenarios(le::ext::WriteView &view, const std::vector<std::string> &names)
     {
         for (const std::string &name : names)
             if (!find_scenario(view.root(), name))
@@ -190,7 +190,7 @@ namespace sta::model
         }
     }
 
-    std::string report_scenarios(const le::Root &root)
+    std::string show_scenarios(const le::Root &root)
     {
         std::string out = std::format("{:<16} {:<12} {:<12} {:<6} {}\n", "Scenario", "Mode", "Corner", "Active", "Analyses");
         for (const le::StaScenarioId id : scenarios(root))

@@ -54,7 +54,7 @@ foreach design {AES_1 CAST MISTY} {
     link
     set token design:d_$design/$top
     current_schematic [get_schematics -of $token]
-    sta_link -top $token
+    sta_bind -top $token
     sta_read_sdc -mode default [file join $dir design.sdc]
     puts "incremental_bench_test: $design: [llength [get_instances]] cells, first timing [format %.0f [milliseconds sta_run]] ms"
 

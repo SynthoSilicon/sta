@@ -74,7 +74,7 @@ namespace sta::util
         emit(line);
         if (entry.printed == limit)
             emit(std::format("[{}] Info: limit of {} reached; further messages with this id are only counted "
-                             "(sta_report_messages)",
+                             "(sta_message_counts)",
                              id, limit));
         return true;
     }

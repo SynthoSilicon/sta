@@ -353,7 +353,7 @@ namespace sta::netlist
     /// @brief That, or nothing when they aren't of one link.
     std::optional<NetlistChanges> difference(const FlatNetlist &a, const FlatNetlist &b);
 
-    /// @brief The design `sta_link` times when no -top is given: the current
+    /// @brief The design `sta_bind` times when no -top is given: the current
     /// Layout's Design, else the current Schematic's; invalid for none.
     le::DesignId default_top(const le::Root &root, le::LayoutId current_layout, le::SchematicId current_schematic);
 }

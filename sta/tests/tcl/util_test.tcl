@@ -35,17 +35,17 @@ if {$n < 60} {
 }
 
 # Message commands.
-sta_suppress_message {STA-SDC-001 STA-LNK-002}
-sta_unsuppress_message STA-SDC-001
+sta_mute {STA-SDC-001 STA-LNK-002}
+sta_unmute STA-SDC-001
 sta_set_message_limit 50
 sta_set_message_limit -id STA-SDC-001 3
-expect_error "bad id" {sta_suppress_message STA-XYZ-001} "*not a message id*"
-expect_error "bad id in a list" {sta_suppress_message {STA-SDC-001 bogus}} "*bogus*"
+expect_error "bad id" {sta_mute STA-XYZ-001} "*not a message id*"
+expect_error "bad id in a list" {sta_mute {STA-SDC-001 bogus}} "*bogus*"
 expect_error "negative limit" {sta_set_message_limit -1} "*0 or more*"
 expect_error "limit not a number" {sta_set_message_limit many} "*integer*"
 expect_error "unknown option" {sta_set_message_limit -foo 3} "*unknown option*"
-sta_report_messages
-foreach command {sta_suppress_message sta_unsuppress_message sta_set_message_limit sta_report_messages} {
+sta_message_counts
+foreach command {sta_mute sta_unmute sta_set_message_limit sta_message_counts} {
     if {[string length [man $command]] == 0} {
         error "$command has no help"
     }

@@ -70,7 +70,7 @@ namespace sta::util
         /// @brief Printed lines kept since the last call (when no sink is set).
         std::vector<std::string> take_output();
 
-        /// @brief The `sta_report_messages` table.
+        /// @brief The `sta_message_counts` table.
         std::string report_text() const;
 
     private:
