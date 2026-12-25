@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -58,10 +59,12 @@ TEST(Netlist, HierFlattens)
     // Every leaf is bound, with one pin per Liberty signal pin.
     for (const auto &instance : n.instances())
     {
-        ASSERT_NE(instance.cell, nullptr) << instance.name;
-        EXPECT_EQ(instance.library, 0);
+        ASSERT_NE(instance.shape, nullptr) << instance.name;
+        const auto &leaf = n.linked_cells()->leaves[static_cast<std::size_t>(&instance - n.instances().data())];
+        EXPECT_EQ(leaf.cell, instance.shape);
+        EXPECT_EQ(leaf.library, n.libraries().libraries()[0].get());
         std::size_t signal = 0;
-        for (const auto &pin : instance.cell->pins)
+        for (const auto &pin : instance.shape->pins)
             signal += pin.direction != le::LibertyPinDirection::INTERNAL;
         EXPECT_EQ(instance.pin_count, signal) << instance.name;
     }
@@ -101,7 +104,7 @@ TEST(Netlist, NameLookups)
     const FlatNetlist &n = **linked;
     const Index ff2 = n.find_instance("u_mid2/u_leaf/u_ff");
     ASSERT_NE(ff2, none);
-    EXPECT_EQ(n.instances()[ff2].cell->name, "DFF_X1");
+    EXPECT_EQ(n.instances()[ff2].shape->name, "DFF_X1");
     EXPECT_EQ(n.find_instance("u_mid2/u_leaf"), none);
     EXPECT_NE(n.find_hier_instance("u_mid2/u_leaf"), none);
     EXPECT_EQ(n.find_instance("nope"), none);
@@ -281,11 +284,16 @@ TEST(Netlist, Placements)
     const FlatNetlist &n = **linked;
     EXPECT_EQ(n.stats().placed, 2u);
     const auto &inv = n.instances()[n.find_instance("u_mid2/u_leaf/u_inv")];
-    ASSERT_TRUE(inv.location);
-    EXPECT_EQ(inv.location->x, 100);
+    const auto x = [&](const char *name)
+    {
+        le::ext::ReadView view = f.session.read();
+        const le::PlacementData *placement = view.root().get_placement(n.instances()[n.find_instance(name)].placement);
+        return placement ? std::optional(placement->location->x) : std::nullopt;
+    };
+    EXPECT_EQ(x("u_mid2/u_leaf/u_inv"), 100);
     EXPECT_EQ(n.placement_instance(inv.placement), n.find_instance("u_mid2/u_leaf/u_inv"));
-    EXPECT_EQ(n.instances()[n.find_instance("u_out")].location->x, 200);
-    EXPECT_FALSE(n.instances()[n.find_instance("u_mid1/u_leaf/u_inv")].location);
+    EXPECT_EQ(x("u_out"), 200);
+    EXPECT_FALSE(x("u_mid1/u_leaf/u_inv"));
 }
 
 // The engine links lazily: once, then again only after a change, and its
@@ -316,6 +324,178 @@ TEST(Netlist, EngineRelinksAfterChanges)
     EXPECT_NE(relinked->get(), first.get());
     EXPECT_NE((*relinked)->find_instance("u_inverter"), none);
     EXPECT_EQ((*relinked)->find_instance("u_out"), none);
+}
+
+// Two cells are alike when only their names and numbers differ.
+TEST(Netlist, AlikeCells)
+{
+    using sta::netlist::alike;
+    using Cell = liberty::CompiledCell;
+    using le::LibertyTableKind;
+    Fixture f("hier", {}, {sta::test::sized_library("big", "X4", 0.6, 30)});
+    const liberty::CompiledLibrary &small = *f.libraries->libraries()[0], &big = *f.libraries->libraries()[1];
+    for (const std::string name : {"INV", "NAND2", "MUX2", "TBUF", "DFF", "DFFR", "LATCH", "ICG", "TIEHI"})
+        EXPECT_TRUE(alike(*small.cell(name + "_X1"), *big.cell(name + "_X4"))) << name;
+    for (const auto &[a, b] : {std::pair{"INV_X1", "BUF_X1"}, {"NAND2_X1", "NOR2_X1"}, {"DFF_X1", "LATCH_X1"}, {"DFF_X1", "DFFR_X1"}, {"TIEHI_X1", "TIELO_X1"}})
+        EXPECT_FALSE(alike(*small.cell(a), *small.cell(b))) << a << " " << b;
+    // Each thing the graph, a mode's arcs or the clocks are worked out from.
+    const auto parse = [](const char *text) { return std::make_shared<const liberty::Function>(liberty::Function::parse(text).value()); };
+    const auto alike_after = [&](const std::function<void(Cell &)> &change)
+    {
+        Cell other = *big.cell("NAND2_X4");
+        change(other);
+        const bool out = alike(*big.cell("NAND2_X4"), other);
+        EXPECT_EQ(out, alike(other, *big.cell("NAND2_X4")));
+        return out;
+    };
+    EXPECT_TRUE(alike_after(
+        [](Cell &c)
+        {
+            c.area *= 2;
+            c.pins[0].rise_capacitance = 1;
+            c.pins[0].max_transition = 1;
+            c.arcs[0].ocv_arc_depth = 9;
+        }));
+    const std::pair<const char *, std::function<void(Cell &)>> changes[] = {
+        {"a pin's name", [](Cell &c) { c.pins[0].name = "other"; }},
+        {"the pins' order", [](Cell &c) { std::swap(c.pins[0], c.pins[1]); }},
+        {"a pin less", [](Cell &c) { c.pins.pop_back(); }},
+        {"a pin's direction", [](Cell &c) { c.pins[0].direction = le::LibertyPinDirection::INOUT; }},
+        {"a clock pin", [](Cell &c) { c.pins[0].is_clock = true; }},
+        {"no function", [](Cell &c) { c.pins.back().function = nullptr; }},
+        {"another function", [&](Cell &c) { c.pins.back().function = parse("!(A | B)"); }},
+        {"a function of other pins", [&](Cell &c) { c.pins.back().function = parse("!(A & C)"); }},
+        {"a three-state condition", [&](Cell &c) { c.pins.back().three_state = parse("A"); }},
+        {"the kind of register", [](Cell &c) { c.register_class = le::LibertyRegisterClass::LATCH; }},
+        {"a clock gate", [](Cell &c) { c.is_clock_gate = true; }},
+        {"a supply pin", [](Cell &c) { c.pg_pins[0].name = "VDDX"; }},
+        {"an arc less", [](Cell &c) { c.arcs.pop_back(); }},
+        {"an arc's start", [](Cell &c) { c.arcs[0].from_pin = 1 - c.arcs[0].from_pin; }},
+        {"an arc's end", [](Cell &c) { c.arcs[0].to_pin = 0; }},
+        {"an arc's type", [](Cell &c) { c.arcs[0].timing_type = le::LibertyTimingType::THREE_STATE_ENABLE; }},
+        {"an arc's sense", [](Cell &c) { c.arcs[0].timing_sense = le::LibertyTimingSense::NON_UNATE; }},
+        {"an arc's condition", [](Cell &c) { c.arcs[0].when = "B"; }},
+        {"an arc that only rises", [](Cell &c) { std::erase_if(c.arcs[0].tables, [](const auto &t) { return t.kind() == LibertyTableKind::CELL_FALL; }); }},
+        {"an arc that only falls", [](Cell &c) { std::erase_if(c.arcs[0].tables, [](const auto &t) { return t.kind() == LibertyTableKind::CELL_RISE; }); }},
+    };
+    for (const auto &[what, change] : changes)
+        EXPECT_FALSE(alike_after(change)) << what;
+}
+
+// An instance that gets another cell alike keeps the netlist, and so do a
+// placement that moves and an option the link doesn't read. Other changes link again.
+TEST(Netlist, EngineFollowsSwappedCells)
+{
+    Fixture f("hier", {}, {sta::test::sized_library("big", "X4", 0.6)});
+    le::PlacementId placed;
+    {
+        le::ext::WriteView view = f.session.write("place");
+        const auto layout = view.create_layout(le::LayoutData{.design = f.top}).value();
+        // (Undoing one that makes a cell's design as well would link again.)
+        ASSERT_TRUE(view.create_design({.library = view.root().get_design(f.top)->library, .name = "INV_X4"}));
+        placed = view.create_placement({.layout = layout,
+                                        .name = "u_out",
+                                        .reference_design = view.root().get_design_by_name(view.root().get_library_by_name("d_hier"), "INV_X1"),
+                                        .physical_only = false,
+                                        .placement_status = le::PlacementStatus::PLACED,
+                                        .location = le::Point{100, 0}})
+                     .value();
+    }
+    le::ext::ExtensionContext ctx(f.session.handle(), "sta");
+    auto engine = sta::engine(ctx);
+    std::shared_ptr<const FlatNetlist> netlist;
+    std::shared_ptr<const sta::netlist::LeafCells> cells;
+    // Whether the netlist was kept. Either way it is what a new link gives.
+    const auto kept = [&]
+    {
+        le::ext::ReadView view = f.session.read();
+        const auto now = engine->netlist(view);
+        const auto leaves = engine->leaf_cells(view);
+        sta::Engine fresh(ctx.other("liberty").value());
+        const auto linked = fresh.netlist(view);
+        const auto other = fresh.leaf_cells(view);
+        EXPECT_TRUE(now && leaves && linked && other);
+        const bool same = now->get() == netlist.get();
+        netlist = *now;
+        cells = *leaves;
+        EXPECT_EQ((*linked)->instances().size(), netlist->instances().size());
+        for (std::size_t i = 0; i < netlist->instances().size(); ++i)
+        {
+            const auto &a = cells->leaves[i], &b = (*other)->leaves[i];
+            EXPECT_TRUE(a.cell == b.cell && a.library == b.library && a.design == b.design) << netlist->instances()[i].name;
+            EXPECT_EQ(netlist->instances()[i].placement, (*linked)->instances()[i].placement);
+        }
+        return same;
+    };
+    const auto cell = [&](const std::string &name) { return cells->leaves[netlist->find_instance(name)].cell->name; };
+    EXPECT_FALSE(kept());
+    EXPECT_TRUE(kept());
+    const auto before = cells;
+    f.swap("u_out", "INV_X4");
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cell("u_out"), "INV_X4");
+    EXPECT_EQ(cell("u_mid1/u_leaf/u_inv"), "INV_X1");
+    EXPECT_EQ(before->leaves[netlist->find_instance("u_out")].cell->name, "INV_X1") << "what was given out stays";
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cell("u_out"), "INV_X1");
+    ASSERT_TRUE(f.session.write().redo());
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cell("u_out"), "INV_X4");
+    // In a block used twice.
+    {
+        le::ext::WriteView view = f.session.write("leaf");
+        const le::Root &root = view.root();
+        const auto leaf = root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_hier"), "leaf"));
+        f.swap(view, "u_inv", "INV_X2", leaf);
+        f.swap(view, "u_ff", "DFF_X4", leaf);
+    }
+    EXPECT_TRUE(kept());
+    for (const std::string mid : {"u_mid1", "u_mid2"})
+    {
+        EXPECT_EQ(cell(mid + "/u_leaf/u_inv"), "INV_X2");
+        EXPECT_EQ(cell(mid + "/u_leaf/u_ff"), "DFF_X4");
+    }
+    // Something else about the instance.
+    {
+        le::ext::WriteView view = f.session.write("move");
+        ASSERT_TRUE(view.update_instance(view.root().get_instance_by_name(f.schematic, "u_out"), {.location = le::Point{5, 5}}));
+    }
+    const auto same_cells = cells;
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cells, same_cells);
+    // A placement: where it is, then which instance it is of.
+    const auto place = [&](const le::PlacementChanges &changes)
+    {
+        le::ext::WriteView view = f.session.write("placement");
+        ASSERT_TRUE(view.update_placement(placed, changes));
+    };
+    place({.location = le::Point{300, 0}});
+    EXPECT_TRUE(kept());
+    place({.name = "u_mid1/u_buf"});
+    EXPECT_FALSE(kept());
+    EXPECT_EQ(netlist->placement_instance(placed), netlist->find_instance("u_mid1/u_buf"));
+    place({.physical_only = true});
+    EXPECT_FALSE(kept());
+    place({.location = le::Point{400, 0}});
+    EXPECT_TRUE(kept());
+    const auto option = [&](const char *name, const char *value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, name, value));
+    };
+    option("crpr_enabled", "false");
+    EXPECT_TRUE(kept());
+    option("link_allow_black_boxes", "true");
+    EXPECT_FALSE(kept());
+    // Another function, and a cell no library has.
+    f.swap("u_out", "BUF_X1");
+    EXPECT_FALSE(kept());
+    f.swap("u_out", "TOP_SECRET");
+    EXPECT_FALSE(kept());
+    EXPECT_EQ(cells->leaves[netlist->find_instance("u_out")].cell, nullptr);
+    f.swap("u_out", "INV_X1");
+    EXPECT_FALSE(kept());
 }
 
 // A net an assign joins to another is one flat net with it, found by either

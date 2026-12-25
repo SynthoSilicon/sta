@@ -161,7 +161,7 @@ namespace sta::search
         if (edge.kind == graph::EdgeKind::net)
             return ClockEdge::combinational;
         const netlist::FlatNetlist &n = graph.netlist();
-        const liberty::CompiledCell *cell = n.instances()[n.pins()[graph.vertices()[edge.from].pin].instance].cell;
+        const liberty::CompiledCell *cell = n.instances()[n.pins()[graph.vertices()[edge.from].pin].instance].shape;
         if (!cell || edge.arc < 0)
             return ClockEdge::none;
         using T = le::LibertyTimingType;
@@ -192,7 +192,7 @@ namespace sta::search
         }
         const netlist::FlatNetlist &n = graph.netlist();
         const Index instance = n.pins()[graph.vertices()[edge.from].pin].instance;
-        return delaycalc::transitions(n.instances()[instance].cell->arcs[static_cast<std::size_t>(edge.arc)]);
+        return delaycalc::transitions(n.instances()[instance].shape->arcs[static_cast<std::size_t>(edge.arc)]);
     }
 
     class ClockBuilder
@@ -275,7 +275,7 @@ namespace sta::search
             {
                 if (check.related == graph::none)
                     continue;
-                switch (n_.instances()[check.instance].cell->arcs[static_cast<std::size_t>(check.arc)].timing_type)
+                switch (n_.instances()[check.instance].shape->arcs[static_cast<std::size_t>(check.arc)].timing_type)
                 {
                 // Data checked against data.
                 case T::NON_SEQ_SETUP_RISING:
@@ -294,7 +294,7 @@ namespace sta::search
             {
                 const netlist::FlatPin &p = n_.pins()[graph_.vertices()[v].pin];
                 if (!p.is_port() && p.lib_pin >= 0 && graph_.vertices()[v].loads)
-                    if (const liberty::CompiledCell *cell = n_.instances()[p.instance].cell; cell && cell->pins[static_cast<std::size_t>(p.lib_pin)].is_clock)
+                    if (const liberty::CompiledCell *cell = n_.instances()[p.instance].shape; cell && cell->pins[static_cast<std::size_t>(p.lib_pin)].is_clock)
                         sink_[v] = 1;
             }
         }
@@ -924,7 +924,7 @@ namespace sta::search
                     const netlist::FlatPin &pin = n_.pins()[graph_.vertices()[p.vertex].pin];
                     if (!p.clock_path || pin.is_port())
                         continue;
-                    const liberty::CompiledCell *cell = n_.instances()[pin.instance].cell;
+                    const liberty::CompiledCell *cell = n_.instances()[pin.instance].shape;
                     if (!cell || cell->is_clock_gate)
                         continue;
                     graph_.for_each_out(p.vertex,

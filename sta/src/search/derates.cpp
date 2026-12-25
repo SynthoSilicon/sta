@@ -189,6 +189,7 @@ namespace sta::search
                 add(nets_[i], d);
             for (const std::string &name : d.lib_cells)
             {
+                out_.by_library_cell_ = true;
                 add(lib_cells_[name], d);
                 add(cell_names_[name.substr(name.rfind('/') + 1)], d);
             }

@@ -349,7 +349,7 @@ namespace sta::report
         class Text
         {
         public:
-            explicit Text(const search::Slacks &slacks) : network_(slacks.arrivals().clocks().network()), graph_(network_.graph()), n_(graph_.netlist()) {}
+            explicit Text(const search::Slacks &slacks) : leaves_(*slacks.inputs().binding[late]->leaves), network_(slacks.arrivals().clocks().network()), graph_(network_.graph()), n_(graph_.netlist()) {}
 
             const netlist::FlatPin &flat(VertexId v) const { return n_.pins()[graph_.vertices()[v].pin]; }
             std::string name(VertexId v) const { return n_.pin_name(graph_.vertices()[v].pin); }
@@ -367,7 +367,7 @@ namespace sta::report
                 const netlist::FlatPin &p = flat(v);
                 if (p.is_port())
                     return "";
-                const liberty::CompiledCell *c = n_.instances()[p.instance].cell;
+                const liberty::CompiledCell *c = leaves_.leaves[p.instance].cell;
                 return c ? c->name : "black box";
             }
             std::string net(VertexId v) const
@@ -382,7 +382,7 @@ namespace sta::report
             bool gates_clock(VertexId v) const
             {
                 const netlist::FlatPin &p = flat(v);
-                const liberty::CompiledCell *c = p.is_port() ? nullptr : n_.instances()[p.instance].cell;
+                const liberty::CompiledCell *c = p.is_port() ? nullptr : n_.instances()[p.instance].shape;
                 return c && c->is_clock_gate;
             }
             std::string check_name(const search::Check &c) const
@@ -404,6 +404,7 @@ namespace sta::report
             }
 
         private:
+            const netlist::LeafCells &leaves_;
             const search::ClockNetwork &network_;
             const graph::TimingGraph &graph_;
             const FlatNetlist &n_;

@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cctype>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -22,6 +23,50 @@ namespace sta::test
     const std::filesystem::path data_dir = STA_TEST_DATA_DIR;
     // The liberty extension's synthetic libraries and cells.v.
     const std::filesystem::path liberty_data_dir = LIBERTY_TEST_DATA_DIR;
+
+    // The synthetic NLDM library again as library `name`, its cells called
+    // `<name>_<size>` for `<name>_X1` (`<name>_<size>B` for `_X2`): the same but for its tables' values and its
+    // capacitances, `scale` times and 1 / `scale` times as large, and its slew thresholds.
+    inline std::string sized_library(const std::string &name, const std::string &size, double scale, int lower = 20)
+    {
+        std::ifstream in(liberty_data_dir / "sta_tt_0p9v_nldm.lib");
+        std::string out, line;
+        const auto scaled = [](const std::string &text, double by)
+        {
+            std::string result;
+            for (std::size_t i = 0; i < text.size();)
+                if (std::isdigit(static_cast<unsigned char>(text[i])))
+                {
+                    std::size_t used = 0;
+                    result += std::format("{}", std::stod(text.substr(i), &used) * by);
+                    i += used;
+                }
+                else
+                    result += text[i++];
+            return result;
+        };
+        bool values = false;
+        while (std::getline(in, line))
+        {
+            const std::size_t colon = line.find(" : ");
+            values = values || line.contains("values (");
+            if (line.starts_with("library ("))
+                line = "library (" + name + ") {";
+            else if (const std::size_t cell = line.find("cell ("); cell != std::string::npos && line.contains("_X"))
+                line = line.substr(0, line.find("_X")) + "_" + size + (line.contains("_X1") ? "" : "B") + ") {";
+            else if (values)
+                line = scaled(line, scale);
+            else if (line.contains(" capacitance : "))
+                line = line.substr(0, colon) + scaled(line.substr(colon), 1 / scale);
+            else if (line.contains("slew_lower_threshold"))
+                line = std::format("{} : {};", line.substr(0, colon), lower);
+            else if (line.contains("slew_upper_threshold"))
+                line = std::format("{} : {};", line.substr(0, colon), 100 - lower);
+            values = values && !line.contains(");");
+            out += line + "\n";
+        }
+        return out;
+    }
 
     // A session with the synthetic NLDM library and one design read from
     // `verilog` (a fixture name or Verilog text) with cells.v, linked.
@@ -53,7 +98,7 @@ namespace sta::test
                     builds.push_back(liberty::build_text(liberty_texts[i], paths.back()));
                 }
                 auto loaded = liberty::load_libraries(view, std::move(builds), paths);
-                EXPECT_TRUE(loaded);
+                EXPECT_TRUE(loaded) << (loaded ? "" : loaded.error().front().text);
                 const std::vector<std::string> files{(liberty_data_dir / "cells.v").string(), verilog};
                 auto read = view.read_verilog(files, true, "d_" + design);
                 EXPECT_TRUE(read) << read.error();
@@ -72,6 +117,25 @@ namespace sta::test
         {
             le::ext::ReadView view = session.read();
             return FlatNetlist::link(view.root(), libraries, {.top = top, .allow_black_boxes = allow_black_boxes, .layout = layout}, &messages);
+        }
+
+        // Gives an instance of the top design (or of `in`) another library cell, as a
+        // resize does; `cell` needs no Verilog module.
+        void swap(const std::string &instance, const std::string &cell, le::SchematicId in = {})
+        {
+            le::ext::WriteView view = session.write("swap");
+            swap(view, instance, cell, in);
+        }
+        void swap(le::ext::WriteView &view, const std::string &instance, const std::string &cell, le::SchematicId in = {})
+        {
+            const le::Root &root = view.root();
+            const le::LibraryId library = root.get_design(top)->library;
+            le::DesignId design = root.get_design_by_name(library, cell);
+            if (!design.valid())
+                design = view.create_design({.library = library, .name = cell}).value();
+            const auto id = root.get_instance_by_name(in.valid() ? in : schematic, instance);
+            const auto done = view.update_instance(id, {.reference_design = design});
+            EXPECT_TRUE(done) << instance << " " << cell;
         }
 
         std::uint64_t count(std::string_view id) const
