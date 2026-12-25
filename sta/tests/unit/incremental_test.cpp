@@ -842,7 +842,9 @@ namespace
 }
 
 // A read after a change to one thing the kept results depend on, its undo and
-// its redo gives what a new engine gives, and not what was there before.
+// its redo gives what a new engine gives, and not what was there before. The same
+// inside a step that is still open, as in a typed line that edits and then
+// reports: the engine isn't told of the change before the step ends.
 TEST(Incremental, FollowsEachDependency)
 {
     Edited f("deps", rows("deps", 4), sizes());
@@ -880,6 +882,15 @@ TEST(Incremental, FollowsEachDependency)
         f.same_as_new();
         ASSERT_TRUE(*f.session.write().redo());
         EXPECT_TRUE(see() == changed);
+        ASSERT_TRUE(*f.session.write().undo());
+        EXPECT_TRUE(see() == base);
+        {
+            const le::ext::Transaction line = f.ctx.transaction("line");
+            change();
+            EXPECT_TRUE(see() == changed);
+        }
+        EXPECT_TRUE(see() == changed);
+        f.same_as_new();
         ASSERT_TRUE(*f.session.write().undo());
         EXPECT_TRUE(see() == base);
     };
@@ -972,6 +983,43 @@ TEST(Incremental, FollowsEachDependency)
                 le::ext::WriteView view = f.session.write("register");
                 f.add(view, "r1", "DFF_X1", {{"D", "a1_4"}, {"CK", "k0"}});
             });
+}
+
+// The same of a library, which isn't undone: timed after each of two edits in one
+// open step, then after it.
+TEST(Incremental, FollowsALibraryInAnOpenStep)
+{
+    Edited f("deps", rows("deps", 4), sizes());
+    constrain_rows(f);
+    const auto worst = [&] { return f.slacks().summary(late).worst; };
+    const double base = worst();
+    const auto load = [&](double farads)
+    {
+        le::ext::WriteView view = f.session.write("library");
+        const le::Root &root = view.root();
+        std::vector<le::LibertyPinId> pins;
+        root.for_each_liberty_pin_id(
+            [&](le::LibertyPinId id)
+            {
+                if (const le::LibertyPinData &pin = *root.get_liberty_pin(id); pin.name == "A" && root.get_liberty_cell(pin.cell)->name == "NAND2_X1")
+                    pins.push_back(id);
+            });
+        ASSERT_FALSE(pins.empty());
+        for (const le::LibertyPinId id : pins)
+            ASSERT_TRUE(view.update_liberty_pin(id, {.capacitance = farads, .rise_capacitance = farads, .fall_capacitance = farads}));
+    };
+    double heavy = 0, heavier = 0;
+    {
+        const le::ext::Transaction line = f.ctx.transaction("line");
+        load(20 * ff);
+        heavy = worst();
+        load(40 * ff);
+        heavier = worst();
+    }
+    EXPECT_LT(heavy, base);
+    EXPECT_LT(heavier, heavy);
+    EXPECT_EQ(worst(), heavier);
+    f.same_as_new();
 }
 
 // Constraints and RC that name what an edit to the connections added, or took

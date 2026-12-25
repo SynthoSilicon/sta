@@ -286,7 +286,10 @@ class Engine {                       // internally synchronized
 
 - The engine is reached only through `ctx.with_data<SessionHolder>()`, which returns
   the `shared_ptr`. All engine methods are thread-safe through `mutex_`. The mutation
-  listener only appends to the change tracker (cheap; it never updates timing).
+  listener only appends to the change tracker (cheap; it never updates timing). It is
+  called when a typed command or a Transaction ends, so an edit and a report in one typed
+  line have it too late: `Engine::catch_up()` reads the rest of the database's change log
+  before anything is answered.
 - **Lazy update.** Any query that needs timing calls `ensure_updated()`, which runs the
   incremental pipeline if anything is dirty. `sta_update_timing` forces it, and is the
   only command that writes result objects (§3.5.2, Snapshots).
