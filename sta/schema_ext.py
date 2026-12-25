@@ -880,11 +880,29 @@ def _spice_classes():
 
 
 def _result_enums():
+    clock_checks = [
+        ("HIGH_PULSE_WIDTH", "How long the clock stays high"),
+        ("LOW_PULSE_WIDTH", "How long the clock stays low"),
+        ("PERIOD", "How long until its next edge alike"),
+        ("SKEW", "How long after another pin of the cell it gets there: at most"),
+    ]
     return [
         enum("StaPathCheck", "Which checks: setup, with recovery, or hold, with removal", [
             ("SETUP", "The latest arrivals against setup, recovery and maximum delays"),
             ("HOLD", "The earliest arrivals against hold, removal and minimum delays"),
-            ("BOTH", "Both"),
+        ], persistent=False),
+        enum("StaSummaryCheck", "Which checks a summary is of", [
+            ("SETUP", "As StaPathCheck's"),
+            ("HOLD", "As StaPathCheck's"),
+            *clock_checks,
+        ], persistent=False),
+        enum("StaClockCheckKind", "What a clock is checked for at a pin", clock_checks, persistent=False),
+        enum("StaClockLimit", "What the limit of a clock check was set on", [
+            ("LIBRARY", "The pin, in its library"),
+            ("DESIGN", "The design"),
+            ("CLOCK", "The clock"),
+            ("CELL", "The pin's cell"),
+            ("PIN", "The pin"),
         ], persistent=False),
         enum("StaCheckKind", "What a timing path is checked for at its end", [
             ("SETUP", "A register's or latch's setup time"),
@@ -939,9 +957,6 @@ def _result_classes():
     def rf(name, description):
         return Field(name=name, description=description, type="StaRiseFall", example="FALL")
 
-    def check(description):
-        return Field(name="check", description=description, type="StaPathCheck", example="HOLD")
-
     scenario = ref("scenario", "StaScenario", "Its scenario")
     snapshot = result_class("StaSnapshot", "What one sta_run found: a record of the timing then", [
         text("name", "update_3", "Its name: update_ and its number", index=True),
@@ -950,8 +965,13 @@ def _result_classes():
         ref("design", "Design", "The design that was timed"),
         number("timing_version", "Which state of the design and its constraints it is of: a number that grows with every change"),
         Field(name="scenarios", description="The scenarios timed", type="StaScenario", is_list=True),
-        check("The checks whose paths it has"),
-        number("count", "The most paths it has for each scenario, check and path group; 0 for none"),
+        flag("setup", "Whether it was asked for setup paths"),
+        flag("hold", "Whether it was asked for hold paths"),
+        flag("pulse_width", "Whether the clocks' pulse widths were checked"),
+        flag("period", "Whether the clocks' minimum periods were checked"),
+        flag("skew", "Whether the skews between two clock pins of a cell were checked"),
+        number("unchecked_clock_pins", "How many pins have such a limit that no clock was checked against in some scenario, because its pulse isn't known"),
+        number("count", "The most paths and clock checks it has for each scenario, kind of check and path group; 0 for none"),
         number("per_endpoint", "The most of those to one endpoint"),
         Field(name="groups", description="The only path groups its paths are from (empty: all)", type="str", example="clk", is_list=True),
         time("slack_below", "Its paths' slack is below this (unset: any)", is_optional=True),
@@ -959,6 +979,7 @@ def _result_classes():
         flag("keep", "Not deleted by later updates, whatever the option result_retention says"),
         _children("summaries", "StaSummary", "The slack of each scenario, check and path group"),
         _children("paths", "StaPath", "Its paths: by scenario, setup before hold, by path group, the worst first"),
+        _children("clock_checks", "StaClockCheck", "Its checks of the clocks' pulses, periods and skews: by scenario, by kind, by clock, the worst first"),
         Field(name="glitch_scenarios", description="The scenarios whose glitches were worked out", type="StaScenario", is_list=True),
         _children("glitches", "StaGlitch", "The glitches that are higher than their receivers bear: by scenario, the least slack first"),
     ], tcl_update=True)
@@ -966,15 +987,15 @@ def _result_classes():
         if field.name != "keep" and not field.is_child:
             field.read_only = True
 
-    summary = result_class("StaSummary", "The slack in one path group of a scenario, for setup or for hold", [
+    summary = result_class("StaSummary", "The slack in one path group of a scenario, for setup, for hold or for one kind of clock check", [
         Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="summaries"),
         scenario,
         text("group", "clk", "The path group"),
-        check("SETUP or HOLD"),
+        Field(name="check", description="Which checks", type="StaSummaryCheck", example="HOLD"),
         time("worst_slack", "The worst slack, positive when every endpoint passes"),
         time("total_negative_slack", "The sum of the endpoints' negative slacks"),
         number("failing_endpoints", "How many endpoints have negative slack"),
-        number("endpoints", "How many endpoints the group has"),
+        number("endpoints", "How many endpoints the group has; for a clock check, how many pins, each in the group of its worst clock"),
     ], tcl_plural="sta_summaries")
 
     def end(name, what):
@@ -1002,7 +1023,7 @@ def _result_classes():
         Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="paths"),
         scenario,
         text("group", "clk", "Its path group"),
-        check("SETUP or HOLD"),
+        Field(name="check", description="SETUP or HOLD", type="StaPathCheck", example="HOLD"),
         Field(name="check_kind", description="What it is checked for", type="StaCheckKind", example="RECOVERY"),
         time("slack", "Its slack"),
         time("arrival", "When data arrives at its end, after the launching edge"),
@@ -1043,8 +1064,36 @@ def _result_classes():
         _children("end_master_steps", "StaPathStep", "The way to a generated capturing clock's source from its master's"),
     ])
 
-    def owner(name, children, description):
-        return Field(name=name, description=description, type="StaPath", parent=children, owner=True)
+    clock_check = result_class("StaClockCheck", "A clock's pulse width or period at a pin, or its skew between two pins of a cell, against its limit", [
+        Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="clock_checks"),
+        scenario,
+        text("group", "clk", "Its path group: the clock's"),
+        Field(name="kind", description="What is checked", type="StaClockCheckKind", example="PERIOD"),
+        time("slack", "Its slack"),
+        text("clock", "clk", "The clock's name"),
+        time("clock_period", "The clock's period"),
+        *end("start", "start"),
+        *end("end", "end"),
+        rf("start_clock_rf", "The clock's edge at its source that it starts with"),
+        rf("end_clock_rf", "The clock's edge at its source that it ends with"),
+        time("between_edges", "The time between those two edges at the clock's source"),
+        time("start_clock_arrival", "When the first gets to the start, after it; 0 for a period"),
+        time("end_clock_arrival", "When the second gets to the end, after it; 0 for a period"),
+        time("shared_clock_credit", "The clock reconvergence pessimism given back"),
+        time("jitter", "The set_clock_jitter taken from the slack"),
+        time("limit", "The shortest pulse or period, or the largest skew"),
+        Field(name="limit_from", description="What the limit was set on", type="StaClockLimit", example="CELL"),
+        text("limit_cell", "u1", "The cell the limit was set on; empty for anything else"),
+        *origin("start", "first edge's"),
+        *origin("end", "second edge's"),
+        _children("start_clock_steps", "StaPathStep", "The first edge's way to the start; none for a period"),
+        _children("end_clock_steps", "StaPathStep", "The second edge's way to the end; none for a period"),
+        _children("start_master_steps", "StaPathStep", "The first edge's way to a generated clock's source from its master's"),
+        _children("end_master_steps", "StaPathStep", "The second edge's way to a generated clock's source from its master's"),
+    ], tcl_plural="sta_clock_checks")
+
+    def owner(name, children, description, type="StaPath"):
+        return Field(name=name, description=description, type=type, parent=children, owner=True)
 
     point = result_class("StaPathStep", "One pin on a timing path, or on the way of a clock to it", [
         owner("path", "steps", "The path it is on"),
@@ -1052,6 +1101,10 @@ def _result_classes():
         owner("end_clock_of", "end_clock_steps", "The path whose capturing clock's way it is on"),
         owner("start_master_of", "start_master_steps", "The path whose launching clock's master's way it is on"),
         owner("end_master_of", "end_master_steps", "The path whose capturing clock's master's way it is on"),
+        owner("check_start_clock_of", "start_clock_steps", "The clock check whose first edge's way it is on", "StaClockCheck"),
+        owner("check_end_clock_of", "end_clock_steps", "The clock check whose second edge's way it is on", "StaClockCheck"),
+        owner("check_start_master_of", "start_master_steps", "The clock check whose first edge's master's way it is on", "StaClockCheck"),
+        owner("check_end_master_of", "end_master_steps", "The clock check whose second edge's master's way it is on", "StaClockCheck"),
         text("name", "u1/A", "The name of the pin or port"),
         ref("pin", "Pin", "The pin", occurrence=True),
         ref("port", "Port", "The port"),
@@ -1102,7 +1155,7 @@ def _result_classes():
         volts("alone", "The height of its noise alone"),
         Field(name="coupling", description="Its coupling capacitance to the glitch's net", type="capacitance", example=2e-15),
     ])
-    return [snapshot, summary, path, point, glitch, neighbour]
+    return [snapshot, summary, path, clock_check, point, glitch, neighbour]
 
 
 def _children(name, type, description):

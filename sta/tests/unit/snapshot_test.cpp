@@ -3,6 +3,7 @@
 // storing is no change of the timing.
 
 #include "check_fixture.hpp"
+#include "every_check.hpp"
 
 #include "report/paths.hpp"
 #include "results/snapshot.hpp"
@@ -18,6 +19,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -86,14 +88,15 @@ namespace
             return sta::results::stale(*engine, view, *view.root().get_sta_snapshot(id));
         }
         // How many objects of each result class there are.
-        std::array<std::size_t, 4> objects()
+        std::array<std::size_t, 5> objects()
         {
             const le::ext::ReadView view = session.read();
-            std::array<std::size_t, 4> n{};
+            std::array<std::size_t, 5> n{};
             view.root().for_each_sta_snapshot_id([&](auto) { ++n[0]; });
             view.root().for_each_sta_summary_id([&](auto) { ++n[1]; });
             view.root().for_each_sta_path_id([&](auto) { ++n[2]; });
             view.root().for_each_sta_path_step_id([&](auto) { ++n[3]; });
+            view.root().for_each_sta_clock_check_id([&](auto) { ++n[4]; });
             return n;
         }
     };
@@ -258,7 +261,8 @@ TEST(Snapshot, HoldsWhatWasAsked)
     EXPECT_EQ(d.command, "sta_run -check both -count 3 -per_endpoint 2 -in_group clk -slack_below 10 -distinct_routes");
     EXPECT_EQ(d.design, std::optional(f.netlist->top()));
     EXPECT_EQ(d.scenarios, std::vector{f.scenario});
-    EXPECT_EQ(d.check, le::StaPathCheck::BOTH);
+    EXPECT_TRUE(d.setup && d.hold);
+    EXPECT_FALSE(d.pulse_width || d.period || d.skew);
     EXPECT_EQ(d.count, 3);
     EXPECT_EQ(d.per_endpoint, 2);
     EXPECT_EQ(d.groups, std::vector<std::string>{"clk"});
@@ -282,7 +286,7 @@ TEST(Snapshot, HoldsWhatWasAsked)
         int group = 0;
         while (s.group_name(group) != x.group)
             ++group;
-        const SlackSummary expected = s.summary(x.check == le::StaPathCheck::SETUP ? late : early, group);
+        const SlackSummary expected = s.summary(x.check == le::StaSummaryCheck::SETUP ? late : early, group);
         EXPECT_EQ(x.scenario, std::optional(f.scenario));
         EXPECT_EQ(x.worst_slack, expected.worst);
         EXPECT_EQ(x.total_negative_slack, expected.total_negative);
@@ -335,7 +339,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     Snapshots f("reg2reg");
     constrain(f);
     le::StaSnapshotData d = f.data(f.update());
-    EXPECT_EQ(d.check, le::StaPathCheck::BOTH);
+    EXPECT_TRUE(d.setup && d.hold && d.pulse_width && d.period && d.skew);
     EXPECT_EQ(d.count, 10);
     EXPECT_EQ(d.per_endpoint, 1);
     f.option("path_max_paths", "2");
@@ -343,13 +347,16 @@ TEST(Snapshot, DefaultsAreTheOptions)
     f.option("path_delay_type", "min");
     const le::StaSnapshotId id = f.update();
     d = f.data(id);
-    EXPECT_EQ(d.check, le::StaPathCheck::HOLD);
+    EXPECT_TRUE(!d.setup && d.hold && d.pulse_width && d.period && d.skew);
     EXPECT_EQ(d.count, 5); // room for one endpoint's
     EXPECT_EQ(d.per_endpoint, 5);
     for (const le::StaPathData &p : f.paths(id))
         EXPECT_EQ(p.check, le::StaPathCheck::HOLD);
     f.option("path_delay_type", "max");
-    EXPECT_EQ(f.data(f.update({"-count", "1"})).check, le::StaPathCheck::SETUP);
+    d = f.data(f.update({"-count", "1"}));
+    EXPECT_TRUE(d.setup && !d.hold);
+    d = f.data(f.update({"-check", "period"}));
+    EXPECT_TRUE(!d.setup && !d.hold && !d.pulse_width && d.period && !d.skew);
 
     const le::StaSnapshotId none = f.update({"-no_paths"});
     EXPECT_EQ(f.data(none).count, 0);
@@ -363,7 +370,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(f.refused({"-to", "nope"}), "STA-RPT-003");
     EXPECT_EQ(f.refused({"-pba", "path"}), "STA-SDC-002");
     // What was there stays when an update fails.
-    EXPECT_EQ(f.names(), std::vector<std::string>{"update_4"});
+    EXPECT_EQ(f.names(), std::vector<std::string>{"update_5"});
 }
 
 TEST(Snapshot, OnlyTheNewestAreKept)
@@ -371,6 +378,7 @@ TEST(Snapshot, OnlyTheNewestAreKept)
     Snapshots f("reg2reg");
     constrain(f);
     using Names = std::vector<std::string>;
+    f.sdc({"set_min_pulse_width 0.1"});
     f.update();
     const auto one = f.objects();
     for (const std::size_t n : one)
@@ -393,7 +401,7 @@ TEST(Snapshot, OnlyTheNewestAreKept)
     f.option("result_retention", "0");
     EXPECT_FALSE(f.update().valid());
     EXPECT_TRUE(f.names().empty());
-    EXPECT_EQ(f.objects(), (std::array<std::size_t, 4>{}));
+    EXPECT_EQ(f.objects(), (std::array<std::size_t, 5>{}));
     EXPECT_TRUE(f.update({"-keep"}).valid());
 }
 
@@ -564,7 +572,7 @@ TEST(Snapshot, OutlivesWhatItNames)
     EXPECT_EQ(f.body({"-stored", stored, "-with_clocks", "-split_nets"}), expected);
     // Taken away with the snapshot, whatever else is gone.
     ASSERT_TRUE(f.session.write("delete").delete_sta_snapshot(id));
-    EXPECT_EQ(f.objects(), (std::array<std::size_t, 4>{}));
+    EXPECT_EQ(f.objects(), (std::array<std::size_t, 5>{}));
 }
 
 TEST(Snapshot, StoredPathsAreChosenAlready)
@@ -591,8 +599,7 @@ TEST(Snapshot, StoredPathsAreChosenAlready)
     EXPECT_FALSE(f.report({"-stored", stored}).contains("sta_path:"));
 }
 
-// Each kind of check is stored, whatever the others' slacks are, and what isn't
-// stored is said.
+// Each kind of check is stored, whatever the others' slacks are.
 TEST(Snapshot, EveryKindOfPath)
 {
     Snapshots f("gates", gates);
@@ -616,11 +623,6 @@ TEST(Snapshot, EveryKindOfPath)
     EXPECT_TRUE(f.body({"-stored", stored}).starts_with("Summary\n")) << text;
     EXPECT_FALSE(f.report({"-stored", tokens.front()}).contains("Summary"));
     EXPECT_TRUE(f.body({"-stored", stored, "-list"}).contains("Clock gating setup paths\n"));
-    const std::string missing = "Pulse width, period and skew checks aren't stored: \"sta_paths -check {pulse_width period skew}\" reports them.\n";
-    EXPECT_TRUE(text.contains(missing)) << text;
-    EXPECT_TRUE(f.report({"-stored", ""}).contains(missing));
-    EXPECT_FALSE(f.report({}).contains("aren't stored"));
-    EXPECT_TRUE(f.report({"-check", "pulse_width period skew"}).contains("high pulse width"));
     // Two of a kind out of order: the summary has the worse.
     const std::string two = f.tokens(f.update({"-check", "both", "-count", "2", "-per_endpoint", "2"}));
     std::vector<std::string> worst_last = *sta::util::split_tcl_list(two);
@@ -636,6 +638,233 @@ TEST(Snapshot, EveryKindOfPath)
     };
     EXPECT_EQ(slacks(there), slacks(back));
     EXPECT_NE(there.substr(0, there.find("\nPath 0")), back.substr(0, back.find("\nPath 0")));
+}
+
+namespace
+{
+    std::string token(Snapshots &f, le::StaSnapshotId id) { return f.session.read().format_token(id); }
+    std::vector<le::StaClockCheckData> clock_checks(Snapshots &f, le::StaSnapshotId id)
+    {
+        const le::ext::ReadView view = f.session.read();
+        std::vector<le::StaClockCheckData> out;
+        for (const le::StaClockCheckId check : view.root().get_sta_snapshot_clock_checks(id))
+            out.push_back(*view.root().get_sta_clock_check(check));
+        return out;
+    }
+    struct EveryCheck : Snapshots
+    {
+        EveryCheck() : Snapshots("every_check", every_check::text, {every_check::library}) { sdc(every_check::constraints); }
+    };
+}
+
+// A whole snapshot prints as sta_paths does without -stored: every kind of check.
+TEST(Snapshot, EveryKindOfCheck)
+{
+    EveryCheck f;
+    const std::string id = token(f, f.update({"-count", "1"}));
+    for (const Args &with : std::vector<Args>{{}, {"-with_clocks"}, {"-with_master_clocks", "-columns", "slew load derate crosstalk", "-digits", "9"}})
+    {
+        Args live = with, old{"-stored", id};
+        live.insert(live.end(), {"-split_by", "group"});
+        old.insert(old.end(), with.begin(), with.end());
+        EXPECT_EQ(f.body(old), f.body(live));
+        for (const char *kind : {"no-change hold", "high pulse width", "low pulse width", "minimum period", "largest skew"})
+            EXPECT_TRUE(f.body(old).contains(kind)) << kind;
+    }
+    EXPECT_TRUE(f.body({"-stored", id, "-list"}).contains("Largest skew checks\n"));
+}
+
+// Clocks' checks print from what is stored as from the timing.
+TEST(Snapshot, ClockChecksPrintLikeTheTimingTheyAreOf)
+{
+    const char *const shaper = R"(
+module shaper (clk, d, q);
+  input clk, d;
+  output q;
+  wire n, k;
+  INV_X1 i (.A(clk), .Z(n));
+  XOR2_X1 x (.A(clk), .B(n), .Z(k));
+  DFF_X1 r (.D(d), .CK(k), .Q(q));
+endmodule
+)";
+    const std::vector<const char *> clocks{"create_clock -name clk_a -period 1 [get_ports clk_a]", "create_clock -name clk_b -period 1.5 -waveform {0 0.6} [get_ports clk_b]",
+                                           "create_generated_clock -name div2 -source [get_ports clk_a] -divide_by 2 [get_pins div/Q]", "set_clock_latency -source 0.04 clk_a",
+                                           "set_drive 1 [get_ports clk_a]", "set_case_analysis 1 [get_ports sel]", "set_min_pulse_width 0.05"};
+    struct Case
+    {
+        const char *design, *text;
+        std::vector<const char *> sdc;
+        std::vector<const char *> shows;
+    };
+    const auto with = [&](std::vector<const char *> more)
+    {
+        more.insert(more.begin(), clocks.begin(), clocks.end());
+        return more;
+    };
+    const Case cases[] = {
+        {"multiclock", "", with({"set_propagated_clock [all_clocks]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"}), {"div/CK -> Q", "port drive", "set on the design", "Group:    div2"}},
+        {"multiclock", "", with({"set_clock_latency 0.3 [all_clocks]", "set_min_pulse_width 0.2 [get_clocks div2]", "set_min_pulse_width 0.3 [get_cells ra]", "set_min_pulse_width 0.4 [get_pins rm/CK]"}),
+         {"ideal latency", "set on clock div2", "set on cell ra", "set on the pin"}},
+        {"shaper", shaper,
+         {"create_clock -name clk -period 4 -waveform {0 1} [get_ports clk]", "set_propagated_clock clk", "set_sense -pulse rise_triggered_high_pulse [get_pins x/Z]",
+          "set_clock_jitter -clock clk -cycle 0.05 -duty_cycle 0.03", "set_min_pulse_width 0.05"},
+         {"same edge of clk", "one period of clk", "clock jitter"}},
+        {"reg2reg", "", {"create_clock -name clk -period 5 -waveform {0 1 2 2.5} [get_ports clk]", "set_propagated_clock clk", "set_min_pulse_width 0.05"}, {"clk rise to clk fall"}},
+    };
+    for (std::size_t i = 0; i < std::size(cases); ++i)
+    {
+        const Case &c = cases[i];
+        SCOPED_TRACE(std::format("{} {}", c.design, i));
+        Snapshots f(c.design, c.text);
+        for (const char *command : c.sdc)
+            f.sdc({command});
+        const Args which{"-check", "pulse_width period skew", "-count", "40"};
+        const std::string stored = token(f, f.update(which));
+        std::string all;
+        for (const Args &more : std::vector<Args>{{}, {"-with_clocks"}, {"-with_clocks", "-split_nets"}, {"-with_master_clocks", "-columns", "slew load derate crosstalk"}})
+        {
+            Args live = which, old{"-stored", stored};
+            for (Args *args : {&live, &old})
+            {
+                args->insert(args->end(), {"-digits", "9"});
+                args->insert(args->end(), more.begin(), more.end());
+            }
+            live.insert(live.end(), {"-split_by", "group"});
+            const std::string text = f.body(live);
+            EXPECT_EQ(f.body(old), text);
+            all += text;
+        }
+        for (const char *what : c.shows)
+            EXPECT_TRUE(all.contains(what)) << what;
+    }
+}
+
+// The fields of a clock's check, and the summaries of its kind.
+TEST(Snapshot, ClockChecksHoldWhatWasFound)
+{
+    EveryCheck f;
+    f.sdc({"set_min_pulse_width 0.1"});
+    const le::StaSnapshotId id = f.update({"-count", "2"});
+    const std::vector<le::StaClockCheckData> checks = clock_checks(f, id);
+    using K = le::StaClockCheckKind;
+    std::map<K, int> count;
+    const PulseChecks found = [&]
+    {
+        const Slacks &s = f.slacks();
+        const le::ext::ReadView view = f.session.read();
+        return check_pulses(view.root(), s, (1U << pulse_kinds) - 1, true, nullptr, nullptr);
+    }();
+    for (std::size_t i = 0; i < checks.size(); ++i)
+    {
+        const le::StaClockCheckData &c = checks[i];
+        ++count[c.kind];
+        if (i && checks[i - 1].kind == c.kind)
+            EXPECT_LE(checks[i - 1].slack, c.slack);
+        EXPECT_EQ(c.scenario, f.scenario);
+        EXPECT_EQ(c.clock, "clk");
+        EXPECT_EQ(c.group, "clk");
+        expect_near(c.clock_period, 0.8 * ns);
+        const bool skew = c.kind == K::SKEW;
+        // OBJECTS.md's sum.
+        const double other = c.shared_clock_credit - c.jitter;
+        expect_near(c.slack, skew ? c.limit - c.between_edges - c.end_clock_arrival + c.start_clock_arrival + other
+                                  : c.between_edges + c.end_clock_arrival - c.start_clock_arrival + other - c.limit);
+        EXPECT_EQ(c.start == c.end, !skew);
+        EXPECT_EQ(f.netlist->pin(c.start_pin), f.netlist->find_pin(c.start));
+        EXPECT_EQ(f.netlist->pin(c.end_pin), f.netlist->find_pin(c.end));
+        const auto match = std::ranges::find_if(found.checks, [&](const PulseCheck &x) { return static_cast<int>(x.kind) == static_cast<int>(c.kind) && f.netlist->pin_name(x.pin) == c.end; });
+        ASSERT_NE(match, found.checks.end());
+        EXPECT_EQ(c.slack, match->slack());
+        EXPECT_EQ(c.limit, match->limit);
+    }
+    EXPECT_EQ(count, (std::map<K, int>{{K::HIGH_PULSE_WIDTH, 2}, {K::LOW_PULSE_WIDTH, 2}, {K::PERIOD, 1}, {K::SKEW, 1}}));
+
+    const le::ext::ReadView view = f.session.read();
+    using S = le::StaSummaryCheck;
+    std::map<S, le::StaSummaryData> summaries;
+    for (const le::StaSummaryId each : view.root().get_sta_snapshot_summaries(id))
+        if (const le::StaSummaryData &s = *view.root().get_sta_summary(each); s.group == "clk")
+            summaries[s.check] = s;
+    const std::pair<S, PulseKind> kinds[] = {{S::HIGH_PULSE_WIDTH, PulseKind::high}, {S::LOW_PULSE_WIDTH, PulseKind::low}, {S::PERIOD, PulseKind::period}, {S::SKEW, PulseKind::skew}};
+    for (const auto &[check, kind] : kinds)
+    {
+        ASSERT_TRUE(summaries.contains(check));
+        const le::StaSummaryData &s = summaries[check];
+        double negative = 0;
+        int pins = 0, failing = 0;
+        for (const PulseCheck &c : found.checks)
+            if (c.kind == kind)
+            {
+                ++pins;
+                failing += c.slack() < 0;
+                negative += std::min(c.slack(), 0.0);
+            }
+        EXPECT_EQ(s.endpoints, pins);
+        EXPECT_EQ(s.failing_endpoints, failing);
+        EXPECT_EQ(s.worst_slack, found.worst[static_cast<std::size_t>(kind)]);
+        expect_near(s.total_negative_slack, negative);
+    }
+    EXPECT_GT(summaries[S::HIGH_PULSE_WIDTH].endpoints, 2); // more than are stored
+}
+
+// Only the clocks' checks asked for, as sta_paths chooses them.
+TEST(Snapshot, ClockChecksAskedFor)
+{
+    EveryCheck f;
+    f.sdc({"set_min_pulse_width 0.1 [get_pins r1/D]"}); // no clock gets there
+    const auto stored = [&](const Args &args) { return clock_checks(f, f.update(args)).size(); };
+    EXPECT_EQ(stored({}), 4u);
+    EXPECT_EQ(stored({"-check", "both"}), 0u);
+    EXPECT_EQ(stored({"-check", "skew"}), 1u);
+    EXPECT_EQ(stored({"-check", "pulse_width setup"}), 2u);
+    EXPECT_EQ(stored({"-to", "r2"}), 3u);
+    EXPECT_EQ(stored({"-in_group", "auto_async"}), 0u);
+    EXPECT_EQ(stored({"-from", "clk"}), 0u);
+    EXPECT_EQ(stored({"-through", "c0/Z"}), 0u);
+    EXPECT_EQ(stored({"-no_paths"}), 0u);
+    EXPECT_LT(stored({"-slack_below", "0"}), 4u);
+    const auto summaries = [&](const Args &args)
+    {
+        const le::StaSnapshotId id = f.update(args);
+        const le::ext::ReadView view = f.session.read();
+        return std::ranges::count_if(view.root().get_sta_snapshot_summaries(id), [&](le::StaSummaryId s) { return view.root().get_sta_summary(s)->check > le::StaSummaryCheck::HOLD; });
+    };
+    EXPECT_EQ(summaries({"-no_paths"}), 4);
+    EXPECT_EQ(summaries({"-slack_below", "-9"}), 4);
+    EXPECT_EQ(summaries({"-check", "both"}), 0);
+
+    // What couldn't be checked is said, of a whole snapshot.
+    const le::StaSnapshotId id = f.update();
+    EXPECT_EQ(f.data(id).unchecked_clock_pins, 1);
+    const std::string missing = "Not checked: 1 clock pin whose";
+    EXPECT_TRUE(f.report({"-stored", token(f, id)}).contains(missing));
+    EXPECT_FALSE(f.report({"-stored", f.tokens(id)}).contains(missing));
+    EXPECT_EQ(f.data(f.update({"-check", "setup"})).unchecked_clock_pins, 0);
+}
+
+// Checks alone, in any order, mixed with paths and after what they name is gone.
+TEST(Snapshot, StoredClockChecksOnTheirOwn)
+{
+    EveryCheck f;
+    const le::StaSnapshotId id = f.update({"-count", "1"});
+    std::vector<std::string> tokens;
+    {
+        const le::ext::ReadView view = f.session.read();
+        for (const le::StaClockCheckId check : view.root().get_sta_snapshot_clock_checks(id))
+            tokens.insert(tokens.begin(), view.format_token(check));
+    }
+    const Args stored{"-stored", sta::util::join_tcl_list(tokens), "-with_clocks"};
+    const std::string before = f.body(stored);
+    EXPECT_EQ(before, f.body({"-check", "pulse_width period skew", "-with_clocks"}));
+    EXPECT_TRUE(f.report(stored).contains("Stored as update_1 by sta_run -count 1\n"));
+    tokens.push_back(sta::util::split_tcl_list(f.tokens(id))->front());
+    EXPECT_TRUE(f.body({"-stored", sta::util::join_tcl_list(tokens), "-list"}).contains("Setup paths\n"));
+    STA_DELETE(f, clock, clocks, named("clk"));
+    ASSERT_TRUE(f.session.write("delete").delete_instance(f.netlist->occurrence(f.netlist->find_instance("two")).id));
+    EXPECT_EQ(f.body(stored), before);
+    EXPECT_TRUE(f.report(stored).contains("changed since"));
+    ASSERT_TRUE(f.session.write("delete").delete_sta_snapshot(id));
+    EXPECT_EQ(f.objects(), (std::array<std::size_t, 5>{}));
 }
 
 // Slews are what a report shows, whatever the thresholds are later.
