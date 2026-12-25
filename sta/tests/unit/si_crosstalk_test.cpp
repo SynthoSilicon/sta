@@ -458,7 +458,7 @@ TEST(Crosstalk, PathColumn)
         EXPECT_TRUE(text) << (text ? "" : text.error().text);
         return text.value_or("");
     };
-    // Cell, Wire, Crosstalk, Total, ... of the second inverter's row.
+    // Cell, Wire, Crosstalk, Fanout, Total, ... of the second inverter's row.
     const auto row = [&](const std::string &text) { return lines(text, "u2/A -> Z").at(0); };
     EXPECT_EQ(std::stod(row(report({}))[2]), 0);
     f.option("crosstalk", "1");
@@ -469,13 +469,13 @@ TEST(Crosstalk, PathColumn)
         const auto d = f.delays();
         const EdgeId e = Rows::edge(*d, "u2/A");
         // An inverter's input: the other transition than the output shown.
-        const int rf = cells[4] == "rise" ? fall : rise;
+        const int rf = cells[5] == "rise" ? fall : rise;
         const double noise = d->crosstalk(e)->delay[mm][rf] * (mm == late ? 2 : 1);
         EXPECT_NEAR(std::stod(cells[2]) * ns, noise, 1e-18);
         EXPECT_NEAR(std::stod(cells[1]) * ns, d->edge(e).delay[mm][rf][rf] + (mm == late ? noise / 2 : 0), 1e-18);
         // A row for the net alone has it too, and its cell's none.
         const std::string split = report({"-split_nets", "-check", mm == late ? "setup" : "hold"});
-        const auto net = lines(split, "fanout 1, RC").at(0);
+        const auto net = lines(split, ", RC").at(0);
         EXPECT_NEAR(std::stod(net[1]) * ns, noise, 1e-18);
         EXPECT_NEAR(std::stod(row(split)[0]) * ns, d->edge(d->graph().in_edges(d->graph().vertex(f.netlist->find_pin("u2/Z"), true)).front()).delay[mm][rf][1 - rf], 1e-18);
     }
