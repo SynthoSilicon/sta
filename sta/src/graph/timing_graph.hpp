@@ -239,6 +239,18 @@ namespace sta::graph
     };
     /// @brief That; nothing when anything may differ.
     std::optional<GraphChanges> difference(const TimingGraph &a, const TimingGraph &b);
+    /// @brief Makes `values` one of `value` for each of a graph's vertices, edges, ...,
+    /// with room for some more, so that refit() seldom has to move them all.
+    template <typename T>
+    void fill(std::vector<T> &values, std::size_t size, const T &value = {})
+    {
+        if (values.capacity() < size)
+        {
+            values = {};
+            values.reserve(size + size / 16 + 64);
+        }
+        values.assign(size, value);
+    }
     /// @brief Makes the values kept for each of a graph's vertices, edges, ... those for
     /// another graph's `size`, of which the first `kept` are the same: `fresh` for the rest.
     template <typename T>

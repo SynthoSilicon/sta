@@ -474,8 +474,8 @@ namespace sta::search
             find_latches();
 
             const std::size_t vertices = graph_.vertices().size();
-            out_.first_.assign(vertices, 0);
-            out_.count_.assign(vertices, 0);
+            graph::fill(out_.first_, vertices);
+            graph::fill(out_.count_, vertices);
             constexpr std::size_t grain = 64;
             for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
             {
@@ -1132,7 +1132,7 @@ namespace sta::search
                 outputs.push_back(v);
             std::ranges::sort(outputs);
             const Order order = this->order(outputs);
-            out_.through_latch_.assign(graph_.vertices().size(), 0);
+            graph::fill(out_.through_latch_, graph_.vertices().size());
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
                 out_.through_latch_[v] = order.loop[v] != graph::none;
             for (const auto &[v, arcs] : out_.latch_outputs_)

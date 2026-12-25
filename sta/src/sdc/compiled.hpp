@@ -71,7 +71,10 @@ namespace sta::sdc
     {
     public:
         /// @brief Compiles every constraint of `mode`; `netlist` may be null.
-        static CompiledSdc compile(const le::Root &root, le::StaModeId mode, std::shared_ptr<const netlist::FlatNetlist> netlist);
+        /// `unchanged`: the constraints compiled before, when no object of theirs has
+        /// changed since (same_objects()).
+        static CompiledSdc compile(const le::Root &root, le::StaModeId mode, std::shared_ptr<const netlist::FlatNetlist> netlist,
+                                   const CompiledSdc *unchanged = nullptr);
 
         /// @brief Applies database changes: re-compiles the objects they
         /// name, drops deleted ones. A change to the mode itself recompiles all.
@@ -89,8 +92,13 @@ namespace sta::sdc
 
         /// @brief Equal constraints and clocks, whatever the object ids.
         bool same_as(const CompiledSdc &other) const;
+        /// @brief Whether they were compiled from the same objects with the same values.
+        /// What those name in the netlist may differ. False says nothing.
+        bool same_objects(const CompiledSdc &other) const { return objects_ == other.objects_; }
 
     private:
+        // Shared by what was compiled from the same objects.
+        std::shared_ptr<const int> objects_ = std::make_shared<const int>(0);
         le::StaModeId mode_;
         std::shared_ptr<const netlist::FlatNetlist> netlist_;
         std::map<std::pair<le::ChangeKlass, std::uint32_t>, CompiledConstraint> constraints_;

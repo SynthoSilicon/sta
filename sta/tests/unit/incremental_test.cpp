@@ -230,9 +230,33 @@ namespace
             ASSERT_EQ(a.stats().unsettled_edges, b.stats().unsettled_edges);
         }
 
+        static void same(const ClockNetwork &a, const ClockNetwork &b)
+        {
+            ASSERT_EQ(a.clocks().size(), b.clocks().size());
+            ASSERT_TRUE(a.ranks() == b.ranks() && a.gates() == b.gates());
+            const auto cases = [](const auto &x, const auto &y) { return std::ranges::equal(x, y, [](const auto &m, const auto &n) { return std::ranges::equal(m, n, [](double i, double j) { return same_bits(i, j); }); }); };
+            for (std::size_t c = 0; c < a.clocks().size(); ++c)
+            {
+                const auto &x = a.clocks()[c], &y = b.clocks()[c];
+                ASSERT_TRUE(x.name == y.name && x.id == y.id && x.valid == y.valid && x.period == y.period && x.waveform == y.waveform && x.generated == y.generated &&
+                            x.combinational == y.combinational && x.shifted == y.shifted && x.propagated == y.propagated)
+                    << x.name;
+                ASSERT_TRUE(x.master == y.master && x.master_vertex == y.master_vertex && x.sources == y.sources && x.paths == y.paths) << x.name;
+                ASSERT_TRUE(std::ranges::equal(x.source_latency, y.source_latency, cases) && std::ranges::equal(x.source_dynamic, y.source_dynamic, cases) &&
+                            cases(x.network_latency, y.network_latency) && cases(x.transition, y.transition))
+                    << x.name;
+                ASSERT_TRUE(std::ranges::equal(a.points(static_cast<int>(c)), b.points(static_cast<int>(c)))) << x.name;
+            }
+            for (VertexId v = 0; v < a.graph().vertices().size(); ++v)
+                ASSERT_TRUE(std::ranges::equal(a.at(v), b.at(v)) && a.is_clock_source(v) == b.is_clock_source(v)) << v;
+        }
+
         static void same(const Slacks &a, const Slacks &b)
         {
             const Arrivals &x = a.arrivals(), &y = b.arrivals();
+            same(x.clocks().network(), y.clocks().network());
+            if (testing::Test::HasFatalFailure())
+                return;
             same(*x.clocks().delays_ptr(), *y.clocks().delays_ptr());
             if (testing::Test::HasFatalFailure())
                 return;
@@ -1722,6 +1746,103 @@ TEST(Incremental, CrosstalkByThreads)
             EXPECT_TRUE(a.edge == b.edge && same_bits(a.delay, b.delay) && same_bits(a.slew, b.slew)) << a.edge;
         }
     }
+}
+
+// The clock network is kept over an edit to the connections only when no clock gets
+// to what the edit changes, nor to anything else that decides where the clocks go.
+TEST(Incremental, KeepsClockNetwork)
+{
+    Edited f("kept_clocks",
+             "module kept_clocks (clk, other, d, en, y, z);\n  input clk, other, d, en;\n  output y, z;\n"
+             "  wire k0, k1, q, nq, kd, g0, g1, a, b, c, e, h, o, t, low, k2, w;\n"
+             "  CKBUF_X1 c0 (.A(clk), .Z(k0));\n"
+             "  DFF_X1 div (.D(nq), .CK(k0), .Q(q));\n  INV_X1 i0 (.A(q), .Z(nq));\n  NAND2_X1 b0 (.A(q), .B(nq), .Z(kd));\n" // divides clk by 2
+             "  BUF_X1 e0 (.A(en), .Z(g0));\n  BUF_X1 e1 (.A(g0), .Z(g1));\n  NAND2_X1 gate (.A(k0), .B(g1), .Z(k1));\n"
+             "  DFF_X1 r0 (.D(d), .CK(k0), .Q(a));\n  BUF_X1 u0 (.A(a), .Z(b));\n  NAND2_X1 u1 (.A(b), .B(e), .Z(c));\n"
+             "  DFF_X1 r1 (.D(c), .CK(k1), .Q(y));\n  DFF_X1 r2 (.D(b), .CK(kd), .Q(e));\n"
+             "  BUF_X1 t0 (.A(en), .Z(t));\n  TIELO_X1 zero (.Z(low));\n  NAND2_X1 gate2 (.A(k1), .B(t), .Z(k2));\n  DFF_X1 r4 (.D(b), .CK(k2), .Q(w));\n"
+             "  DFF_X1 r3 (.D(e), .CK(other), .Q(z));\n"
+             "  NAND2_X1 s0 (.A(e), .B(d), .Z(h));\n  BUF_X1 last (.A(a), .Z(o));\nendmodule\n",
+             sizes());
+    f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "create_clock -name other -period 3 [get_ports other]",
+           "create_generated_clock -name half -source [get_ports clk] -divide_by 2 [get_pins b0/Z]", "set_propagated_clock [get_clocks {clk half}]",
+           "create_generated_clock -name odd -source [get_pins last/Z] -master_clock clk -divide_by 2 [get_pins s0/Z]",
+           "set_input_delay 0.1 -clock clk [get_ports {d en}]", "set_output_delay 0.1 -clock clk [get_ports {y z}]",
+           "set_input_transition 0.05 [get_ports {clk other d en}]"});
+    f.same_as_new();
+    int made = 0;
+    const auto buffer = [&](const char *net, const char *instance, const char *pin)
+    {
+        le::ext::WriteView view = f.session.write("buffer");
+        f.buffer(view, std::format("n{}", ++made), net, {{instance, pin}});
+    };
+    const auto connect = [&](const char *instance, const char *pin, const char *net)
+    {
+        le::ext::WriteView view = f.session.write("connect");
+        f.connect(view, instance, pin, net);
+    };
+    // The edit, its undo and its redo.
+    const auto check = [&](const char *what, bool kept, const std::function<void()> &edit)
+    {
+        SCOPED_TRACE(what);
+        edit();
+        for (int step = 0; step < 3; ++step)
+        {
+            if (step == 1)
+                ASSERT_TRUE(*f.session.write().undo());
+            if (step == 2)
+                ASSERT_TRUE(*f.session.write().redo());
+            f.same_as_new();
+            ASSERT_EQ(f.network()->followed(), kept) << step;
+        }
+    };
+    check("a buffer in data", true, [&] { buffer("a", "u0", "A"); });
+    check("a reconnected data pin", true, [&] { connect("u1", "B", "a"); });
+    // The divided clock comes another way, but its source stays on its level.
+    const auto before = f.network();
+    check("a buffer between the divider's register and the divided clock's source", true, [&] { buffer("q", "b0", "A"); });
+    EXPECT_FALSE(f.network()->same_content(*before));
+    check("a buffer in the clock", false, [&] { buffer("k0", "r0", "CK"); });
+    check("a clock pin on another clock", false, [&] { connect("r3", "CK", "k0"); });
+    check("a data pin on a clock", false, [&] { connect("u1", "B", "k0"); });
+    // No clock gets to the pin, but the constant there holds a gate.
+    check("a constant at a gate", false, [&] { connect("t0", "A", "low"); });
+    // It puts the gate, and what comes after it, on other levels.
+    check("a buffer in a gate's data", false, [&] { buffer("g0", "e1", "A"); });
+
+    // Which no clock gets to, but which is another clock's -source pin.
+    check("a cell taken out", false,
+          [&]
+          {
+              le::ext::WriteView view = f.session.write("delete");
+              ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "last")));
+          });
+    ASSERT_TRUE(*f.session.write().undo());
+
+    // With a constraint changed too, or first.
+    const auto with = [&](const char *command)
+    {
+        SCOPED_TRACE(command);
+        f.relink();
+        f.sdc({command});
+        buffer("b", "u1", "A");
+        f.same_as_new();
+        EXPECT_FALSE(f.network()->followed());
+        f.sdc({command});
+        f.same_as_new();
+        buffer("b", "r2", "D");
+        f.same_as_new();
+        EXPECT_TRUE(f.network()->followed());
+    };
+    with("set_clock_latency 0.3 [get_clocks other]");
+    with("set_clock_latency -source 0.2 [get_clocks clk]");
+    with("set_clock_transition 0.07 [get_clocks other]");
+    with("set_clock_latency 0.1 [get_pins r0/CK]");
+    with("set_propagated_clock [get_pins r3/CK]");
+    with("set_clock_sense -positive [get_pins gate/Z]");
+    with("set_case_analysis 1 [get_pins gate/B]");
+    with("set_disable_timing [get_cells c0]");
+    with("create_clock -name other -period 4 [get_ports other]");
 }
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.

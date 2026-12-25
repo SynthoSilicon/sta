@@ -234,6 +234,50 @@ namespace sta::search
             find_gates();
         }
 
+        // Takes the last network's points and clocks where no clock gets to what differs
+        // between the graphs. False when one may: out_ is then as it was.
+        bool follow(const ClockNetwork &last)
+        {
+            if (!same_constraints(*last.sdc_))
+                return false;
+            const auto changes = graph::difference(*last.graph_, graph_);
+            if (!changes || !out_.arcs_->same_as(*last.arcs_, *changes))
+                return false;
+            const auto kept = [&](VertexId v) { return v < changes->vertices; };
+            // A clock goes on from its points by their edges alone. (The points are in the
+            // order of their levels, which data at a gate can move.)
+            if (std::ranges::any_of(changes->drivers, [&](VertexId v) { return !last.at(v).empty(); }) ||
+                !std::ranges::all_of(last.points_, [&](const auto &points)
+                                     { return std::ranges::all_of(points, [&](const ClockPoint &p)
+                                                                  { return kept(p.vertex) && last.graph_->level(p.vertex) == graph_.level(p.vertex); }); }) ||
+                !std::ranges::all_of(last.clocks_, [&](const Clock &c)
+                                     { return (c.master_vertex == graph::none || kept(c.master_vertex)) && std::ranges::all_of(c.sources, kept) &&
+                                              master_vertex(c.id) == c.master_vertex; }))
+                return false;
+            const std::size_t before = last.graph_->vertices().size(), vertices = graph_.vertices().size();
+            const auto same = static_cast<std::uint32_t>(std::min<std::size_t>(changes->vertices, before));
+            out_.clocks_ = last.clocks_;
+            out_.ranks_ = last.ranks_;
+            out_.points_ = last.points_;
+            out_.at_ = last.at_;
+            out_.gates_ = last.gates_;
+            out_.at_offsets_ = last.at_offsets_;
+            graph::refit(out_.at_offsets_, same + 1, vertices + 1, static_cast<std::uint32_t>(out_.at_.size()));
+            out_.is_source_ = last.is_source_;
+            graph::refit(out_.is_source_, same, vertices);
+            // The way to a generated clock goes through registers too, past the points.
+            bool same_paths = true;
+            for (Clock &clock : out_.clocks_)
+                clock.paths.clear();
+            find_source_paths();
+            for (std::size_t c = 0; c < out_.clocks_.size(); ++c)
+                same_paths = same_paths && out_.clocks_[c].paths == last.clocks_[c].paths &&
+                             std::ranges::all_of(out_.clocks_[c].paths, [&](const SourcePath &path) { return std::ranges::all_of(path.vertices, kept); });
+            out_.content_ = same_paths ? last.content_ : std::make_shared<const int>(0);
+            out_.followed_ = true;
+            return true;
+        }
+
     private:
         const le::Root &root_;
         util::MessageLog *messages_;
@@ -253,6 +297,28 @@ namespace sta::search
         }
 
         std::string vertex_name(VertexId v) const { return n_.pin_name(graph_.vertices()[v].pin); }
+
+        // Whether what decides about the clocks is the same as in `last`, and names
+        // the same pins.
+        bool same_constraints(const sdc::CompiledSdc &last) const
+        {
+            if (&sdc_ == &last)
+                return true;
+            using K = le::ChangeKlass;
+            const auto same = [](const sdc::CompiledConstraint *a, const sdc::CompiledConstraint *b) { return a->index == b->index && a->targets == b->targets; };
+            return sdc_.same_objects(last) && std::ranges::all_of(std::array{K::StaClock, K::StaClockLatency, K::StaPropagatedClock, K::StaClockSense},
+                                                                  [&](K klass) { return std::ranges::equal(sdc_.of(klass), last.of(klass), same); });
+        }
+
+        // A generated clock's -source pin, or none.
+        VertexId master_vertex(le::StaClockId id) const
+        {
+            const le::StaClockData *d = root_.get_sta_clock(id);
+            if (!d || !d->generated)
+                return graph::none;
+            const Index pin = d->master_pin.id.valid() ? n_.pin(d->master_pin) : d->master_port.valid() ? n_.port(d->master_port) : netlist::none;
+            return pin == netlist::none ? graph::none : graph_.vertex(pin, true);
+        }
 
         // A pin's vertices: both sides of a bidirectional one.
         template <typename Fn>
@@ -336,13 +402,7 @@ namespace sta::search
                 else if (const le::StaClockData *d = root_.get_sta_clock(c.id))
                 {
                     clock.combinational = d->combinational;
-                    Index pin = netlist::none;
-                    if (d->master_pin.id.valid())
-                        pin = n_.pin(d->master_pin);
-                    else if (d->master_port.valid())
-                        pin = n_.port(d->master_port);
-                    if (pin != netlist::none)
-                        clock.master_vertex = graph_.vertex(pin, true);
+                    clock.master_vertex = master_vertex(c.id);
                 }
                 out_.clocks_.push_back(std::move(clock));
             }
@@ -973,6 +1033,8 @@ namespace sta::search
         out->graph_ = std::move(mode.graph);
         out->arcs_ = std::move(mode.arcs);
         out->sdc_ = std::move(sdc);
+        if (previous && ClockBuilder(root, messages, *out).follow(*previous))
+            return out;
         ClockBuilder(root, messages, *out).run(executor);
         out->content_ = previous && out->equal(*previous) ? previous->content_ : std::make_shared<const int>(0);
         return out;

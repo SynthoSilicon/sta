@@ -162,7 +162,8 @@ namespace sta::search
         /// it runs (the constraint objects); nothing is kept from it.
         /// Problems with generated clocks and settings go to `messages`
         /// (STA-SRC-001…010, 012). `previous`: a network it may turn out the
-        /// same as (same_content()).
+        /// same as (same_content()). Its points are taken where no clock gets to
+        /// what differs between the graphs (followed()).
         static std::shared_ptr<const ClockNetwork> build(const le::Root &root, std::shared_ptr<const sdc::CompiledSdc> sdc,
                                                          ModeGraph mode, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr,
                                                          const ClockNetwork *previous = nullptr);
@@ -171,6 +172,9 @@ namespace sta::search
         /// graph no clock gets to, or in which drivers its edges come from: most
         /// edits don't change where the clocks go or when.
         bool same_content(const ClockNetwork &other) const { return content_ == other.content_; }
+
+        /// @brief Whether build() took the points of `previous`.
+        bool followed() const { return followed_; }
 
         const graph::TimingGraph &graph() const { return *graph_; }
         const std::shared_ptr<const graph::TimingGraph> &graph_ptr() const { return graph_; }
@@ -227,6 +231,7 @@ namespace sta::search
         std::vector<ClockGate> gates_;
         // Shared by networks with the same_content().
         std::shared_ptr<const int> content_;
+        bool followed_ = false;
         bool equal(const ClockNetwork &other) const;
     };
 
