@@ -567,8 +567,7 @@ TEST(Slacks, ClockGates)
     const Check c = worst(*s, "icg/E", late);
     EXPECT_EQ(s->group_name(c.group), "auto_clock_gating");
     expect_near(c.slack(), 4.8 * ns - 0.035 * ns);
-    // The gate made of plain logic has no check yet, and that is said.
-    EXPECT_TRUE(f.message("STA-SRC-022").contains("clock gating by plain cells (1)"));
+    EXPECT_EQ(f.message("STA-SRC-022"), "");
 }
 
 // A design saved before STA kept its own groups' names can have a clock or a

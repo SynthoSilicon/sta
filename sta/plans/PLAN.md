@@ -1925,8 +1925,8 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   defined on the `-source` pin, else from propagation (a later command can change which clocks get
   there). A generated clock on the source of one with another master needs `-add`.
 - `gates()` lists combinational cells where a clock meets data, AND-type or OR-type
-  by whether the enable at 0 or at 1 holds the output for every value of the others;
-  the checks are STA-065's, which must drop enables that case analysis makes constant.
+  by the clock level at which the enable changes the output, over the values of the other
+  inputs that let the clock through (constants held). So `A & !B` is AND-type for both.
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
 - `all_registers -clock/-rise_clock/-fall_clock` builds a
   network from the constraints as they stand, on the engine's timing graph.
@@ -2101,7 +2101,9 @@ How STA-064 builds it:
 #### 5.8.7 Other checks (STA-065)
 
 - **Clock gating:** inferred gates (§5.8.2) and `set_clock_gating_check -setup -hold
-  -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs.
+  -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs. Done: a
+  gate's checks are captures in `Slacks` like a register's, without a library check. Hold is
+  against the edge that closes the gate: the opening edge's relation, later by the clock's longest pulse of that kind.
 - **Data checks:** `set_data_check -from -to -setup|-hold ?-clock?` (the related pin
   acts as the clock). Done, with Liberty's non-sequential checks: one more capture in `Slacks`, whose
   clock edge is that of the data at the related pin (`Slacks::each_reference()`). Setup is between data of the

@@ -213,6 +213,8 @@ namespace sta::search
                 if (c->points.size() == 2)
                     for (const netlist::Index p : c->points[1].pins)
                         ends_[graph_.vertex(p, false)] = 1;
+            for (const ClockGate &gate : network_.gates())
+                ends_[gate.enable_pin] = 1;
         }
 
         bool starts_path(VertexId v) const
