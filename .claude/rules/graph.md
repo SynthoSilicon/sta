@@ -19,7 +19,7 @@ occurrences convert both ways in O(depth) (`instance`, `pin`, `net`,
 `occurrence`, `pin_occurrence`, `net_occurrence`). The engine keeps the netlist
 (`engine->netlist(view)`, relinked lazily when a netlist, Placement or library
 change was seen, or the link's options or the default top changed;
-`engine->link(view)` forces it). `sta_link -top`/`-allow_black_boxes` are StaAnalysis's `top` and
+`engine->link(view)` forces it). `sta_bind -top`/`-allow_black_boxes` are StaAnalysis's `top` and
 `link_allow_black_boxes` (`model::set_link`). Tests build designs with
 `view.read_verilog({cells.v, design.v}, true, lib)` and
 `link_unresolved_instances()` (`tests/unit/netlist_test.cpp`).

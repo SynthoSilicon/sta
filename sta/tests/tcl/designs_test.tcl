@@ -13,7 +13,7 @@ proc expect_error {what pattern script} {
 }
 
 proc reported {id} {
-    if {[regexp "$id\\s+\\S+\\s+(\\d+)" [sta_report_messages_cmd] -> n]} {
+    if {[regexp "$id\\s+\\S+\\s+(\\d+)" [sta_message_counts_cmd] -> n]} {
         return $n
     }
     return 0
@@ -93,10 +93,10 @@ foreach {design leaves} $designs {
     if {$design ne "mv"} {
         # Short names are the current schematic's; leaf_count moved it.
         current_schematic [get_schematics -of design:$design]
-        sta_link -top design:$design
+        sta_bind -top design:$design
         sta_read_sdc -mode $design [file join $data sdc $design.sdc]
         create_sta_scenario -name $design -mode sta_mode:$design -corner sta_corner:typical
-        sta_set_active_scenarios $design
+        sta_use_scenarios $design
         set before [reported STA-SRC-018]
         set slacks [reported STA-SRC-025]
         expect "$design times" [sta_run] [get_sta_snapshots]
@@ -119,10 +119,10 @@ foreach {design leaves} $designs {
 # sta_run's options and errors.
 read_verilog -netlist -library d_chain $cells_v [file join $data verilog chain.v]
 link
-sta_link -top design:chain
+sta_bind -top design:chain
 expect "-full" [sta_run -full] [get_sta_snapshots]
 expect_error "inactive" {*STA-SCN-009*chain*isn't active*} { sta_run -scenarios chain }
-sta_set_active_scenarios {chain reg2reg}
+sta_use_scenarios {chain reg2reg}
 set before [reported STA-SRC-018]
 sta_run -scenarios {sta_scenario:chain chain}
 expect "one scenario, once" [expr {[reported STA-SRC-018] - $before}] 1
@@ -162,7 +162,7 @@ expect_error "append alone" {*-append needs -file*} { sta_paths -append }
 expect_error "unknown object" {*STA-RPT-003*nope*} { sta_paths -scenarios chain -from nope }
 expect "report help" [string match "*-distinct_routes*" [man sta_paths]] 1
 expect "printed" [sta_paths -scenarios chain] ""
-sta_set_active_scenarios {}
+sta_use_scenarios {}
 expect_error "none to report" {*STA-SCN-009*} { sta_paths }
 expect_error "none active" {*STA-SCN-009*} { sta_run }
 

@@ -46,7 +46,7 @@ There is no `create_sta_analysis`.
 | Field | Type | |
 |---|---|---|
 | `name` | string | Always `sta` |
-| `top` | Design | The design being timed (`sta_link -top`); empty means the current Layout's design, else the current Schematic's |
+| `top` | Design | The design being timed (`sta_bind -top`); empty means the current Layout's design, else the current Schematic's |
 | every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `SAME_TRANSITION`); `sta_set_option` takes any case. `crpr_refine_threshold` is a time. |
 
 ## Corners and scenarios
@@ -85,7 +85,7 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `mode`, `corner` | StaMode, StaCorner | What it times, and where; both must exist (`STA-SCN-001`) |
 | `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
 | `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis (`noise`: `sta_run` stores the failing glitches); off by default |
-| `active` | bool | Whether `sta_run` times it; on by default. `sta_set_active_scenarios` sets them all |
+| `active` | bool | Whether `sta_run` times it; on by default. `sta_use_scenarios` sets them all |
 | `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
 | `delay_overrides`, `transition_overrides`, `check_overrides` | lists | Delays, transition times and check times given instead of calculated |
 

@@ -417,7 +417,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | Class | Parent | Key fields and children |
 |---|---|---|
 | `LibertyLibrary` | root | `name`, `file`, `delay_model`, the SI value of each unit, nominal PVT, the eight threshold percentages, `slew_derate_from_library`, defaults (limits, pin caps, wire load, operating conditions), k-factors (names and values), unsupported attributes (names and counts), `skipped` (`ccs`; STA-013; `noise`, STA-015); child lists `cells`, `operating_conditions` (`LibertyOperatingConditions`), `wire_loads` (`LibertyWireLoad`), `wire_load_selections` (`LibertyWireLoadSelection`), `driver_waveforms` (`LibertyTable`, STA-013), `ocv_derates` (`LibertyOcvDerate`), `default_ocv_derate_group`, `default_ocv_derate_distance_group`, `ocv_arc_depth` (default 1; STA-014); child list `voltages` (`LibertyVoltage`: `voltage_map` name and voltage; STA-016) |
-| `LibertyCell` | LibertyLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`LibertyPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (LibertySequential, ff, latch and statetable groups), `modes` (LibertyMode) (STA-012). `ocv_derate_group`, `ocv_derate_distance_group`, `ocv_arc_depth`, child list `ocv_derates` (its own groups) (STA-014). `is_level_shifter`, `level_shifter_type`, `input_voltage_range`, `output_voltage_range`, `is_isolation_cell`, `is_clock_isolation_cell`, `always_on`, `switch_cell_type`, `retention_cell` (STA-016). No reference to an LE Design: `sta_link` matches cells by name (STA-020) |
+| `LibertyCell` | LibertyLibrary | `name`, `area`, `dont_use`, `dont_touch`, `is_macro`, `is_pad`, `footprint`; child lists `pins`, `pin_groups` (`LibertyPinGroup`: buses and bundles), `pg_pins`, `arcs`. `register_class`, `clock_gating`; child lists `sequentials` (LibertySequential, ff, latch and statetable groups), `modes` (LibertyMode) (STA-012). `ocv_derate_group`, `ocv_derate_distance_group`, `ocv_arc_depth`, child list `ocv_derates` (its own groups) (STA-014). `is_level_shifter`, `level_shifter_type`, `input_voltage_range`, `output_voltage_range`, `is_isolation_cell`, `is_clock_isolation_cell`, `always_on`, `switch_cell_type`, `retention_cell` (STA-016). No reference to an LE Design: `sta_bind` matches cells by name (STA-020) |
 | `LibertyPin` | LibertyCell | `name` (`D[3]` for a bus bit), `direction`, `bus`, `bit`, capacitances (plus rise, fall, and their ranges), limits, `fanout_load`, `function`, `three_state`, `is_clock`, `related_power_pin`, `related_ground_pin`, `min_pulse_width_high/low`, `min_period`; `state_function`, `internal_node`, `power_down_function`, register roles, `state_variable`/`state_inverted`, `clock_gate_role` (STA-012). Child list `tables` (receiver capacitance; STA-013). `hyperbolic_noise_high/low/above_high/below_low` (three coefficients each), child list `ccsn_stages` (LibertyCcsnStage; STA-015). `power_pin`, `ground_pin` (LibertyPgPin: the resolved rails), `related_bias_pins`, signal levels and their high/low values, level shifter, isolation, clock-isolation and switch pin flags, `always_on`, `isolation_enable_condition`, `switch_function`, `pg_function`, `retention_pin_class`, `retention_disable_value` (STA-016) |
 | `LibertyPinGroup` | LibertyCell | `name`, `kind` (bus, bundle), `bus_type`, `bit_from`, `bit_to`, `direction`, `members` (its pins' names) |
 | `LibertyPgPin` | LibertyCell | `name`, `pg_type` (enum), `voltage_name`, `voltage` (from `voltage_map`), `user_pg_type`, `direction`, `std_cell_main_rail`, `related_bias_pins`, `physical_connection`, `permit_power_down`, `switch_function`, `pg_function` (STA-016) |
@@ -430,7 +430,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `LibertyWireLoad` | LibertyLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
 | `LibertyWireLoadSelection` | LibertyLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
 | `LibertyOperatingConditions` | LibertyLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
-| `StaAocvTable` | root | made by `sta_set_aocv_table` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
+| `StaAocvTable` | root | made by `sta_add_depth_derates` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
 | `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cell_names` (patterns, empty = every cell), `rf`, `early_late`, `coefficient` |
 
 **Constraints (inputs, children of StaMode, STA-030…036)**
@@ -609,7 +609,7 @@ STA-130 starts the `upf` extension when M13 begins.
   `set_units`, else the first loaded library's units, else ns/pF/kΩ/V/mA/mW. Database
   fields are SI; LE-10's unit types convert them for display and filters, with STA
   setting the session's user units. Lengths are in microns, as everywhere in LE.
-  `sta_report_units` shows them.
+  `sta_units` shows them.
 - **Database fields** holding Liberty table data and RC values are `float` arrays
   (LE-7); scalar physical values are `double` unit-typed fields (LE-10).
 
@@ -673,8 +673,8 @@ STA-130 starts the `upf` extension when M13 begins.
   `PAR`, `DLY`, `SRC`, `VAR`, `SI`, `INC`, `RPT`, `SPC`, `API`) and a severity (info,
   warning, error), and is listed in `docs/MESSAGES.md` with an explanation.
 - `MessageLog` prints the first N of each id (default 100), then counts the rest. It
-  supports `sta_suppress_message`, `sta_unsuppress_message`, `sta_set_message_limit`,
-  and `sta_report_messages` (counts per id). Parsers report `file:line: [STA-SDC-012] …`.
+  supports `sta_mute`, `sta_unmute`, `sta_set_message_limit`,
+  and `sta_message_counts` (counts per id). Parsers report `file:line: [STA-SDC-012] …`.
 - Each message id that has occurred is a `StaMessage` object (§3.5.2) with its count,
   first text and first source, updated after each command (pipeline step 11), so
   `get_sta_messages -filter {.severity == error}` works. Suppression and limits are
@@ -751,10 +751,11 @@ Measured so far (Release build, x86_64 under WSL2):
     commands and `get_properties`, and simple inputs are made with `create_sta_<type>`;
   - never use the same words as a generated command in another order (a plural `s`
     ignored): no `sta_update_snapshot` beside `update_sta_snapshot`;
-  - use their own verbs: `sta_read_*`/`sta_write_*` (files), `sta_link`,
-    `sta_run` (compute, and write the results as objects), `sta_report_*`
-    (print), `sta_set_option`, `sta_set_active_scenarios`,
-    `sta_suppress_message` and the like (settings), `sta_run_spice_correlation`.
+  - use their own words, one or two plain ones for what the user gets: `sta_paths`,
+    `sta_clock_pulses` and `sta_explain_delay` print, `sta_run` computes and writes the
+    results as objects, `sta_bind`, `sta_use_scenarios`, `sta_set_option` and `sta_mute`
+    set something, and `sta_read_*`/`sta_write_*` name the format of the file they
+    read or write.
 
   A test (STA-006, run over all commands in STA-142) compares every registered `sta_*`
   command with the generated names and fails on either kind of near match.
@@ -1124,7 +1125,7 @@ binding (the leaf rule, cells and pins, pg_pins, black boxes). `FlatNetlist`'s
 interface stays, so the graph and SDC code don't change. A merged net's canonical
 occurrence is the one `NetParasitics` uses.
 
-- **Top design.** `sta_link ?-top design_token?`. The default is the current Layout's
+- **Top design.** `sta_bind ?-top design_token?`. The default is the current Layout's
   Design, else the current Schematic's. It needs a Schematic: a DEF-only design has no
   logical connectivity in LE (the user reads Verilog first).
 - **Leaf rule** for an Instance with reference Design D (using corner 0's link
@@ -1172,7 +1173,7 @@ How STA-020 builds it:
   view and immutable afterwards. Until corners exist (STA-040), "corner 0's link
   libraries" are every loaded library in load order, the first with the cell
   winning.
-- `sta_link -top` and `-allow_black_boxes` are user inputs, saved with the design:
+- `sta_bind -top` and `-allow_black_boxes` are user inputs, saved with the design:
   StaAnalysis's `top` and the option `link_allow_black_boxes`. The engine relinks
   lazily (`Engine::netlist(view)`) when a netlist class, Placement, library or
   link option changed, or the default top (the current Layout's or Schematic's
@@ -1528,7 +1529,7 @@ How STA-036 builds it:
 Corners, modes and scenarios are the `StaCorner`, `StaMode` and `StaScenario` objects
 of §3.5 (simple inputs), made with the generated `create_sta_corner`,
 `create_sta_mode` and `create_sta_scenario` and validated by STA's create checks.
-`update_sta_scenario $s -active false` deactivates one; `sta_set_active_scenarios`
+`update_sta_scenario $s -active false` deactivates one; `sta_use_scenarios`
 sets the whole active list at once.
 
 - **Corner** (PVT plus extraction): name; libraries (`-libraries`, or separate
@@ -1549,15 +1550,15 @@ sets the whole active list at once.
   settings) is a later, benchmark-driven optimization (STA-140).
 - Commands: the generated `create_`, `update_`, `delete_` and `get_sta_corners`,
   `…_modes`, `…_scenarios`, `…_supply_voltages`; `current_sta_mode` and
-  `current_sta_scenario` (which scenario computed properties read, §3.5.3; LE-8); `sta_set_active_scenarios`;
-  `sta_report_scenarios`. A mode or corner that a scenario uses can't be deleted (STA's
+  `current_sta_scenario` (which scenario computed properties read, §3.5.3; LE-8); `sta_use_scenarios`;
+  `sta_show_scenarios`. A mode or corner that a scenario uses can't be deleted (STA's
   delete check refuses it, LE-6).
 
 How STA-040 builds it:
 - `src/model/scenario.{hpp,cpp}`: defaults, lookups, `ensure_scenarios` (the default
-  mode, corner and scenario, made by whatever times first: `sta_set_active_scenarios`
-  now, `sta_run` from STA-060), `set_active_scenarios`, `corner_libraries`
-  and the checks (`STA-SCN-001`…`003`). `sta_report_scenarios` makes nothing: with no
+  mode, corner and scenario, made by whatever times first: `sta_use_scenarios`
+  now, `sta_run` from STA-060), `use_scenarios`, `corner_libraries`
+  and the checks (`STA-SCN-001`…`003`). `sta_show_scenarios` makes nothing: with no
   scenario it says what timing would make.
 - A corner's libraries are names (libraries aren't saved): an empty list is every
   loaded library in load order. `update_sta_corner -library_names` (or
@@ -1573,7 +1574,7 @@ How STA-040 builds it:
   `rc_corner_late` when they differ (an unset late one is the early one). Both forms on
   one corner is an error (`STA-SCN-011`). With no name, the only RC corner is used; with
   no RC corners, nets have pin loads only (§5.6.4); with several, delay calculation
-  fails (`STA-SCN-010`) instead of timing without RC. `sta_report_scenarios` shows each
+  fails (`STA-SCN-010`) instead of timing without RC. `sta_show_scenarios` shows each
   corner's early and late RC corners, and which are defaults, ambiguous or missing.
 - Defaults are the schema's (`default=`, applied by the generated `create_` and data
   structs since layout_engine #463): process 1, temperature 25 C, every analysis on
@@ -1702,7 +1703,7 @@ net, so wire delays to every load come from one reduction.
 
 - Lookup: find the bracketing index on each axis, clamping the segment to the first or
   last for **linear extrapolation** outside the table (count extrapolations per arc for
-  `report_delay_calculation`; warn above `table_extrapolation_warn`, default 25 % of
+  `sta_explain_delay`; warn above `table_extrapolation_warn`, default 25 % of
   the axis span). Bilinear (2-D) and trilinear (3-D); a 1-entry axis is constant.
   `f = (1−t)(1−u)f₀₀ + t(1−u)f₁₀ + (1−t)u f₀₁ + t·u f₁₁`, `t = (x−x₀)/(x₁−x₀)`,
   `u = (y−y₀)/(y₁−y₀)`.
@@ -1789,7 +1790,7 @@ Dartu–Menezes–Pileggi:
    `R_d = ΔS_meas / (ΔC·ln((1−l)/(1−h)))` from two table lookups around `Ceff`
    (`ΔS_meas` is the change in measured slew between thresholds `l`,`h`).
 
-`sta_report_delay_calculation -from -to` prints every step: the π model, iterations,
+`sta_explain_delay -from -to` prints every step: the π model, iterations,
 table lookups with their axes, extrapolation flags, and the resulting delay and slew.
 
 #### 5.7.4 Wire delay and slew
@@ -1838,7 +1839,7 @@ threshold at the cell delay. For each load node k:
    driver is a second Ceff pass.
 
 Arcs without CCS data fall back to NLDM in the same scenario, counted in
-`sta_report_analysis_coverage`. Full waveform propagation (non-ramp waveforms carried
+`sta_unchecked`. Full waveform propagation (non-ramp waveforms carried
 between stages) is RES-03.
 
 #### 5.7.6 Clock network delays
@@ -2285,7 +2286,7 @@ derates"):
   `LibertyOcvDerate` objects), are the main source. The separate AOCV table files some
   tools read are defined only in licence-gated tool documentation, so STA doesn't read
   them (§0 "Sources for formats"; RES-01).
-- **Tcl:** `sta_set_aocv_table ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
+- **Tcl:** `sta_add_depth_derates ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
   ?-cell_delay|-net_delay? ?-clock|-data? ?-depth list? ?-distance list? -values list`
   makes a `StaAocvTable`. It's our own command, documented in `COMMANDS.md`; one undo
   step; checked by STA's create check (LE-6): axes ascending, `values` sized
@@ -2422,7 +2423,7 @@ derates"):
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
   `sta_paths` shows them; `sta_crosstalk_nets` ranks nets by delta;
-  `sta_report_delay_calculation` shows the aggressors, their alignment and noise.
+  `sta_explain_delay` shows the aggressors, their alignment and noise.
 - With crosstalk on, `coupling_cap_factor` counts as 1: it stands in for what is worked out.
 
 #### 5.10.4 Glitch analysis (STA-123)
@@ -2543,7 +2544,7 @@ connectivity snapshot (LE-13).
   the model measures both, since other libraries may differ.
 - **Range.** A voltage outside the model's validated range, or a bracket wider than its
   `max_gap`, is an error, not an extrapolation.
-- `sta_report_mv` lists every interpolated instance with its bracket, model, method
+- `sta_voltages` lists every interpolated instance with its bracket, model, method
   and margins, and warns when its constraints come from interpolated libraries.
 - **Cross-domain nets:** a driver at `V_d` and a receiver at `V_r`. The receiver's
   arrival is at `p_r·V_r` on the driver's waveform (0 → `V_d`). For a ramp:
@@ -2555,7 +2556,7 @@ connectivity snapshot (LE-13).
 
 #### 5.11.5 MV checks and report (STA-133)
 
-The audit's multi-voltage kinds and `sta_report_mv ?-verbose?` report:
+The audit's multi-voltage kinds and `sta_voltages ?-verbose?` report:
 
 - domains, supplies, voltages per scenario, and power states;
 - missing level shifters: the voltage difference across a net exceeds
@@ -2600,7 +2601,7 @@ Two ways to make one:
   brackets used in timing, and also how far the libraries themselves are from the
   SPICE models.
 
-Each run replaces any earlier model for the same libraries. `sta_report_voltage_models`
+Each run replaces any earlier model for the same libraries. `sta_show_voltage_models`
 prints them.
 
 **Checking the libraries.** `liberty_read` records each library's SHA-256. A model
@@ -2625,7 +2626,7 @@ be kept beside them. Like every file STA writes for itself (§4.9), a model file
   (`STA-UPF-022`); one that isn't loaded yet is checked when it is.
 
 The command is open to anyone, so a model typed in or edited by hand is possible. That is
-a deliberate act by the owner of the file, not a default, and `sta_report_voltage_models`
+a deliberate act by the owner of the file, not a default, and `sta_show_voltage_models`
 shows each model's `source` and `made_by`, so its origin is visible.
 
 ### 5.12 Incremental timing (STA-090…092)
@@ -2789,18 +2790,30 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 
 #### 5.13.3 Other reports (STA-071)
 
-A summary of all failing checks by kind (setup, hold, pulse width, period, clock gating, recovery,
-removal, noise; its name and options to be chosen), `sta_report_qor` (per scenario
-and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
-`sta_limits` and `sta_audit` (§5.8.9, done), `sta_clock_pulses` (§5.8.7, done), `sta_report_clock ?-skew?
-?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
-`sta_report_delay_calculation -from -to`, `sta_report_net net`,
-`sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,
-`sta_report_disable_timing`, `sta_report_annotated_parasitics ?-list_not_annotated?`,
-`sta_report_analysis_coverage` (checked vs unchecked, untested reasons),
-`sta_report_units`, `sta_report_scenarios`, `sta_report_crpr -from -to`,
-`sta_report_aocv`, `sta_glitches`, `sta_crosstalk_nets`, `sta_report_mv`,
-`liberty_report`, `sta_report_messages`.
+Each command is named after what it shows (§4.9):
+
+| Command | Shows |
+|---|---|
+| to be chosen | All failing checks by kind (setup, hold, pulse width, period, clock gating, recovery, removal, noise) |
+| `sta_summary` | Per scenario and path group: worst slack, the sum of the negative ones, violating endpoints, worst hold; limits broken; glitches |
+| `sta_limits`, `sta_audit` | §5.8.9, done |
+| `sta_clock_pulses` | §5.8.7, done |
+| `sta_clocks` | The clocks: period, edges, sources, and what they were generated from |
+| `sta_clock_skew` | Each clock's latencies and the skew between its registers |
+| `sta_explain_delay -from -to` | How a delay is worked out, done |
+| `sta_net` | A net's driver, loads, RC and delays |
+| `sta_exceptions ?-unused?` | The timing exceptions and what each one covers |
+| `sta_constants` | Pins held at a constant, and where it comes from |
+| `sta_cut_arcs` | Arcs that aren't timed, and why |
+| `sta_missing_rc` | Nets without RC of their own, and where theirs comes from |
+| `sta_unchecked` | Which checks and endpoints aren't timed, and why |
+| `sta_units` | The user units |
+| `sta_show_scenarios` | §5.5, done |
+| `sta_shared_clock -from -to` | The clock path two registers share, and the credit for it |
+| `sta_depth_derates` | The table derates in use, by depth and distance |
+| `sta_glitches`, `sta_crosstalk_nets` | §5.10, done |
+| `sta_voltages` | Supplies, domains and interpolated timing (§5.11) |
+| `sta_message_counts`, `liberty_report` | Done |
 
 #### 5.13.4 LE integration (STA-072)
 
@@ -2894,23 +2907,23 @@ public:
 All commands start with `sta_` and register help. Times and caps are in user units (§4.2).
 
 Commands follow the naming rule of §4.9: STA computes (`sta_run`), reads
-and writes files (`sta_read_*`, `sta_write_*`) and prints (`sta_report_*`); LE's
+and writes files (`sta_read_*`, `sta_write_*`) and prints (§5.13.3); LE's
 generated commands make simple inputs and read everything.
 
 **STA's own commands**
 
 | Area | Commands |
 |---|---|
-| Setup | `liberty_read`, `sta_link`, `sta_set_active_scenarios`, `sta_reset` |
+| Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
-| Variation | `sta_set_aocv_table`, `sta_set_pocv_coefficient` |
+| Variation | `sta_add_depth_derates`, `sta_set_pocv_coefficient` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
-| SPICE | `sta_write_spice_decks`, `sta_run_spice_correlation`, `sta_read_spice_correlation`, `sta_report_spice_correlation`, `sta_run_spice_library_check` |
-| Voltage models | `sta_analyze_voltage_scaling`, `sta_report_voltage_models`, `sta_write_voltage_models`, `sta_set_voltage_model` |
-| Messages | `sta_suppress_message`, `sta_unsuppress_message`, `sta_set_message_limit`, `sta_report_messages` |
+| SPICE | `sta_write_spice_decks`, `sta_run_spice_correlation`, `sta_read_spice_correlation`, `sta_show_spice_correlation`, `sta_run_spice_library_check` |
+| Voltage models | `sta_analyze_voltage_scaling`, `sta_show_voltage_models`, `sta_write_voltage_models`, `sta_set_voltage_model` |
+| Messages | `sta_mute`, `sta_unmute`, `sta_set_message_limit`, `sta_message_counts` |
 
 **Generated by LE for STA's classes, and how STA uses them**
 
@@ -2926,7 +2939,7 @@ generated commands make simple inputs and read everything.
 `sta_set_option` keys and defaults (fields of `StaAnalysis`, so also readable as
 `get_properties sta_analysis:sta .crosstalk`; documented in `docs/COMMANDS.md`):
 
-- Linking: `link_allow_black_boxes false` (`sta_link -allow_black_boxes`, STA-020).
+- Linking: `link_allow_black_boxes false` (`sta_bind -allow_black_boxes`, STA-020).
 - Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
   `table_extrapolation_warn 0.25`, `coupling_cap_factor 1.0`,
   `timing_disable_tristate_arcs false`, `timing_enable_preset_clear_arcs false`,
@@ -3091,7 +3104,7 @@ inputs. A deck has no receiver model but the cells themselves.
 
 - **Delta delay:** the victim stage with its full coupled RC; each aggressor net's RC
   and its driver cell (or a Thevenin PWL source through `R_d`) switching at STA's chosen
-  alignment (from `sta_report_delay_calculation`). Measure the victim delay, then run
+  alignment (from `sta_explain_delay`). Measure the victim delay, then run
   again with aggressors quiet: delta = difference.
 - **Glitch:** the victim's driver input tied (victim held), aggressors switching at their
   worst alignment; measure the peak and the half-height width at each receiver.
@@ -3114,7 +3127,7 @@ inputs. A deck has no receiver model but the cells themselves.
   by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
   each deck to the current timing paths by scenario, startpoint, endpoint and edges.
   `sta_spice_deck` and `sta_spice_result` only do anything inside it.
-- `sta_report_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
+- `sta_show_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
   standard deviation, max error (absolute and %), and the 10 worst outliers with their
   decks. It flags results outside `-tolerance` (defaults in RES-09).
 - Failure handling: simulator not found, convergence failure, or a missing measurement
@@ -3156,7 +3169,7 @@ sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
   the run makes a `StaVoltageModel` with `source spice` (§5.11.6).
 - Results are a `StaCorrelationRun` with one `StaCorrelationResult` per quantity
   (`quantity` `library_delay`, `library_slew`, `library_constraint`), reported by
-  `sta_report_spice_correlation`. Runs use the runner of §5.16.7, at most
+  `sta_show_spice_correlation`. Runs use the runner of §5.16.7, at most
   `max_concurrency` simulator processes at once.
 
 ---
@@ -3400,7 +3413,7 @@ Slews behave like delays. Pin capacitances are within 1 % (median) by any method
 - **Constraint tables are noisy in voltage.** In the ss corner, 19–23 % of constraint
   points (mostly at 5–10 ns transitions) don't lie between their neighbours' values, so
   no voltage interpolation can match them. Errors of tens of ps on setup and hold at
-  slow corners are the library's, not the method's. `sta_report_mv` warns when
+  slow corners are the library's, not the method's. `sta_voltages` warns when
   constraints come from interpolated libraries.
 - **Other PDKs.** GF180MCU's voltages (1.62/3.0/4.5 V and similar) are too far apart
   for this study, and IHP SG13G2 has only two voltages per corner.
@@ -3700,7 +3713,7 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 
 #### M2 Netlist and graph
 
-**STA-020 · Flat netlist adaptor and `sta_link`** · M2 · area:netlist · depends STA-017
+**STA-020 · Flat netlist adaptor and `sta_bind`** · M2 · area:netlist · depends STA-017
 - Scope: §5.2 in full.
 - Acceptance: the `hier` fixture flattens with correct full names and merged nets; stub
   Schematic cells become leaves; black boxes are reported; name lookups (exact, glob,
@@ -3788,7 +3801,7 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Scope: §5.5: `StaCorner`, `StaSupplyVoltage`, `StaScenario` with generated create
   commands turned on and STA's create, update and delete checks (a used mode or corner
   can't be deleted); generated `create_sta_mode` for the `StaMode` class of STA-030;
-  `current_sta_scenario`/`current_sta_mode` (LE-8); `sta_set_active_scenarios`; `sta_report_scenarios`;
+  `current_sta_scenario`/`current_sta_mode` (LE-8); `sta_use_scenarios`; `sta_show_scenarios`;
   corners listing libraries with `update_sta_corner -library_names` (STA-018 dropped
   `sta_read_liberty -corner`).
 - Acceptance: the default scenario is auto-created; `create_sta_corner`,
@@ -3827,7 +3840,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   input transition; extrapolation counting.
 
 **STA-051 · Effective capacitance and RC wire delay** · M5 · area:delaycalc · depends STA-050
-- Scope: §5.7.3–5.7.4; `sta_report_delay_calculation`.
+- Scope: §5.7.3–5.7.4; `sta_explain_delay`.
 - Acceptance: Ceff → C_tot as R → 0 and → C1 as R → ∞ (tests); the one-pole ramp
   response matches the analytic formula; the two-pole and one-pole fallbacks trigger on
   invalid moments; wire delay and slew of 20 RC networks driven by an ideal PWL ramp are within
@@ -3926,7 +3939,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   §5.13.4.
 - Acceptance: Tcl tests; `get_sta_violations` after `sta_run` matches
   the text reports of failing checks; a point's `.delay_calculation` matches
-  `sta_report_delay_calculation`; report tables appear in LE's `get_report_tables` and
+  `sta_explain_delay`; report tables appear in LE's `get_report_tables` and
   are not written by `write_db`.
 
 **STA-073 · Computed properties** · M7 · area:api · depends STA-062, STA-069 (LE-5)
@@ -4028,7 +4041,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-111 · AOCV** · M11 · area:variation · depends STA-110, STA-014
 - Scope: §5.9.2; Liberty `ocv_derate` applied; `StaAocvTable` and
-  `sta_set_aocv_table`; `sta_report_aocv`. No side-file reader.
+  `sta_add_depth_derates`; `sta_depth_derates`. No side-file reader.
 - Acceptance: GBA depths and distances by hand on fixtures; table lookup and guardband;
   a Tcl table and a Liberty `ocv_derate` with equal data give the same results;
   precedence; the create check rejects bad axes.
@@ -4064,7 +4077,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-122 · Crosstalk delta delay and delta slew** · M12 · area:si · depends STA-121
 - Scope: §5.10.3; the Delta column; `sta_crosstalk_nets`;
-  the neighbours in `sta_report_delay_calculation`.
+  the neighbours in `sta_explain_delay`.
 - Acceptance: deltas positive for opposite-direction aggressors (late) and negative for
   same-direction (early); alignment honours windows; dynamic derates applied.
 
@@ -4098,7 +4111,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Acceptance: voltages per scenario by precedence; OFF domain handling; isolation
   constants.
 
-**STA-133 · Multi-voltage timing, MV checks and `sta_report_mv`** · M13 · area:upf · depends STA-132, STA-050, STA-134
+**STA-133 · Multi-voltage timing, MV checks and `sta_voltages`** · M13 · area:upf · depends STA-132, STA-050, STA-134
 - Scope: §5.11.4–5.11.5; MV decks use per-supply sources (§5.16.3); interpolation only
   through a voltage model, with its method and margins.
 - Acceptance: library selection by voltage; `voltage_scaling interpolate` without a
@@ -4109,7 +4122,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-134 · Voltage models** · M13 · area:upf · depends STA-017, STA-086
 - Scope: §5.11.6; `StaVoltageModel` (made only by analysis; its update check only
   raises margins); `sta_analyze_voltage_scaling` (leave-one-out, ≥ 3 libraries); the
-  model from a `sta_run_spice_library_check` run; `sta_report_voltage_models`; library
+  model from a `sta_run_spice_library_check` run; `sta_show_voltage_models`; library
   hashes; `sta_write_voltage_models` and `sta_set_voltage_model`.
 - Acceptance: leave-one-out on SKY130 ss −40 °C reproduces §9.2's statistics (from the
   research script) within 0.1 %; two libraries fail with a pointer to the SPICE check;

@@ -68,20 +68,20 @@ mode that constraint gets without `-of` (`get_sta_clocks`) and short tokens
 (`get_sta_clocks -of sta_mode:func`). `current_sta_scenario` sets the scenario computed
 properties read. `get_sta_modes` and `get_sta_scenarios` list every one.
 
-### sta_set_active_scenarios
+### sta_use_scenarios
 
 ```
-sta_set_active_scenarios [-help] scenarios
+sta_use_scenarios [-help] scenarios
 ```
 
 Makes exactly the listed scenarios (names or `sta_scenario:` tokens) active and the
 others inactive, as one undo step; `STA-SCN-005` for an unknown one. With no scenario
 defined it makes the default one first.
 
-### sta_report_scenarios
+### sta_show_scenarios
 
 ```
-sta_report_scenarios [-help]
+sta_show_scenarios [-help]
 ```
 
 Prints each scenario (mode, corner, active, analyses), then each corner's libraries,
@@ -201,10 +201,10 @@ Minimum pulse widths and periods and largest skews have no part in the slack: `s
 
 ## Netlist
 
-### sta_link
+### sta_bind
 
 ```
-sta_link [-help] [-top design] [-allow_black_boxes]
+sta_bind [-help] [-top design] [-allow_black_boxes]
 ```
 
 Flattens the design to be timed and returns its `design:` token. The design is
@@ -244,7 +244,7 @@ hierarchical pins with no port in their design (`STA-LNK-008`), then a summary
 Both are saved with the design, and only when they differ from what is stored:
 linking with neither makes no `StaAnalysis`. Timing commands link by themselves,
 and link again when the netlist, Placements, libraries or these settings change;
-`sta_link` links now and reports.
+`sta_bind` links now and reports.
 
 ## SDC
 
@@ -263,7 +263,7 @@ sta_read_sdc [-help] [-mode mode] [-echo] [-continue_on_error] file
 ```
 
 Reads an SDC file (a `.gz` file is decompressed first) into a mode, making the mode
-(default `default`) if it doesn't exist, and links the design first (`sta_link`). The
+(default `default`) if it doesn't exist, and links the design first (`sta_bind`). The
 whole file is one undo step, and all or nothing: on an error, reported as
 `STA-SDC-016` with the file and line, nothing it did is kept. The file's
 `sdc_version` variable (1.1 to 2.2; absent means 2.2) is kept in the mode, and an
@@ -591,7 +591,7 @@ the difference between the late and the early arrival at the last pin the two sh
 
 With the option `crosstalk`, or in the scenarios whose `crosstalk` is set (`update_sta_scenario`), STA works out what a
 net's neighbours do to its delay when they switch at the same time. It needs RC with
-coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before routing).
+coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate before routing).
 
 - **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
   ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
@@ -611,7 +611,7 @@ coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before rout
   works them out again from each result, until no net's delay changes by 1 ps or more, or `crosstalk_passes` times.
 - **Shared clock paths.** Neighbours may do something else in the next cycle, so crosstalk on the
   shared part of two clock paths is given back only when launch and capture are the very same edge.
-- **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_report_delay_calculation` for one net.
+- **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_explain_delay` for one net.
 
 #### Constants and disabled arcs
 
@@ -658,6 +658,13 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
 | `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number, and it adds to the earlier ones instead of replacing them. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
 
+Wire RC comes from Layout Engine's own commands, and STA times whatever is there:
+- `read_spef -rc_corner <corner> <file>` reads a SPEF file into an RC corner, made if it doesn't
+  exist. `-path` reads a block's file below its instance.
+- `write_spef -rc_corner <corner> <file>` writes one.
+- `create_net_parasitics` and `update_net_parasitics` make or change one net's RC;
+  `get_net_parasitics` finds it.
+
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
   it. `set_load` on a port is that port's pin capacitance (or its wire, with
@@ -671,7 +678,7 @@ How delay calculation uses these (plan §5.7.2):
   - each load gets its own wire delay, and a slower transition than the driver's.
 
   RC that doesn't reach every pin of its net is an error (`STA-DLY-006`).
-  `sta_report_delay_calculation` shows the working.
+  `sta_explain_delay` shows the working.
 - **Input ports.**
   - `set_driving_cell` runs the cell's arcs into its pin at the port's load, with
     `-input_transition_*` as the cell's input slew. The worst result is kept: the
@@ -719,7 +726,7 @@ they mean together, so these are STA's choices:
   "Crosstalk"), or takes from it in early analysis. With neither, a derate is for both.
 - **Not derated:** latencies, uncertainty, input and output delays, `set_ideal_latency`, `set_max_delay` values, and the
   drive of an input port (`set_drive`, `set_driving_cell`). Negative numbers are multiplied like others.
-- `sta_report_delay_calculation` shows delays before derates; `sta_paths -columns derate` shows the factors.
+- `sta_explain_delay` shows delays before derates; `sta_paths -columns derate` shows the factors.
 
 STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, for:
 - `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`,
@@ -762,7 +769,7 @@ commands: `update_sta_delay_override $d -value 0.1`,
 - **A transition** is what the next cells' delays and checks are looked up with. At a driver, it also
   sets out along the net. It wins over `set_input_transition` and `set_ideal_transition`.
 - **Reports.** `sta_paths` has "override" in the Properties column of a cell or net with one, and after
-  the check's name; `sta_report_delay_calculation` shows the values.
+  the check's name; `sta_explain_delay` shows the values.
 
 ### Timing exceptions and path groups
 
@@ -1347,10 +1354,10 @@ sta_audit -skip {clock_ideal net_without_rc}
 sta_audit -only endpoint_unchecked -count 1000 -file unchecked.rpt
 ```
 
-### sta_report_delay_calculation
+### sta_explain_delay
 
 ```
-sta_report_delay_calculation [-help] -from pin -to pin [-scenario scenario] [-min]
+sta_explain_delay [-help] -from pin -to pin [-scenario scenario] [-min]
 ```
 
 Prints how the delay and transition of each arc between two pins were worked out,
@@ -1371,8 +1378,8 @@ the delay and the transition. Values have three more digits than
 (`STA-DLY-008`).
 
 ```
-sta_report_delay_calculation -from u1/A -to u1/Z
-sta_report_delay_calculation -from u1/Z -to u2/A -min
+sta_explain_delay -from u1/A -to u1/Z
+sta_explain_delay -from u1/Z -to u2/A -min
 ```
 
 ## Options
@@ -1400,7 +1407,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 
 | Option | Default | Values | Meaning |
 |---|---|---|---|
-| `link_allow_black_boxes` | `false` | switch | Link placeholder instances (no design) as black boxes instead of failing (`sta_link -allow_black_boxes`) |
+| `link_allow_black_boxes` | `false` | switch | Link placeholder instances (no design) as black boxes instead of failing (`sta_bind -allow_black_boxes`) |
 | `delay_calc_model` | `nldm` | `nldm`, `ccs` | Cell delay model |
 | `wire_delay_model` | `two_pole` | `two_pole`, `elmore` | Wire delay model: two poles (and a zero) fitted to each load's moments, or one pole at its Elmore delay |
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
@@ -1444,19 +1451,19 @@ error `STA-API-004`, a bad value `STA-API-005`.
 Every diagnostic has an id `STA-<AREA>-<nnn>` (see `MESSAGES.md`). Each id is
 printed at most its limit times (100 by default); further ones are only counted.
 
-### sta_suppress_message
+### sta_mute
 
 ```
-sta_suppress_message [-help] ids
+sta_mute [-help] ids
 ```
 
 Stops printing the messages with these ids. They are still counted. Every id is
 checked before any is suppressed.
 
-### sta_unsuppress_message
+### sta_unmute
 
 ```
-sta_unsuppress_message [-help] ids
+sta_unmute [-help] ids
 ```
 
 Prints the messages with these ids again.
@@ -1471,10 +1478,10 @@ Sets how many times a message is printed before further ones are only counted:
 for one id with `-id`, otherwise for every id that has no limit of its own.
 `0` prints none.
 
-### sta_report_messages
+### sta_message_counts
 
 ```
-sta_report_messages [-help]
+sta_message_counts [-help]
 ```
 
 Prints each message id that has occurred, with its severity, how many times it

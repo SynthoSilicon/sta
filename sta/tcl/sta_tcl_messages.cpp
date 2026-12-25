@@ -22,7 +22,7 @@ int sta_check_message_id_cmd(const char *id)
     return check_id(ctx, id);
 }
 
-int sta_suppress_message_cmd(const char *id)
+int sta_mute_cmd(const char *id)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     if (check_id(ctx, id))
@@ -31,7 +31,7 @@ int sta_suppress_message_cmd(const char *id)
     return 0;
 }
 
-int sta_unsuppress_message_cmd(const char *id)
+int sta_unmute_cmd(const char *id)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     if (check_id(ctx, id))
@@ -56,7 +56,7 @@ int sta_set_message_limit_cmd(const char *id, int limit)
     return 0;
 }
 
-const char *sta_report_messages_cmd()
+const char *sta_message_counts_cmd()
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     return sta::tcl::result(ctx, sta::engine(ctx)->messages().report_text());

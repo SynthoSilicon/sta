@@ -29,41 +29,41 @@ proc sta::_check {command status} {
     }
 }
 
-proc sta_suppress_message {args} {
+proc sta_mute {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_suppress_message \[-help\] ids - Stops printing the messages with these ids; they are still counted"
+        return "sta_mute \[-help\] ids - Stops printing the messages with these ids; they are still counted"
     }
     if {[llength $args] != 1} {
-        error "sta_suppress_message: expected one argument, a list of message ids"
+        error "sta_mute: expected one argument, a list of message ids"
     }
     set ids [lindex $args 0]
-    foreach id $ids { sta::_check sta_suppress_message [sta_check_message_id_cmd $id] }
-    foreach id $ids { sta::_check sta_suppress_message [sta_suppress_message_cmd $id] }
+    foreach id $ids { sta::_check sta_mute [sta_check_message_id_cmd $id] }
+    foreach id $ids { sta::_check sta_mute [sta_mute_cmd $id] }
     return
 }
-register_command_help sta_suppress_message \
-    "sta_suppress_message \[-help\] ids" \
-    "Stops printing the messages with these ids (STA-<AREA>-<nnn>). They are still counted in sta_report_messages." \
+register_command_help sta_mute \
+    "sta_mute \[-help\] ids" \
+    "Stops printing the messages with these ids (STA-<AREA>-<nnn>). They are still counted in sta_message_counts." \
     {
         {<ids> {type str required 1 description {A list of message ids}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
-proc sta_unsuppress_message {args} {
+proc sta_unmute {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_unsuppress_message \[-help\] ids - Prints the messages with these ids again"
+        return "sta_unmute \[-help\] ids - Prints the messages with these ids again"
     }
     if {[llength $args] != 1} {
-        error "sta_unsuppress_message: expected one argument, a list of message ids"
+        error "sta_unmute: expected one argument, a list of message ids"
     }
     set ids [lindex $args 0]
-    foreach id $ids { sta::_check sta_unsuppress_message [sta_check_message_id_cmd $id] }
-    foreach id $ids { sta::_check sta_unsuppress_message [sta_unsuppress_message_cmd $id] }
+    foreach id $ids { sta::_check sta_unmute [sta_check_message_id_cmd $id] }
+    foreach id $ids { sta::_check sta_unmute [sta_unmute_cmd $id] }
     return
 }
-register_command_help sta_unsuppress_message \
-    "sta_unsuppress_message \[-help\] ids" \
-    "Prints the messages with these ids again, after sta_suppress_message." \
+register_command_help sta_unmute \
+    "sta_unmute \[-help\] ids" \
+    "Prints the messages with these ids again, after sta_mute." \
     {
         {<ids> {type str required 1 description {A list of message ids}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -101,18 +101,18 @@ register_command_help sta_set_message_limit \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
-proc sta_report_messages {args} {
+proc sta_message_counts {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_report_messages \[-help\] - Prints how many times each message id occurred"
+        return "sta_message_counts \[-help\] - Prints how many times each message id occurred"
     }
     if {[llength $args] != 0} {
-        error "sta_report_messages: unexpected arguments: $args"
+        error "sta_message_counts: unexpected arguments: $args"
     }
-    puts -nonewline [sta_report_messages_cmd]
+    puts -nonewline [sta_message_counts_cmd]
     return
 }
-register_command_help sta_report_messages \
-    "sta_report_messages \[-help\]" \
+register_command_help sta_message_counts \
+    "sta_message_counts \[-help\]" \
     "Prints each message id that has occurred: its severity, how many times it occurred and was printed, and its first text." \
     {
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -143,9 +143,9 @@ proc sta::_print_messages {} {
     puts -nonewline [sta_take_output_cmd]
 }
 
-proc sta_link {args} {
+proc sta_bind {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_link \[-help\] \[-top design\] \[-allow_black_boxes\] - Links the design to be timed"
+        return "sta_bind \[-help\] \[-top design\] \[-allow_black_boxes\] - Links the design to be timed"
     }
     set top ""
     set allow 0
@@ -154,21 +154,21 @@ proc sta_link {args} {
         switch -- $arg {
             -top {
                 if {$i + 1 >= [llength $args]} {
-                    error "sta_link: -top needs a design"
+                    error "sta_bind: -top needs a design"
                 }
                 set top [lindex $args [incr i]]
             }
             -allow_black_boxes { set allow 1 }
-            default { error "sta_link: unexpected argument $arg" }
+            default { error "sta_bind: unexpected argument $arg" }
         }
     }
-    set status [sta_link_cmd $top $allow]
+    set status [sta_bind_cmd $top $allow]
     sta::_print_messages
-    sta::_check sta_link $status
+    sta::_check sta_bind $status
     return [sta_last_result_cmd]
 }
-register_command_help sta_link \
-    "sta_link \[-help\] \[-top design\] \[-allow_black_boxes\]" \
+register_command_help sta_bind \
+    "sta_bind \[-help\] \[-top design\] \[-allow_black_boxes\]" \
     "Flattens the design to be timed and binds each leaf instance to a Liberty cell by name (the first library read wins), and returns its design token. The design needs a Schematic: read its Verilog netlist first. An instance whose design is a Liberty cell is a leaf, even if it has a stub Schematic; one whose design has a Schematic with instances is descended into; anything else is a black box (warning STA-LNK-003), whose pins get no timing arcs. Nets are merged across hierarchy and named after their highest-level segment. Reports unconnected inputs, nets with several drivers that aren't all three-state, nets with no driver and pins the cell doesn't have (STA-LNK-004...008), then a summary (STA-LNK-010). -top and -allow_black_boxes are saved with the design (StaAnalysis's top and link_allow_black_boxes): later timing commands relink by themselves when the netlist, libraries or these change. Docs: COMMANDS.md." \
     {
         {-top {type str required 0 description {The design to time (design:NAME); default: the current Layout's design, else the current Schematic's}}}
@@ -319,7 +319,7 @@ proc sta_read_sdc {args} {
 }
 register_command_help sta_read_sdc \
     "sta_read_sdc \[-help\] \[-mode mode\] \[-echo\] \[-continue_on_error\] file" \
-    "Reads an SDC file (or .sdc.gz) into a mode's constraints, making the mode (default: default) if it doesn't exist. The file runs in the mode's own Tcl interpreter, so variables, loops, procs and source work, and LE's own commands are untouched. The whole file is one undo step, and all or nothing: on an error, reported with its file and line, nothing it did is kept. The file can use Tcl and SDC's commands and options, nothing else: any other command is an error (STA-SDC-001). The design is linked first (sta_link), for object queries. Docs: COMMANDS.md." \
+    "Reads an SDC file (or .sdc.gz) into a mode's constraints, making the mode (default: default) if it doesn't exist. The file runs in the mode's own Tcl interpreter, so variables, loops, procs and source work, and LE's own commands are untouched. The whole file is one undo step, and all or nothing: on an error, reported with its file and line, nothing it did is kept. The file can use Tcl and SDC's commands and options, nothing else: any other command is an error (STA-SDC-001). The design is linked first (sta_bind), for object queries. Docs: COMMANDS.md." \
     {
         {<file> {type file required 1 description {The SDC file}}}
         {-mode {type str required 0 description {The mode to read into (default: default)}}}
@@ -395,37 +395,37 @@ register_command_help sta_write_sdc \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
-proc sta_set_active_scenarios {args} {
+proc sta_use_scenarios {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_set_active_scenarios \[-help\] scenarios - Sets which scenarios are timed"
+        return "sta_use_scenarios \[-help\] scenarios - Sets which scenarios are timed"
     }
     if {[llength $args] != 1} {
-        error "sta_set_active_scenarios: expected one list of scenarios"
+        error "sta_use_scenarios: expected one list of scenarios"
     }
-    sta::_check sta_set_active_scenarios [sta_set_active_scenarios_cmd [lindex $args 0]]
+    sta::_check sta_use_scenarios [sta_use_scenarios_cmd [lindex $args 0]]
     return ""
 }
-register_command_help sta_set_active_scenarios \
-    "sta_set_active_scenarios \[-help\] scenarios" \
+register_command_help sta_use_scenarios \
+    "sta_use_scenarios \[-help\] scenarios" \
     "Makes exactly the scenarios listed active (timed by sta_run) and the others inactive, as one undo step. With no scenario defined, makes the default one first. Docs: COMMANDS.md." \
     {
         {<scenarios> {type str required 1 description {A list of scenario names or sta_scenario tokens}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
-proc sta_report_scenarios {args} {
+proc sta_show_scenarios {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_report_scenarios \[-help\] - Prints the scenarios and corners"
+        return "sta_show_scenarios \[-help\] - Prints the scenarios and corners"
     }
     if {[llength $args] != 0} {
-        error "sta_report_scenarios: takes no arguments"
+        error "sta_show_scenarios: takes no arguments"
     }
-    sta::_check sta_report_scenarios [sta_report_scenarios_cmd]
+    sta::_check sta_show_scenarios [sta_show_scenarios_cmd]
     puts -nonewline [sta_last_result_cmd]
     return ""
 }
-register_command_help sta_report_scenarios \
-    "sta_report_scenarios \[-help\]" \
+register_command_help sta_show_scenarios \
+    "sta_show_scenarios \[-help\]" \
     "Prints each scenario (mode, corner, whether it is active, its analyses), then each corner's libraries, PVT and RC corners. Docs: COMMANDS.md." \
     {
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -656,9 +656,9 @@ register_command_help sta_audit \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
-proc sta_report_delay_calculation {args} {
+proc sta_explain_delay {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_report_delay_calculation \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\] - Prints how a cell or net arc's delay was worked out"
+        return "sta_explain_delay \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\] - Prints how a cell or net arc's delay was worked out"
     }
     set from ""
     set to ""
@@ -669,25 +669,25 @@ proc sta_report_delay_calculation {args} {
         switch -- $arg {
             -from - -to - -scenario {
                 if {$i + 1 >= [llength $args]} {
-                    error "sta_report_delay_calculation: $arg needs a value"
+                    error "sta_explain_delay: $arg needs a value"
                 }
                 set [string range $arg 1 end] [lindex $args [incr i]]
             }
             -min { set min 1 }
-            default { error "sta_report_delay_calculation: unexpected argument $arg" }
+            default { error "sta_explain_delay: unexpected argument $arg" }
         }
     }
     if {$from eq "" || $to eq ""} {
-        error "sta_report_delay_calculation: -from and -to are required"
+        error "sta_explain_delay: -from and -to are required"
     }
-    set status [sta_report_delay_calculation_cmd $from $to $scenario $min]
+    set status [sta_explain_delay_cmd $from $to $scenario $min]
     sta::_print_messages
-    sta::_check sta_report_delay_calculation $status
+    sta::_check sta_explain_delay $status
     puts -nonewline [sta_last_result_cmd]
     return ""
 }
-register_command_help sta_report_delay_calculation \
-    "sta_report_delay_calculation \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\]" \
+register_command_help sta_explain_delay \
+    "sta_explain_delay \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\]" \
     "Prints how the delay and transition of each arc from one pin to another were worked out: for a cell's arc, the load as a pi model, the effective capacitances, and the table lookups with the axis points around them; for a net's arc, from its driver to a load, the Elmore delay, the wire response, and with crosstalk what each neighbour does. Works out delays first if anything changed. Docs: COMMANDS.md." \
     {
         {-from {type str required 1 description {A cell's input pin, or a net's driver: a pin or port token, or its full name}}}
