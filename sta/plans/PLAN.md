@@ -2719,7 +2719,7 @@ Options: `-from/-rise_from/-fall_from`, `-through/-rise_through/-fall_through`
 
 - What the path is: start, end, clocks, check, slack, scenario, group, status.
 - The data path, whose total starts at zero: a row per cell, with the cell's and the wire's
-  delay in columns of their own. `-split_nets` gives each net a row.
+  delay and the fanout in columns of their own. `-split_nets` gives each net a row.
 - With `-with_clocks`, the start and the end clock path. Cells of both are marked `shared`.
 - The slack, as signed amounts that add up to it: the time between the clock edges, the data path,
   input and output delays, clock skew, the credit for the shared clock path, uncertainty and

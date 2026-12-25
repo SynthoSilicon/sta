@@ -356,6 +356,8 @@ namespace sta::report
                 const Index net = flat(v).net;
                 return net == netlist::none ? "" : n_.nets()[net].name;
             }
+            /// @brief Whether the pin drives a net: only then a point has a fanout and a load.
+            bool drives(VertexId v) const { return graph_.vertices()[v].drives && flat(v).net != netlist::none; }
             bool through_cell(const PathPoint &p) const { return p.edge != graph::none && graph_.edges()[p.edge].kind == graph::EdgeKind::cell; }
             const search::Clock &clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)]; }
             // "clk rise".
@@ -495,6 +497,7 @@ namespace sta::report
                     numbers("Slew");
                 if (s_.load)
                     numbers("Load");
+                numbers("Fanout");
                 numbers("Total");
                 out.push_back({.title = "Properties", .min_width = 20});
                 out.push_back({.title = "Reference"});
@@ -505,6 +508,7 @@ namespace sta::report
             struct Row
             {
                 std::optional<double> cell, wire, derate, crosstalk, slew, load;
+                std::optional<std::uint32_t> fanout;
                 double total;
                 std::string properties, reference, name;
             };
@@ -520,6 +524,7 @@ namespace sta::report
                     cells.push_back(r.slew ? value(*r.slew * transition_) : "");
                 if (s_.load)
                     cells.push_back(r.load ? number(*r.load / capacitance_, s_.digits) : "");
+                cells.push_back(r.fanout ? std::to_string(*r.fanout) : "");
                 cells.push_back(value(r.total));
                 cells.insert(cells.end(), {r.properties, r.reference, r.name});
                 table.row(std::move(cells));
@@ -536,12 +541,21 @@ namespace sta::report
                 double zero; // the arrival that Total starts from
                 std::size_t shared = 0; // cells up to this point are in both clock paths
 
-                static std::optional<double> load(const PathPoint &p) { return p.fanout ? std::optional(p.capacitance) : std::nullopt; }
+                // Of the net that the row's last pin drives.
+                std::optional<double> load(const PathPoint &p) const { return t.drives(p.vertex) ? std::optional(p.capacitance) : std::nullopt; }
+                // The same net's, for the row of points[i]: with -split_nets only if the
+                // net has no row, as after an ideal clock's source. It can be 0
+                // (set_port_fanout_number).
+                std::optional<std::uint32_t> fanout(const std::vector<PathPoint> &points, std::size_t i) const
+                {
+                    const bool net_row = printer.s_.split_nets && i + 1 < points.size() && !t.through_cell(points[i + 1]);
+                    return t.drives(points[i].vertex) && !net_row ? std::optional(points[i].fanout) : std::nullopt;
+                }
 
-                void pin(const PathPoint &p, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
+                void pin(const PathPoint &p, std::optional<std::uint32_t> fanout, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
                     printer.add(table, {.cell = cell, .wire = wire, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
-                                        .load = load(p), .total = p.arrival - zero,
+                                        .load = load(p), .fanout = fanout, .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
 
@@ -561,14 +575,14 @@ namespace sta::report
                             if (first_printed)
                                 continue;
                             if (!enters || some(drive))
-                                pin(p, some(drive) ? std::optional(drive) : std::nullopt, std::nullopt);
+                                pin(p, fanout(points, i), some(drive) ? std::optional(drive) : std::nullopt, std::nullopt);
                             else if (!split)
                                 wire = crosstalk = 0;
                         }
                         else if (t.through_cell(p))
                         {
                             printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
-                                                .total = p.arrival - zero,
+                                                .fanout = fanout(points, i), .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : ""), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
                             wire.reset();
@@ -580,11 +594,11 @@ namespace sta::report
                             const double delay = p.incr - p.network_latency;
                             if (split)
                                 printer.add(table, {.wire = delay, .derate = p.derate, .crosstalk = p.crosstalk, .slew = p.slew,
-                                                    .total = p.arrival - p.network_latency - zero,
-                                                    .properties = std::format("{}, fanout {}{}", edge_name(p.rf), points[i - 1].fanout, p.rc ? ", RC" : ""),
+                                                    .fanout = points[i - 1].fanout, .total = p.arrival - p.network_latency - zero,
+                                                    .properties = std::string(edge_name(p.rf)) + (p.rc ? ", RC" : ""),
                                                     .name = t.net(points[i - 1].vertex)});
                             if (!enters || ideal)
-                                pin(p, std::nullopt, split ? std::nullopt : std::optional(delay), ideal ? printer.ideal_latency(p.network_latency) : "");
+                                pin(p, fanout(points, i), std::nullopt, split ? std::nullopt : std::optional(delay), ideal ? printer.ideal_latency(p.network_latency) : "");
                             else if (!split)
                             {
                                 wire = delay;
@@ -644,19 +658,20 @@ namespace sta::report
                 const Rows rows{*this, table, t, 0, shared};
                 PathPoint source = way.points.front();
                 const double drive = source.arrival - source.network_latency - way.latency;
+                const std::optional<std::uint32_t> fanout = rows.fanout(way.points, 0);
                 source.arrival = way.latency;
-                add(table, {.slew = source.slew, .load = Rows::load(source), .total = way.latency, .properties = std::string(edge_name(source.rf)) + ", source latency",
-                            .reference = t.reference(source.vertex), .name = t.name(source.vertex)});
+                add(table, {.slew = source.slew, .load = rows.load(source), .fanout = fanout, .total = way.latency,
+                            .properties = std::string(edge_name(source.rf)) + ", source latency", .reference = t.reference(source.vertex), .name = t.name(source.vertex)});
                 if (some(drive))
                 {
                     source.arrival += drive;
-                    rows.pin(source, drive, std::nullopt, ", port drive");
+                    rows.pin(source, fanout, drive, std::nullopt, ", port drive");
                 }
                 if (some(source.network_latency))
-                    rows.pin(way.points.front(), std::nullopt, std::nullopt, ideal_latency(source.network_latency));
+                    rows.pin(way.points.front(), fanout, std::nullopt, std::nullopt, ideal_latency(source.network_latency));
                 rows.walk(way.points, true);
                 if (way.ideal)
-                    rows.pin(*way.ideal, std::nullopt, std::nullopt, ideal_latency(way.ideal->incr));
+                    rows.pin(*way.ideal, rows.fanout({*way.ideal}, 0), std::nullopt, std::nullopt, ideal_latency(way.ideal->incr));
             }
 
             // The time between the two clock edges.

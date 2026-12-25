@@ -781,7 +781,7 @@ scenario with no paths to show says so.
 
 ```
 Path 0
-============================================================
+====================================================================
 Start:    r1/CK
 End:      r3/D
 Clocks:   clk rise to clk rise
@@ -790,38 +790,38 @@ Slack:    0.705 ns
 Scenario: default
 Group:    mine
 Status:   pass
-============================================================
+====================================================================
 
 Data path
-============================================================
-Cell    Wire    Total   Properties            Reference  Pin
-============================================================
-0.105   0.000   0.105   rise                  DFFR_X1    r1/CK -> Q
-0.048   0.000   0.153   fall                  NAND2_X1   g1/A -> Z
-0.063   0.000   0.216   rise                  AOI21_X1   g2/A1 -> Z
-        0.000   0.216   rise                  DFFR_X1    r3/D
-============================================================
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+0.105   0.000   2       0.105   rise                  DFFR_X1    r1/CK -> Q
+0.048   0.000   1       0.153   fall                  NAND2_X1   g1/A -> Z
+0.063   0.000   1       0.216   rise                  AOI21_X1   g2/A1 -> Z
+        0.000           0.216   rise                  DFFR_X1    r3/D
+====================================================================
 
 Start clock path
-============================================================
-Cell    Wire    Total   Properties            Reference  Pin
-============================================================
-                0.050   rise, source latency             clk
-0.050   0.000   0.100   rise, shared          CKBUF_X1   ckb/A -> Z
-        0.000   0.100   rise                  DFFR_X1    r1/CK
-============================================================
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.050   0.000   3       0.100   rise, shared          CKBUF_X1   ckb/A -> Z
+        0.000           0.100   rise                  DFFR_X1    r1/CK
+====================================================================
 
 End clock path
-============================================================
-Cell    Wire    Total   Properties            Reference  Pin
-============================================================
-                0.030   rise, source latency             clk
-0.050   0.000   0.080   rise, shared          CKBUF_X1   ckb/A -> Z
-        0.000   0.080   rise                  DFFR_X1    r3/CK
-============================================================
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.050   0.000   3       0.080   rise, shared          CKBUF_X1   ckb/A -> Z
+        0.000           0.080   rise                  DFFR_X1    r3/CK
+====================================================================
 
 Slack
-============================================================
+====================================================================
    1.000   one period of clk
   -0.216   data path
   -0.020   clock skew: 0.080 at end, 0.100 at start
@@ -829,7 +829,7 @@ Slack
   -0.020   clock uncertainty
   -0.059   setup time of end
    0.705   slack
-============================================================
+====================================================================
 ```
 
 This one is from `sta_paths -in_group mine -with_clocks`. Paths are numbered from 0 through the
@@ -839,8 +839,9 @@ whole report.
   edges. `Status` is `pass` for a slack of zero or more. A failure too small for the digits
   shown says so.
 - **Data path**: a row for each cell, from its input to its output pin, and one for the pin at the
-  end. `Cell` is the cell's delay, and `Wire` that of the net before it. `Total` adds them up
-  from zero at the start. A start at a port has a row too, with the port's drive
+  end. `Cell` is the cell's delay, and `Wire` that of the net before it. `Fanout` is how many pins
+  the net after the cell goes to; an output port counts as its `set_port_fanout_number`, else 1.
+  `Total` adds the delays up from zero at the start. A start at a port has a row too, with the port's drive
   (`set_drive`, `set_driving_cell`) under `Cell`. `Properties` has the transition at the row's
   last pin, and `Reference` the cell's name in its library.
 - **Start clock path** and **End clock path**: the clocks' ways to the start and to the check, from
@@ -864,8 +865,8 @@ whole report.
 |---|---|
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
-| `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire`. |
-| `-columns` | More columns before `Total`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
+| `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire` or `Fanout`. A net without a row, as after an ideal clock's source, has its fanout on its driver's row. |
+| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_significant_digits`. |
 

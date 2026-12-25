@@ -505,7 +505,7 @@ TEST(ReportPaths, WireResistance)
     ASSERT_GT(rows.size(), 2u);
     const Printed::Row &net = rows[rows.size() - 2];
     EXPECT_EQ(net.cells.at("Pin/Net"), "n2");
-    EXPECT_TRUE(net.cells.at("Properties").ends_with(", fanout 1, RC")) << net.cells.at("Properties");
+    EXPECT_TRUE(net.cells.at("Properties").ends_with(", RC")) << net.cells.at("Properties");
     EXPECT_EQ(net.at("Wire"), end.at("Wire"));
     EXPECT_EQ(rows.back().cells.at("Wire"), "");
 
@@ -521,6 +521,70 @@ TEST(ReportPaths, WireResistance)
     EXPECT_NEAR(end.at("Slew") * ns, delays->slew(to, late, rf) * 0.8, 1e-18); // 10 to 90 %
     EXPECT_EQ(net.at("Slew"), end.at("Slew"));
     EXPECT_GT(delays->slew(to, late, rf), delays->slew(from, late, rf));
+}
+
+// How many pins each row's last pin drives, whatever the columns; with the nets on
+// rows of their own it is there instead.
+TEST(ReportPaths, Fanout)
+{
+    Reports f("reg2reg");
+    constrain_reg2reg(f);
+    using Fanouts = std::vector<std::pair<std::string, std::string>>; // of the rows with one, by pin
+    const auto fanouts = [&](std::vector<std::string> args, const char *table)
+    {
+        args.insert(args.end(), {"-with_clocks", "-from", "r1/CK", "-through", "g1/A", "-to", "r3/D"});
+        const auto paths = parse(f.report(args));
+        EXPECT_EQ(paths.size(), 1u);
+        Fanouts out;
+        for (const Printed::Row &row : paths.at(0).tables.at(table))
+        {
+            EXPECT_EQ(row.cells.at("Properties").find("fanout"), std::string::npos);
+            if (const std::string &fanout = row.cells.at("Fanout"); !fanout.empty())
+                out.emplace_back(row.cells.contains("Pin") ? row.cells.at("Pin") : row.cells.at("Pin/Net"), fanout);
+        }
+        return out;
+    };
+    for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{
+             {}, {"-columns", "slew load crosstalk"}, {"-digits", "0"}})
+    {
+        EXPECT_EQ(fanouts(args, "Data path"), (Fanouts{{"r1/CK -> Q", "2"}, {"g1/A -> Z", "1"}, {"g2/A1 -> Z", "1"}}));
+        EXPECT_EQ(fanouts(args, "Start clock path"), (Fanouts{{"clk", "1"}, {"ckb/A -> Z", "3"}}));
+    }
+    // -columns derate splits the nets too.
+    for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{{"-split_nets"}, {"-columns", "slew load derate crosstalk"}})
+    {
+        EXPECT_EQ(fanouts(args, "Data path"), (Fanouts{{"q1", "2"}, {"n1", "1"}, {"n2", "1"}}));
+        EXPECT_EQ(fanouts(args, "Start clock path"), (Fanouts{{"clk", "1"}, {"ck1", "3"}}));
+        // The net's row, not that of the port of the same name.
+        const auto &rows = parse(f.report([&] { auto a = args; a.insert(a.end(), {"-with_clocks", "-to", "r3/D"}); return a; }())).at(0).tables.at("End clock path");
+        EXPECT_EQ(rows.at(0).cells.at("Fanout"), "");
+        EXPECT_EQ(rows.at(1).cells.at("Fanout"), "1");
+    }
+    // An ideal clock's net has no row: its source's has the fanout either way.
+    STA_DELETE(f, propagated_clock, propagated_clocks, all_objects);
+    for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{{}, {"-split_nets"}})
+        EXPECT_EQ(fanouts(args, "End clock path"), (Fanouts{{"clk", "1"}}));
+}
+
+// An output port counts as its set_port_fanout_number. With 0 the fanout and the
+// driver's load are still shown.
+TEST(ReportPaths, FanoutOfPorts)
+{
+    Reports f("reg2reg");
+    constrain_reg2reg(f);
+    const auto driver = [&] { return parse(f.report({"-to", "out", "-columns", "load"})).at(0).tables.at("Data path").at(0); };
+    const std::string load = driver().cells.at("Load");
+    EXPECT_EQ(driver().cells.at("Fanout"), "1");
+    EXPECT_FALSE(load.empty());
+    for (const char *number : {"5", "0"})
+    {
+        f.sdc({std::format("set_port_fanout_number {} [get_ports out]", number).c_str()});
+        EXPECT_EQ(driver().cells.at("Fanout"), number);
+        EXPECT_EQ(driver().cells.at("Load"), load);
+        const auto split = parse(f.report({"-to", "out", "-split_nets"})).at(0).tables.at("Data path");
+        EXPECT_EQ(split.at(0).cells.at("Fanout"), "");
+        EXPECT_EQ(split.at(1).cells.at("Fanout"), number);
+    }
 }
 
 // A delay is shown with its derate in it, which is on the same row.
