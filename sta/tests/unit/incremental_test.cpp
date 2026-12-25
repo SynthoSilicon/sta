@@ -1032,6 +1032,64 @@ TEST(Incremental, RecoversFromAnError)
     f.same_as_new();
 }
 
+// Constraints replaced on some of their objects, and increments added there.
+TEST(Incremental, PartlyReplacedConstraints)
+{
+    // Each port and cell is on the only path to an endpoint.
+    Edited f("parts", R"(
+module parts (clk, d0, d1, d2, y0, y1);
+  input clk, d0, d1, d2;
+  output y0, y1;
+  wire k, div, divn, n1, n2, n3, m1, m2, m3, q1, q2, q3;
+  CKBUF_X1 c0 (.A(clk), .Z(k));
+  DFF_X1 rd (.D(divn), .CK(k), .Q(div));
+  INV_X1 cd (.A(div), .Z(divn));
+  BUF_X1 g1 (.A(d0), .Z(n1));
+  BUF_X1 g2 (.A(d1), .Z(n2));
+  BUF_X1 g3 (.A(d2), .Z(n3));
+  INV_X1 h1 (.A(n1), .Z(m1));
+  INV_X1 h2 (.A(n2), .Z(m2));
+  INV_X1 h3 (.A(n3), .Z(m3));
+  DFF_X1 r1 (.D(m1), .CK(k), .Q(q1));
+  DFF_X1 r2 (.D(m2), .CK(k), .Q(q2));
+  DFF_X1 r3 (.D(m3), .CK(k), .Q(q3));
+  BUF_X1 o0 (.A(q1), .Z(y0));
+  BUF_X1 o1 (.A(q2), .Z(y1));
+endmodule
+)");
+    constrain(f);
+    f.sdc({"set_timing_derate -late -increment 0.02 [get_cells {g1 g2 g3 o0 o1}]", "set_ideal_network -no_propagate [get_ports {d1 d2}]"});
+    f.same_as_new();
+    ASSERT_FALSE(HasFatalFailure());
+    const auto look = [&]
+    {
+        std::vector<double> out;
+        for (const EndpointSlack &e : f.slacks().endpoints())
+            out.push_back(e.slack);
+        return out;
+    };
+    std::vector<std::vector<double>> seen{look()};
+    for (const char *command : {"set_output_delay 0.4 -clock clk [get_ports y0]", "set_output_delay -max 0.2 -clock clk [get_ports y1]",
+                                "set_output_delay 0.3 -clock half -add_delay [get_ports y0]", "set_input_delay 0.3 -clock clk [get_ports d1]",
+                                "set_input_delay -min 0.05 -clock clk [get_ports {d0 d1}]", "set_timing_derate -late -increment 0.2 [get_cells {o0 g2}]",
+                                "set_timing_derate -late -increment 0.2 [get_cells {o0 g2}]", "set_ideal_network [get_ports d1]"})
+    {
+        SCOPED_TRACE(command);
+        f.sdc({command});
+        f.same_as_new();
+        ASSERT_FALSE(HasFatalFailure());
+        seen.push_back(look());
+        EXPECT_NE(seen.back(), seen[seen.size() - 2]);
+    }
+    for (seen.pop_back(); !seen.empty(); seen.pop_back())
+    {
+        ASSERT_TRUE(f.session.write().undo());
+        f.same_as_new();
+        ASSERT_FALSE(HasFatalFailure());
+        EXPECT_EQ(look(), seen.back());
+    }
+}
+
 // Each scenario follows the edits on its own, however long it wasn't asked for.
 TEST(Incremental, TwoScenarios)
 {
