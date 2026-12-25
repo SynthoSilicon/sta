@@ -439,10 +439,10 @@ TEST(Netlist, EngineFollowsSwappedCells)
     EXPECT_EQ(cell("u_out"), "INV_X4");
     EXPECT_EQ(cell("u_mid1/u_leaf/u_inv"), "INV_X1");
     EXPECT_EQ(before->leaves[netlist->find_instance("u_out")].cell->name, "INV_X1") << "what was given out stays";
-    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
     EXPECT_TRUE(kept());
     EXPECT_EQ(cell("u_out"), "INV_X1");
-    ASSERT_TRUE(f.session.write().redo());
+    ASSERT_TRUE(*f.session.write().redo());
     EXPECT_TRUE(kept());
     EXPECT_EQ(cell("u_out"), "INV_X4");
     // In a block used twice.
@@ -782,9 +782,9 @@ TEST(Netlist, FollowsEdits)
     for (int i = 0; i < 4; ++i)
         EXPECT_TRUE(f.redo()) << i;
     // Two undone and others added before anyone looks.
-    ASSERT_TRUE(f.session.write().undo());
-    ASSERT_TRUE(f.session.write().undo());
-    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
     EXPECT_TRUE(f.edit([&](auto &view) { f.buffer(view, "b2", "r", {{"f1", "D"}}); }));
     // Its supply is connected too, and its pin made later.
     EXPECT_TRUE(f.edit([&](auto &view) { f.add(view, "b3", "INV_X1", {{"A", "q"}, {"VDD", "VDD"}}); }));
@@ -853,11 +853,11 @@ TEST(Netlist, FollowsRandomEdits)
                 const std::size_t kind = pick(12);
                 if (kind >= 8)
                 {
-                    if (kind == 11 || !f.session.write().undo())
+                    if (kind == 11 || !*f.session.write().undo())
                         (void)f.session.write().redo();
                     // But not the design's own making.
                     else if (!f.session.read().root().get_net_by_name(f.schematic, "VDD").valid())
-                        ASSERT_TRUE(f.session.write().redo());
+                        ASSERT_TRUE(*f.session.write().redo());
                     continue;
                 }
                 le::ext::WriteView view = f.session.write("random");

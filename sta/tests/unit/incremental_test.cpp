@@ -638,9 +638,9 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         {
             SCOPED_TRACE(std::format("step {}", step));
             const auto what = random() % 10;
-            if (what < 2 && f.session.write().undo())
+            if (what < 2 && *f.session.write().undo())
                 ++undone;
-            else if (what == 2 && undone && f.session.write().redo())
+            else if (what == 2 && undone && *f.session.write().redo())
                 --undone;
             else
             {
@@ -759,12 +759,12 @@ TEST(Incremental, FollowsEachDependency)
         const std::vector<double> changed = see();
         EXPECT_FALSE(changed == base);
         f.same_as_new();
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         EXPECT_TRUE(see() == base);
         f.same_as_new();
-        ASSERT_TRUE(f.session.write().redo());
+        ASSERT_TRUE(*f.session.write().redo());
         EXPECT_TRUE(see() == changed);
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         EXPECT_TRUE(see() == base);
     };
     const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
@@ -814,6 +814,136 @@ TEST(Incremental, FollowsEachDependency)
                 le::ext::WriteView view = f.session.write("cut");
                 ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "g2_4")));
             });
+    const auto connect = [&](const char *instance, const char *pin, const char *net)
+    {
+        return [&f, instance, pin, net]
+        {
+            le::ext::WriteView view = f.session.write("connect");
+            f.connect(view, instance, pin, net);
+        };
+    };
+    follows("a data pin's net", connect("g1_3", "B", "a3_1"));
+    follows("a data pin left open", connect("g1_3", "A", ""));
+    follows("a register's data", connect("e1", "D", "a2_2"));
+    follows("a register's clock", connect("s2", "CK", "clk"));
+    follows("a register without a clock", connect("s2", "CK", ""));
+    follows("a clock buffer's net", connect("c1", "A", "clk"));
+    follows("a pin that closes a loop", connect("g1_1", "B", "a1_4"));
+    follows("an output left open", connect("g1_1", "Z", ""));
+    follows("a second driver", connect("g1_1", "Z", "a2_2"));
+    follows("the net of an output port", connect("o0", "A", "q2"));
+    follows("a buffer in a data net",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("buffer");
+                f.buffer(view, "b1", "a1_2", {{"g1_2", "A"}});
+            });
+    follows("a buffer in a clock net",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("buffer");
+                f.buffer(view, "b1", "k0", {{"s1", "CK"}, {"s3", "CK"}}, "CKBUF_X1");
+            });
+    follows("a load more",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("buffer");
+                f.buffer(view, "b1", "a1_2", {});
+            });
+    follows("a register more",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("register");
+                f.add(view, "r1", "DFF_X1", {{"D", "a1_4"}, {"CK", "k0"}});
+            });
+}
+
+// Constraints and RC that name what an edit to the connections added, or took
+// other pins from, count from then on, and no more once it is gone.
+TEST(Incremental, SettingsOnWhatWasAdded)
+{
+    Edited f("added", rows("added", 4), sizes());
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.option("crpr_refine_threshold", "9");
+    f.wire("a1_2", 500, 8 * ff);
+    f.wire("a2_2", 400, 6 * ff);
+    const auto see = [&]
+    {
+        f.same_as_new();
+        std::vector<double> out;
+        const le::ext::ReadView view = f.session.read();
+        if (const auto s = f.engine->slacks(view, f.scenario))
+            for (const EndpointSlack &e : (*s)->endpoints())
+                out.push_back(e.slack);
+        return out;
+    };
+    const auto plain = see();
+    ASSERT_FALSE(plain.empty());
+    const auto connect = [&](const char *instance, const char *pin, const char *net)
+    {
+        le::ext::WriteView view = f.session.write("connect");
+        f.connect(view, instance, pin, net);
+    };
+    // The RC of a net that lost a pin, and of one with a pin it has no node for,
+    // which can't be timed; then with the pin back where the RC knows it.
+    connect("g1_2", "A", "a2_2");
+    EXPECT_TRUE(see().empty());
+    connect("g1_2", "A", "a3_2");
+    const auto elsewhere = see();
+    EXPECT_FALSE(elsewhere.empty() || elsewhere == plain);
+    connect("g1_2", "A", "a1_2");
+    EXPECT_TRUE(see() == plain);
+
+    {
+        le::ext::WriteView view = f.session.write("buffer");
+        f.buffer(view, "b1", "a1_3", {{"g1_3", "A"}});
+    }
+    f.relink();
+    const auto buffered = see();
+    EXPECT_FALSE(buffered == plain);
+    int steps = 0;
+    auto last = buffered;
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        ++steps;
+        const auto changed = see();
+        EXPECT_FALSE(changed.empty() || changed == last);
+        ASSERT_TRUE(*f.session.write().undo());
+        EXPECT_TRUE(see() == last);
+        ASSERT_TRUE(*f.session.write().redo());
+        EXPECT_TRUE(see() == changed);
+        last = changed;
+    };
+    const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
+    follows("RC on the new net", [&] { f.wire("b1_z", 300, 9 * ff); });
+    follows("the new cell's size", [&] { f.swap("b1", "BUF_X2"); });
+    follows("a derate on the new cell", sdc("set_timing_derate -late 1.4 [get_cells b1]"));
+    follows("a load on the new net", sdc("set_load 0.03 [get_nets b1_z]"));
+    follows("an exception through it", sdc("set_multicycle_path 2 -through [get_pins b1/Z]"));
+    follows("the new cell disabled", sdc("set_disable_timing [get_cells b1]"));
+    // All of it goes with the cell, and comes back with it.
+    const auto all = last;
+    for (int i = 0; i < steps; ++i)
+        ASSERT_TRUE(*f.session.write().undo());
+    EXPECT_TRUE(see() == buffered);
+    ASSERT_TRUE(*f.session.write().undo());
+    EXPECT_TRUE(see() == plain);
+    for (int i = 0; i <= steps; ++i)
+    {
+        ASSERT_TRUE(*f.session.write().redo());
+        see();
+    }
+    EXPECT_FALSE(*f.session.write().redo());
+    EXPECT_TRUE(see() == all);
+    {
+        le::ext::WriteView view = f.session.write("take out");
+        f.connect(view, "g1_3", "A", "a1_3");
+        ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "b1")));
+    }
+    EXPECT_FALSE(see() == all);
 }
 
 // What needs other constraints to count: an ideal clock's transition, an ideal
@@ -858,12 +988,12 @@ TEST(Incremental, FollowsWhatOtherConstraintsMakeCount)
         const std::vector<double> changed = see();
         EXPECT_FALSE(changed == base);
         f.same_as_new();
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         EXPECT_TRUE(see() == base);
         f.same_as_new();
-        ASSERT_TRUE(f.session.write().redo());
+        ASSERT_TRUE(*f.session.write().redo());
         EXPECT_TRUE(see() == changed);
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         EXPECT_TRUE(see() == base);
     }
 }
@@ -885,7 +1015,7 @@ TEST(Incremental, FollowsTheExtrapolationWarning)
     EXPECT_GT(some, 0u);
     f.option("table_extrapolation_warn", "50");
     EXPECT_EQ(beyond(), 0u);
-    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
     EXPECT_EQ(beyond(), some);
 }
 
@@ -955,13 +1085,64 @@ TEST(Incremental, AResizeWorksOutItsConeOnly)
     f.same_as_new();
     EXPECT_FALSE(f.worked().delays_full);
     f.swap("g9_3", "NAND2_X4");
-    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
     f.same_as_new();
     EXPECT_EQ(f.worked().delays, 0u);
     // One with another function is linked again.
     f.swap("g8_3", "NOR2_X4");
     f.same_as_new();
     EXPECT_NE(graph(), before);
+}
+
+// So do edits to the connections, which patch the graph.
+TEST(Incremental, AReconnectWorksOutItsConeOnly)
+{
+    for (const bool crosstalk : {false, true})
+    {
+        SCOPED_TRACE(crosstalk);
+        const std::string design = crosstalk ? "reconnect_si" : "reconnect";
+        Edited f(design, rows(design, 40), sizes());
+        constrain_rows(f);
+        if (crosstalk)
+        {
+            for (int i = 0; i < 40; ++i)
+                f.wire(std::format("a{}_1", i), 200, 5 * ff, i ? 3 * ff : 0, std::format("a{}_1", i - 1));
+            f.option("crosstalk", "1");
+        }
+        f.same_as_new();
+        const auto edit = [&](const char *what, const std::function<void(le::ext::WriteView &)> &change)
+        {
+            SCOPED_TRACE(what);
+            {
+                le::ext::WriteView view = f.session.write("edit");
+                change(view);
+            }
+            const auto check = [&]
+            {
+                f.same_as_new();
+                const auto w = f.worked();
+                EXPECT_FALSE(w.delays_full || w.clocks_full || w.arrivals_full || w.slacks_full);
+                EXPECT_GT(w.delays, 0u);
+                EXPECT_LT(w.delays, 80u);
+                EXPECT_LT(w.arrivals, 80u);
+            };
+            check();
+            ASSERT_TRUE(*f.session.write().undo());
+            check();
+            ASSERT_TRUE(*f.session.write().redo());
+            check();
+        };
+        edit("buffer", [&](auto &view) { f.buffer(view, "b1", "a5_2", {{"g5_2", "A"}}); });
+        edit("reconnect", [&](auto &view) { f.connect(view, "g7_3", "B", "a8_2"); });
+        edit("another buffer", [&](auto &view) { f.buffer(view, "b2", "a9_4", {{"g9_4", "A"}}); });
+        edit("taken out",
+             [&](le::ext::WriteView &view)
+             {
+                 f.connect(view, "g9_4", "A", "a9_4");
+                 ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "b2")));
+             });
+        edit("a register's data", [&](auto &view) { f.connect(view, "e11", "D", "a12_4"); });
+    }
 }
 
 // What is set by library cell goes by the cells the instances have now.
@@ -986,15 +1167,15 @@ TEST(Incremental, LibraryCellSettingsFollowAResize)
         const char *const cell = std::string_view(command).contains("DFF") ? "DFF_X4" : "NAND2_X4";
         f.swap(name, cell);
         const auto plain = worst();
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         f.sdc({command});
         f.same_as_new();
         f.swap(name, cell);
         f.same_as_new();
         EXPECT_FALSE(worst() == plain) << "the setting counts for the new cell";
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         f.same_as_new();
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         f.same_as_new();
     }
 }
@@ -1150,8 +1331,8 @@ TEST(Incremental, RecoversFromAnError)
         EXPECT_FALSE(f.engine->slacks(view, f.scenario));
     }
     f.wire("a2_2", 200, 6 * ff);
-    ASSERT_TRUE(f.session.write().undo());
-    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
     f.same_as_new();
     f.wire("a2_2", 200, 6 * ff);
     f.same_as_new();
@@ -1296,11 +1477,11 @@ TEST(Incremental, FollowsCrosstalkOptions)
         f.option(name, "1");
         const std::vector<double> changed = see();
         EXPECT_NE(changed, base);
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         EXPECT_EQ(see(), base);
-        ASSERT_TRUE(f.session.write().redo());
+        ASSERT_TRUE(*f.session.write().redo());
         EXPECT_EQ(see(), changed);
-        ASSERT_TRUE(f.session.write().undo());
+        ASSERT_TRUE(*f.session.write().undo());
         EXPECT_EQ(see(), base);
     }
 }
