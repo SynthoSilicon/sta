@@ -1,5 +1,5 @@
 #pragma once
-// The neighbours the user says don't disturb a net (StaSiExclusion, plan
+// The neighbours the user says don't disturb a net (StaCrosstalkIgnore, plan
 // §5.10.1).
 
 #include "netlist/flat_netlist.hpp"
@@ -13,7 +13,7 @@
 
 namespace sta::si
 {
-    /// @brief One scenario's StaSiExclusion objects, on a linked netlist. Keeps
+    /// @brief One scenario's StaCrosstalkIgnore objects, on a linked netlist. Keeps
     /// neither; safe to share between threads.
     class Exclusions
     {

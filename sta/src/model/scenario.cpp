@@ -199,7 +199,7 @@ namespace sta::model
             const auto *mode = root.get_sta_mode(d.mode);
             const auto *corner = root.get_sta_corner(d.corner);
             std::string list;
-            for (const auto &[on, name] : {std::pair{d.setup, "setup"}, {d.hold, "hold"}, {d.drv, "drv"}, {d.si, "si"}, {d.noise, "noise"}})
+            for (const auto &[on, name] : {std::pair{d.setup, "setup"}, {d.hold, "hold"}, {d.drv, "drv"}, {d.crosstalk, "crosstalk"}, {d.noise, "noise"}})
                 if (on)
                     list += (list.empty() ? "" : " ") + std::string(name);
             out += std::format("{:<16} {:<12} {:<12} {:<6} {}\n", d.name, mode ? mode->name : "?", corner ? corner->name : "?", d.active ? "yes" : "no",
@@ -242,10 +242,10 @@ namespace sta::model
             return std::nullopt;
         }
 
-        std::optional<std::string> check_exclusion(const le::StaSiExclusionData &d)
+        std::optional<std::string> check_exclusion(const le::StaCrosstalkIgnoreData &d)
         {
-            if (d.victims.empty() || d.aggressors.empty())
-                return message("STA-SCN-012", "a crosstalk exclusion needs at least one victim and one aggressor net");
+            if (d.nets.empty() || d.neighbours.empty())
+                return message("STA-SCN-012", "a crosstalk exclusion needs at least one net and one neighbour");
             return std::nullopt;
         }
 
@@ -298,12 +298,12 @@ namespace sta::model
                     return message("STA-SCN-002", std::format("supply {}: the voltage can't be negative", d.name));
                 return std::nullopt;
             });
-        registry.add_create_check<le::StaSiExclusionData>([](const le::Root &, const le::StaSiExclusionData &d) { return check_exclusion(d); });
-        registry.add_update_check<le::StaSiExclusionData, le::StaSiExclusionChanges>(
-            [](const le::Root &, const le::StaSiExclusionData &d, const le::StaSiExclusionChanges &x) {
-                le::StaSiExclusionData n = d;
-                set(n.victims, x.victims);
-                set(n.aggressors, x.aggressors);
+        registry.add_create_check<le::StaCrosstalkIgnoreData>([](const le::Root &, const le::StaCrosstalkIgnoreData &d) { return check_exclusion(d); });
+        registry.add_update_check<le::StaCrosstalkIgnoreData, le::StaCrosstalkIgnoreChanges>(
+            [](const le::Root &, const le::StaCrosstalkIgnoreData &d, const le::StaCrosstalkIgnoreChanges &x) {
+                le::StaCrosstalkIgnoreData n = d;
+                set(n.nets, x.nets);
+                set(n.neighbours, x.neighbours);
                 return check_exclusion(n);
             });
         // A mode or corner a scenario uses stays.

@@ -21,5 +21,5 @@ missing: never take that for an ideal driver, which has no noise.
 included; `parasitics::Topology` shorts its 0-ohm resistors first.
 
 `select_aggressors()` (`aggressors.hpp`) picks a net's neighbours, `Windows` (`windows.hpp`) says when they may
-switch with it, `Exclusions` (`exclusions.hpp`) holds the scenario's `StaSiExclusion` objects, and
+switch with it, `Exclusions` (`exclusions.hpp`) holds the scenario's `StaCrosstalkIgnore` objects, and
 `crosstalk_delta()` (`delta.hpp`) lines the noise up.

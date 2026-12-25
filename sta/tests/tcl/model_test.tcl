@@ -27,10 +27,10 @@ proc expect_error {what pattern script} {
 # No StaAnalysis until the first sta_set_option (plan §4.4).
 expect "no analysis object yet" [get_sta_analyses] ""
 
-expect "sta_set_option returns nothing" [sta_set_option si_enabled true] ""
+expect "sta_set_option returns nothing" [sta_set_option crosstalk true] ""
 expect "the first set makes sta_analysis:sta" [get_sta_analyses] "sta_analysis:sta"
-expect "si_enabled round-trips" [string is true [get_properties sta_analysis:sta .si_enabled]] 1
-expect "untouched options keep their defaults" [get_properties sta_analysis:sta .si_max_iterations] 2
+expect "crosstalk round-trips" [string is true [get_properties sta_analysis:sta .crosstalk]] 1
+expect "untouched options keep their defaults" [get_properties sta_analysis:sta .crosstalk_passes] 2
 
 sta_set_option crpr_mode ANY
 expect "a choice is stored" [string tolower [get_properties sta_analysis:sta .crpr_mode]] "any"
@@ -42,22 +42,22 @@ sta_set_option crpr_refine_threshold 0.5
 expect_number "a time reads in user units" [get_properties sta_analysis:sta .crpr_refine_threshold] 0.5
 
 # undo reverts one sta_set_option at a time.
-sta_set_option si_max_iterations 5
-expect "set" [get_properties sta_analysis:sta .si_max_iterations] 5
+sta_set_option crosstalk_passes 5
+expect "set" [get_properties sta_analysis:sta .crosstalk_passes] 5
 undo
-expect "undo reverts sta_set_option" [get_properties sta_analysis:sta .si_max_iterations] 2
+expect "undo reverts sta_set_option" [get_properties sta_analysis:sta .crosstalk_passes] 2
 
 # Errors carry their message ids, and change nothing.
-expect_error "unknown option" "*STA-API-004*" {sta_set_option si_enable true}
-expect_error "bad switch" "*STA-API-005*" {sta_set_option si_enabled maybe}
-expect_error "out of range" "*STA-API-005*" {sta_set_option si_min_coupling_ratio 1.5}
-expect_error "missing value" "*expected an option and its value*" {sta_set_option si_enabled}
-expect_number "a refused set changes nothing" [get_properties sta_analysis:sta .si_min_coupling_ratio] 0.03
+expect_error "unknown option" "*STA-API-004*" {sta_set_option crosstalks true}
+expect_error "bad switch" "*STA-API-005*" {sta_set_option crosstalk maybe}
+expect_error "out of range" "*STA-API-005*" {sta_set_option crosstalk_min_share 1.5}
+expect_error "missing value" "*expected an option and its value*" {sta_set_option crosstalk}
+expect_number "a refused set changes nothing" [get_properties sta_analysis:sta .crosstalk_min_share] 0.03
 
 # LE's generated update is checked the same way.
-expect_error "update_sta_analysis is checked" "*STA-API-005*" {update_sta_analysis sta_analysis:sta -si_min_coupling_ratio 2}
-update_sta_analysis sta_analysis:sta -si_max_aggressors 4
-expect "update_sta_analysis edits an option" [get_properties sta_analysis:sta .si_max_aggressors] 4
+expect_error "update_sta_analysis is checked" "*STA-API-005*" {update_sta_analysis sta_analysis:sta -crosstalk_min_share 2}
+update_sta_analysis sta_analysis:sta -crosstalk_max_neighbours 4
+expect "update_sta_analysis edits an option" [get_properties sta_analysis:sta .crosstalk_max_neighbours] 4
 if {[info commands create_sta_analysis] ne ""} {
     error "create_sta_analysis exists: StaAnalysis is made only by sta_set_option"
 }
@@ -65,7 +65,7 @@ if {[info commands create_sta_analysis] ne ""} {
 # Deleting it puts every option back to its default.
 delete_sta_analysis sta_analysis:sta
 expect "deleted" [get_sta_analyses] ""
-sta_set_option si_enabled false
+sta_set_option crosstalk false
 expect_number "a new object starts from the defaults" [get_properties sta_analysis:sta .pocv_sigma] 3.0
 
 if {![string match "*sta_analysis:sta*" [man sta_set_option]]} {

@@ -27,20 +27,20 @@ create_sta_corner -name slow
 sta_sdc_eval -mode func {}
 create_sta_scenario -name s -mode sta_mode:func -corner sta_corner:slow
 
-set made [create_sta_si_exclusion -scenario sta_scenario:s -victims {net:n1} -aggressors {net:n2 net:n3}]
-expect "listed" [get_sta_si_exclusions -of sta_scenario:s] $made
-expect "victims" [get_properties $made .victims] net:n1
-expect "aggressors" [llength [get_properties $made .aggressors]] 2
-update_sta_si_exclusion $made -aggressors {net:out}
-expect "updated" [get_properties $made .aggressors] net:out
+set made [create_sta_crosstalk_ignore -scenario sta_scenario:s -nets {net:n1} -neighbours {net:n2 net:n3}]
+expect "listed" [get_sta_crosstalk_ignores -of sta_scenario:s] $made
+expect "nets" [get_properties $made .nets] net:n1
+expect "neighbours" [llength [get_properties $made .neighbours]] 2
+update_sta_crosstalk_ignore $made -neighbours {net:out}
+expect "updated" [get_properties $made .neighbours] net:out
 undo
-expect "undone" [llength [get_properties $made .aggressors]] 2
+expect "undone" [llength [get_properties $made .neighbours]] 2
 
-expect_error "no victim" {*STA-SCN-012*} { create_sta_si_exclusion -scenario sta_scenario:s -victims {} -aggressors {net:n2} }
-expect_error "no aggressor" {*STA-SCN-012*} { update_sta_si_exclusion $made -aggressors {} }
-expect "one" [llength [get_sta_si_exclusions -of sta_scenario:s]] 1
+expect_error "no net" {*STA-SCN-012*} { create_sta_crosstalk_ignore -scenario sta_scenario:s -nets {} -neighbours {net:n2} }
+expect_error "no neighbour" {*STA-SCN-012*} { update_sta_crosstalk_ignore $made -neighbours {} }
+expect "one" [llength [get_sta_crosstalk_ignores -of sta_scenario:s]] 1
 
 delete_sta_scenario sta_scenario:s
 undo
-expect "back with its scenario" [llength [get_sta_si_exclusions -of sta_scenario:s]] 1
+expect "back with its scenario" [llength [get_sta_crosstalk_ignores -of sta_scenario:s]] 1
 puts "sta crosstalk Tcl test passed"
