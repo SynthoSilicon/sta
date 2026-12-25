@@ -13,10 +13,23 @@ namespace sta::si
 
     double Pulse::at(double t) const
     {
-        const auto after = std::ranges::upper_bound(times, t);
-        if (after == times.begin() || after == times.end())
+        std::size_t place = 0;
+        return at(t, place);
+    }
+
+    double Pulse::at(double t, std::size_t &place) const
+    {
+        if (times.empty() || !(t >= times.front() && t < times.back()))
             return 0;
-        const std::size_t i = static_cast<std::size_t>(after - times.begin());
+        // The first sample after t: the one of the last time, or beside it, mostly.
+        std::size_t i = std::clamp<std::size_t>(place, 1, times.size() - 1);
+        if (t >= times[i])
+            ++i; // t is before the last
+        else if (t < times[i - 1])
+            --i; // and not before the first
+        if (t < times[i - 1] || t >= times[i])
+            i = static_cast<std::size_t>(std::ranges::upper_bound(times, t) - times.begin());
+        place = i;
         return volts[i - 1] + (volts[i] - volts[i - 1]) * (t - times[i - 1]) / (times[i] - times[i - 1]);
     }
 
@@ -62,12 +75,15 @@ namespace sta::si
 
     VictimSolver::VictimSolver(const Victim &victim, const SolverOptions &options, Topology topology)
         : options_(options), topology_(std::move(topology)), elimination_(topology_), node_caps_(victim.caps.begin(), victim.caps.end()),
-          caps_(topology_.lump(victim.caps)),
+          caps_(topology_.count),
           driver_siemens_(victim.driver_ohms > 0 ? 1 / victim.driver_ohms : std::numeric_limits<double>::infinity())
     {
+        const std::vector<double> lumped = topology_.lump(victim.caps);
+        for (std::size_t i = 0; i < lumped.size(); ++i)
+            caps_[elimination_.places()[i]] = lumped[i];
         // G·m = C gives every node's Elmore delay.
         std::vector<double> ground(topology_.count, 0.0), elmore = caps_;
-        ground[topology_.driver] = driver_siemens_;
+        ground[elimination_.places()[topology_.driver]] = driver_siemens_;
         parasitics::Elimination::Factor factor(elimination_);
         factor.set(ground);
         factor.solve(elmore);
@@ -85,7 +101,7 @@ namespace sta::si
         {
             if (receivers[i] >= nodes || topology_.node[receivers[i]] == Topology::none)
                 return fail("STA-SI-001", std::format("the victim's driver doesn't reach node {} of its {}", receivers[i], nodes));
-            at[i] = topology_.node[receivers[i]];
+            at[i] = elimination_.places()[topology_.node[receivers[i]]];
         }
         std::vector<double> injected(topology_.count, 0.0);
         bool any = false;
@@ -99,7 +115,7 @@ namespace sta::si
             // An ideal driver takes what is injected at its own node.
             if (node == Topology::none || (node == topology_.driver && std::isinf(driver_siemens_)))
                 continue;
-            injected[node] += c.farads;
+            injected[elimination_.places()[node]] += c.farads;
             any = any || c.farads > 0;
         }
 
@@ -118,9 +134,18 @@ namespace sta::si
         constexpr double ahead = (1 - gamma) / gamma;
         const std::size_t n = topology_.count;
         parasitics::Elimination::Factor factor(elimination_);
-        std::vector<double> held(n), v(n, 0.0), stage(n);
-        std::vector<double> times{0.0};
-        std::vector<std::vector<double>> volts(receivers.size(), {0.0});
+        const std::uint32_t driver = elimination_.places()[topology_.driver];
+        std::vector<double> held(n), ground(n), v(n, 0.0), stage(n);
+        constexpr std::size_t usual = 100; // steps
+        std::vector<double> times;
+        times.reserve(usual);
+        times.push_back(0);
+        std::vector<std::vector<double>> volts(receivers.size());
+        for (std::vector<double> &samples : volts)
+        {
+            samples.reserve(usual);
+            samples.push_back(0);
+        }
         std::vector<double> peaks(receivers.size(), 0.0);
         double highest = 0, now = 0; // over every node: ever, and at this step
         // `held`: each node's capacitance as a conductance, C/(gamma·h).
@@ -128,19 +153,18 @@ namespace sta::si
         {
             for (std::size_t i = 0; i < n; ++i)
                 held[i] = caps_[i] / (gamma * h);
-            std::vector<double> ground = held;
-            ground[topology_.driver] += driver_siemens_;
+            ground = held;
+            ground[driver] += driver_siemens_;
             factor.set(ground);
         };
         const auto step = [&](double t, double ramping)
         {
             for (std::size_t i = 0; i < n; ++i)
                 stage[i] = held[i] * v[i] + ramping * injected[i];
-            factor.solve(stage);
-            for (std::size_t i = 0; i < n; ++i)
-                v[i] = held[i] * (v[i] + ahead * (stage[i] - v[i])) + ramping * injected[i];
-            factor.solve(v);
-            now = std::ranges::max(v);
+            factor.solve(stage, [&](std::size_t i, double at_stage) { v[i] = held[i] * (v[i] + ahead * (at_stage - v[i])) + ramping * injected[i]; });
+            double top = -std::numeric_limits<double>::infinity();
+            factor.solve(v, [&](std::size_t, double volt) { top = std::max(top, volt); });
+            now = top;
             highest = std::max(highest, now);
             times.push_back(t);
             for (std::size_t r = 0; r < at.size(); ++r)

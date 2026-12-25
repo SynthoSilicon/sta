@@ -1932,6 +1932,20 @@ TEST(Incremental, BenchCrosstalk)
         EXPECT_TRUE(f.engine->slacks(view, f.scenario));
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     };
+    // By an engine that has only linked the design and read its RC.
+    const char *count = std::getenv("STA_BENCH_THREADS");
+    const int threads = count ? std::atoi(count) : 1;
+    const auto in_full = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        sta::Engine fresh(f.ctx.other("liberty").value());
+        fresh.executor().set_concurrency(threads);
+        EXPECT_TRUE(fresh.graph(view));
+        EXPECT_TRUE(fresh.parasitics(view));
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_TRUE(fresh.slacks(view, f.scenario));
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
     // Resident memory in MB.
     const auto memory = []
     {
@@ -1954,11 +1968,12 @@ TEST(Incremental, BenchCrosstalk)
     double before = memory();
     const auto show = [&](const std::string &what)
     {
-        const double full = time(), now = memory();
-        std::cout << std::format("{:12} in full {:8.1f} ms, {:+6.1f} MB, one net's RC {:7.2f} ms, passes {}\n", what, full, now - before, edits(), f.worked().passes);
+        time();
+        const double now = memory();
+        std::cout << std::format("{:12} {:+6.1f} MB, one net's RC {:7.2f} ms, passes {}\n", what, now - before, edits(), f.worked().passes);
         before = memory();
     };
-    std::cout << std::format("{} cells\n", 7 * n + 4);
+    std::cout << std::format("{} cells, {} thread(s)\n", 7 * n + 4, threads);
     show("without");
     for (const char *passes : {"1", "2"})
     {
@@ -1968,5 +1983,14 @@ TEST(Incremental, BenchCrosstalk)
         time();
         f.option("crosstalk", "1");
         show(std::format("{} passes", passes));
+    }
+    // After the memory, which they would leave to be used again.
+    for (const char *passes : {"0", "1", "2"})
+    {
+        f.option("crosstalk", *passes == '0' ? "0" : "1");
+        if (*passes != '0')
+            f.option("crosstalk_passes", passes);
+        in_full();
+        std::cout << std::format("{} passes in full {:8.1f} ms\n", passes, in_full());
     }
 }

@@ -317,6 +317,14 @@ TEST(Elimination, MatchesADenseInverse)
             ASSERT_TRUE(topology);
             const sta::parasitics::Elimination elimination(*topology);
             sta::parasitics::Elimination::Factor factor(elimination);
+            const auto &place = elimination.places();
+            const auto placed = [&](const std::vector<double> &by_node)
+            {
+                std::vector<double> out(nodes);
+                for (std::uint32_t k = 0; k < nodes; ++k)
+                    out[place[k]] = by_node[k];
+                return out;
+            };
             for (int again = 0; again < 3; ++again)
             {
                 std::vector<double> ground(nodes), b(nodes), g = net.conductance();
@@ -328,27 +336,27 @@ TEST(Elimination, MatchesADenseInverse)
                     b[k] = any(random) * 1e-3;
                 }
                 const std::vector<double> dense = inverse(g, nodes);
-                std::vector<double> x = b;
-                factor.set(ground);
+                std::vector<double> x = placed(b);
+                factor.set(placed(ground));
                 factor.solve(x);
                 for (std::uint32_t k = 0; k < nodes; ++k)
                 {
                     double expected = 0;
                     for (std::uint32_t j = 0; j < nodes; ++j)
                         expected += dense[k * nodes + j] * b[j];
-                    near_rel(x[k], expected, 1e-9);
+                    near_rel(x[place[k]], expected, 1e-9);
                 }
                 // Node 0 held at 0 V is one with no resistance to ground.
-                std::vector<double> held = b, nearly = b;
+                std::vector<double> held = placed(b), nearly = held;
                 ground[0] = std::numeric_limits<double>::infinity();
-                factor.set(ground);
+                factor.set(placed(ground));
                 factor.solve(held);
                 ground[0] = 1e12;
-                factor.set(ground);
+                factor.set(placed(ground));
                 factor.solve(nearly);
-                EXPECT_EQ(held[0], 0);
+                EXPECT_EQ(held[place[0]], 0);
                 for (std::uint32_t k = 1; k < nodes; ++k)
-                    near_rel(held[k], nearly[k], 1e-6);
+                    near_rel(held[place[k]], nearly[place[k]], 1e-6);
             }
         }
 }
@@ -365,6 +373,42 @@ TEST(VictimSolver, FollowsAQuietReceiver)
     EXPECT_LT(pulses[0].peak, 0.05 * pulses[2].peak);
     near_rel(area(pulses[0]), 6 * ff * 50, 0.02);
     EXPECT_LT(pulses[0].volts[pulses[0].volts.size() - 2], 0.02 * pulses[0].peak);
+}
+
+// Reading a pulse from where it was read last gives what a search from the
+// start does: at its samples, between, outside, near each other and far apart.
+TEST(VictimSolver, PulseReadFromAPlace)
+{
+    Net net;
+    net.add(0, 1000, 5 * ff);
+    net.couple(1, 6 * ff);
+    const auto pulses = net.noise(20 * ps);
+    const auto &pulse = pulses[1];
+    std::vector<double> asked{-1 * ps, 2 * pulse.times.back()};
+    for (std::size_t i = 0; i < pulse.times.size(); ++i)
+    {
+        asked.push_back(pulse.times[i]);
+        if (i > 0)
+            asked.push_back((pulse.times[i - 1] + pulse.times[i]) / 2);
+    }
+    const auto by_hand = [&](double t)
+    {
+        for (std::size_t i = 1; i < pulse.times.size(); ++i)
+            if (t >= pulse.times[i - 1] && t < pulse.times[i])
+                return pulse.volts[i - 1] + (pulse.volts[i] - pulse.volts[i - 1]) * (t - pulse.times[i - 1]) / (pulse.times[i] - pulse.times[i - 1]);
+        return 0.0;
+    };
+    for (const double from : asked)
+        for (const double t : asked)
+        {
+            std::size_t place = 1000;
+            pulse.at(from, place);
+            EXPECT_EQ(pulse.at(t, place), by_hand(t));
+            EXPECT_EQ(pulse.at(t), by_hand(t));
+        }
+    std::size_t place = 0;
+    EXPECT_EQ(sta::si::Pulse{}.at(0, place), 0);
+    EXPECT_EQ(pulse.at(std::numeric_limits<double>::quiet_NaN()), 0);
 }
 
 // Two halves in parallel are the resistor, and a 0-ohm one joins its nodes.
