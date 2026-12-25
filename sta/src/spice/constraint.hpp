@@ -10,7 +10,9 @@
 #include "spice/sensitize.hpp"
 #include "util/error.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -40,6 +42,8 @@ namespace sta::spice
         std::string text;
         /// @brief The text with another margin.
         std::string at(double margin) const;
+        /// @brief Whether the text has the parameter: one from a file may not.
+        bool adjustable() const;
         /// @brief STA-SPC-007 without a value that every such deck measures.
         Result<Capture> read(const Measurements &results) const;
         /// @brief Whether `at` meets the check, `ample` being the capture at a margin with
@@ -50,6 +54,11 @@ namespace sta::spice
         double ample = 0, none = 0;
         /// @brief STA's: the library's value at STA's slews, without derate.
         double value = 0;
+        /// @brief A path's slack with a margin found: `slack_at_none` is the slack if there
+        /// were no check, `most_slack` what a latch's borrowing limit leaves. NaN for a cell
+        /// on its own.
+        double slack_at_none = std::numeric_limits<double>::quiet_NaN(), most_slack = std::numeric_limits<double>::infinity();
+        double slack(double margin) const { return std::min(most_slack, slack_at_none - margin); }
         /// @brief How closely, and what counts as failing (the setup's).
         double resolution = 0, pushout = 0, glitch_threshold = 0;
         /// @brief Whether the output it watches switches, its levels, and which it ends at.
@@ -60,10 +69,10 @@ namespace sta::spice
     /// @brief The library's value for a check at two canonical slews; empty without a table.
     std::optional<double> check_value(const liberty::CompiledArc &arc, const delaycalc::Thresholds &thresholds, int related_rf, int rf, double related_slew, double constrained_slew);
 
-    /// @brief A path's slack with a measured setup or hold time in place of STA's. A
-    /// latch's borrowing limit still holds (one that counts now may hide a credit, which
-    /// this then leaves out).
-    double slack_with(const search::Check &check, double margin);
+    /// @brief Sets a deck's slack to that of a path's check with the margin in place of
+    /// STA's setup or hold time. A latch's borrowing limit still holds (one that counts now
+    /// may hide a credit, which this then leaves out).
+    void set_slack(ConstraintDeck &deck, const search::Check &check);
 
     /// @brief How one pin of a check's pair is driven.
     struct PairPin

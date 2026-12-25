@@ -470,7 +470,7 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
 | `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
-| `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
+| `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
 
@@ -3121,25 +3121,30 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.7 Runner and report (STA-084)
 
-- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
-  ?-crosstalk?` writes decks for path objects (typically
-  `[get_sta_paths -filter {.slack < 0}]` after `sta_run`),
-  `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
-  startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
-  refused: decks must match current timing.
+- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|clock|constraint|all?
+  ?-side_loads cells|capacitances? ?-with_clocks?` writes decks for path objects (typically
+  `[get_sta_paths -filter {.slack < 0}]` after `sta_run`), `manifest.tcl` (one
+  `sta_spice_deck` command per deck: the deck, its path's scenario, startpoint, endpoint and
+  edges, the quantities, the STA values and how to search for a margin) and `run_all.sh`.
+  Stale paths are refused: decks must match current timing. A stored path is put back on the
+  graph by its pins and transitions (`results/live_path.hpp`). `-crosstalk` comes with STA-124.
 - `sta_run_spice_correlation -dir d ?-jobs n?` runs the simulator (at most
   `max_concurrency` processes at once, with a timeout each), parses measurements, does
   bisections, and writes `results.tcl` (one `sta_spice_result` command per measured
-  quantity: the deck, the quantity, the SPICE and STA values, the status and message). It also makes a `StaCorrelationRun` with one
-  `StaCorrelationResult` per measured quantity (§3.5.2), so results can be filtered
+  quantity: the deck, the quantity, the SPICE and STA values, and a message when it failed).
+  It also makes a `StaCorrelationRun` with one `StaCorrelationResult` per measured quantity
+  (§3.5.2), so results can be filtered
   (`get_sta_correlation_results -filter {.relative_error > 0.05}`) and followed to their
-  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects
-  by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
-  each deck to the current timing paths by scenario, startpoint, endpoint and edges.
-  `sta_spice_deck` and `sta_spice_result` only do anything inside it.
+  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects from a
+  directory's `manifest.tcl` and `results.tcl` in a new session, matching each deck to the
+  newest stored path with its scenario, check, startpoint, endpoint, edges and slack.
+- The two files are Tcl commands, but STA parses them and never evaluates them, so a
+  directory from someone else can't run anything; `sta_spice_deck` and `sta_spice_result`
+  aren't commands of the shell. A deck's name must be a file beside the manifest.
 - `sta_show_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
   standard deviation, max error (absolute and %), and the 10 worst outliers with their
-  decks. It flags results outside `-tolerance` (defaults in RES-09).
+  decks. It flags results off by more than `-tolerance` (5 %) and `-time_tolerance` (5 ps)
+  both; a margin has the time only (RES-09).
 - Failure handling: simulator not found, convergence failure, or a missing measurement
   is reported per deck; the rest continue.
 

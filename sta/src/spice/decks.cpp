@@ -409,10 +409,11 @@ namespace sta::spice
             if (nodes[way->output].empty())
                 nodes[way->output] = bench_.circuit.name(name + "_" + cell.pins[way->output].name);
 
-            const auto deck = constraint_deck(in_.setup, {bench_, *netlisted, arc, *way, related_rf == rise, rf == rise, std::move(*related), std::move(*constrained), std::move(nodes), load,
+            auto deck = constraint_deck(in_.setup, {bench_, *netlisted, arc, *way, related_rf == rise, rf == rise, std::move(*related), std::move(*constrained), std::move(nodes), load,
                                                           name, std::format("Scenario {}, {} data", in_.scenario, mm_ == delaycalc::late ? "late" : "early"), *value});
             if (!deck)
                 return std::unexpected(deck.error());
+            set_slack(*deck, check);
             // From the edge that should come first.
             const std::string other = n_.pin_name(pin_index(related_pin));
             Quantity margin{.kind = Quantity::Kind::margin, .name = "t_pair", .from = end, .to = other, .from_rise = rf == rise, .to_rise = related_rf == rise, .value = *value};
@@ -421,7 +422,8 @@ namespace sta::spice
                 std::swap(margin.from, margin.to);
                 std::swap(margin.from_rise, margin.to_rise);
             }
-            return Deck{DeckType::constraint, deck->text, {std::move(margin)}, *deck};
+            std::string text = deck->text;
+            return Deck{DeckType::constraint, std::move(text), {std::move(margin)}, std::move(*deck)};
         }
 
     private:

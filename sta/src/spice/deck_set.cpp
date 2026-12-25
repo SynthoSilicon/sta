@@ -3,6 +3,7 @@
 #include "spice/circuit.hpp"
 #include "util/tcl_list.hpp"
 
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -41,6 +42,8 @@ namespace sta::spice
             const std::string name = std::format("p{}", first++);
             PathDecks &p = out.emplace_back();
             p.scenario = data.name;
+            p.spice_setup = at->data.name;
+            p.simulator = at->data.simulator;
             p.setup = path.check.mm == delaycalc::late;
             p.startpoint = pin(path.points.front());
             p.endpoint = pin(path.points.back());
@@ -80,6 +83,8 @@ namespace sta::spice
                 };
                 if (d.deck)
                     add("-type", std::string(to_string(d.deck->type)));
+                add("-setup", p.spice_setup);
+                add("-simulator", std::string(le::to_string(p.simulator)));
                 add("-scenario", p.scenario);
                 add("-check", p.setup ? "setup" : "hold");
                 add("-startpoint", p.startpoint);
@@ -95,10 +100,17 @@ namespace sta::spice
                             std::vector<std::string>{q.name, std::string(to_string(q.kind)), q.from, edge(q.from_rise), q.to, edge(q.to_rise), number(q.value)}));
                     add("-measures", util::join_tcl_list(measures));
                     if (const auto &c = d.deck->constraint)
-                        add("-search", util::join_tcl_list(std::vector<std::string>{"ample", number(c->ample), "none", number(c->none), "resolution", number(c->resolution), "pushout",
-                                                                                    number(c->pushout), "glitch_threshold", number(c->glitch_threshold), "switches",
-                                                                                    c->switches ? "1" : "0", "low", number(c->low), "high", number(c->high), "ends_high",
-                                                                                    c->ends_high ? "1" : "0"}));
+                    {
+                        std::vector<std::string> search{"ample",    number(c->ample),   "none",             number(c->none),
+                                                        "value",    number(c->value),   "resolution",       number(c->resolution),
+                                                        "pushout",  number(c->pushout), "glitch_threshold", number(c->glitch_threshold),
+                                                        "switches", c->switches ? "1" : "0", "low",         number(c->low),
+                                                        "high",     number(c->high),    "ends_high",        c->ends_high ? "1" : "0",
+                                                        "slack_at_none", number(c->slack_at_none)};
+                        if (std::isfinite(c->most_slack))
+                            search.insert(search.end(), {"most_slack", number(c->most_slack)});
+                        add("-search", util::join_tcl_list(search));
+                    }
                 }
                 else
                     add("-error", d.deck.error().id + " " + d.deck.error().text);
@@ -107,7 +119,35 @@ namespace sta::spice
         return out;
     }
 
-    Result<void> write_decks(const std::string &directory, std::span<const PathDecks> paths)
+    std::string run_script(std::span<const PathDecks> paths, const std::vector<std::string> &command)
+    {
+        const auto quoted = [](const std::string &word)
+        {
+            std::string out = "'";
+            for (const char c : word)
+                out += c == '\'' ? std::string("'\\''") : std::string(1, c);
+            return out + "'";
+        };
+        std::string out = "#!/bin/sh\n# Simulates each deck once. STA's own command reads the results; this is for a look at them.\ncd \"$(dirname \"$0\")\" || exit 1\n";
+        // A program's relative path is from here, not from the script's directory.
+        std::vector<std::string> from_there = command;
+        std::error_code error;
+        if (!command.empty() && command.front().contains('/'))
+            if (const auto program = std::filesystem::absolute(command.front(), error); !error)
+                from_there.front() = program.string();
+        for (const PathDecks &p : paths)
+            for (const NamedDeck &d : p.decks)
+                if (d.deck)
+                {
+                    std::string line;
+                    for (const std::string &word : command_for(from_there, d.name + ".sp", d.name + ".log", "."))
+                        line += (line.empty() ? "" : " ") + quoted(word);
+                    out += line + "\n";
+                }
+        return out;
+    }
+
+    Result<void> write_decks(const std::string &directory, std::span<const PathDecks> paths, const std::vector<std::string> &command)
     {
         const std::filesystem::path to = directory;
         std::error_code error;
@@ -123,11 +163,16 @@ namespace sta::spice
                 return fail("STA-SPC-014", std::format("can't write {}", (to / name).string()));
             return {};
         };
+        for (const char *old : {"manifest.tcl", "results.tcl"})
+            std::filesystem::remove(to / old, error);
         for (const PathDecks &p : paths)
             for (const NamedDeck &d : p.decks)
                 if (d.deck)
                     if (auto done = write(d.name + ".sp", d.deck->text); !done)
                         return done;
+        if (auto done = write("run_all.sh", run_script(paths, command)); !done)
+            return done;
+        std::filesystem::permissions(to / "run_all.sh", std::filesystem::perms::owner_exec, std::filesystem::perm_options::add, error);
         // Last, so that it names no deck that isn't there.
         return write("manifest.tcl", manifest(paths));
     }

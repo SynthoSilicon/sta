@@ -16,6 +16,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
 | Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
+| SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
@@ -399,3 +400,35 @@ A net with a part in a glitch, read through it: `get_properties $glitch .neighbo
 | `net_name`, `net` | string, Net | |
 | `adds`, `alone` | voltage | What it adds to the glitch's height, and the height of its noise alone |
 | `coupling` | capacitance | Its coupling to the glitch's net |
+
+### StaCorrelationRun
+
+`get_sta_correlation_runs`: what the SPICE decks of one directory measured
+(`sta_run_spice_correlation`, `sta_read_spice_correlation`). A directory has one, the last.
+`sta_run` doesn't delete them; `delete_sta_correlation_run` does.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | `decks_1`, `decks_2`... |
+| `directory` | string | The decks' directory, absolute |
+| `setup` | string | The name of the SPICE setup they were made with |
+| `decks`, `missing` | int | How many decks there are, and how many couldn't be made |
+| `results` | child list | In the order of `manifest.tcl` |
+
+### StaCorrelationResult
+
+`get_sta_correlation_results`: one value that a deck measures.
+
+| Field | Type | |
+|---|---|---|
+| `run` | StaCorrelationRun | |
+| `deck`, `measure` | string | The deck's file, and the value's name in it |
+| `quantity` | `StaCorrelationQuantity` (DELAY, SLEW, ARRIVAL, MARGIN) | From one pin to the next; the transition time at a pin; from the deck's first pin; or a setup, hold, recovery or removal time |
+| `scenario_name` | string | The deck's scenario |
+| `path` | StaPath | The stored path it is of; unset when none matches, or once it is deleted |
+| `from_name`, `from_rf`, `to_name`, `to_rf` | string, StaRiseFall | The pins it is between, and their transitions |
+| `sta_value`, `spice_value` | time | STA's, without derates and crosstalk, and the simulator's (unset when it has none) |
+| `error` | time | `sta_value` less `spice_value` |
+| `relative_error` | double | That as a fraction of `spice_value`; unset for a MARGIN, which may be near 0 |
+| `slack` | time | For a MARGIN, the path's slack with the simulator's value in place of the library's |
+| `message` | string | Why there is no `spice_value` |
