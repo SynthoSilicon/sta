@@ -1,0 +1,777 @@
+// Statistical timing (STA-112, plan §5.9.3): each arc's standard deviation from
+// LVF tables or the corner's ratios; a path's slack by hand, with what its clocks
+// share, derates, latches and pulses; endpoints whose worst mean isn't their worst
+// slack; what is refused; and everything kept results follow. The path search is
+// compared with a listing of every path in the paths, crpr and latches tests.
+
+#include "check_fixture.hpp"
+
+#include "report/paths.hpp"
+#include "report/pulses.hpp"
+#include "search/pulses.hpp"
+#include "si/windows.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <limits>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace
+{
+    using namespace sta::test;
+    using le::StaEarlyLate::EARLY, le::StaEarlyLate::LATE;
+    using le::StaRiseFall::FALL, le::StaRiseFall::RISE;
+
+    std::string ocv_library()
+    {
+        std::ifstream in(liberty_data_dir / "sta_tt_0p9v_ocv.lib");
+        return {std::istreambuf_iterator<char>(in), {}};
+    }
+
+    struct Varied : Checks
+    {
+        using Checks::Checks;
+
+        void undo(int times = 1)
+        {
+            for (int i = 0; i < times; ++i)
+                ASSERT_TRUE(session.write().undo());
+        }
+        void redo() { ASSERT_TRUE(session.write().redo()); }
+        void statistical() { option("statistical_timing", "true"); }
+        // Times the scenario at a corner of the library with LVF tables.
+        le::StaCornerId lvf()
+        {
+            le::ext::WriteView view = session.write("lvf");
+            auto data = sta::model::default_corner("lvf");
+            data.library_names = {"sta_tt_0p9v_ocv"};
+            const auto corner = view.create_sta_corner(data);
+            EXPECT_TRUE(corner);
+            EXPECT_TRUE(view.update_sta_scenario(scenario, {.corner = *corner}));
+            return *corner;
+        }
+        TimingPath path(const char *to, int mm = late, const char *from = nullptr)
+        {
+            const Slacks &s = slacks();
+            PathQuery q{.to = set({to}), .setup = mm == late, .hold = mm == early};
+            if (from)
+                q.from = set({from});
+            const auto found = find_paths(s, q);
+            EXPECT_EQ(found.size(), 1u) << to;
+            return found.empty() ? TimingPath{} : found.front();
+        }
+        double endpoint(const char *pin, int mm = late)
+        {
+            const Slacks &s = slacks();
+            const VertexId v = s.arrivals().graph().vertex(netlist->find_pin(pin), false);
+            double out = std::numeric_limits<double>::infinity();
+            for (const EndpointSlack &e : s.endpoints())
+                if (e.endpoint == v && e.mm == mm)
+                    out = std::min(out, e.slack);
+            return out;
+        }
+        // The arc's edge that ends a point of a path.
+        double sigma(const PathPoint &p, const PathPoint &before, int mm) const
+        {
+            return timed->arrivals().clocks().delays_ptr()->sigma(p.edge, mm, before.rf, p.rf);
+        }
+        EdgeId edge(const char *from, const char *to)
+        {
+            const auto network = this->network();
+            const auto &graph = network->graph();
+            const VertexId x = graph.vertex(netlist->find_pin(from), false), y = graph.vertex(netlist->find_pin(to), true);
+            for (const EdgeId e : graph.out_edges(x))
+                if (graph.edges()[e].to == y)
+                    return e;
+            ADD_FAILURE() << from << " " << to;
+            return 0;
+        }
+        std::string refused()
+        {
+            le::ext::ReadView view = session.read();
+            auto result = engine->slacks(view, scenario);
+            return result ? "" : result.error().id + " " + result.error().text;
+        }
+        std::string message(std::string_view id)
+        {
+            std::string out;
+            for (const std::string &line : engine->messages().take_output())
+                if (line.contains(id))
+                    out = line;
+            return out;
+        }
+        // Every path's slack and variance, and the endpoints' slacks.
+        std::vector<double> see()
+        {
+            std::vector<double> out;
+            for (const TimingPath &p : find_paths(slacks(), {.max_paths = every, .nworst = every}))
+                out.insert(out.end(), {p.slack(), p.check.variance()});
+            for (const EndpointSlack &e : timed->endpoints())
+                out.push_back(e.slack);
+            return out;
+        }
+        std::string report(const std::vector<std::string> &args)
+        {
+            le::ext::ReadView view = session.read();
+            auto result = sta::report::report_paths(*engine, view, args, "2026-01-02 03:04:05");
+            EXPECT_TRUE(result) << (result ? "" : result.error().text);
+            return result.value_or("");
+        }
+        static constexpr std::size_t every = 1000000;
+    };
+
+    double square(double x) { return x * x; }
+    // The squares of a fraction of each step of a way.
+    double squares(const std::vector<PathPoint> &points, double ratio)
+    {
+        double out = 0;
+        for (const PathPoint &p : points)
+            if (p.edge != sta::graph::none)
+                out += square(ratio * p.incr);
+        return out;
+    }
+
+    // Two flops with a clock buffer each, after one they share.
+    const char *const tree = R"(
+module tree (clk, d, q);
+  input clk, d;
+  output q;
+  wire k, k1, k2, a, b;
+  CKBUF_X1 c0 (.A(clk), .Z(k));
+  CKBUF_X1 c1 (.A(k), .Z(k1));
+  CKBUF_X1 c2 (.A(k), .Z(k2));
+  DFF_X1 r1 (.D(d), .CK(k1), .Q(a));
+  INV_X1 u (.A(a), .Z(b));
+  DFF_X1 r2 (.D(b), .CK(k2), .Q(q));
+endmodule
+)";
+    const char *const clk2 = "create_clock -name clk -period 2 [get_ports clk]";
+    const char *const propagated = "set_propagated_clock clk";
+}
+
+// Every cell a tenth of its delay: the squares add up along both clocks and the
+// data, less the shared buffer's in each.
+TEST(Statistical, PathByHand)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated});
+    for (int mm : {early, late})
+    {
+        SCOPED_TRACE(mm);
+        const TimingPath plain = f.path("r2/D", mm);
+        EXPECT_EQ(plain.check.sigmas, 0);
+        EXPECT_EQ(plain.check.margin(), 0);
+        f.statistical();
+        f.vary(0.1);
+        const TimingPath p = f.path("r2/D", mm);
+        const double launch = squares(p.launch_clock, 0.1), data = squares(p.points, 0.1), capture = squares(p.capture_clock, 0.1);
+        const double c0 = square(0.1 * p.launch_clock[2].arrival - 0.1 * p.launch_clock[0].arrival);
+        EXPECT_EQ(f.name(p.launch_clock[2].vertex), "c0/Z");
+        EXPECT_GT(c0, 0);
+        expect_near(p.check.arrival_variance, launch + data);
+        expect_near(p.check.clock_variance, capture);
+        EXPECT_EQ(p.check.value_variance, 0); // a ratio is of delays only
+        expect_near(p.check.shared_variance, 2 * c0);
+        expect_near(p.slack(), plain.slack() - 3 * std::sqrt(launch + data + capture - 2 * c0));
+        expect_near(f.endpoint("r2/D", mm), p.slack());
+        expect_near(p.points.back().variance, p.check.arrival_variance);
+
+        f.option("crpr_enabled", "false");
+        expect_near(f.path("r2/D", mm).slack(), plain.slack() - 3 * std::sqrt(launch + data + capture));
+        f.option("statistical_sigmas", "1.5");
+        expect_near(f.path("r2/D", mm).slack(), plain.slack() - 1.5 * std::sqrt(launch + data + capture));
+        f.undo(4);
+        EXPECT_EQ(f.path("r2/D", mm).slack(), plain.slack());
+    }
+}
+
+// Which ratio a cell gets.
+TEST(Statistical, Ratios)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated});
+    f.statistical();
+    const auto ratio = [&](const char *from, const char *to, int mm, int in, int out)
+    {
+        const EdgeId e = f.edge(from, to);
+        const auto a = f.arrivals();
+        return a->delays_ptr()->sigma(e, mm, in, out) / a->delays_ptr()->edge(e).delay[mm][in][out];
+    };
+    f.vary(0.05);
+    EXPECT_DOUBLE_EQ(ratio("u/A", "u/Z", late, rise, fall), 0.05);
+    // The largest of several.
+    f.vary(0.02);
+    f.vary(0.07, {}, LATE);
+    EXPECT_DOUBLE_EQ(ratio("u/A", "u/Z", late, rise, fall), 0.07);
+    EXPECT_DOUBLE_EQ(ratio("u/A", "u/Z", early, rise, fall), 0.05);
+    // One that names the cell counts instead, even when smaller, where it applies.
+    f.vary(0.01, {"INV_*"}, le::StaEarlyLate::BOTH, FALL);
+    EXPECT_DOUBLE_EQ(ratio("u/A", "u/Z", late, rise, fall), 0.01);
+    EXPECT_DOUBLE_EQ(ratio("u/A", "u/Z", late, fall, rise), 0.07);
+    EXPECT_DOUBLE_EQ(ratio("c0/A", "c0/Z", late, rise, rise), 0.07);
+    f.vary(0.2, {"sta_tt_0p9v/CKBUF_X1", "other/INV_X1"});
+    EXPECT_DOUBLE_EQ(ratio("c0/A", "c0/Z", late, rise, rise), 0.2);
+    EXPECT_DOUBLE_EQ(ratio("u/A", "u/Z", late, rise, fall), 0.01);
+    EXPECT_TRUE(f.message("STA-VAR-003").contains("1 name(s) in the corner's cell variations match no library cell (first other/INV_X1)"));
+    // Zero is a ratio too: known not to vary.
+    f.vary(0, {"DFF_X1"});
+    EXPECT_EQ(ratio("r1/CK", "r1/Q", late, rise, rise), 0);
+    EXPECT_EQ(f.reported("STA-VAR-002"), 0u);
+}
+
+// A library's own tables count before any ratio: of each delay, and of the checks.
+TEST(Statistical, LvfByHand)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated, "set_input_transition 0.1 [get_ports clk]"});
+    f.lvf();
+    const TimingPath plain = f.path("r2/D");
+    f.statistical();
+    f.vary(0.4); // on the first corner: not this one's
+    const TimingPath p = f.path("r2/D");
+    const auto &delays = *f.timed->arrivals().clocks().delays_ptr();
+    // From the comments in the library, late; its slews are from 20 to 80 % of the ramp.
+    const auto expected = [&](const std::vector<PathPoint> &points, std::size_t i, const Linear (&sigma)[2])
+    { return sigma[points[i].rf](0.6 * points[i - 1].slew, delays.load(points[i].vertex, late, points[i].rf)); };
+    const Linear buffer[2] = {{0.00145, 0.0115, 0.115}, {0.00162, 0.0108, 0.114}}, flop[2] = {{0.004, 0.006, 0.11}, {0.0042, 0.006, 0.108}},
+                 inverter[2] = {{0.00115, 0.0105, 0.105}, {0.00126, 0.0096, 0.102}};
+    ASSERT_EQ(p.points.size(), 5u);         // CK Q A Z D
+    ASSERT_EQ(p.launch_clock.size(), 6u);   // clk c0/A c0/Z c1/A c1/Z CK
+    EXPECT_NEAR(p.points[1].incr_variance, square(expected(p.points, 1, flop)), 1e-9 * p.points[1].incr_variance);
+    EXPECT_NEAR(p.points[3].incr_variance, square(expected(p.points, 3, inverter)), 1e-9 * p.points[3].incr_variance);
+    const double c0 = square(expected(p.launch_clock, 2, buffer)), c1 = square(expected(p.launch_clock, 4, buffer));
+    EXPECT_NEAR(p.launch_clock.back().variance, c0 + c1, 1e-9 * (c0 + c1));
+    EXPECT_EQ(p.points[2].incr_variance, 0); // a net
+    // Setup: 0.0008 + 0.002 * clock slew + 0.004 * data slew, or 0.0009 + 0.0024 and 0.0036.
+    const Linear setup[2] = {{0.0008, 0.002, 0}, {0.0009, 0.0024, 0}};
+    const int rf = p.points.back().rf;
+    const double of_check = setup[rf](0.6 * p.capture_clock.back().slew, 0) + (rf == rise ? 0.004 : 0.0036) * 0.6 * p.points.back().slew;
+    EXPECT_NEAR(p.check.value_variance, square(of_check), 1e-9 * square(of_check));
+    expect_near(p.slack(), plain.slack() - 3 * std::sqrt(p.check.arrival_variance + p.check.clock_variance + p.check.value_variance - p.check.shared_variance));
+    // Every arc has a table, whose use of the distance is still to come.
+    EXPECT_EQ(f.reported("STA-VAR-002"), 0u);
+    EXPECT_EQ(f.reported("STA-VAR-004"), 1u);
+    // A ratio at this corner changes nothing where there are tables.
+    {
+        le::ext::WriteView view = f.session.write("ratio");
+        ASSERT_TRUE(view.create_sta_cell_variation({.corner = view.root().get_sta_scenario(f.scenario)->corner, .ratio = 0.4}));
+    }
+    EXPECT_EQ(f.path("r2/D").slack(), p.slack());
+}
+
+// A delay the user gives varies by the ratio of it, or as the LVF table says; what is
+// added doesn't, and neither changes how a check varies.
+TEST(Statistical, Overrides)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated});
+    f.statistical();
+    f.vary(0.1);
+    const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+    const auto delay = [&](double value, bool add)
+    {
+        EXPECT_TRUE(f.session.write("override").create_sta_delay_override(
+            {.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin("u/A"), .to = pin("u/Z"), .add = add, .value = value}));
+    };
+    const TimingPath plain = f.path("r2/D");
+    delay(0.2 * ns, false);
+    TimingPath p = f.path("r2/D");
+    expect_near(p.points[3].incr, 0.2 * ns);
+    expect_near(p.points[3].incr_variance, square(0.02 * ns));
+    f.undo();
+    delay(0.03 * ns, true);
+    p = f.path("r2/D");
+    expect_near(p.points[3].incr, plain.points[3].incr + 0.03 * ns);
+    expect_near(p.points[3].incr_variance, plain.points[3].incr_variance);
+    f.undo();
+    f.lvf();
+    const TimingPath tables = f.path("r2/D");
+    EXPECT_GT(tables.check.value_variance, 0);
+    delay(0.2 * ns, false);
+    EXPECT_TRUE(f.session.write("override").create_sta_check_override(
+        {.scenario = f.scenario, .check = le::StaLibraryCheck::SETUP, .from = pin("r2/CK"), .to = pin("r2/D"), .value = 0.1 * ns}));
+    p = f.path("r2/D");
+    expect_near(p.points[3].incr, 0.2 * ns);
+    expect_near(p.check.value, 0.1 * ns);
+    EXPECT_EQ(p.points.back().rf, tables.points.back().rf);
+    expect_near(p.points[3].incr_variance, tables.points[3].incr_variance);
+    expect_near(p.check.value_variance, tables.check.value_variance);
+}
+
+// The path with the worst mean isn't the worst, and the largest variance is on
+// yet another way to the pin.
+TEST(Statistical, AnotherPathIsWorst)
+{
+    Varied f("meet", R"(
+module meet (clk, d, e, q);
+  input clk, d, e;
+  output q;
+  wire a, b, a1, a2, a3, a4, b1, n;
+  DFF_X1 r1 (.D(d), .CK(clk), .Q(a));
+  DFF_X1 r2 (.D(e), .CK(clk), .Q(b));
+  BUF_X1 u1 (.A(a), .Z(a1));
+  BUF_X1 u2 (.A(a1), .Z(a2));
+  BUF_X1 u3 (.A(a2), .Z(a3));
+  BUF_X1 u4 (.A(a3), .Z(a4));
+  XOR2_X1 x (.A(b), .B(b), .Z(b1));
+  NAND2_X1 g (.A(a4), .B(b1), .Z(n));
+  DFF_X1 r3 (.D(n), .CK(clk), .Q(q));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]"});
+    EXPECT_EQ(f.name(f.path("r3/D").points.front().vertex), "r1/CK");
+    f.statistical();
+    f.vary(0);
+    f.vary(0.4, {"XOR2_X1"});
+    const TimingPath p = f.path("r3/D");
+    EXPECT_EQ(f.name(p.points.front().vertex), "r2/CK");
+    EXPECT_LT(p.slack(), 0);
+    const TimingPath other = f.path("r3/D", late, "r1/CK");
+    EXPECT_LT(other.check.mean_slack(), p.check.mean_slack());
+    EXPECT_EQ(other.check.variance(), 0);
+    // Exact: neither path has the worst mean with the largest variance.
+    expect_near(f.endpoint("r3/D"), p.slack());
+    // Above the threshold the slack is a bound, which is that.
+    f.option("crpr_refine_threshold", "-9");
+    f.sdc({"set_max_delay 0.01 -to [get_ports q]"}); // worse, so that r3/D isn't worked out
+    f.sdc({"group_path -name out -to [get_ports q]"});
+    f.sdc({"group_path -name out -to [get_pins r3/D]"});
+    EXPECT_LE(f.endpoint("r3/D"), p.slack() + 1e-20);
+}
+
+// At each stage a slow, exact cell or a fast one that varies: what the slow one takes
+// longer is as many times the other's variance at every stage, so that of the ways through
+// them all none is worse than another whatever comes before.
+TEST(Statistical, TooManyToFollow)
+{
+    constexpr int stages = 20;
+    constexpr double ratio = 0.3;
+    std::string library = "library (many) {\n  time_unit : \"1ns\"; capacitive_load_unit (1, pf);\n", modules, body;
+    const auto cell = [&](const std::string &name, std::vector<std::string> inputs, double delay)
+    {
+        std::string pins, arcs;
+        for (const std::string &in : inputs)
+        {
+            pins += std::format("    pin ({}) {{ direction : input; capacitance : 0.002; }}\n", in);
+            arcs += std::format("      timing () {{ related_pin : \"{0}\"; cell_rise (scalar) {{ values (\"{1}\"); }} cell_fall (scalar) {{ values (\"{1}\"); }}\n"
+                                "        rise_transition (scalar) {{ values (\"0.02\"); }} fall_transition (scalar) {{ values (\"0.02\"); }} }}\n",
+                                in, delay);
+        }
+        library += std::format("  cell ({}) {{\n{}    pin (Z) {{ direction : output; function : \"{}\"; max_capacitance : 1;\n{}    }}\n  }}\n", name, pins,
+                               inputs.size() == 1 ? "A" : "A * B", arcs);
+        modules += inputs.size() == 1 ? std::format("module {} (A, Z);\n  input A;\n  output Z;\nendmodule\n", name)
+                                      : std::format("module {} (A, B, Z);\n  input A, B;\n  output Z;\nendmodule\n", name);
+    };
+    cell("JOIN", {"A", "B"}, 0.01);
+    for (int i = 0; i < stages; ++i)
+    {
+        const double fast = 0.05 + 0.0037 * i, variance = ratio * fast * ratio * fast;
+        cell(std::format("FAST{}", i), {"A"}, fast);
+        cell(std::format("SLOW{}", i), {"A"}, fast + 25 * variance);
+        body += std::format("  wire a{0}, b{0}, n{1};\n  SLOW{0} u{0} (.A(n{0}), .Z(a{0}));\n  FAST{0} v{0} (.A(n{0}), .Z(b{0}));\n"
+                            "  JOIN g{0} (.A(a{0}), .B(b{0}), .Z(n{1}));\n",
+                            i, i + 1);
+    }
+    Varied f("many", modules + std::format("module many (clk, d, q);\n  input clk, d;\n  output q;\n  wire n0;\n  DFF_X1 r (.D(d), .CK(clk), .Q(n0));\n{}"
+                                           "  DFF_X1 s (.D(n{}), .CK(clk), .Q(q));\nendmodule\n", body, stages), {library + "}\n"});
+    f.sdc({"create_clock -name clk -period 0.5 [get_ports clk]"});
+    f.statistical();
+    f.vary(0);
+    f.vary(ratio, {"FAST*"});
+    const double bound = f.endpoint("s/D");
+    EXPECT_EQ(f.reported("STA-VAR-006"), 1u);
+    const TimingPath p = f.path("s/D");
+    EXPECT_LT(p.slack(), 0);
+    EXPECT_LT(bound, p.slack());
+    EXPECT_GT(bound, 2 * p.slack());
+}
+
+// One endpoint checked against two pins of a clock: a way there that doesn't vary, but
+// gives some paths credit, and one that varies. The worst path is the endpoint's own slack.
+TEST(Statistical, ChecksAgainstTwoClockPins)
+{
+    const std::string library = R"(library (two) {
+  time_unit : "1ns"; capacitive_load_unit (1, pf);
+  cell (TWO_X1) {
+    pin (C1) { direction : input; clock : true; capacitance : 0.002; }
+    pin (C2) { direction : input; clock : true; capacitance : 0.002; }
+    pin (D) { direction : input; capacitance : 0.002;
+      timing () { related_pin : "C1"; timing_type : setup_rising; rise_constraint (scalar) { values ("0.01"); } fall_constraint (scalar) { values ("0.01"); } }
+      timing () { related_pin : "C2"; timing_type : setup_rising; rise_constraint (scalar) { values ("0.01"); } fall_constraint (scalar) { values ("0.01"); } } }
+  }
+}
+)";
+    const std::string design = R"(
+module TWO_X1 (C1, C2, D);
+  input C1, C2, D;
+endmodule
+module two (clk, d);
+  input clk, d;
+  wire k, v, a, b, x, n;
+  BUF_X1 c0 (.A(clk), .Z(k));
+  CKBUF_X1 c1 (.A(clk), .Z(v));
+  DFF_X1 r1 (.D(d), .CK(clk), .Q(a));
+  DFF_X1 r2 (.D(d), .CK(k), .Q(b));
+  BUF_X1 u (.A(a), .Z(x));
+  NAND2_X1 g (.A(x), .B(b), .Z(n));
+  TWO_X1 t (.C1(k), .C2(v), .D(n));
+endmodule
+)";
+    Varied f("two", design, {library});
+    f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", propagated, "set_timing_derate -late 1.4", "set_timing_derate -early 0.6"});
+    f.option("crpr_refine_threshold", "100");
+    f.statistical();
+    f.vary(0);
+    f.vary(0.1, {"CKBUF_X1"});
+    int varied = 0, exact = 0;
+    for (int late_clock = 0; late_clock < 12; ++late_clock)
+        for (int slow = 0; slow < 12; ++slow)
+        {
+            f.sdc({std::format("set_load {} [get_nets v]", 0.01 * late_clock).c_str(), std::format("set_load {} [get_nets a]", 0.003 * slow).c_str()});
+            const TimingPath p = f.path("t/D");
+            expect_near(p.slack(), f.endpoint("t/D"));
+            ++(p.check.clock_variance > 0 ? varied : exact);
+            f.undo(2);
+        }
+    EXPECT_GT(varied, 10);
+    EXPECT_GT(exact, 10);
+}
+
+// Which part of the slack each kind of derate scales.
+TEST(Statistical, Derates)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated});
+    f.lvf();
+    f.statistical();
+    const TimingPath plain = f.path("r2/D");
+    const double data = plain.check.arrival_variance - plain.launch_clock.back().variance;
+    const auto with = [&](const char *command)
+    {
+        f.sdc({command});
+        const TimingPath p = f.path("r2/D");
+        f.undo();
+        EXPECT_EQ(f.path("r2/D").slack(), plain.slack());
+        return p;
+    };
+    // The mean only.
+    TimingPath p = with("set_timing_derate -late -data -cell_delay 1.5");
+    EXPECT_GT(p.check.arrival, plain.check.arrival * 1.2);
+    EXPECT_EQ(p.check.variance(), plain.check.variance());
+    // Both.
+    const double mean = p.check.arrival;
+    p = with("set_timing_derate -late -data -cell_delay -pocvm_guardband 1.5");
+    expect_near(p.check.arrival, mean);
+    expect_near(p.check.arrival_variance, plain.launch_clock.back().variance + 2.25 * data);
+    // The deviation only.
+    p = with("set_timing_derate -late -data -cell_delay -pocvm_coefficient_scale_factor 1.5");
+    expect_near(p.check.arrival, plain.check.arrival);
+    expect_near(p.check.arrival_variance, plain.launch_clock.back().variance + 2.25 * data);
+    // Of a check.
+    p = with("set_timing_derate -late -cell_check -pocvm_coefficient_scale_factor 2");
+    expect_near(p.check.value, plain.check.value);
+    expect_near(p.check.value_variance, 4 * plain.check.value_variance);
+    p = with("set_timing_derate -late -cell_check -pocvm_guardband 2");
+    expect_near(p.check.value, 2 * plain.check.value);
+    expect_near(p.check.value_variance, 4 * plain.check.value_variance);
+    // A plain one of the same delays multiplies the guardband's mean.
+    f.sdc({"set_timing_derate -late -data -cell_delay 1.2"});
+    const TimingPath derated = f.path("r2/D");
+    f.sdc({"set_timing_derate -late -data -cell_delay -pocvm_guardband 1.5"});
+    p = f.path("r2/D");
+    const double launch = plain.launch_clock.back().arrival, cells = plain.check.arrival - launch;
+    expect_near(derated.check.arrival, launch + 1.2 * cells);
+    expect_near(p.check.arrival, launch + 1.2 * 1.5 * cells);
+    expect_near(p.check.arrival_variance, plain.launch_clock.back().variance + 2.25 * data);
+    f.undo(2);
+
+    // What STA can't apply.
+    const auto refuses = [&](const char *command)
+    {
+        f.sdc({command});
+        EXPECT_TRUE(f.refused().starts_with("STA-SRC-019")) << command << ": " << f.refused();
+        f.undo();
+        EXPECT_EQ(f.refused(), "") << command;
+    };
+    refuses("set_timing_derate -late -pocvm_subtract_sigma_factor_from_nominal 1.1");
+    refuses("set_timing_derate -late -pocvm_guardband -pocvm_coefficient_scale_factor 1.1");
+    refuses("set_timing_derate -late -pocvm_guardband -increment 0.1");
+    refuses("set_timing_derate -late -pocvm_guardband 1.1 [get_nets a]");
+    f.sdc({"set_timing_derate -late -pocvm_guardband 1.1"});
+    EXPECT_EQ(f.refused(), "");
+    f.option("statistical_timing", "false");
+    EXPECT_TRUE(f.refused().starts_with("STA-SRC-019")) << f.refused();
+}
+
+// Data that comes to an open latch goes on as late as it may come, and exactly then.
+TEST(Statistical, Latches)
+{
+    Varied f("one", R"(
+module one (clk, d, q, y);
+  input clk, d;
+  output q, y;
+  wire w, a;
+  BUF_X1 u (.A(d), .Z(w));
+  LATCH_X1 l (.D(w), .G(clk), .Q(a));
+  DFF_X1 r (.D(a), .CK(clk), .Q(q));
+  BUF_X1 b (.A(a), .Z(y));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 4 [get_ports clk]", "set_input_delay 3 -clock clk -clock_fall [get_ports d]"});
+    // The rising data's check.
+    const auto check = [&]
+    {
+        for (const Check &c : f.at("l/D", CheckKind::setup))
+            if (c.rf == rise)
+                return c;
+        ADD_FAILURE();
+        return Check{};
+    };
+    const Check before = check();
+    const TimingPath next = f.path("r/D");
+    EXPECT_EQ(next.start, Fanin::Kind::borrow);
+    f.statistical();
+    f.vary(0.2);
+    const Check c = check();
+    const double margin = 3 * std::sqrt(c.arrival_variance);
+    EXPECT_GT(margin, 0);
+    expect_near(c.arrival, before.arrival);
+    expect_near(c.borrowed(), before.borrowed() + margin);
+    expect_near(c.slack(), before.slack() - margin); // the clock is the port's
+    const TimingPath p = f.path("r/D");
+    EXPECT_EQ(p.start, Fanin::Kind::borrow);
+    // What came before the latch is in the mean, and only the rest varies.
+    const double own = squares(p.points, 0.2);
+    expect_near(p.check.arrival_variance, own);
+    if (p.points.front().rf == rise)
+        expect_near(p.borrowed, c.borrowed());
+    EXPECT_GT(p.borrowed, next.borrowed);
+    EXPECT_LT(p.slack(), next.slack() - 3 * std::sqrt(own));
+}
+
+// A pulse loses what both its edges vary by.
+TEST(Statistical, Pulses)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated, "set_min_pulse_width 0.1 [get_clocks clk]"});
+    f.option("crpr_enabled", "false");
+    const auto high = [&]
+    {
+        const Slacks &s = f.slacks();
+        le::ext::ReadView view = f.session.read();
+        for (const PulseCheck &c : check_pulses(view.root(), s, 0b111, true, nullptr, nullptr).checks)
+            if (f.netlist->pin_name(c.pin) == "r1/CK" && c.kind == PulseKind::high)
+                return c;
+        ADD_FAILURE();
+        return PulseCheck{};
+    };
+    const auto text = [&]
+    {
+        le::ext::ReadView view = f.session.read();
+        return sta::report::pulses(*f.engine, view, std::vector<std::string>{"-with_passing"}, "2026-01-02 03:04:05").value_or("");
+    };
+    const PulseCheck plain = high();
+    EXPECT_EQ(plain.variation, 0);
+    EXPECT_FALSE(text().contains("Variation")) << text();
+    f.statistical();
+    f.vary(0.2);
+    const PulseCheck varied = high();
+    const auto a = f.arrivals();
+    const int point = a->network().point(0, a->network().graph().vertex(f.netlist->find_pin("r1/CK"), true));
+    const double both = a->variance(0, point, late, rise, rise) + a->variance(0, point, early, fall, fall);
+    EXPECT_GT(both, 0);
+    expect_near(varied.variation, 3 * std::sqrt(both));
+    expect_near(varied.slack(), plain.slack() - varied.variation);
+    EXPECT_TRUE(text().contains("Variation")) << text();
+}
+
+// A net switches as early and as late as its driver may.
+TEST(Statistical, CrosstalkWindows)
+{
+    Varied f("chain");
+    f.sdc({"create_clock -name v -period 10", "set_input_delay -min 1 -clock v [get_ports in]", "set_input_delay -max 3 -clock v [get_ports in]"});
+    const auto window = [&](const char *net)
+    {
+        le::ext::ReadView view = f.session.read();
+        const auto arrivals = f.engine->arrivals(view, f.scenario);
+        EXPECT_TRUE(arrivals);
+        const auto w = sta::si::Windows(view.root(), *arrivals, {}).switching(f.netlist->find_net(net), rise);
+        EXPECT_EQ(w.ranges.size(), 1u);
+        return std::pair(w.ranges.front().first, w.ranges.front().last);
+    };
+    const auto in = window("in"), n1 = window("n1");
+    f.statistical();
+    f.vary(0.2);
+    EXPECT_EQ(window("in"), in); // an input delay doesn't vary
+    double sigma = 0;
+    for (int i : {rise, fall})
+        sigma = std::max(sigma, f.arrivals()->delays_ptr()->sigma(f.edge("u1/A", "u1/Z"), late, i, rise));
+    ASSERT_GT(sigma, 0);
+    expect_near(window("n1").first, n1.first - 3 * sigma);
+    expect_near(window("n1").second, n1.second + 3 * sigma);
+}
+
+TEST(Statistical, Refused)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated});
+    // Nothing says how much any cell varies.
+    f.statistical();
+    EXPECT_TRUE(f.refused().starts_with("STA-VAR-001")) << f.refused();
+    EXPECT_TRUE(f.refused().starts_with("STA-VAR-001"));
+    f.vary(0.1, {"NAND2_X1"}); // not in the design
+    EXPECT_TRUE(f.refused().starts_with("STA-VAR-001")) << f.refused();
+    f.vary(0.1, {"INV_X1"});
+    EXPECT_EQ(f.refused(), "");
+    EXPECT_TRUE(f.message("STA-VAR-002").contains("5 of 6 cell arc(s)")) << f.message("STA-VAR-002");
+    f.undo();
+    EXPECT_TRUE(f.refused().starts_with("STA-VAR-001"));
+    f.undo(2);
+    EXPECT_EQ(f.refused(), "");
+    // Options nothing applies yet.
+    for (const char *option : {"aocv_enabled", "lvf_moments", "statistical_transitions"})
+    {
+        f.option(option, "true");
+        EXPECT_TRUE(f.refused().starts_with("STA-VAR-005") && f.refused().contains(option)) << f.refused();
+        f.undo();
+        EXPECT_EQ(f.refused(), "") << option;
+    }
+    le::ext::WriteView view = f.session.write("bad");
+    const auto corner = view.root().get_sta_scenario(f.scenario)->corner;
+    for (const le::StaCellVariationData &bad : {le::StaCellVariationData{.corner = corner, .ratio = -0.1}, le::StaCellVariationData{.corner = corner, .ratio = 1.1},
+                                                le::StaCellVariationData{.corner = corner, .ratio = std::nan("")},
+                                                le::StaCellVariationData{.corner = corner, .cells = {"INV_X1", ""}, .ratio = 0.1}})
+    {
+        const auto made = view.create_sta_cell_variation(bad);
+        ASSERT_FALSE(made);
+        EXPECT_TRUE(made.error().contains("STA-SCN-014")) << made.error();
+    }
+    const auto good = view.create_sta_cell_variation({.corner = corner, .ratio = 0.1});
+    ASSERT_TRUE(good);
+    EXPECT_FALSE(view.update_sta_cell_variation(*good, {.ratio = 2}));
+}
+
+// Read, change one thing the kept slacks depend on, read again; then undo it,
+// redo it and undo it.
+TEST(Statistical, FollowsEachDependency)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated});
+    f.statistical();
+    const auto every = f.vary(0.1);
+    const auto named = f.vary(0.2, {"INV_X1"});
+    const std::vector<double> base = f.see();
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const std::vector<double> changed = f.see();
+        EXPECT_FALSE(changed == base);
+        f.undo();
+        EXPECT_TRUE(f.see() == base);
+        f.redo();
+        EXPECT_TRUE(f.see() == changed);
+        f.undo();
+        EXPECT_TRUE(f.see() == base);
+    };
+    const auto update = [&](le::StaCellVariationId id, le::StaCellVariationChanges changes)
+    {
+        return [&f, id, changes]
+        {
+            le::ext::WriteView view = f.session.write("update");
+            ASSERT_TRUE(view.update_sta_cell_variation(id, changes));
+        };
+    };
+    follows("statistical_timing", [&] { f.option("statistical_timing", "false"); });
+    follows("statistical_sigmas", [&] { f.option("statistical_sigmas", "2"); });
+    follows("a new variation", [&] { f.vary(0.3, {"DFF_X1"}); });
+    follows("a deleted one",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("delete");
+                ASSERT_TRUE(view.delete_sta_cell_variation(named));
+            });
+    follows("its ratio", update(every, {.ratio = 0.15}));
+    follows("its cells", update(named, {.cells = std::vector<std::string>{"CKBUF_X1"}}));
+    follows("early or late", update(named, {.early_late = EARLY}));
+    follows("rise or fall", update(named, {.rf = RISE}));
+    follows("the corner", [&] { f.lvf(); });
+    follows("a delay", [&] { f.sdc({"set_load 0.05 [get_nets b]"}); });
+    follows("a plain derate", [&] { f.sdc({"set_timing_derate -late 1.1 [get_cells u]"}); });
+    follows("a guardband", [&] { f.sdc({"set_timing_derate -late -pocvm_guardband 1.1 [get_cells u]"}); });
+    follows("a scale of the deviation", [&] { f.sdc({"set_timing_derate -late -pocvm_coefficient_scale_factor 1.1 [get_cells u]"}); });
+    follows("the shared part", [&] { f.option("crpr_enabled", "false"); });
+    follows("a cell", [&] { f.swap("u", "INV_X2"); });
+    // Off, a variation is no input: nothing is worked out again.
+    f.option("statistical_timing", "false");
+    f.slacks();
+    f.vary(0.3);
+    f.slacks();
+    const auto worked = f.engine->worked(f.scenario);
+    EXPECT_FALSE(worked.delays_full || worked.clocks_full || worked.arrivals_full || worked.slacks_full);
+    EXPECT_EQ(worked.delays + worked.arrivals + worked.required, 0u);
+}
+
+// The lines of a report add up to its slack, and the column has each cell's.
+TEST(Statistical, Report)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated});
+    EXPECT_FALSE(f.report({"-to", "r2/D"}).contains("standard deviation"));
+    f.statistical();
+    f.vary(0.1);
+    const std::string plain = f.report({"-to", "r2/D", "-digits", "6"});
+    const Check c = f.path("r2/D").check;
+    EXPECT_TRUE(plain.contains(std::format("{:.6f}   3 standard deviations of {:.6f}, without the shared clock path's", -c.margin() / ns, std::sqrt(c.variance()) / ns))) << plain;
+    EXPECT_FALSE(plain.contains("Sigma")) << plain;
+    const std::string with = f.report({"-to", "r2/D", "-columns", "sigma", "-digits", "6"});
+    EXPECT_TRUE(with.contains("Sigma")) << with;
+    const TimingPath p = f.path("r2/D");
+    for (const PathPoint &x : p.points)
+        if (x.edge != sta::graph::none && x.incr_variance > 0)
+            EXPECT_TRUE(with.contains(std::format("{:.6f}", std::sqrt(x.incr_variance) / ns))) << with;
+}
+
+// Saved and reopened: the same slacks.
+TEST(Statistical, Saved)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated});
+    f.vary_all();
+    f.option("statistical_sigmas", "2.5");
+    std::vector<double> expected;
+    for (const EndpointSlack &e : f.slacks().endpoints())
+        expected.push_back(e.slack);
+    const auto path = std::filesystem::temp_directory_path() / std::format("sta_statistical_{}.led", getpid());
+    ASSERT_TRUE(f.session.write().write_db(path.string()));
+    le::Session reopened;
+    le::StaScenarioId scenario;
+    {
+        le::ext::WriteView view = reopened.write("reopen");
+        const auto read = view.read_db(path.string());
+        std::filesystem::remove(path);
+        ASSERT_TRUE(read) << read.error();
+        const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
+        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        const le::Root &root = view.root();
+        ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_tree"), "tree"))));
+        scenario = (*sta::model::ensure_scenarios(view)).front();
+    }
+    le::ext::ExtensionContext ctx{reopened.handle(), "sta"};
+    le::ext::ReadView view = reopened.read();
+    const auto after = sta::engine(ctx)->slacks(view, scenario);
+    ASSERT_TRUE(after) << after.error().text;
+    std::vector<double> found;
+    for (const EndpointSlack &e : (*after)->endpoints())
+        found.push_back(e.slack);
+    EXPECT_TRUE(found == expected);
+}

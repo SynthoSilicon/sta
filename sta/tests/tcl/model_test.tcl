@@ -34,8 +34,8 @@ expect "untouched options keep their defaults" [get_properties sta_analysis:sta 
 
 sta_set_option crpr_mode ANY
 expect "a choice is stored" [string tolower [get_properties sta_analysis:sta .crpr_mode]] "any"
-sta_set_option pocv_sigma 4.5
-expect_number "a number is stored" [get_properties sta_analysis:sta .pocv_sigma] 4.5
+sta_set_option statistical_sigmas 4.5
+expect_number "a number is stored" [get_properties sta_analysis:sta .statistical_sigmas] 4.5
 
 # Times are in the user units: ns by default.
 sta_set_option crpr_refine_threshold 0.5
@@ -66,7 +66,7 @@ if {[info commands create_sta_analysis] ne ""} {
 delete_sta_analysis sta_analysis:sta
 expect "deleted" [get_sta_analyses] ""
 sta_set_option crosstalk false
-expect_number "a new object starts from the defaults" [get_properties sta_analysis:sta .pocv_sigma] 3.0
+expect_number "a new object starts from the defaults" [get_properties sta_analysis:sta .statistical_sigmas] 3.0
 
 if {![string match "*sta_analysis:sta*" [man sta_set_option]]} {
     error "sta_set_option has no help"

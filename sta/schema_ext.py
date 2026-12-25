@@ -201,9 +201,9 @@ def _analysis():
         o("aocv_enabled", "bool", False, True, "Apply AOCV derates"),
         o("aocv_default_distance", "double", 0.0, 100.0,
           "AOCV distance in microns when there is no placement (0: the table's first distance)"),
-        o("pocv_enabled", "bool", False, True, "Statistical (POCV/LVF) timing"),
-        o("pocv_sigma", "double", 3.0, 4.0, "How many standard deviations statistical slack is taken at"),
-        o("pocv_slew_variation", "bool", False, True, "Use the variation of transitions as well as of delays"),
+        o("statistical_timing", "bool", False, True, "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
+        o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
+        o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
         o("lvf_moments", "bool", False, True, "Use LVF mean shift and skewness"),
         o("pba_mode", "StaPbaMode", "NONE", "PATH", "Path-based analysis"),
         o("pba_max_paths_per_endpoint", "int", 10000, 100,
@@ -777,12 +777,22 @@ def _scenario_classes():
         Field(name="rc_corner_late", description="The RcCorner for late analysis, by name (unset: rc_corner_early)", type="str",
               example="cworst", is_optional=True),
         _children("supply_voltages", "StaSupplyVoltage", "Its supply-net voltage overrides"),
+        _children("cell_variations", "StaCellVariation", "How much cells' delays vary, where their libraries don't say"),
     ])
     supply = input_class("StaSupplyVoltage", "A corner's voltage for one supply net", [
         Field(name="corner", description="The corner", type="StaCorner", parent="supply_voltages"),
         Field(name="name", description="The supply net, by name", type="str", example="VDDL", index=True, unique_per_parent=True,
               read_only=True),
         Field(name="voltage", description="Its voltage", type="voltage", example=0.72),
+    ])
+    variation = input_class("StaCellVariation", "How much library cells' delays vary at a corner, for statistical timing: the standard "
+                            "deviation as a fraction of the delay. A library's own LVF tables count instead where it has them", [
+        Field(name="corner", description="The corner", type="StaCorner", parent="cell_variations"),
+        Field(name="cells", description="The library cells, by name or by LIB/CELL, as Tcl globs (empty: every cell)", type="str",
+              example="INV_*", is_list=True),
+        Field(name="early_late", description="The delays it is for: early, late or both", type="StaEarlyLate", example="LATE"),
+        Field(name="rf", description="The output transitions it is for", type="StaRiseFall", example="RISE"),
+        Field(name="ratio", description="The standard deviation as a fraction of the delay, from 0 to 1", type="double", example=0.05),
     ])
     scenario = input_class("StaScenario", "A mode timed at a corner, with its analyses; current_sta_scenario is the one "
                            "computed properties read", [
@@ -806,7 +816,7 @@ def _scenario_classes():
         Field(name="nets", description="The nets not disturbed", type="Net", is_list=True, occurrence=True),
         Field(name="neighbours", description="The nets that don't disturb them", type="Net", is_list=True, occurrence=True),
     ])
-    return [corner, supply, scenario, exclusion]
+    return [corner, supply, variation, scenario, exclusion]
 
 
 # ---------------------------------------------------------------------------
@@ -1027,6 +1037,13 @@ def _result_classes():
         Field(name="check_derate", description="The derate in check_value", type="double", example=1.1, default=1.0),
         flag("library_check", "Whether check_value is a library's"),
         flag("check_overridden", "Whether a StaCheckOverride gave check_value or added to it"),
+        Field(name="sigmas", description="With statistical timing, how many standard deviations worse than its mean the slack is; else 0",
+              type="double", example=3.0),
+        time("slack_sigma", "The slack's standard deviation"),
+        time("arrival_sigma", "The standard deviation of arrival"),
+        time("end_clock_sigma", "That of end_clock_arrival"),
+        time("check_sigma", "That of check_value"),
+        time("shared_clock_sigma", "The part of these that both clocks share, and slack_sigma leaves out"),
         time("borrowed", "How long after the latch at its end opened the data came"),
         time("latch_opens", "When that latch opens, after the launching edge (unset: not a latch)", is_optional=True),
         time("borrow_limit", "The set_max_time_borrow there", is_optional=True),
@@ -1063,6 +1080,8 @@ def _result_classes():
         time("delay", "The delay from the point before, with its derate"),
         flag("through_cell", "Whether that is a cell's delay; else it is a net's"),
         Field(name="derate", description="The derate in delay", type="double", example=1.1, default=1.0),
+        time("arrival_sigma", "With statistical timing, the standard deviation of arrival"),
+        time("delay_sigma", "That of delay"),
         time("crosstalk", "The part of delay that is crosstalk"),
         time("ideal_latency", "The part of delay that is an ideal clock network's latency"),
         flag("parasitics", "Whether delay is over a net with parasitics"),

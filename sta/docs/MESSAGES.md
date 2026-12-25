@@ -125,6 +125,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
 | `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `liberty_read`. |
+| `STA-SCN-014` | error | A cell variation's ratio isn't a fraction from 0 to 1, or its `-cells` has an empty name. Nothing is changed. | Give the standard deviation as a fraction of the delay, such as 0.05. For every cell, leave `-cells` out. |
 
 ## PAR: Parasitics
 
@@ -190,13 +191,24 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-022` | warning | What the slack leaves out: what has no clock (an output delay without one, a data check between pins that no clock's data gets to), and clock gates whose function doesn't say when they are open. | Give output delays a `-clock`, or a `set_max_delay`; the gates `set_clock_gating_check -high` or `-low`. |
 | `STA-SRC-023` | warning | `set_clock_uncertainty` on a pin no clock gets to; it is ignored. | Set it on a pin of the clock's network, or on the clock. |
 | `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
-| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
+| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, or with statistical timing found 10000 more than asked for without being sure which are the worst, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
 | `STA-SRC-027` | warning | A `set_false_path`, `set_multicycle_path` or `group_path` names a pin or cell in `-from` or `-to` where no path starts or ends. That object is ignored. | Name what the message suggests. |
 | `STA-SRC-028` | warning | Data going round a loop of open latches still got later after `latch_max_iterations` passes. At the latches named it counts as coming when they close, so their paths may be worse than they really are, never better. | Usually the loop is too slow: look at the setup violations in it. Else raise `latch_max_iterations`. |
 | `STA-SRC-029` | warning | `set_max_time_borrow` names a cell that isn't a latch, or a pin that isn't a latch's data or enable pin. That object is ignored. A latch that a constant holds open doesn't borrow either. | Name the latch, one of those pins, or its clock. |
 | `STA-SRC-030` | warning | `set_clock_gating_check` names a cell that isn't a plain cell where data gates a clock, or a pin that isn't such a cell's enable or clock pin. That object is ignored. Integrated clock-gating cells have their library's checks. | Name the gate, one of those pins, or its clock. |
 | `STA-SRC-031` | error | The design changed while `sta_run` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
 | `STA-SRC-032` | info | A scenario's glitches, with glitch analysis on: how many receivers get a higher one than they bear, the worst slack, how many nets have coupling capacitances, and how many couldn't be checked. | None needed; `get_sta_glitches` finds the failing ones, and `sta_glitches` prints them. |
+
+## VAR: Variation
+
+| Id | Severity | Meaning | What to do |
+|---|---|---|---|
+| `STA-VAR-001` | error | `statistical_timing` is on, but neither the libraries nor the corner say how much any cell of the design varies. | Load libraries with LVF tables, or give the corner ratios: `create_sta_cell_variation -corner c -ratio 0.05`. Or turn the option off. |
+| `STA-VAR-002` | warning | Some of the design's cell arcs have no LVF table and no ratio: statistical timing takes their delays as exact. | Give the corner a ratio for those cells; 0 when they really are exact. |
+| `STA-VAR-003` | warning | Names in the corner's cell variations match none of its library cells. | Correct them with `update_sta_cell_variation -cells`. |
+| `STA-VAR-004` | warning | The library has a table that makes some cells' variation grow with the path's distance (`ocv_derate_distance_group`), which STA doesn't use yet: their variation may be too small. | Scale it up with `set_timing_derate -pocvm_coefficient_scale_factor`. |
+| `STA-VAR-005` | error | An option that STA doesn't apply yet is on: `aocv_enabled`, `lvf_moments` or `statistical_transitions`. There is no slack, as it would be one without what the option asks for. | Turn it off. |
+| `STA-VAR-006` | warning | At some endpoints too many paths have different variations to follow them all, so their slack is a bound: it may be better than it says, never worse. | `sta_paths -to` such an endpoint shows the worst path it finds, with its exact slack. |
 
 ## RPT: Reports
 

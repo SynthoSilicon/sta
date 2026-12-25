@@ -114,9 +114,9 @@ namespace sta::model
                 // Variation (§5.9)
                 boolean(field<STA_FIELD(aocv_enabled)>("aocv_enabled", K::boolean, "False")),
                 range(field<STA_FIELD(aocv_default_distance)>("aocv_default_distance", K::number, "0.0"), 0),
-                boolean(field<STA_FIELD(pocv_enabled)>("pocv_enabled", K::boolean, "False")),
-                range(field<STA_FIELD(pocv_sigma)>("pocv_sigma", K::number, "3.0"), 0, unbounded, true),
-                boolean(field<STA_FIELD(pocv_slew_variation)>("pocv_slew_variation", K::boolean, "False")),
+                boolean(field<STA_FIELD(statistical_timing)>("statistical_timing", K::boolean, "False")),
+                range(field<STA_FIELD(statistical_sigmas)>("statistical_sigmas", K::number, "3.0"), 0, unbounded, true),
+                boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "False")),
                 boolean(field<STA_FIELD(lvf_moments)>("lvf_moments", K::boolean, "False")),
                 choice(field<STA_FIELD(pba_mode)>("pba_mode", K::choice, "\"NONE\""), le::all_sta_pba_mode_values),
                 range(field<STA_FIELD(pba_max_paths_per_endpoint)>("pba_max_paths_per_endpoint", K::integer, "10000"), 1),

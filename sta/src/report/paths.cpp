@@ -79,7 +79,7 @@ namespace sta::report
             int digits = 3;
             bool list = false;
             bool clocks = false, master_clocks = false;
-            bool split_nets = false, slew = false, load = false, derate = false, crosstalk = false;
+            bool split_nets = false, slew = false, load = false, derate = false, crosstalk = false, sigma = false;
             std::optional<double> below, above;
         };
 
@@ -99,13 +99,14 @@ namespace sta::report
                 return std::unexpected(split.error());
             out.by_group = (*split)[0];
             out.by_scenario = (*split)[1];
-            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate", "crosstalk"});
+            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate", "crosstalk", "sigma"});
             if (!columns)
                 return std::unexpected(columns.error());
             out.slew = (*columns)[0];
             out.load = (*columns)[1];
             out.derate = (*columns)[2];
             out.crosstalk = (*columns)[3];
+            out.sigma = (*columns)[4];
             const auto per_endpoint = report::count(args, "-per_endpoint", 1);
             if (!per_endpoint)
                 return std::unexpected(per_endpoint.error());
@@ -374,6 +375,8 @@ namespace sta::report
                 numbers("Wire");
                 if (s_.derate)
                     numbers("Derate");
+                if (s_.sigma)
+                    numbers("Sigma");
                 if (s_.crosstalk)
                     numbers("Crosstalk");
                 if (s_.slew)
@@ -390,7 +393,7 @@ namespace sta::report
 
             struct Row
             {
-                std::optional<double> cell, wire, derate, crosstalk, slew, load;
+                std::optional<double> cell, wire, derate, sigma, crosstalk, slew, load; // sigma: the cell delay's
                 std::optional<std::uint32_t> fanout;
                 double total;
                 std::string properties, reference, name;
@@ -401,6 +404,8 @@ namespace sta::report
                 std::vector<std::string> cells{shown(r.cell), shown(r.wire)};
                 if (s_.derate)
                     cells.push_back(r.derate ? number(*r.derate, s_.digits) : "");
+                if (s_.sigma)
+                    cells.push_back(shown(r.sigma));
                 if (s_.crosstalk)
                     cells.push_back(shown(r.crosstalk));
                 if (s_.slew)
@@ -437,7 +442,7 @@ namespace sta::report
 
                 void pin(const PathPoint &p, std::optional<std::uint32_t> fanout, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
-                    printer.add(table, {.cell = cell, .wire = wire, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
+                    printer.add(table, {.cell = cell, .wire = wire, .sigma = cell ? std::optional(std::sqrt(p.variance)) : std::nullopt, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
                                         .load = load(p), .fanout = fanout, .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
@@ -466,7 +471,7 @@ namespace sta::report
                         }
                         else if (t.through_cell(p))
                         {
-                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
+                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .sigma = std::sqrt(p.incr_variance), .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
                                                 .fanout = fanout(points, i), .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + overridden(p.overridden || wire_overridden), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
@@ -609,6 +614,9 @@ namespace sta::report
                     lines.emplace_back(-sign * c.value, "output delay");
                 if (some(c.limited))
                     lines.emplace_back(-c.limited, "borrowing limit of " + value(c.borrow_limit));
+                if (c.sigmas != 0)
+                    lines.emplace_back(-c.margin(), std::format("{:g} standard deviation{} of {}{}", c.sigmas, c.sigmas == 1 ? "" : "s", value(std::sqrt(c.variance())),
+                                                                c.shared_variance > 0 ? ", without the shared clock path's" : ""));
                 lines.emplace_back(p.slack(), "slack");
                 return amounts(lines);
             }
@@ -648,6 +656,8 @@ namespace sta::report
                     lines.emplace_back(c.credit, "credit for the shared clock path");
                 if (some(c.jitter))
                     lines.emplace_back(-c.jitter, "clock jitter");
+                if (some(c.variation))
+                    lines.emplace_back(-c.variation, "variation of the clock latencies");
                 if (!skew)
                     lines.emplace_back(-c.limit, std::format("{}{}, {}", c.kind == PulseKind::period ? "" : "minimum ", kind_names[kind_of(c)], from));
                 lines.emplace_back(c.slack(), "slack");

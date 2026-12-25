@@ -38,6 +38,8 @@ namespace
         le::RcCornerId corner;
         // Whether edit() makes couplings and changes what crosstalk depends on.
         bool crosstalk = false;
+        // Whether it changes how cells vary.
+        bool statistical = false;
         // The Schematic of the block used twice, if there is one, for edit() to change.
         le::SchematicId block;
         std::vector<le::PlacementId> placements;
@@ -168,7 +170,8 @@ namespace
             }
             // What the kept engine says each time it brings the timing up to date is
             // what a full run says.
-            const char *const said[] = {"STA-DLY-002", "STA-DLY-001", "STA-DLY-007", "STA-SRC-016", "STA-SRC-022", "STA-SRC-024", "STA-SRC-028", "STA-SRC-029", "STA-DLY-009"};
+            const char *const said[] = {"STA-DLY-002", "STA-DLY-001", "STA-DLY-007", "STA-SRC-016", "STA-SRC-022", "STA-SRC-024", "STA-SRC-028", "STA-SRC-029", "STA-DLY-009",
+                                        "STA-VAR-002", "STA-VAR-003", "STA-VAR-006"};
             std::vector<std::uint64_t> before;
             for (const char *id : said)
                 before.push_back(reported(id));
@@ -202,6 +205,10 @@ namespace
                     for (int rf : {rise, fall})
                         ASSERT_EQ(a.added(e, mm, rf), b.added(e, mm, rf)) << e;
                 ASSERT_TRUE(same_bits(a.edge(e).beyond, b.edge(e).beyond) && a.edge(e).unsettled == b.edge(e).unsettled) << e;
+                for (int mm : {early, late})
+                    for (int i : {rise, fall})
+                        for (int o : {rise, fall})
+                            ASSERT_TRUE(same_bits(a.sigma(e, mm, i, o), b.sigma(e, mm, i, o))) << e;
             }
             for (int mm : {early, late})
                 for (int rf : {rise, fall})
@@ -227,12 +234,15 @@ namespace
                             << net;
                     for (const Index port : graph.netlist().ports())
                         for (const bool clock_fall : {false, true})
-                            ASSERT_TRUE(same_bits(a.drive_delay(port, "clk", clock_fall, mm, rf), b.drive_delay(port, "clk", clock_fall, mm, rf)));
+                            ASSERT_TRUE(same_bits(a.drive_delay(port, "clk", clock_fall, mm, rf), b.drive_delay(port, "clk", clock_fall, mm, rf)) &&
+                                        same_bits(a.drive_sigma(port, "clk", clock_fall, mm, rf), b.drive_sigma(port, "clk", clock_fall, mm, rf)));
                 }
             ASSERT_EQ(a.stats().edges, b.stats().edges);
             ASSERT_EQ(a.stats().nets_without_rc, b.stats().nets_without_rc);
             ASSERT_EQ(a.stats().extrapolated_edges, b.stats().extrapolated_edges);
             ASSERT_EQ(a.stats().unsettled_edges, b.stats().unsettled_edges);
+            ASSERT_EQ(a.stats().varied_edges, b.stats().varied_edges);
+            ASSERT_EQ(a.stats().unvaried_edges, b.stats().unvaried_edges);
         }
 
         static void same(const ClockNetwork &a, const ClockNetwork &b)
@@ -271,7 +281,8 @@ namespace
                     for (int mm : {early, late})
                         for (int edge : {rise, fall})
                             for (int rf : {rise, fall})
-                                ASSERT_TRUE(same_bits(x.clocks().arrival(c, p, mm, edge, rf), y.clocks().arrival(c, p, mm, edge, rf)));
+                                ASSERT_TRUE(same_bits(x.clocks().arrival(c, p, mm, edge, rf), y.clocks().arrival(c, p, mm, edge, rf)) &&
+                                            same_bits(x.clocks().variance(c, p, mm, edge, rf), y.clocks().variance(c, p, mm, edge, rf)));
             }
             ASSERT_EQ(x.reached(), y.reached());
             for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
@@ -287,9 +298,13 @@ namespace
                     ASSERT_TRUE(same_bits(here[i].v, there[i].v)) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
-                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(v, i, mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
+                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(v, i, mm, rf)) && same_bits(x.variance(here[i], mm, rf), y.variance(there[i], mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                 }
             }
+            for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        ASSERT_TRUE(same_bits(a.slack(v, mm, rf), b.slack(v, mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
             ASSERT_EQ(a.endpoints().size(), b.endpoints().size());
             for (std::size_t i = 0; i < a.endpoints().size(); ++i)
             {
@@ -306,7 +321,7 @@ namespace
             {
                 std::vector<double> checks[2];
                 for (int k : {0, 1})
-                    (k ? b : a).for_each_check(e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed()}); });
+                    (k ? b : a).for_each_check(e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed(), c.variance()}); });
                 ASSERT_TRUE(std::ranges::equal(checks[0], checks[1], [](double m, double n) { return same_bits(m, n); }));
             }
             const auto p = find_paths(a, {.max_paths = 20, .nworst = 3}), q = find_paths(b, {.max_paths = 20, .nworst = 3});
@@ -494,6 +509,36 @@ namespace
                 break;
             default:
                 sdc(std::format("set_timing_derate -late -dynamic {} [get_nets {}]", 1 + 10 * x, net()));
+            }
+            return;
+        }
+        if (f.statistical && pick(8) == 0)
+        {
+            using enum le::StaRiseFall;
+            const std::string cell = std::vector{"NAND2_X*", "DFF_X1", "CKBUF*", "*/INV_X1", "X*"}[pick(5)];
+            le::ext::WriteView view = f.session.write("variation");
+            const auto corner = view.root().get_sta_scenario(f.scenario)->corner;
+            const auto &made = view.root().get_sta_corner_cell_variations(corner);
+            const std::vector ids(made.begin(), made.end());
+            const auto id = ids.empty() ? le::StaCellVariationId{} : ids[pick(ids.size())];
+            switch (pick(6))
+            {
+            case 0:
+                ASSERT_TRUE(sta::model::set_option(view, "statistical_timing", pick(4) ? "1" : "0"));
+                break;
+            case 1:
+                ASSERT_TRUE(sta::model::set_option(view, "statistical_sigmas", pick(2) ? "3" : "1.5"));
+                break;
+            case 2:
+                if (!ids.empty())
+                    ASSERT_TRUE(view.update_sta_cell_variation(id, {.ratio = 0.3 * x}));
+                break;
+            case 3:
+                if (ids.size() > 1)
+                    ASSERT_TRUE(view.delete_sta_cell_variation(id));
+                break;
+            default:
+                ASSERT_TRUE(view.create_sta_cell_variation({.corner = corner, .cells = {cell}, .rf = std::vector{BOTH, RISE, FALL}[pick(3)], .ratio = 0.3 * x}));
             }
             return;
         }
@@ -746,15 +791,16 @@ namespace
 
 // Kept results, held by nobody or by someone, follow each edit, in two scenarios;
 // and those held stay as they were. With crosstalk, its passes too.
-class IncrementalEdits : public testing::TestWithParam<std::tuple<std::string, bool>>
+class IncrementalEdits : public testing::TestWithParam<std::tuple<std::string, bool, bool>>
 {
 };
-INSTANTIATE_TEST_SUITE_P(Designs, IncrementalEdits, testing::Combine(testing::Values("Registers", "Latches", "Blocks"), testing::Bool()),
-                         [](const auto &info) { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
+INSTANTIATE_TEST_SUITE_P(Designs, IncrementalEdits, testing::Combine(testing::Values("Registers", "Latches", "Blocks"), testing::Bool(), testing::Bool()),
+                         [](const auto &info)
+                         { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : "") + (std::get<2>(info.param) ? "Statistical" : ""); });
 
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
-    const auto &[kind, crosstalk] = GetParam();
+    const auto &[kind, crosstalk, statistical] = GetParam();
     std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
@@ -796,6 +842,16 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             for (int i = 0; i < gates; ++i)
                 f.wire(std::format("n{}", i), 100 * (1 + i % 9), 4 * ff, (1 + i % 5) * ff, std::format("n{}", i * 7 % gates));
         }
+        if ((f.statistical = statistical))
+        {
+            f.option("statistical_timing", "1");
+            for (const le::StaScenarioId s : {second, first})
+            {
+                f.scenario = s;
+                f.vary(0.08);
+                f.vary(0.2, {"XOR2*", "DFF*", "LATCH*"});
+            }
+        }
         f.same_as_new();
         std::shared_ptr<const Slacks> held;
         std::vector<double> held_values;
@@ -806,7 +862,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 out.push_back(e.slack);
             for (VertexId v = 0; v < s.arrivals().graph().vertices().size(); ++v)
                 for (const Arrival &a : s.arrivals().at(v))
-                    out.insert(out.end(), {a.v[0][0], a.v[0][1], a.v[1][0], a.v[1][1], s.arrivals().clocks().delays_ptr()->slew(v, 1, 0)});
+                    out.insert(out.end(), {a.v[0][0], a.v[0][1], a.v[1][0], a.v[1][1], s.arrivals().variance(a, 1, 0), s.arrivals().clocks().delays_ptr()->slew(v, 1, 0)});
             return out;
         };
         int undone = 0;
@@ -2045,6 +2101,7 @@ TEST(Incremental, KeepsClockNetwork)
 }
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
+// STA_BENCH_STATISTICAL=1: with statistical timing.
 static void bench_edits(bool local)
 {
     if (!std::getenv("STA_BENCH"))
@@ -2054,6 +2111,8 @@ static void bench_edits(bool local)
     const std::string name = local ? "bench_rows" : "bench_huge_net";
     Edited f(name, rows(name, n, "DFF_X1", "CK", local), sizes());
     constrain_rows(f, 2);
+    if (std::getenv("STA_BENCH_STATISTICAL"))
+        f.vary_all();
     const auto time = [&](sta::Engine &engine)
     {
         const le::ext::ReadView view = f.session.read();

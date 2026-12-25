@@ -31,7 +31,7 @@ namespace sta::test
     {
         Check check;
         std::vector<Point> points;
-        double arrival = 0;
+        double arrival = 0, variance = 0;
         // Launched by a register or latch: the first point is its clock pin.
         bool launched = false;
         // Starts at a latch's data pin, where data came this much after it opened.
@@ -39,7 +39,11 @@ namespace sta::test
         // A clock that branches off its network as data: its source.
         Point source{sta::graph::none, 0, sta::graph::none};
 
-        double slack() const { return check.mm == late ? check.required - arrival : arrival - check.required; }
+        double slack() const
+        {
+            const double mean = check.mm == late ? check.required - arrival : arrival - check.required;
+            return mean - check.sigmas * std::sqrt(std::max(0.0, variance + check.clock_variance + check.value_variance - check.shared_variance));
+        }
         auto key() const { return std::tuple(check.mm, check.group, check.launch, check.clock, check.clock_edge, check.kind, points); }
     };
 
@@ -76,6 +80,7 @@ namespace sta::test
                 Whole w;
                 w.points = {{v, rf, sta::graph::none}};
                 w.arrival = here->v[mm][rf];
+                w.variance = arrivals.variance(*here, mm, rf);
                 return {w};
             }
             const Cases *ideal = arrivals.ideal_latency(v);
@@ -91,6 +96,7 @@ namespace sta::test
                                 Whole w;
                                 w.points = {{from, i, sta::graph::none}, {v, rf, e}};
                                 w.arrival = comes + clocks.data_delay(e, late, i, rf) + (ideal ? (*ideal)[late][rf] : 0.0);
+                                w.variance = clocks.data_variance(e, late, i, rf);
                                 w.borrowed = borrowed;
                                 out.push_back(w);
                             }
@@ -102,13 +108,14 @@ namespace sta::test
                     if (!is_set(delay))
                         continue;
                     const int point = t.clock < 0 ? -1 : network.point(t.clock, from);
-                    auto start = [&](double at)
+                    auto start = [&](double at, double variance)
                     {
                         if (!is_set(at))
                             return;
                         Whole w;
                         w.points = {{from, i, sta::graph::none}, {v, rf, e}};
                         w.arrival = at + delay;
+                        w.variance = variance + clocks.data_variance(e, mm, i, rf);
                         w.launched = network.edge_kind(e) == ClockEdge::sequential;
                         if (t.clock_as_data)
                             w.source.v = network.clocks()[static_cast<std::size_t>(t.clock)].sources.front();
@@ -117,7 +124,7 @@ namespace sta::test
                     if (network.edge_kind(e) == ClockEdge::sequential)
                     {
                         if (point >= 0 && !t.clock_as_data)
-                            start(clocks.arrival(t.clock, point, mm, t.edge, i));
+                            start(clocks.arrival(t.clock, point, mm, t.edge, i), clocks.variance(t.clock, point, mm, t.edge, i));
                         continue;
                     }
                     if (network.edge_kind(e) != ClockEdge::combinational && network.edge_kind(e) != ClockEdge::preset_clear)
@@ -126,10 +133,11 @@ namespace sta::test
                     {
                         w.points.push_back({v, rf, e});
                         w.arrival += delay;
+                        w.variance += clocks.data_variance(e, mm, i, rf);
                         out.push_back(w);
                     }
                     if (t.clock_as_data && point >= 0 && network.points(t.clock)[static_cast<std::size_t>(point)].clock_path)
-                        start(clocks.raw(t.clock, point, mm, t.edge, i));
+                        start(clocks.raw(t.clock, point, mm, t.edge, i), clocks.variance(t.clock, point, mm, t.edge, i));
                 }
             }
             return out;
@@ -152,7 +160,8 @@ namespace sta::test
                 if (point < 0)
                     continue;
                 const double open = clocks.arrival(opened.clock, point, early, opened.edge, rise);
-                const double close = clocks.arrival(opened.clock, point, late, 1 - opened.edge, fall);
+                const double close = clocks.arrival(opened.clock, point, late, 1 - opened.edge, fall) +
+                                     clocks.sigmas() * std::sqrt(clocks.variance(opened.clock, point, late, 1 - opened.edge, fall));
                 if (!is_set(open))
                     continue;
                 // The first time after `t` that the clock has this edge.
@@ -177,12 +186,23 @@ namespace sta::test
                     }
                     const double latest = after(0, 1 - opened.edge) - after(0, opened.edge);
                     const double open_for = latest > 0 ? latest : latest + to.period;
-                    for (const Whole &w : this->to(data, a.tag, late, i))
-                        if (const double t = std::min(w.arrival - gap, open_for + close); w.arrival - gap > open && t - open > borrowed)
+                    std::vector<Whole> paths = this->to(data, a.tag, late, i);
+                    // Statistical timing goes on with the worst mean and the largest variance.
+                    if (clocks.sigmas() != 0 && !paths.empty())
+                    {
+                        paths.resize(1);
+                        paths[0].arrival = a.v[late][i];
+                        paths[0].variance = arrivals.variance(a, late, i);
+                    }
+                    for (const Whole &w : paths)
+                    {
+                        const double latest_there = w.arrival + clocks.sigmas() * std::sqrt(w.variance) - gap;
+                        if (const double t = std::min(latest_there, open_for + close); latest_there > open && t - open > borrowed)
                         {
                             comes = t;
                             borrowed = t - open;
                         }
+                    }
                 }
             }
             return {comes, borrowed};
@@ -197,6 +217,7 @@ namespace sta::test
             int clock, edge, rf;
             double arrival, spread;
             double noise, noise_spread;
+            double variance;
         };
         double step_noise(EdgeId e, int mm, int rf) const
         {
@@ -224,10 +245,10 @@ namespace sta::test
             const auto &network = clocks.network();
             std::vector<OnWay> out;
             double noise = 0;
-            auto add = [&](int c, int point, VertexId at, int e, int r, double arrival)
+            auto add = [&](int c, int point, VertexId at, int e, int r, double arrival, double variance)
             {
                 const double spread = point < 0 ? std::nan("") : clocks.raw(c, point, late, e, r) - clocks.raw(c, point, early, e, r);
-                out.push_back({at, point < 0 ? -1 - c : c, e, r, arrival, spread, noise, point < 0 ? std::nan("") : way_noise(c, point, late, e, r) - way_noise(c, point, early, e, r)});
+                out.push_back({at, point < 0 ? -1 - c : c, e, r, arrival, spread, noise, point < 0 ? std::nan("") : way_noise(c, point, late, e, r) - way_noise(c, point, early, e, r), variance});
             };
             const auto way = clocks.way(clock, network.point(clock, v), mm, edge, rf);
             const VertexId first = network.points(clock)[static_cast<std::size_t>(way.front().point)].vertex;
@@ -237,7 +258,7 @@ namespace sta::test
                 for (std::size_t i = 0; i + 1 < master.steps.size(); ++i)
                 {
                     noise += step_noise(master.steps[i].edge, mm, master.steps[i].rf);
-                    add(master.steps[i].clock, master.steps[i].point, master.steps[i].vertex, master.steps[i].clock_edge, master.steps[i].rf, master.steps[i].arrival);
+                    add(master.steps[i].clock, master.steps[i].point, master.steps[i].vertex, master.steps[i].clock_edge, master.steps[i].rf, master.steps[i].arrival, master.steps[i].variance);
                 }
                 if (!master.steps.empty())
                     noise += step_noise(master.steps.back().edge, mm, master.steps.back().rf);
@@ -245,7 +266,7 @@ namespace sta::test
             for (const auto &s : way)
             {
                 noise += step_noise(s.edge, mm, s.rf);
-                add(clock, s.point, network.points(clock)[static_cast<std::size_t>(s.point)].vertex, edge, s.rf, clocks.raw(clock, s.point, mm, edge, s.rf));
+                add(clock, s.point, network.points(clock)[static_cast<std::size_t>(s.point)].vertex, edge, s.rf, clocks.raw(clock, s.point, mm, edge, s.rf), clocks.variance(clock, s.point, mm, edge, s.rf));
             }
             return out;
         }
@@ -276,6 +297,21 @@ namespace sta::test
             return out;
         }
 
+        // The variance of the part both clocks go through alike, counted in each.
+        double shared_variance(const Whole &w) const
+        {
+            const Check &c = w.check;
+            if (!w.launched || c.clock < 0 || c.clock_vertex == sta::graph::none || c.no_latency)
+                return 0;
+            const Tag tag = Arrivals::tag(c.launch);
+            double out = 0;
+            for (const OnWay &a : whole_way(tag.clock, w.points.front().v, c.mm, tag.edge, w.points.front().rf))
+                for (const OnWay &b : whole_way(c.clock, c.clock_vertex, 1 - c.mm, c.clock_edge, c.clock_rf))
+                    if (a.v == b.v && a.clock == b.clock && a.rf == b.rf && a.edge == b.edge)
+                        out = a.variance + b.variance;
+            return out;
+        }
+
         std::vector<Whole> all() const
         {
             std::vector<Whole> out;
@@ -287,7 +323,7 @@ namespace sta::test
                                           {
                                               w.check = c;
                                               if (crpr)
-                                                  w.check.add_credit(credit(w));
+                                                  w.check.add_credit(credit(w), w.check.sigmas == 0 ? 0 : shared_variance(w));
                                               out.push_back(std::move(w));
                                           }
                                       });
