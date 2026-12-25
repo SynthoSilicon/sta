@@ -107,63 +107,107 @@ namespace
     }
 }
 
-// A stored path put back on the graph gives the decks of the path it was stored from.
+namespace
+{
+    // Every stored path put back on the graph gives the decks of the path it was stored from.
+    // Gives the kinds of checks there were.
+    std::set<int> same_decks(Correlated &f)
+    {
+        std::set<int> kinds;
+        [&] {
+            const std::vector<TimingPath> found = f.paths();
+            const std::vector<le::StaPathId> ids = f.store({"-count", "100", "-per_endpoint", "100"});
+            ASSERT_GE(ids.size(), 10u);
+            std::vector<TimingPath> live, same;
+            {
+                le::ext::ReadView view = f.session.read();
+                const auto delays = f.engine->delay_calc(view, f.scenario);
+                const auto mode = f.engine->mode_graph(view, f.mode);
+                ASSERT_TRUE(delays && mode);
+                for (const le::StaPathId id : ids)
+                {
+                    auto path = sta::results::live_path(view.root(), id, **delays, *mode->arcs);
+                    ASSERT_TRUE(path) << text_of(path);
+                    const auto matches = [&](const TimingPath &p)
+                    {
+                        return p.check.mm == path->check.mm && p.check.kind == path->check.kind && p.check.check == path->check.check && std::abs(p.slack() - path->slack()) < 1e-18 &&
+                               std::ranges::equal(p.points, path->points, [](const PathPoint &a, const PathPoint &b) { return a.vertex == b.vertex && a.rf == b.rf && a.edge == b.edge; });
+                    };
+                    const auto at = std::ranges::find_if(found, matches);
+                    ASSERT_NE(at, found.end()) << view.format_token(id);
+                    EXPECT_EQ(at->check.endpoint, path->check.endpoint);
+                    EXPECT_EQ(at->check.clock_vertex, path->check.clock_vertex);
+                    EXPECT_EQ(at->check.clock_rf, path->check.clock_rf);
+                    kinds.insert(static_cast<int>(path->check.kind));
+                    same.push_back(*at);
+                    live.push_back(std::move(*path));
+                }
+            }
+            for (const bool clocks : {false, true})
+            {
+                const DeckTypes types{.stage = true, .path = true, .clock = true, .constraint = true};
+                const auto wanted = f.decks(same, types, {.clock_tree = clocks}), made = f.decks(live, types, {.clock_tree = clocks});
+                ASSERT_TRUE(wanted && made) << text_of(wanted) << text_of(made);
+                ASSERT_EQ(wanted->size(), made->size());
+                for (std::size_t i = 0; i < made->size(); ++i)
+                {
+                    ASSERT_EQ((*made)[i].decks.size(), (*wanted)[i].decks.size());
+                    for (std::size_t d = 0; d < (*made)[i].decks.size(); ++d)
+                    {
+                        const NamedDeck &a = (*made)[i].decks[d], &b = (*wanted)[i].decks[d];
+                        EXPECT_EQ(why(a.deck), why(b.deck)) << a.name;
+                        if (a.deck && b.deck)
+                        {
+                            EXPECT_EQ(a.deck->text, b.deck->text) << a.name;
+                            EXPECT_EQ(a.deck->quantities, b.deck->quantities) << a.name;
+                        }
+                    }
+                }
+                EXPECT_EQ(manifest(*made), manifest(*wanted));
+            }
+        }();
+        return kinds;
+    }
+}
+
 TEST(SpiceCorrelation, StoredPathsGiveTheSameDecks)
 {
     Correlated f;
     f.constrain();
-    const std::vector<TimingPath> found = f.paths();
-    const std::vector<le::StaPathId> ids = f.store({"-count", "100", "-per_endpoint", "100"});
-    ASSERT_GE(ids.size(), 10u);
-    std::set<int> kinds;
-    std::vector<TimingPath> live, same;
-    {
-        le::ext::ReadView view = f.session.read();
-        const auto delays = f.engine->delay_calc(view, f.scenario);
-        const auto mode = f.engine->mode_graph(view, f.mode);
-        ASSERT_TRUE(delays && mode);
-        for (const le::StaPathId id : ids)
-        {
-            auto path = sta::results::live_path(view.root(), id, **delays, *mode->arcs);
-            ASSERT_TRUE(path) << text_of(path);
-            const auto matches = [&](const TimingPath &p)
-            {
-                return p.check.mm == path->check.mm && p.check.kind == path->check.kind && p.check.check == path->check.check && std::abs(p.slack() - path->slack()) < 1e-18 &&
-                       std::ranges::equal(p.points, path->points, [](const PathPoint &a, const PathPoint &b) { return a.vertex == b.vertex && a.rf == b.rf && a.edge == b.edge; });
-            };
-            const auto at = std::ranges::find_if(found, matches);
-            ASSERT_NE(at, found.end()) << view.format_token(id);
-            EXPECT_EQ(at->check.endpoint, path->check.endpoint);
-            EXPECT_EQ(at->check.clock_vertex, path->check.clock_vertex);
-            EXPECT_EQ(at->check.clock_rf, path->check.clock_rf);
-            kinds.insert(static_cast<int>(path->check.kind));
-            same.push_back(*at);
-            live.push_back(std::move(*path));
-        }
-    }
-    EXPECT_GE(kinds.size(), 5u) << "setup, hold, recovery, removal and an output";
-    for (const bool clocks : {false, true})
-    {
-        const DeckTypes types{.stage = true, .path = true, .clock = true, .constraint = true};
-        const auto wanted = f.decks(same, types, {.clock_tree = clocks}), made = f.decks(live, types, {.clock_tree = clocks});
-        ASSERT_TRUE(wanted && made) << text_of(wanted) << text_of(made);
-        ASSERT_EQ(wanted->size(), made->size());
-        for (std::size_t i = 0; i < made->size(); ++i)
-        {
-            ASSERT_EQ((*made)[i].decks.size(), (*wanted)[i].decks.size());
-            for (std::size_t d = 0; d < (*made)[i].decks.size(); ++d)
-            {
-                const NamedDeck &a = (*made)[i].decks[d], &b = (*wanted)[i].decks[d];
-                EXPECT_EQ(why(a.deck), why(b.deck)) << a.name;
-                if (a.deck && b.deck)
-                {
-                    EXPECT_EQ(a.deck->text, b.deck->text) << a.name;
-                    EXPECT_EQ(a.deck->quantities, b.deck->quantities) << a.name;
-                }
-            }
-        }
-        EXPECT_EQ(manifest(*made), manifest(*wanted));
-    }
+    EXPECT_GE(same_decks(f).size(), 5u) << "setup, hold, recovery, removal and an output";
+}
+
+// Latches that borrow, up to a limit of their own, and a clock made from another.
+TEST(SpiceCorrelation, StoredPathsOfLatchesAndGeneratedClocks)
+{
+    Correlated f("latched", R"(
+module latched (clk, d, q);
+  input clk, d;
+  output q;
+  wire a, c, k, n, x, y;
+  DFF_X1 r (.D(d), .CK(clk), .Q(a));
+  INV_X1 ck (.A(clk), .Z(n));
+  LATCH_X1 l (.D(a), .G(n), .Q(c));
+  INV_X1 u1 (.A(c), .Z(x));
+  DFF_X1 s (.D(x), .CK(clk), .Q(q));
+  BUF_X1 div (.A(clk), .Z(k));
+  DFF_X1 g (.D(x), .CK(k), .Q(y));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 0.3 [get_ports clk]", "create_generated_clock -name slow -source [get_ports clk] -divide_by 2 [get_pins div/Z]", "set_input_transition 0.05 [all_inputs]",
+           "set_propagated_clock [all_clocks]", "set_input_delay 0.1 -clock clk [get_ports d]", "set_output_delay 0.1 -clock clk [get_ports q]"});
+    f.wire("a", {"r/Q", "l/D"}, 20000, 10 * ff);
+    std::size_t borrows = 0;
+    for (const TimingPath &p : f.paths())
+        borrows += p.start == sta::search::Fanin::Kind::borrow;
+    EXPECT_GT(borrows, 0u);
+    same_decks(f);
+    f.sdc({"set_max_time_borrow 0.01 [get_cells l]"});
+    std::size_t limited = 0;
+    for (const TimingPath &p : f.paths())
+        limited += p.check.limited != 0;
+    EXPECT_GT(limited, 0u);
+    same_decks(f);
 }
 
 TEST(SpiceCorrelation, ManifestReadsBack)
