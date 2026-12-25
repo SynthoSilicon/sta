@@ -907,13 +907,13 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
 | `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
 | `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
-| `si_enabled` | `false` | switch | Crosstalk delta delay and slew |
-| `si_max_iterations` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
-| `si_min_coupling_ratio` | `0.03` | 0 to 1 | Ignore an aggressor whose coupling is less than this fraction of the victim's total capacitance |
-| `si_max_aggressors` | `10` | ≥ 1 | Most aggressors kept per victim net |
-| `si_infinite_windows` | `false` | switch | Treat every aggressor as switching at any time |
-| `si_noise_enabled` | `false` | switch | Glitch analysis |
-| `si_noise_threshold` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
+| `crosstalk` | `false` | switch | Crosstalk delta delay and slew |
+| `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
+| `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
+| `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
+| `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
+| `glitches` | `false` | switch | Glitch analysis |
+| `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
 | `report_significant_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |

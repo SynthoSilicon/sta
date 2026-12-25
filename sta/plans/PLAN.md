@@ -317,7 +317,7 @@ class Engine {                       // internally synchronized
 | 11 | Publish: bump `timing_version` and update `StaMessage` counts; for `sta_update_timing` only, write the new `StaSnapshot` and its results (§5.8.10), then apply `result_retention` | WriteView (session-managed, no undo) |
 
 Noise (glitch) analysis runs on demand (`sta_report_noise`) or when
-`si_noise_enabled` is set.
+`glitches` is set.
 
 ### 3.5 Database object model
 
@@ -407,7 +407,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
 | `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner`, or `rc_corner_early` and `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
-| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `si`, `noise`, `active` (bools); child lists: annotation classes |
+| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `crosstalk`, `noise`, `active` (bools); child lists: annotation classes |
 
 **Libraries (imported, STA-011…017)**
 
@@ -447,7 +447,7 @@ with child lists of `StaPowerDomain`, `StaSupplyPort`, `StaSupplyNet`, `StaSuppl
 but doesn't use, kept with its text so nothing is lost silently).
 
 **Annotations (inputs, children of StaScenario, STA-053, STA-120)**:
-`StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaSiExclusion`.
+`StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaCrosstalkIgnore`.
 
 **SPICE setup (simple inputs, STA-080)**: `StaSpiceSetup` (root; simulator, cell
 netlists, command, options, step, criteria) with child lists `models`
@@ -1511,7 +1511,7 @@ sets the whole active list at once.
   early and late; OCV files (§5.9).
 - **Mode**: name; SDC files (constraint objects and one interpreter); UPF power state
   (§5.11.3).
-- **Scenario**: mode × corner, with its analyses (`-setup`, `-hold`, `-drv`, `-si`,
+- **Scenario**: mode × corner, with its analyses (`-setup`, `-hold`, `-drv`, `-crosstalk`,
   `-noise`) and an active flag.
 - With no scenario defined, `default` mode, corner and scenario are created on first
   use, so a single-corner flow needs none of these commands.
@@ -1550,7 +1550,7 @@ How STA-040 builds it:
   corner's early and late RC corners, and which are defaults, ambiguous or missing.
 - Defaults are the schema's (`default=`, applied by the generated `create_` and data
   structs since layout_engine #463): process 1, temperature 25 C, every analysis on
-  but `si`/`noise`, active. A corner's `voltage` is optional, unset meaning the
+  but `crosstalk`/`noise`, active. A corner's `voltage` is optional, unset meaning the
   libraries' own (`update_sta_corner -voltage {}` unsets it); the `rc_corner` fields
   likewise. `create_sta_mode` makes a mode with SDC's default units.
 - StaMode and StaScenario have `has_current_access` (layout_engine #464):
@@ -2307,20 +2307,22 @@ derates"):
 #### 5.10.1 Coupling and aggressor selection (STA-120)
 
 - From the store, per victim net: coupling caps grouped by aggressor net, total `Cc_a`.
-- Aggressor filter: `Cc_a / C_total(victim) ≥ si_min_coupling_ratio` (default 0.03), at
-  most `si_max_aggressors` per victim (default 10, largest first). The others stay
+- Aggressor filter: `Cc_a / C_total(victim) ≥ crosstalk_min_share` (default 0.03), at
+  most `crosstalk_max_neighbours` per victim (default 10, largest first). The others stay
   grounded.
-- Exclusions: aggressors in a different, `-logically_exclusive` or
-  `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
-  `StaSiExclusion` objects (`create_sta_si_exclusion -scenario s -victims nets
-  -aggressors nets`).
-- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival +
-  slew]` from the previous iteration, mapped onto the common base period of the clocks.
-  Nets of asynchronous clock groups get infinite windows. `si_infinite_windows` is an
+- Exclusions: aggressors in a different `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
+  `StaCrosstalkIgnore` objects (`create_sta_crosstalk_ignore -scenario s -nets nets
+  -neighbours nets`). Clocks in `-logically_exclusive` groups are both there and do disturb
+  each other; only paths between them aren't real.
+- **Unknown neighbours** (a coupling with no net, as RC estimates before routing make): one
+  aggressor for all of them, at any time, with the victim's own slew.
+- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival]`
+  of the driver from the previous iteration, for the start of its ramp, repeated every common step of the two
+  clocks' periods (`si/windows.hpp`). Nets of asynchronous clock groups get infinite windows. `crosstalk_any_time` is an
   option.
 - **Iteration:** pass 0 without deltas (coupling grounded) → windows → pass 1 computes
   deltas → re-time what changed → pass 2 recomputes windows and deltas. Stop at
-  `si_max_iterations` (default 2) or when the largest delta change is < 1 ps.
+  `crosstalk_passes` (default 2) or when the largest delta change is < 1 ps.
 
 #### 5.10.2 Victim network solver (STA-121)
 
@@ -2356,10 +2358,10 @@ derates"):
   each aggressor's noise pulse `n_a(t)` (§5.10.2, victim driver switching through
   `R_d`). Late analysis uses opposite-direction aggressors; early uses same-direction.
 - The composite is `w(t) = v(t) ∓ Σ n_a(t − δ_a)`. Choose the alignments δ_a, within each
-  aggressor's window relative to the victim's window, that maximize (late) or minimize
-  (early) the last threshold crossing of w. Use a grid search over the joint peak time
-  (all aggressors aligned to their worst offsets, limited by windows), then a golden-section
-  refinement.
+  aggressor's window relative to the victim's, that maximize (late) or minimize (early) the threshold crossing
+  of w. At a given crossing time each aggressor's best alignment doesn't depend on the others', so
+  they are chosen one by one there (`si/delta.hpp`). Noise counts only while the victim's own transition is
+  between 5 % and 95 %; what comes later is a glitch (§5.10.4).
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
@@ -2376,7 +2378,7 @@ derates"):
   With infinite windows, the sum of all. Logically exclusive aggressors are never summed.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
-  receiver's rail, `si_noise_threshold` (default 0.3·V; RES-11).
+  receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints_only` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
@@ -2824,7 +2826,7 @@ generated commands make simple inputs and read everything.
 
 | Commands | Used for |
 |---|---|
-| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_si_exclusion`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
+| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_crosstalk_ignore`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
 | `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
@@ -2832,7 +2834,7 @@ generated commands make simple inputs and read everything.
 | `delete_net_parasitics` (LE-9) | Removing RC |
 
 `sta_set_option` keys and defaults (fields of `StaAnalysis`, so also readable as
-`get_properties sta_analysis:sta .si_enabled`; documented in `docs/COMMANDS.md`):
+`get_properties sta_analysis:sta .crosstalk`; documented in `docs/COMMANDS.md`):
 
 - Linking: `link_allow_black_boxes false` (`sta_link -allow_black_boxes`, STA-020).
 - Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
@@ -2845,9 +2847,9 @@ generated commands make simple inputs and read everything.
 - Variation: `aocv_enabled false`, `aocv_default_distance 0`, `pocv_enabled false`,
   `pocv_sigma 3.0`, `pocv_slew_variation false`, `lvf_moments false`, `pba_mode none`,
   `pba_max_paths_per_endpoint 10000`.
-- SI: `si_enabled false`, `si_max_iterations 2`, `si_min_coupling_ratio 0.03`,
-  `si_max_aggressors 10`, `si_infinite_windows false`, `si_noise_enabled false`,
-  `si_noise_threshold 0.3`.
+- SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
+  `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
+  `glitch_min_height 0.3`.
 - Multi-voltage: `voltage_scaling exact` (`interpolate` needs voltage models, §5.11.6;
   margins and limits have no defaults).
 - Incremental: `inc_full_threshold 0.3`.
@@ -3912,8 +3914,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 #### M12 Signal integrity
 
 **STA-120 · SI infrastructure: aggressors, windows, iterations** · M12 · area:si · depends STA-091, STA-042
-- Scope: §5.10.1, including `StaSiExclusion` objects (generated
-  `create_sta_si_exclusion`).
+- Scope: §5.10.1, including `StaCrosstalkIgnore` objects (generated
+  `create_sta_crosstalk_ignore`).
 - Acceptance: filtering by ratio, count and exclusivity; windows across clocks;
   iterations stop as specified.
 

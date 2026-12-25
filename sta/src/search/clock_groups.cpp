@@ -15,12 +15,13 @@ namespace sta::search
         return out;
     }
 
-    ClocksApart::ClocksApart(const le::Root &root, const ClockNetwork &network) : n_(network.clocks().size()), apart_(n_ * n_, 0)
+    void for_each_clock_group_pair(const le::Root &root, const ClockNetwork &network,
+                                   const std::function<void(const le::StaClockGroupsData &, int, int)> &fn)
     {
         for (const sdc::CompiledConstraint *c : network.sdc_ptr()->of(le::ChangeKlass::StaClockGroups))
         {
             const le::StaClockGroupsData *d = root.get_sta_clock_groups(le::StaClockGroupsId{c->index, c->generation});
-            if (!d || d->allow_paths)
+            if (!d)
                 continue;
             std::vector<std::vector<int>> groups;
             for (const std::string &text : d->groups)
@@ -30,7 +31,7 @@ namespace sta::search
             {
                 // Alone, against every other clock.
                 std::vector<int> rest;
-                for (int k = 0; k < static_cast<int>(n_); ++k)
+                for (int k = 0; k < static_cast<int>(network.clocks().size()); ++k)
                     if (std::ranges::find(groups[0], k) == groups[0].end())
                         rest.push_back(k);
                 groups.push_back(std::move(rest));
@@ -41,7 +42,17 @@ namespace sta::search
                         for (int x : groups[a])
                             for (int y : groups[b])
                                 if (x != y)
-                                    apart_[static_cast<std::size_t>(x) * n_ + static_cast<std::size_t>(y)] = 1;
+                                    fn(*d, x, y);
         }
+    }
+
+    ClocksApart::ClocksApart(const le::Root &root, const ClockNetwork &network) : n_(network.clocks().size()), apart_(n_ * n_, 0)
+    {
+        for_each_clock_group_pair(root, network,
+                                  [&](const le::StaClockGroupsData &groups, int x, int y)
+                                  {
+                                      if (!groups.allow_paths)
+                                          apart_[static_cast<std::size_t>(x) * n_ + static_cast<std::size_t>(y)] = 1;
+                                  });
     }
 }

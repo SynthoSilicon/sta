@@ -133,7 +133,7 @@ register_command_help sta_set_option \
     "sta_set_option \[-help\] option value" \
     "Sets an analysis option: a field of the one StaAnalysis object, sta_analysis:sta, which the first call makes. Options are saved with the design and undoable. Read them with report_properties sta_analysis:sta. Docs: COMMANDS.md lists every option, its default and its values." \
     {
-        {<option> {type str required 1 description {The option's name, such as si_enabled}}}
+        {<option> {type str required 1 description {The option's name, such as crosstalk}}}
         {<value> {type str required 1 description {Its value: true/false, a number, a choice in lower case, or a time in user units}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }

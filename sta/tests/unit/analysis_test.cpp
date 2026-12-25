@@ -35,7 +35,7 @@ namespace
     void add_golden_content(le::Session &session)
     {
         le::ext::WriteView view = session.write("golden options");
-        ASSERT_TRUE(set_option(view, "si_enabled", "true"));
+        ASSERT_TRUE(set_option(view, "crosstalk", "true"));
         ASSERT_TRUE(set_option(view, "pocv_sigma", "4.5"));
         ASSERT_TRUE(set_option(view, "crpr_mode", "any"));
         ASSERT_TRUE(set_option(view, "crpr_refine_threshold", "0.25"));  // ns
@@ -45,7 +45,7 @@ namespace
     void expect_golden_content(const le::Root &root, const std::string &where)
     {
         const le::StaAnalysisData data = options(root);
-        EXPECT_TRUE(data.si_enabled) << where;
+        EXPECT_TRUE(data.crosstalk) << where;
         EXPECT_DOUBLE_EQ(data.pocv_sigma, 4.5) << where;
         EXPECT_EQ(data.crpr_mode, le::StaCrprMode::ANY) << where;
         EXPECT_DOUBLE_EQ(data.crpr_refine_threshold, 0.25e-9) << where;
@@ -105,18 +105,18 @@ TEST(Analysis, TheFirstSetMakesTheObjectAndUndoRemovesIt)
 {
     le::ext::register_all();
     le::Session session;
-    ASSERT_TRUE(set(session, "si_enabled", "true"));
+    ASSERT_TRUE(set(session, "crosstalk", "true"));
     {
         const le::ReadView view = session.read();
         ASSERT_NE(sta::model::analysis_id(view.root()), std::nullopt);
-        EXPECT_TRUE(options(view.root()).si_enabled);
+        EXPECT_TRUE(options(view.root()).crosstalk);
     }
-    ASSERT_TRUE(set(session, "si_max_iterations", "4"));
-    EXPECT_EQ(options(session.read().root()).si_max_iterations, 4);
+    ASSERT_TRUE(set(session, "crosstalk_passes", "4"));
+    EXPECT_EQ(options(session.read().root()).crosstalk_passes, 4);
 
     ASSERT_TRUE(session.write().undo());
-    EXPECT_EQ(options(session.read().root()).si_max_iterations, 2);
-    EXPECT_TRUE(options(session.read().root()).si_enabled);
+    EXPECT_EQ(options(session.read().root()).crosstalk_passes, 2);
+    EXPECT_TRUE(options(session.read().root()).crosstalk);
     ASSERT_TRUE(session.write().undo());
     EXPECT_EQ(sta::model::analysis_id(session.read().root()), std::nullopt) << "back to no object: every default";
 }
@@ -134,8 +134,8 @@ TEST(Analysis, ParsesEachKindOfValue)
     EXPECT_EQ(options(session.read().root()).pba_mode, le::StaPbaMode::EXHAUSTIVE);
     ASSERT_TRUE(set(session, "path_delay_type", "max"));
     EXPECT_EQ(options(session.read().root()).path_delay_type, le::StaPathDelayType::MAX);
-    ASSERT_TRUE(set(session, "si_min_coupling_ratio", "0.125"));
-    EXPECT_DOUBLE_EQ(options(session.read().root()).si_min_coupling_ratio, 0.125);
+    ASSERT_TRUE(set(session, "crosstalk_min_share", "0.125"));
+    EXPECT_DOUBLE_EQ(options(session.read().root()).crosstalk_min_share, 0.125);
     ASSERT_TRUE(set(session, "clock_lcm_limit", "64"));
     EXPECT_EQ(options(session.read().root()).clock_lcm_limit, 64);
 }
@@ -160,18 +160,18 @@ TEST(Analysis, TimesAreInTheSessionsUserUnits)
 TEST(Analysis, RefusesUnknownOptionsAndBadValues)
 {
     le::Session session;
-    const auto unknown = set(session, "si_enable", "true");
+    const auto unknown = set(session, "crosstalks", "true");
     ASSERT_FALSE(unknown);
     EXPECT_EQ(unknown.error().id, "STA-API-004");
 
     for (const auto &[name, value] : std::vector<std::pair<const char *, const char *>>{
-             {"si_enabled", "maybe"},
+             {"crosstalk", "maybe"},
              {"pba_mode", "fast"},
              {"clock_lcm_limit", "1.5"},
              {"clock_lcm_limit", "0"},
              {"pocv_sigma", "0"},
              {"pocv_sigma", "nan"},
-             {"si_min_coupling_ratio", "1.5"},
+             {"crosstalk_min_share", "1.5"},
              {"report_significant_digits", "16"},
              {"inc_full_threshold", ""},
          })
@@ -189,16 +189,16 @@ TEST(Analysis, ChecksGuardDirectEdits)
 {
     le::ext::register_all();
     le::Session session;
-    ASSERT_TRUE(set(session, "si_enabled", "true"));
+    ASSERT_TRUE(set(session, "crosstalk", "true"));
     le::ext::WriteView view = session.write("direct edit");
     const le::StaAnalysisId id = *sta::model::analysis_id(view.root());
 
-    const auto bad = view.update_sta_analysis(id, {.si_min_coupling_ratio = 2.0});
+    const auto bad = view.update_sta_analysis(id, {.crosstalk_min_share = 2.0});
     ASSERT_FALSE(bad);
     EXPECT_NE(bad.error().find("STA-API-005"), std::string::npos) << bad.error();
     const auto renamed = view.update_sta_analysis(id, {.name = std::string("other")});
     EXPECT_FALSE(renamed);
-    EXPECT_TRUE(view.update_sta_analysis(id, {.si_max_aggressors = 3}));
+    EXPECT_TRUE(view.update_sta_analysis(id, {.crosstalk_max_neighbours = 3}));
 
     le::StaAnalysisData second = sta::model::default_options();
     second.name = "second";
@@ -212,7 +212,7 @@ TEST(Analysis, TheListenerSaysOptionsChanged)
     le::ext::ExtensionContext ctx = context(session);
     const auto engine = sta::engine(ctx);
     engine->changes().take();
-    ASSERT_TRUE(set(session, "si_enabled", "true"));
+    ASSERT_TRUE(set(session, "crosstalk", "true"));
     EXPECT_TRUE(engine->changes().take().options_changed);
     {
         le::WriteView view = session.write("not options");
