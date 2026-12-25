@@ -450,7 +450,7 @@ but doesn't use, kept with its text so nothing is lost silently).
 `StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaCrosstalkIgnore`.
 
 **SPICE setup (simple inputs, STA-080)**: `StaSpiceSetup` (root; simulator, cell
-netlists, command, options, step, criteria) with child lists `models`
+netlists, command, options, step, time limit, criteria) with child lists `models`
 (`StaSpiceModel`), `corners` (`StaSpiceCorner`), `supplies` (`StaSpiceSupply`) and
 `pin_maps` (`StaSpicePinMap`).
 
@@ -2918,19 +2918,23 @@ commands so it can be inspected and edited like any other:
 ```
 set setup [create_sta_spice_setup -name nominal -simulator ngspice|hspice|spectre|xyce
               -cell_netlists {files}                  ;# .subckt per cell (CDL/SPICE)
-              ?-command {ngspice -b %deck -o %log}?   ;# %deck %log %dir substituted
-              ?-options {.option ...}? ?-step 1p? ?-measure_thresholds library|explicit?
-              ?-pushout 0.1? ?-glitch_threshold 0.1? ?-resolution 0.5p?]
+              ?-command {ngspice -b -o %log %deck}?   ;# %deck %log %dir substituted
+              ?-options {{.option ...}}? ?-step 0.001? ?-time_limit 600?
+              ?-pushout 0.1? ?-glitch_threshold 0.1? ?-resolution 0.0005?]
 create_sta_spice_model  -setup $setup -file models.lib -section tt   ;# .lib + section, or .include
 create_sta_spice_corner -setup $setup -corner sta_corner:ss -section ss -temperature 125
 create_sta_spice_supply -setup $setup -supply VDD -node vdd          ;# optional
 create_sta_spice_pin_map -setup $setup -cell CELL -pin A -spice_pin a ;# exceptions only
 ```
 
+  Times are in the session's user units (ns). Without `-command`, ngspice and Xyce have
+  one; HSPICE and Spectre need one, since sites wrap them. Measurements use the
+  library's thresholds always: nothing says yet what others a user would want.
 - **Subckt reader:** port order of each `.subckt CELL p1 p2 …` (with `+` continuation),
   matched to Liberty pins and pg_pins by name, case-insensitively.
   `StaSpicePinMap` objects handle exceptions. Body and well pins (Liberty
-  `pg_type nwell/pwell`) go to their supply nets.
+  `pg_type nwell/pwell`) go to their supply nets. A library without pg_pins (IHP
+  SG13G2) has its cells' supply ports from the `StaSpiceSupply` objects.
 - **Dialects:** the deck is written in HSPICE-compatible SPICE (`.include`, `.lib`,
   `.param`, `.temp`, `.option`, `.tran`, `.meas tran ... TRIG ... VAL= RISE= TARG ...`,
   PWL sources). ngspice and Xyce read it directly, with dialect fixes per simulator
@@ -3177,15 +3181,22 @@ results are compared across commits.
 
 ### 7.3a Open PDKs (fetched, not committed)
 
-Three open PDKs, all Apache-2.0, provide real libraries and SPICE models. A fetch script
-(`tools/fetch_pdk.sh <pdk>`, written in STA-080) downloads them
-into a cache directory, `STA_PDK_DIR`, recording each source's commit. Tests that need
-one skip when it's absent.
+Three open PDKs, all Apache-2.0, provide real libraries and SPICE models.
+`tools/fetch_pdk.sh sky130|gf180mcu|ihp-sg13g2 ...` downloads them
+into a cache directory, `STA_PDK_DIR`, one directory each with its source in `SOURCE`.
+Tests that need one skip when it's absent.
+
+SKY130 and GF180MCU come from builds of open_pdks, whose complete libraries need no
+assembly here: the releases of `fossi-foundation/ciel-releases` for open_pdks f6eeac7
+(SKY130) and 354ca96 (GF180MCU), checked by SHA-256. Each has the commits of its own
+sources in `<variant>/.config/nodeinfo.json`. IHP SG13G2 comes from its repository at
+commit e73adb4. ngspice 42 simulates the cells of the first two as they are; IHP's MOS
+models are Verilog-A, which OpenVAF has to compile first.
 
 | PDK | Standard cells | Liberty as shipped | SPICE | Useful for |
 |---|---|---|---|---|
-| SkyWater SKY130 (`google/skywater-pdk` and its `-libs-*` repos) | `sky130_fd_sc_hd` (and hs, ls, ms, lp, hdll) | per-cell `.lib.json` only: complete libraries come from an open_pdks build, which STA-080 chooses and records | `sky130_fd_pr` corners tt/ff/ss/sf/fs and more, **with MOS mismatch models**; per-cell `.spice` netlists | the main correlation PDK (§5.16.8); **CCS-noise libraries** (`ff_n40C_1v95_ccsnoise`, `ss_n40C_1v60_ccsnoise`); many voltages per corner (e.g. ss −40 °C at 1.28–1.76 V) |
-| GlobalFoundries GF180MCU (`google/gf180mcu-pdk`) | `gf180mcu_fd_sc_mcu7t5v0`, `mcu9t5v0` | a library header plus per-cell `.lib` files, assembled by the fetch script | `gf180mcu_fd_pr` corners (statistical MOS sections still to check) | 1.8, 3.3 and 5 V libraries; a second process for correlation |
+| SkyWater SKY130 (`google/skywater-pdk` and its `-libs-*` repos) | `sky130_fd_sc_hd` (and hs, ls, ms, lp, hdll) | per-cell `.lib.json` only: complete libraries come from the open_pdks build | `sky130_fd_pr` corners tt/ff/ss/sf/fs and more, **with MOS mismatch models**; per-cell `.spice` netlists | the main correlation PDK (§5.16.8); **CCS-noise libraries** (`ff_n40C_1v95_ccsnoise`, `ss_n40C_1v60_ccsnoise`); many voltages per corner (e.g. ss −40 °C at 1.28–1.76 V) |
+| GlobalFoundries GF180MCU (`google/gf180mcu-pdk`) | `gf180mcu_fd_sc_mcu7t5v0`, `mcu9t5v0` | a library header plus per-cell `.lib` files: complete libraries come from the open_pdks build | `gf180mcu_fd_pr` corners (statistical MOS sections still to check) | 1.8, 3.3 and 5 V libraries; a second process for correlation |
 | IHP SG13G2 (`IHP-GmbH/IHP-Open-PDK`) | `sg13g2_stdcell` | **complete NLDM libraries** (fast, slow, typ at 1.2 V and 1.5 V nominal) | ngspice models with corner, **statistical and mismatch** libraries | the quickest real Liberty input (no assembly); Monte-Carlo studies |
 
 None ships LVF, CCS timing or AOCV data, so those stay covered by the synthetic
@@ -3855,8 +3866,9 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-080 · SPICE infrastructure: setup, subckt reader, dialects, runner, measurement parsing** · M8 · area:spice · depends STA-070
 - Scope: §5.16.1: `StaSpiceSetup` and its child classes with generated create commands
   and STA's create checks; process runner with a job pool and timeouts; parsers for
-  ngspice,
-  HSPICE/Xyce `.mt0` and Spectre output (the latter two from captured sample files);
+  ngspice, HSPICE/Xyce `.mt0` and Spectre output (all but ngspice's from samples
+  written by hand, RES-07); each simulator's command and results file. What a deck
+  itself needs for each simulator comes with the decks (STA-082).
   `tools/fetch_pdk.sh` for SKY130, GF180MCU and IHP SG13G2 (§5.16.8, §7.3a).
 - Acceptance: unit tests on sample netlists and outputs; runner tests with a fake simulator
   script (exit codes, timeouts, parallel limit).
@@ -3867,7 +3879,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   evaluating the function); an unsensitizable case is reported.
 
 **STA-082 · Stage, path and arc decks for delays and slews** · M8 · area:spice · depends STA-081
-- Scope: §5.16.2–5.16.3 (stage, path, arc); correlation view; `manifest.tcl`.
+- Scope: §5.16.2–5.16.3 (stage, path, arc); the deck's dialect for each simulator
+  (§5.16.1); correlation view; `manifest.tcl`.
 - Acceptance: golden decks for fixtures; with ngspice present, the decks run and measure
   every quantity.
 

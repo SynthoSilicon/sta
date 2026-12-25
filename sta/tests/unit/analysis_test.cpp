@@ -1,6 +1,6 @@
 // Analysis options (STA-006, plan §5.15 and §4.4): StaAnalysis, its
 // defaults, sta_set_option's parsing and checks, undo, saving and the golden
-// file of each schema version.
+// file of each schema version (which has a SPICE setup too).
 
 #include "engine/engine.hpp"
 #include "model/analysis.hpp"
@@ -31,7 +31,8 @@ namespace
     // Golden .led files, one per schema version (§4.4).
     const std::filesystem::path golden_dir = std::filesystem::path(STA_TEST_DATA_DIR) / "led";
 
-    // What the golden file holds: options away from their defaults.
+    // What the golden file holds: options away from their defaults, and a SPICE
+    // setup with one child of each class.
     void add_golden_content(le::Session &session)
     {
         le::ext::WriteView view = session.write("golden options");
@@ -40,6 +41,23 @@ namespace
         ASSERT_TRUE(set_option(view, "crpr_mode", "any"));
         ASSERT_TRUE(set_option(view, "crpr_refine_threshold", "0.25"));  // ns
         ASSERT_TRUE(set_option(view, "path_max_paths", "7"));
+
+        le::StaSpiceSetupData setup{};
+        setup.name = "golden";
+        setup.simulator = le::StaSpiceSimulator::XYCE;
+        setup.command = "sim %deck";
+        setup.cell_netlists = {"cells.spice"};
+        setup.step = 2e-12;
+        const auto spice = view.create_sta_spice_setup(setup);
+        ASSERT_TRUE(spice) << spice.error();
+        ASSERT_TRUE(view.create_sta_spice_model({.setup = *spice, .file = "models.lib", .section = "tt"}));
+        le::StaCornerData slow{};
+        slow.name = "golden_slow";
+        const auto corner = view.create_sta_corner(slow);
+        ASSERT_TRUE(corner) << corner.error();
+        ASSERT_TRUE(view.create_sta_spice_corner({.setup = *spice, .corner = *corner, .section = "ss", .temperature = {}}));
+        ASSERT_TRUE(view.create_sta_spice_supply({.setup = *spice, .supply = "VDD", .node = "vdd"}));
+        ASSERT_TRUE(view.create_sta_spice_pin_map({.setup = *spice, .cell = "INV_X1", .pin = "A", .spice_pin = "in"}));
     }
 
     void expect_golden_content(const le::Root &root, const std::string &where)
@@ -51,6 +69,25 @@ namespace
         EXPECT_DOUBLE_EQ(data.crpr_refine_threshold, 0.25e-9) << where;
         EXPECT_EQ(data.path_max_paths, 7) << where;
         EXPECT_EQ(data.result_retention, 1) << where << ": untouched options keep their defaults";
+
+        const le::StaSpiceSetupId id = root.get_sta_spice_setup_by_name("golden");
+        const le::StaSpiceSetupData *setup = root.get_sta_spice_setup(id);
+        ASSERT_TRUE(setup) << where;
+        EXPECT_EQ(setup->simulator, le::StaSpiceSimulator::XYCE) << where;
+        EXPECT_EQ(setup->command, "sim %deck") << where;
+        EXPECT_EQ(setup->cell_netlists, std::vector<std::string>{"cells.spice"}) << where;
+        EXPECT_DOUBLE_EQ(setup->step, 2e-12) << where;
+        ASSERT_EQ(root.get_sta_spice_setup_models(id).size(), 1u) << where;
+        EXPECT_EQ(root.get_sta_spice_model(root.get_sta_spice_setup_models(id)[0])->section, "tt") << where;
+        ASSERT_EQ(root.get_sta_spice_setup_corners(id).size(), 1u) << where;
+        const le::StaSpiceCornerData *corner = root.get_sta_spice_corner(root.get_sta_spice_setup_corners(id)[0]);
+        ASSERT_TRUE(root.get_sta_corner(corner->corner)) << where;
+        EXPECT_EQ(root.get_sta_corner(corner->corner)->name, "golden_slow") << where;
+        EXPECT_EQ(corner->section, "ss") << where;
+        ASSERT_EQ(root.get_sta_spice_setup_supplies(id).size(), 1u) << where;
+        EXPECT_EQ(root.get_sta_spice_supply(root.get_sta_spice_setup_supplies(id)[0])->node, "vdd") << where;
+        ASSERT_EQ(root.get_sta_spice_setup_pin_maps(id).size(), 1u) << where;
+        EXPECT_EQ(root.get_sta_spice_pin_map(root.get_sta_spice_setup_pin_maps(id)[0])->spice_pin, "in") << where;
     }
 
     sta::Result<void> set(le::Session &session, std::string_view name, std::string_view value)

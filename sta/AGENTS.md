@@ -329,6 +329,7 @@ module notes there, not here, with the module's directory in the rule's
 | `delaycalc.md` | `engine->delay_calc(view, scenario)`, slews and thresholds, effective capacitance and wire delay |
 | `search.md` | `engine->mode_graph(view, mode)` (case analysis, disabled arcs), clock networks, arrivals, slack, worst paths |
 | `si.md` | crosstalk: the victim noise solver, holding resistance |
+| `spice.md` | SPICE setups, cell netlists, running simulators, reading their results, the open PDKs |
 | `report.md` | text reports: tables, reference files, units, options |
 
 Utilities (STA-003) in `src/util/`; use them rather than writing new ones:

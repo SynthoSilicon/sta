@@ -92,6 +92,35 @@ there is no other, and by `(doesn't exist)` when the corner names one there isn'
 choose from: the corner names none and there are several, so its scenarios can't be
 timed until it does (`STA-SCN-010`).
 
+## SPICE setups
+
+A `StaSpiceSetup` says how to simulate what STA times, with your own simulator, device
+models and cell netlists (`OBJECTS.md` has every field). It is saved with the design.
+
+```
+create_sta_spice_setup -name nominal -simulator NGSPICE -cell_netlists {cells.spice}
+create_sta_spice_model -setup sta_spice_setup:nominal -file models.lib -section tt
+create_sta_spice_corner -setup sta_spice_setup:nominal -corner sta_corner:slow -section ss -temperature 125
+create_sta_spice_supply -setup sta_spice_setup:nominal -supply VDD -node vdd
+create_sta_spice_pin_map -setup sta_spice_setup:nominal -cell INV_X1 -pin A -spice_pin in
+```
+
+A cell's `.subckt` ports are matched to its Liberty pins and pg_pins by name, whatever
+the case. `create_sta_spice_pin_map` is for a pin the netlist names otherwise, and
+`create_sta_spice_supply` for the supply ports of a library whose cells have no
+pg_pins.
+
+ngspice and Xyce are started from `PATH`. For HSPICE and Spectre, or a wrapper that
+sends the work elsewhere, give the command:
+
+```
+update_sta_spice_setup sta_spice_setup:nominal -command {run_sim -input %deck -log %log}
+```
+
+It must wait until the simulation has ended, end with exit code 0 when it went well, and
+leave the results where the simulator writes them, beside the deck. No command runs a
+simulation yet.
+
 ## Timing
 
 ### sta_update_timing

@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "c0d0da3e20e112c3",
+  "fingerprint": "31dbe18fcdd5f321",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -3452,6 +3452,222 @@
             "kind": "occurrence",
             "type": "Net",
             "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaSpiceSimulator",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "NGSPICE",
+            "value": 0
+          },
+          {
+            "name": "XYCE",
+            "value": 1
+          },
+          {
+            "name": "HSPICE",
+            "value": 2
+          },
+          {
+            "name": "SPECTRE",
+            "value": 3
+          }
+        ]
+      },
+      {
+        "name": "StaSpiceSetup",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "name",
+            "kind": "scalar",
+            "type": "str",
+            "index": true
+          },
+          {
+            "name": "simulator",
+            "kind": "enum",
+            "type": "StaSpiceSimulator"
+          },
+          {
+            "name": "command",
+            "kind": "scalar",
+            "type": "str",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "cell_netlists",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "options",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "step",
+            "kind": "scalar",
+            "type": "time",
+            "default": 1e-12
+          },
+          {
+            "name": "time_limit",
+            "kind": "scalar",
+            "type": "double",
+            "default": 600.0
+          },
+          {
+            "name": "pushout",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.1
+          },
+          {
+            "name": "glitch_threshold",
+            "kind": "scalar",
+            "type": "double",
+            "default": 0.1
+          },
+          {
+            "name": "resolution",
+            "kind": "scalar",
+            "type": "time",
+            "default": 5e-13
+          },
+          {
+            "name": "models",
+            "kind": "child",
+            "type": "StaSpiceModel",
+            "list": true
+          },
+          {
+            "name": "corners",
+            "kind": "child",
+            "type": "StaSpiceCorner",
+            "list": true
+          },
+          {
+            "name": "supplies",
+            "kind": "child",
+            "type": "StaSpiceSupply",
+            "list": true
+          },
+          {
+            "name": "pin_maps",
+            "kind": "child",
+            "type": "StaSpicePinMap",
+            "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaSpiceModel",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "setup",
+            "kind": "parent",
+            "type": "StaSpiceSetup",
+            "parent_field": "models"
+          },
+          {
+            "name": "file",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "section",
+            "kind": "scalar",
+            "type": "str",
+            "optional": true,
+            "presence": true
+          }
+        ]
+      },
+      {
+        "name": "StaSpiceCorner",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "setup",
+            "kind": "parent",
+            "type": "StaSpiceSetup",
+            "parent_field": "corners"
+          },
+          {
+            "name": "corner",
+            "kind": "ref",
+            "type": "StaCorner"
+          },
+          {
+            "name": "section",
+            "kind": "scalar",
+            "type": "str",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "temperature",
+            "kind": "scalar",
+            "type": "double",
+            "optional": true,
+            "presence": true
+          }
+        ]
+      },
+      {
+        "name": "StaSpiceSupply",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "setup",
+            "kind": "parent",
+            "type": "StaSpiceSetup",
+            "parent_field": "supplies"
+          },
+          {
+            "name": "supply",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "node",
+            "kind": "scalar",
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "StaSpicePinMap",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "setup",
+            "kind": "parent",
+            "type": "StaSpiceSetup",
+            "parent_field": "pin_maps"
+          },
+          {
+            "name": "cell",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "pin",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "spice_pin",
+            "kind": "scalar",
+            "type": "str"
           }
         ]
       }
