@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <optional>
 
 namespace sta::si
@@ -23,13 +22,6 @@ namespace sta::si
         std::vector<std::vector<Pulse>> pulses; // [aggressor][load]
         std::vector<Delta> deltas;              // per load
     };
-
-    CrosstalkCalculator::CrosstalkCalculator(const le::Root &root, std::shared_ptr<const search::Arrivals> arrivals,
-                                             const parasitics::ParasiticCache &parasitics, const Exclusions &exclusions, const CrosstalkOptions &options)
-        : parasitics_(parasitics), exclusions_(exclusions), options_(options), windows_(root, std::move(arrivals), options.windows),
-          delays_(*windows_.arrivals().clocks().delays_ptr()), graph_(delays_.graph()), n_(graph_.netlist())
-    {
-    }
 
     // Whether it only carries clocks whose network is ideal: its delay is never used.
     bool CrosstalkCalculator::ideal_clock(VertexId driver) const
@@ -61,36 +53,6 @@ namespace sta::si
             return ohms;
         const double low = slew_start(th, rf), high = slew_end(th, rf);
         return delays_.slew(driver, mm, rf) * (high - low) / (load * std::log((1 - low) / (1 - high)));
-    }
-
-    // Its first driver's supply, or 0 when not known.
-    double CrosstalkCalculator::swing(Index net, int mm) const
-    {
-        for (const Index pin : n_.nets()[net].pins)
-        {
-            const netlist::FlatPin &p = n_.pins()[pin];
-            const liberty::CompiledPin *lib = p.drives() ? delays_.lib_pin(pin, mm) : nullptr;
-            if (!lib)
-                continue;
-            const graph::CornerBinding &binding = delays_.binding(mm);
-            const liberty::CompiledCell &cell = *binding.cells[p.instance];
-            const double volts = cell.rail_voltage(*lib, true).value_or(binding.libraries[p.instance]->data().nom_voltage) - cell.rail_voltage(*lib, false).value_or(0.0);
-            if (volts > 0)
-                return volts;
-        }
-        return 0;
-    }
-
-    // The fastest transition of a net's drivers, or 0 when none is known: an
-    // input port without one, an ideal net.
-    double CrosstalkCalculator::sharpest(Index net, int rf) const
-    {
-        double out = 0;
-        for (const Index pin : n_.nets()[net].pins)
-            if (n_.pins()[pin].drives())
-                if (const double slew = delays_.slew(graph_.vertex(pin, true), early, rf); slew > 0 && (out == 0 || slew < out))
-                    out = slew;
-        return out;
     }
 
     std::vector<CaseAggressor> CrosstalkCalculator::aggressors(const parasitics::NetRc &rc, Index net, int mm, int rf, double farads, double ramp) const
@@ -134,43 +96,14 @@ namespace sta::si
         return out;
     }
 
-    std::vector<CrosstalkCalculator::Load> CrosstalkCalculator::loads(VertexId driver, const parasitics::NetRc &rc) const
-    {
-        std::vector<Load> out;
-        graph_.for_each_out(driver,
-                            [&](EdgeId e)
-                            {
-                                if (graph_.edges()[e].kind != graph::EdgeKind::net)
-                                    return;
-                                // A reduced network is two nodes: the driver's, and everything else's.
-                                const auto node = rc.reduced_only() ? std::optional(1u) : rc.node_of(graph_.vertices()[graph_.edges()[e].to].pin);
-                                if (node)
-                                    out.push_back({e, *node});
-                            });
-        return out;
-    }
-
     Result<CrosstalkCalculator::Case> CrosstalkCalculator::solve(VertexId driver, int mm, int rf, std::span<const Load> loads) const
     {
         Case out;
         const Index pin = graph_.vertices()[driver].pin, net = n_.pins()[pin].net;
-        const auto corner = delays_.rc_corner(mm);
-        const auto rc = corner ? parasitics_.find(net, *corner) : nullptr;
+        const auto rc = network(net, mm);
         if (!rc || rc->couplings.empty() || delays_.ideal(net) || delays_.wire_given(net, mm, rf) || ideal_clock(driver))
             return out;
-        const bool reduced = rc->reduced_only();
-        std::vector<double> caps = rc->ground_caps(1.0);
-        if (reduced)
-        {
-            double couplings = 0;
-            for (double c : caps)
-                couplings += c;
-            caps = {rc->reduced->c_near, rc->reduced->c_far + couplings};
-        }
-        const auto node_of = [&](Index p) { return reduced ? std::optional(p == pin ? 0u : 1u) : rc->node_of(p); };
-        for (const Index p : n_.nets()[net].pins)
-            if (const auto node = node_of(p))
-                caps[*node] += (p == pin ? 0.0 : delays_.pin_capacitance(p, mm, rf)) + delays_.port_wire_capacitance(p, mm, rf);
+        const std::vector<double> caps = capacitances(pin, *rc, mm, rf);
         for (double c : caps)
             out.farads += c;
         const double ramp = delays_.slew(driver, mm, rf);
@@ -179,29 +112,14 @@ namespace sta::si
             return out;
 
         out.ohms = driver_ohms(driver, mm, rf);
-        const std::uint32_t near[] = {0}, far[] = {1};
-        const double between[] = {reduced ? rc->reduced->r : 0.0}; // scaled already
-        const parasitics::Resistors wire = reduced ? parasitics::Resistors{.a = near, .b = far, .ohms = between}
-                                                   : parasitics::Resistors{.a = rc->res_a, .b = rc->res_b, .ohms = rc->res_ohms, .scale = rc->scales.r};
-        const auto describe = [&](const Error &error) { return fail(error.id, std::format("crosstalk on net {}: {}", n_.nets()[net].name, error.text)); };
-        const auto at = node_of(pin);
-        if (!at)
-            return fail("STA-DLY-006", std::format("the RC of net {} has no node for {}", n_.nets()[net].name, n_.pin_name(pin)));
-        const auto solver = VictimSolver::of(
-            {.node_count = static_cast<std::uint32_t>(caps.size()), .resistors = wire, .caps = caps, .driver = *at, .driver_ohms = out.ohms});
-        if (!solver)
-            return describe(solver.error());
-        std::vector<std::uint32_t> receivers;
-        for (const Load &load : loads)
-            receivers.push_back(load.node);
+        const auto victim_net = solver(pin, *rc, caps, out.ohms);
+        if (!victim_net)
+            return std::unexpected(victim_net.error());
         for (CaseAggressor &a : out.aggressors)
         {
-            if (reduced)
-                for (Injection &c : a.from.couplings)
-                    c.node = 1;
-            auto pulses = solver->noise(a.from.couplings, a.ramp, receivers);
+            auto pulses = noise(*victim_net, *rc, a.from, a.ramp, loads);
             if (!pulses)
-                return describe(pulses.error());
+                return std::unexpected(pulses.error());
             out.pulses.push_back(std::move(*pulses));
         }
         std::vector<SwitchingAggressor> together(out.aggressors.size());
@@ -233,8 +151,7 @@ namespace sta::si
                                 });
             for (int mm : {early, late})
             {
-                const auto corner = delays_.rc_corner(mm);
-                const auto rc = corner ? parasitics_.find(net, *corner) : nullptr;
+                const auto rc = network(net, mm);
                 if (!rc || rc->couplings.empty())
                     continue;
                 const std::vector<Load> all = loads(driver, *rc);
@@ -268,8 +185,7 @@ namespace sta::si
     {
         const VertexId driver = graph_.edges()[edge].from;
         const Index net = n_.pins()[graph_.vertices()[driver].pin].net;
-        const auto corner = delays_.rc_corner(mm);
-        const auto rc = corner && net != netlist::none ? parasitics_.find(net, *corner) : nullptr;
+        const auto rc = network(net, mm);
         CaseDetail out;
         if (!rc)
             return out;

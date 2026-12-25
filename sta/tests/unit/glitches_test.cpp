@@ -1,0 +1,513 @@
+// Glitches on a scenario's nets (STA-123, plan §5.10.4): their height, what each
+// receiver bears, what they follow, and sta_glitches.
+
+#include "report/glitches.hpp"
+#include "rows_fixture.hpp"
+#include "si/glitches.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <numeric>
+#include <optional>
+
+using namespace sta;
+using namespace sta::test;
+using namespace sta::si;
+
+namespace
+{
+    // The synthetic library with noise data, its cells named `<name>_<size>1` and
+    // `<name>_<size>2`; without its noise immunity tables if asked.
+    std::string noise_library(const std::string &name, const std::string &size, bool tables)
+    {
+        std::ifstream in(liberty_data_dir / "sta_tt_0p9v_noise.lib");
+        std::string out;
+        bool skipped = false;
+        for (std::string line; std::getline(in, line);)
+        {
+            if (line.starts_with("library ("))
+                line = "library (" + name + ") {";
+            else if (const std::size_t at = line.find("_X"); line.contains(" cell (") && at != std::string::npos)
+                line.replace(at, 2, "_" + size);
+            skipped = skipped || (!tables && line.contains("noise_immunity_") && line.ends_with("{"));
+            if (!skipped)
+                out += line + "\n";
+            skipped = skipped && line.find_first_not_of(' ') != line.find('}');
+        }
+        return out;
+    }
+
+    constexpr const char *regions[] = {"high_down", "low_up", "high_up", "low_down"}; // by NoiseRegion
+
+    struct Noisy : Rows
+    {
+        using Rows::Rows;
+
+        std::shared_ptr<const Glitches> glitches(unsigned wanted = 0xf)
+        {
+            const le::ext::ReadView view = session.read();
+            const auto made = engine->glitches(view, scenario, wanted);
+            EXPECT_TRUE(made) << (made ? "" : made.error().text);
+            return made.value_or(nullptr);
+        }
+        static std::string receiver(const Glitches &all, const Glitch &g)
+        {
+            const auto &graph = all.arrivals().graph();
+            return graph.netlist().pin_name(graph.vertices()[graph.edges()[g.edge].to].pin);
+        }
+        // All of 0 where there is none.
+        Glitch glitch(const char *pin, NoiseRegion region)
+        {
+            const auto all = glitches();
+            for (const Glitch &g : all->all())
+                if (g.region == region && receiver(*all, g) == pin)
+                    return g;
+            return {.region = region};
+        }
+        Result<std::string> report(const std::vector<std::string> &args)
+        {
+            const le::ext::ReadView view = session.read();
+            return report::glitches(*engine, view, args, "now");
+        }
+        std::string text(const std::vector<std::string> &args)
+        {
+            const auto made = report(args);
+            EXPECT_TRUE(made) << (made ? "" : made.error().text);
+            return made.value_or("");
+        }
+    };
+
+    // Two rows more than Rows, w3 and w4 driving h next to v, and a register on v.
+    const char *const three_rows = "module trio (a, b, d, clk, ya, yb, yd, q);\n  input a, b, d, clk;\n  output ya, yb, yd, q;\n  wire v, g, h;\n"
+                                   "  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(ya));\n  DFF_X1 r (.D(v), .CK(clk), .Q(q));\n"
+                                   "  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\n"
+                                   "  INV_X1 w3 (.A(d), .Z(h));\n  INV_X1 w4 (.A(h), .Z(yd));\nendmodule\n";
+}
+
+// Each type in turn, against the closed form of a net without wire resistance.
+TEST(Glitches, FourTypes)
+{
+    Noisy f;
+    f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 0.001);
+    const auto all = f.glitches();
+    ASSERT_TRUE(all);
+    const DelayCalc &d = *all->arrivals().clocks().delays_ptr();
+    const VertexId neighbour = d.graph().vertex(f.netlist->find_pin("w1/Z"), true);
+    int seen = 0;
+    for (const Glitch &g : all->all())
+    {
+        if (Noisy::receiver(*all, g) != "u2/A")
+            continue;
+        ++seen;
+        const auto detail = all->detail(g);
+        ASSERT_TRUE(detail);
+        ASSERT_EQ(detail->neighbours.size(), 1u);
+        const auto &one = detail->neighbours[0];
+        EXPECT_EQ(one.net, f.netlist->find_net("g"));
+        EXPECT_NEAR(one.farads, 0.006 * pf, 1e-24);
+        // Up from a rising neighbour, down from a falling one.
+        const int rf = g.region == NoiseRegion::above_low || g.region == NoiseRegion::above_high ? rise : fall;
+        EXPECT_EQ(one.ramp, d.slew(neighbour, early, rf));
+        const LumpedPulse expected = lumped_pulse(detail->holding.ohms, 0.006 * pf, 0.006 * pf + inv_cap, one.ramp);
+        EXPECT_NEAR(g.height, 0.9 * expected.peak, 0.9 * expected.peak * 0.01) << regions[static_cast<int>(g.region)];
+        EXPECT_NEAR(g.width, expected.width, expected.width * 0.03);
+        EXPECT_EQ(one.adds, g.height);
+        EXPECT_EQ(one.height, g.height);
+        // No noise data: 0.3 of the supply.
+        EXPECT_EQ(g.from, GlitchLimit::option);
+        EXPECT_NEAR(g.limit, 0.27, 1e-12);
+    }
+    EXPECT_EQ(seen, 4);
+    // Only those asked for.
+    const auto up = f.glitches(1u << static_cast<int>(NoiseRegion::above_low));
+    ASSERT_FALSE(up->all().empty());
+    for (const Glitch &g : up->all())
+        EXPECT_EQ(g.region, NoiseRegion::above_low);
+}
+
+// The receiver's tables, else its curve, else the option.
+TEST(Glitches, Limits)
+{
+    Noisy f(true, {noise_library("tables", "N", true), noise_library("curves", "C", false)});
+    f.wire("v", "u1/Z", "u2/A", f.neighbour, 60);
+    f.sdc({"set_load 0.02 [get_ports ya]"});
+    const auto clamped = [](double width) { return std::clamp(width / ns, 0.05, 1.0); };
+    f.swap("u2", "INV_N1");
+    const struct
+    {
+        NoiseRegion region;
+        double a, b, c;
+    } tables[] = {{NoiseRegion::below_high, 0.5, -0.1, 1}, {NoiseRegion::above_low, 0.45, -0.1, 1}, {NoiseRegion::above_high, 0.3, -0.05, 0.5}, {NoiseRegion::below_low, 0.28, -0.05, 0.5}};
+    for (const auto &t : tables)
+    {
+        const Glitch g = f.glitch("u2/A", t.region);
+        ASSERT_GT(g.height, 0);
+        EXPECT_EQ(g.from, GlitchLimit::table);
+        EXPECT_NEAR(g.limit, t.a + t.b * clamped(g.width) + t.c * 0.02, 1e-9) << regions[static_cast<int>(t.region)];
+    }
+    // The first cell has curves for noise between the rails, the second beyond them.
+    f.swap("u2", "INV_C1");
+    for (const auto &[region, height, area] : {std::tuple(NoiseRegion::below_high, 0.3, 0.09), std::tuple(NoiseRegion::above_low, 0.28, 0.08)})
+    {
+        const Glitch g = f.glitch("u2/A", region);
+        ASSERT_GT(g.width, 0.02 * ns);
+        EXPECT_EQ(g.from, GlitchLimit::curve);
+        EXPECT_NEAR(g.limit, height + area / (g.width / ns - 0.02), 1e-9);
+    }
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::above_high).from, GlitchLimit::option);
+    f.swap("u2", "INV_C2");
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::above_high).from, GlitchLimit::curve);
+    const Glitch plain = f.glitch("u2/A", NoiseRegion::above_low);
+    EXPECT_EQ(plain.from, GlitchLimit::option);
+    EXPECT_NEAR(plain.limit, 0.27, 1e-12);
+    f.option("glitch_min_height", "0.05");
+    EXPECT_NEAR(f.glitch("u2/A", NoiseRegion::above_low).limit, 0.045, 1e-12);
+    EXPECT_NEAR(f.glitch("u2/A", NoiseRegion::above_low).slack(), 0.045 - plain.height, 1e-12);
+}
+
+// A glitch narrower than the curve's width does nothing, however high.
+TEST(Glitches, TooNarrowToMatter)
+{
+    std::string library = noise_library("curves", "C", false);
+    const std::string width = "width_coefficient : 0.02;";
+    for (std::size_t at; (at = library.find(width)) != std::string::npos;)
+        library.replace(at, width.size(), "width_coefficient : 50;");
+    Noisy f(true, {library});
+    f.swap("u2", "INV_C1");
+    const Glitch g = f.glitch("u2/A", NoiseRegion::above_low);
+    EXPECT_GT(g.height, 0);
+    EXPECT_EQ(g.from, GlitchLimit::curve);
+    EXPECT_TRUE(std::isinf(g.limit));
+    const auto row = lines(f.text({"-with_passing", "-types", "low_up"}), "u2/A").at(0);
+    EXPECT_EQ(row[0], "none");
+    EXPECT_EQ(row[2], "none");
+}
+
+// Neighbours whose windows overlap add up, others don't: the higher one counts.
+TEST(Glitches, NeighboursTogether)
+{
+    struct Trio : Clocks
+    {
+        le::RcCornerId corner;
+        Trio() : Clocks("trio", three_rows)
+        {
+            corner = *session.write("corner").create_rc_corner({.name = "typ"});
+            const le::NetParasiticsId g = net("g", {"w1/Z", "w2/A"}, {}), h = net("h", {"w3/Z", "w4/A"}, {});
+            net("v", {"u1/Z", "u2/A", "r/D"}, {{g, 0.006}, {h, 0.004}});
+            sdc({"create_clock -name c -period 10", "create_clock -name k -period 10 [get_ports clk]", "set_input_transition 0.05 [get_ports {a b d}]", "set_input_delay -min 1 -clock c [get_ports {a b d}]", "set_input_delay -max 1.5 -clock c [get_ports {a b d}]"});
+        }
+        le::NetParasiticsId net(const char *name, const std::vector<const char *> &pins, const std::vector<std::pair<le::NetParasiticsId, double>> &couplings)
+        {
+            le::ext::WriteView view = session.write("extract");
+            le::ext::ParasiticsBuilder rc;
+            for (std::size_t i = 0; i < pins.size(); ++i)
+            {
+                const std::uint32_t node = rc.add_node();
+                rc.add_pin(node, netlist->pin_occurrence(netlist->find_pin(pins[i])));
+                rc.add_capacitor(node, 0.002 * pf);
+                if (i)
+                    rc.add_resistor(node - 1, node, 200);
+            }
+            for (const auto &[other, farads] : couplings)
+                rc.add_coupling(1, other, 0, farads * pf);
+            const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(name)), "mock");
+            EXPECT_TRUE(made);
+            return *made;
+        }
+        // What g and h add to v's low_up at u2/A, and do alone.
+        struct Parts
+        {
+            double height, adds[2], alone[2];
+        };
+        Parts parts()
+        {
+            const le::ext::ReadView view = session.read();
+            const auto all = engine->glitches(view, scenario);
+            EXPECT_TRUE(all);
+            // What a report shows is what was found, at each of several loads.
+            for (const Glitch &g : (*all)->all())
+            {
+                double sum = 0;
+                const auto detail = (*all)->detail(g);
+                EXPECT_TRUE(detail);
+                for (const auto &n : detail->neighbours)
+                    sum += n.adds;
+                EXPECT_NEAR(sum, g.height, g.height * 1e-9);
+            }
+            Parts out{};
+            for (const Glitch &g : (*all)->all())
+                if (g.region == NoiseRegion::above_low && Noisy::receiver(**all, g) == "u2/A")
+                {
+                    out.height = g.height;
+                    const auto detail = (*all)->detail(g);
+                    for (const auto &n : detail->neighbours)
+                    {
+                        const int i = (*all)->arrivals().graph().netlist().nets()[n.net].name == "g" ? 0 : 1;
+                        out.adds[i] = n.adds;
+                        out.alone[i] = n.height;
+                    }
+                }
+            return out;
+        }
+    } f;
+    const Trio::Parts together = f.parts();
+    ASSERT_GT(together.alone[1], 0);
+    EXPECT_GT(together.alone[0], together.alone[1]);
+    EXPECT_NEAR(together.height, together.alone[0] + together.alone[1], together.height * 1e-9);
+    f.sdc({"set_input_delay 4 -clock c [get_ports d]"});
+    const Trio::Parts apart = f.parts();
+    EXPECT_NEAR(apart.height, apart.alone[0], apart.height * 1e-9);
+    EXPECT_EQ(apart.adds[1], 0);
+    // Unless they switch at any time.
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(model::set_option(view, "crosstalk_any_time", "1"));
+    }
+    EXPECT_NEAR(f.parts().height, together.height, together.height * 1e-9);
+    // Clocks that are never both there, even so; logically exclusive ones are.
+    f.sdc({"create_clock -name e -period 7", "set_input_delay 1 -clock e [get_ports d]", "set_clock_groups -logically_exclusive -group {c k} -group e"});
+    EXPECT_NEAR(f.parts().height, together.height, together.height * 1e-9);
+    f.sdc({"set_clock_groups -physically_exclusive -group {c k} -group e"});
+    EXPECT_NEAR(f.parts().height, together.alone[0], together.height * 1e-9);
+
+    // What a register stores, and what only passes an inverter.
+    const auto report = [&](const std::vector<std::string> &args)
+    {
+        const le::ext::ReadView view = f.session.read();
+        return report::glitches(*f.engine, view, args, "now").value();
+    };
+    EXPECT_NE(report({"-with_passing"}).find("u2/A"), std::string::npos);
+    EXPECT_NE(report({"-with_passing"}).find("r/D"), std::string::npos);
+    EXPECT_EQ(report({"-with_passing", "-endpoints"}).find("u2/A"), std::string::npos);
+    EXPECT_NE(report({"-with_passing", "-endpoints"}).find("r/D"), std::string::npos);
+}
+
+// The net itself needn't switch, or when it does; a constant one has the
+// glitches of its level.
+TEST(Glitches, HeldNet)
+{
+    Noisy f;
+    const Glitch before = f.glitch("u2/A", NoiseRegion::above_low);
+    ASSERT_GT(before.height, 0);
+    f.at(5, 1);
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::above_low).height, before.height);
+    f.sdc({"set_case_analysis 0 [get_ports a]"}); // v is 1
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::above_low).height, 0);
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::below_low).height, 0);
+    EXPECT_GT(f.glitch("u2/A", NoiseRegion::below_high).height, 0);
+    EXPECT_GT(f.glitch("u2/A", NoiseRegion::above_high).height, 0);
+    // Nothing from a neighbour that never switches.
+    f.sdc({"set_case_analysis 0 [get_ports b]"});
+    EXPECT_TRUE(f.glitches()->all().empty());
+}
+
+// An estimate's neighbours: at any time, by the net's own transition.
+TEST(Glitches, UnknownNeighbours)
+{
+    Noisy f(false);
+    const auto all = f.glitches();
+    ASSERT_EQ(all->all().size(), 4u);
+    const auto detail = all->detail(all->all()[0]);
+    ASSERT_TRUE(detail);
+    ASSERT_EQ(detail->neighbours.size(), 1u);
+    EXPECT_EQ(detail->neighbours[0].net, netlist::none);
+    EXPECT_GT(detail->neighbours[0].ramp, 0);
+    EXPECT_NE(f.text({"-with_passing"}).find("(unknown)"), std::string::npos);
+}
+
+// Early and late analysis see other loads: the worse counts.
+TEST(Glitches, EarlyAndLate)
+{
+    Noisy f;
+    const auto height = [&] { return f.glitch("u2/A", NoiseRegion::above_low).height; };
+    const double plain = height();
+    {
+        // Another RC corner for hold, with twice the coupling.
+        le::ext::WriteView view = f.session.write("corner");
+        const auto more = view.create_rc_corner({.name = "more"});
+        ASSERT_TRUE(more);
+        const auto corner = view.root().get_sta_scenario(f.scenario)->corner;
+        ASSERT_TRUE(view.update_sta_corner(corner, {.rc_corner_early = "more", .rc_corner_late = "typ"}));
+    }
+    const le::RcCornerId typ = f.corner;
+    f.corner = f.session.read().root().get_rc_corner_by_name("more");
+    const le::NetParasiticsId other = f.wire("g", "w1/Z", "w2/A", {}, 0);
+    f.wire("v", "u1/Z", "u2/A", other, 12);
+    EXPECT_GT(height(), plain * 1.2);
+    f.wire("v", "u1/Z", "u2/A", other, 3);
+    // The late one is worse now, and as it was: the neighbour is slower in the
+    // early corner, but as fast as before in this one.
+    EXPECT_NEAR(height(), plain, plain * 1e-9);
+    f.corner = typ;
+    const auto all = f.glitches();
+    for (const Glitch &g : all->all())
+    {
+        const auto detail = all->detail(g);
+        ASSERT_TRUE(detail);
+        ASSERT_EQ(detail->neighbours.size(), 1u);
+        EXPECT_EQ(detail->neighbours[0].adds, g.height);
+    }
+}
+
+// Not known how strongly it is held: said, and not taken for silence.
+TEST(Glitches, Unheld)
+{
+    Noisy f;
+    f.wire("a", "a", "u1/A", f.neighbour, 6);
+    EXPECT_GT(f.glitch("u1/A", NoiseRegion::above_low).height, 0);
+    EXPECT_TRUE(f.glitches()->unheld().empty());
+    EXPECT_EQ(f.text({}).find("Not checked"), std::string::npos);
+    f.sdc({"set_input_transition 0 [get_ports a]"});
+    EXPECT_EQ(f.glitches()->unheld(), std::vector{f.netlist->find_net("a")});
+    EXPECT_NE(f.text({}).find("Not checked: 1 net, such as a, whose driver doesn't say how strongly it holds it."), std::string::npos) << f.text({});
+}
+
+TEST(Glitches, NotOnIdealOrGivenNets)
+{
+    Noisy f;
+    ASSERT_GT(f.glitch("u2/A", NoiseRegion::above_low).height, 0);
+    f.sdc({"set_load 0.01 [get_nets v]"});
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::above_low).height, 0);
+    ASSERT_TRUE(f.session.write().undo());
+    f.sdc({"set_ideal_network -no_propagate [get_nets v]"});
+    EXPECT_EQ(f.glitch("u2/A", NoiseRegion::above_low).height, 0);
+}
+
+// Each thing the result depends on: read, changed alone, read again, and as a new
+// engine has it; then undone.
+TEST(Glitches, FollowsEachDependency)
+{
+    std::string high = sized_library("high", "X5", 1);
+    const std::string supply = "voltage_map (VDD, 0.9)";
+    ASSERT_TRUE(high.contains(supply));
+    high.replace(high.find(supply), supply.size(), "voltage_map (VDD, 1.2)");
+    Noisy f(true, {sized_library("strong", "X4", 0.6), high, noise_library("tables", "N", true)});
+    f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 400, 2);
+    const auto see = [&]
+    {
+        const auto numbers = [](const Glitches *all)
+        {
+            std::vector<double> out;
+            for (const Glitch &g : all ? all->all() : std::vector<Glitch>())
+                if (Noisy::receiver(*all, g) == "u2/A")
+                    out.insert(out.end(), {static_cast<double>(g.region), g.height, g.width, g.limit});
+            return out;
+        };
+        const std::vector<double> out = numbers(f.glitches().get());
+        const le::ext::ReadView view = f.session.read();
+        sta::Engine fresh(f.ctx.other("liberty").value());
+        const auto expected = fresh.glitches(view, f.scenario);
+        EXPECT_TRUE(expected);
+        EXPECT_EQ(out, numbers(expected->get()));
+        return out;
+    };
+    const std::vector<double> base = see();
+    ASSERT_EQ(base.size(), 16u);
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const std::vector<double> changed = see();
+        EXPECT_NE(changed, base);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(see(), base);
+        ASSERT_TRUE(f.session.write().redo());
+        EXPECT_EQ(see(), changed);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(see(), base);
+    };
+    const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
+    const auto option = [&](const char *name, const char *value) { return [&f, name, value] { f.option(name, value); }; };
+    follows("the net's RC", [&] { f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 700, 2); });
+    follows("its coupling", [&] { f.wire("v", "u1/Z", "u2/A", f.neighbour, 9, 400, 2); });
+    follows("the RC corner's scales",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("scale");
+                ASSERT_TRUE(view.update_rc_corner(f.corner, {.coupling_scale = 1.5}));
+            });
+    follows("the neighbour's transition", sdc("set_load 0.03 [get_nets g]"));
+    follows("the neighbour's driver", [&] { f.swap("w1", "INV_X4"); });
+    follows("the neighbour's supply", [&] { f.swap("w1", "INV_X5"); });
+    follows("a constant neighbour", sdc("set_case_analysis 0 [get_ports b]"));
+    follows("a constant net", sdc("set_case_analysis 0 [get_ports a]"));
+    follows("the net's driver", [&] { f.swap("u1", "INV_X4"); });
+    follows("its receiver's load on the net", [&] { f.swap("u2", "INV_X4"); });
+    follows("its receiver's limit", [&] { f.swap("u2", "INV_N1"); });
+    follows("its receiver's supply", [&] { f.swap("u2", "INV_X5"); });
+    follows("an exclusion",
+            [&]
+            {
+                const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
+                ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
+            });
+    follows("glitch_min_height", option("glitch_min_height", "0.2"));
+    follows("crosstalk_min_share", option("crosstalk_min_share", "0.2"));
+    // What the receiver drives is in its tables' limits.
+    f.swap("u2", "INV_N1");
+    const std::vector<double> loaded = see();
+    f.sdc({"set_load 0.05 [get_ports ya]"});
+    EXPECT_NE(see(), loaded);
+}
+
+TEST(Glitches, Report)
+{
+    Noisy f;
+    // All pass until the limit is under them.
+    const std::string fine = f.text({});
+    EXPECT_NE(fine.find("Summary: receivers with a glitch"), std::string::npos) << fine;
+    EXPECT_EQ(fine.find("u2/A"), std::string::npos) << fine;
+    f.option("glitch_min_height", "0.0001");
+    const std::string text = f.text({"-digits", "9", "-neighbours"});
+    EXPECT_NE(text.find("Glitches: 2 receivers fail\n"), std::string::npos) << text;
+    const auto row = lines(text, " u2/A").at(0);
+    // The type with the least slack.
+    Glitch worst{.height = 0, .limit = 1};
+    for (const NoiseRegion region : noise_regions)
+        if (const Glitch g = f.glitch("u2/A", region); g.slack() < worst.slack())
+            worst = g;
+    ASSERT_GE(row.size(), 10u) << text;
+    EXPECT_NEAR(std::stod(row[0]), worst.slack(), 1e-9);
+    EXPECT_NEAR(std::stod(row[1]), worst.height, 1e-9);
+    EXPECT_NEAR(std::stod(row[2]), worst.limit, 1e-9);
+    EXPECT_NEAR(std::stod(row[3]) * ns, worst.width, 1e-18);
+    EXPECT_EQ((std::vector(row.begin() + 4, row.end())), (std::vector<std::string>{regions[static_cast<int>(worst.region)], "glitch_min_height", "1", "v", "u2/A", "g"}));
+    // Every type has it in the summary, once.
+    for (const char *type : regions)
+    {
+        const auto line = lines(text, type).at(0);
+        EXPECT_EQ((std::vector(line.begin(), line.begin() + 2)), (std::vector<std::string>{"2", "2"})) << text;
+    }
+    EXPECT_NE(text.find("u2/A: held through "), std::string::npos) << text;
+    EXPECT_NE(text.find("from its transition times"), std::string::npos) << text;
+    const std::string one = f.text({"-types", "high_up"});
+    EXPECT_EQ(one.find("low_up"), std::string::npos);
+    EXPECT_NE(one.find("high_up"), std::string::npos);
+    EXPECT_EQ(f.text({"-count", "0"}).find("u2/A"), std::string::npos);
+    f.wire("g", "w1/Z", "w2/A", f.neighbour, 6);
+    for (const auto &[args, id] : std::vector<std::pair<std::vector<std::string>, std::string>>{{{"-types", "up"}, "STA-RPT-001"}, {{"-types", ""}, "STA-RPT-001"}, {{"-count", "-1"}, "STA-RPT-001"}})
+        EXPECT_EQ(f.report(args).error().id, id);
+}
+
+// A receiver once, with the scenario where it is worst.
+TEST(Glitches, SeveralScenarios)
+{
+    Noisy f;
+    f.option("glitch_min_height", "0.0001");
+    {
+        le::ext::WriteView view = f.session.write("scenarios");
+        const le::StaScenarioData first = *view.root().get_sta_scenario(f.scenario);
+        ASSERT_TRUE(view.create_sta_scenario({.name = "second", .mode = first.mode, .corner = first.corner, .active = true}));
+        // Only this one leaves the neighbour of v out.
+        const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
+        ASSERT_TRUE(view.create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
+    }
+    const std::string text = f.text({});
+    const auto rows = lines(text, " u2/A");
+    ASSERT_EQ(rows.size(), 1u) << text;
+    EXPECT_NE(std::ranges::find(rows[0], "second"), rows[0].end()) << text;
+    EXPECT_TRUE(lines(f.text({"-scenarios", "default"}), " u2/A").empty());
+}

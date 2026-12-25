@@ -370,6 +370,24 @@ namespace sta
         return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
     }
 
+    Result<std::shared_ptr<const si::Glitches>> Engine::glitches(const le::ReadView &view, le::StaScenarioId scenario, unsigned regions)
+    {
+        const le::StaScenarioData *s = view.root().get_sta_scenario(scenario);
+        if (!s)
+            return fail("STA-SCN-007", "the scenario doesn't exist");
+        const le::StaAnalysisData options = model::options(view.root());
+        auto data = arrivals(view, scenario);
+        if (!data)
+            return std::unexpected(data.error());
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        // Crosstalk's own first pass reports what is wrong with them, if it is on.
+        si::Exclusions exclusions(view.root(), scenario, (*data)->graph().netlist(), with_crosstalk(options, *s) ? nullptr : &messages_);
+        return si::Glitches::run(view.root(), std::move(*data), std::move(*rc), std::move(exclusions),
+                                 {.neighbours = crosstalk_options(options), .min_height = options.glitch_min_height, .regions = regions}, &executor_);
+    }
+
     Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass)
     {
         const le::Root &root = view.root();

@@ -11,6 +11,7 @@
 #include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
 #include "si/crosstalk.hpp"
+#include "si/glitches.hpp"
 #include "search/arrivals.hpp"
 #include "search/clock_arrivals.hpp"
 #include "search/clock_network.hpp"
@@ -122,6 +123,10 @@ namespace sta
         /// @brief That for the deltas in delay_calc(view, scenario); null when the
         /// scenario has no crosstalk. To call only while `view` is there.
         Result<CrosstalkDetails> crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief The glitches on a scenario's nets (plan §5.10.4), from
+        /// arrivals(view, scenario), the last pass' with crosstalk: worked out anew by
+        /// every call. `regions`: a bit per si::NoiseRegion. To use only while `view` is there.
+        Result<std::shared_ptr<const si::Glitches>> glitches(const le::ReadView &view, le::StaScenarioId scenario, unsigned regions = 0xf);
         /// @brief How much each step of a scenario's timing last worked out.
         struct Worked
         {

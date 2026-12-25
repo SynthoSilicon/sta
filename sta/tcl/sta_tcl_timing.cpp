@@ -8,6 +8,7 @@
 #include "model/scenario.hpp"
 #include "report/audit.hpp"
 #include "report/crosstalk.hpp"
+#include "report/glitches.hpp"
 #include "report/limits.hpp"
 #include "report/paths.hpp"
 #include "report/pulses.hpp"
@@ -119,6 +120,7 @@ namespace
 
 int sta_paths_cmd(const char *args, const char *date) { return text_report("sta_paths", sta::report::report_paths, args, date); }
 int sta_crosstalk_nets_cmd(const char *args, const char *date) { return text_report("sta_crosstalk_nets", sta::report::crosstalk_nets, args, date); }
+int sta_glitches_cmd(const char *args, const char *date) { return text_report("sta_glitches", sta::report::glitches, args, date); }
 int sta_limits_cmd(const char *args, const char *date) { return text_report("sta_limits", sta::report::limits, args, date); }
 int sta_clock_pulses_cmd(const char *args, const char *date) { return text_report("sta_clock_pulses", sta::report::pulses, args, date); }
 int sta_audit_cmd(const char *args, const char *date) { return text_report("sta_audit", sta::report::audit, args, date); }

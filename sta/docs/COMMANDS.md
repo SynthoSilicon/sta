@@ -948,6 +948,65 @@ sta_crosstalk_nets
 sta_crosstalk_nets -check both -count 50 -file crosstalk.rpt
 ```
 
+### sta_glitches
+
+```
+sta_glitches [-help] [-types list] [-endpoints] [-scenarios list] [-count n] [-with_passing] [-neighbours] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and works out the glitches: what the neighbours of a net do to its voltage
+while the net itself doesn't switch. Each receiver's highest glitch is compared with what the
+receiver bears; the report says how many fail for each type and lists them, worst first.
+
+| Type | The net is | The glitch goes | The neighbours |
+|---|---|---|---|
+| `low_up` | low | up, towards the supply | rise |
+| `high_down` | high | down, towards ground | fall |
+| `high_up` | high | above the supply | rise |
+| `low_down` | low | below ground | fall |
+
+**The glitch.** The net's driver holds it through a resistance, from its CCS noise current, else its
+steady-state resistance, else its transition tables. The neighbours are chosen as for crosstalk
+(`crosstalk_min_share`, `crosstalk_max_neighbours`, `sta_crosstalk_ignore` objects), and each swings by its own supply, with
+its fastest transition. Their noise is added up as far as they may switch at the same time: their
+switching windows count (unless `crosstalk_any_time` is on), and clocks that are never both there are not added
+up. A neighbour that isn't known, as before routing, may switch at any time.
+
+**The limit** is from, in this order (`Limit from`):
+
+- `library table`: the lowest of the receiver's `noise_immunity_...` tables, at the glitch's width
+  and the loads the receiver drives.
+- `library curve`: its `hyperbolic_noise_...`. A glitch narrower than the curve's `width_coefficient` does nothing (`none`).
+- `glitch_min_height`: that option's share of the receiver's supply.
+
+| Column | |
+|---|---|
+| `Slack` | `Limit` minus `Height`: negative fails. |
+| `Height` | Volts from the level the net is held at. |
+| `Width` | How long it is above half its height. |
+| `Neighbours` | How many were counted; `Strongest neighbour` adds the most, `(unknown)` for an estimate's. |
+
+| Option | |
+|---|---|
+| `-types` | Only these types. |
+| `-endpoints` | Only receivers that are data, asynchronous or clock pins of registers, where a glitch may be stored. |
+| `-with_passing` | List receivers that bear their glitch too. |
+| `-neighbours` | After the list, a table for each receiver in it: what each neighbour adds, the height of its noise alone, its coupling and its transition time. |
+
+Each receiver has one row, for the type and the scenario where its slack is worst. At most `-count` rows
+are shown (default 10; 0 gives only the summary). The report says how many nets it couldn't check
+because nothing says how strongly their driver holds them. Ideal nets, nets whose wire a `set_load`
+replaces and nets without coupling have no glitches; a constant net has only those of its level.
+
+Every call works the glitches out anew, whatever the option `glitches` and a scenario's `noise` say. It
+doesn't need crosstalk to be on; where that is on, the transitions and windows are those with crosstalk.
+Voltages are in volts. `-scenarios`, `-digits`, `-file`, `-append` and the other units are as in `sta_paths`.
+
+```tcl
+sta_glitches
+sta_glitches -endpoints -neighbours -count 50 -file glitches.rpt
+```
+
 ### sta_limits
 
 ```
@@ -1185,7 +1244,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
 | `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
 | `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
-| `glitches` | `false` | switch | Glitch analysis |
+| `glitches` | `false` | switch | Glitch analysis. Nothing uses it yet: `sta_glitches` doesn't need it |
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
