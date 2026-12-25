@@ -1,6 +1,6 @@
 # STA-005: every test design reads with the synthetic library's cells.v (the
 # liberty extension's test data) through read_verilog -netlist and links, with
-# every instance resolved; with its SDC, sta_update_timing times it (STA-061)
+# every instance resolved; with its SDC, sta_run times it (STA-061)
 # and reports its slack (STA-062).
 
 proc expect_error {what pattern script} {
@@ -99,7 +99,7 @@ foreach {design leaves} $designs {
         sta_set_active_scenarios $design
         set before [reported STA-SRC-018]
         set slacks [reported STA-SRC-025]
-        expect "$design times" [sta_update_timing] [get_sta_snapshots]
+        expect "$design times" [sta_run] [get_sta_snapshots]
         expect "$design has slack" [expr {[reported STA-SRC-025] - $slacks}] 1
         expect "$design is reported" [expr {[reported STA-SRC-018] - $before}] 1
         expect "$design has no input delay left out" [reported STA-SRC-014] 0
@@ -116,21 +116,21 @@ foreach {design leaves} $designs {
     delete_library library:d_$design
 }
 
-# sta_update_timing's options and errors.
+# sta_run's options and errors.
 read_verilog -netlist -library d_chain $cells_v [file join $data verilog chain.v]
 link
 sta_link -top design:chain
-expect "-full" [sta_update_timing -full] [get_sta_snapshots]
-expect_error "inactive" {*STA-SCN-009*chain*isn't active*} { sta_update_timing -scenarios chain }
+expect "-full" [sta_run -full] [get_sta_snapshots]
+expect_error "inactive" {*STA-SCN-009*chain*isn't active*} { sta_run -scenarios chain }
 sta_set_active_scenarios {chain reg2reg}
 set before [reported STA-SRC-018]
-sta_update_timing -scenarios {sta_scenario:chain chain}
+sta_run -scenarios {sta_scenario:chain chain}
 expect "one scenario, once" [expr {[reported STA-SRC-018] - $before}] 1
-expect_error "unknown scenario" {*STA-SCN-005*nope*} { sta_update_timing -scenarios nope }
-expect_error "empty list" {*-scenarios is empty*} { sta_update_timing -scenarios {} }
-expect_error "no list" {*STA-SDC-004*-scenarios*} { sta_update_timing -scenarios }
-expect_error "bad argument" {*STA-SDC-002*-fast*} { sta_update_timing -fast }
-expect "help" [string match "*-scenarios*" [man sta_update_timing]] 1
+expect_error "unknown scenario" {*STA-SCN-005*nope*} { sta_run -scenarios nope }
+expect_error "empty list" {*-scenarios is empty*} { sta_run -scenarios {} }
+expect_error "no list" {*STA-SDC-004*-scenarios*} { sta_run -scenarios }
+expect_error "bad argument" {*STA-SDC-002*-fast*} { sta_run -fast }
+expect "help" [string match "*-scenarios*" [man sta_run]] 1
 
 # sta_paths: objects from LE's own queries, files and errors.
 current_schematic [get_schematics -of design:chain]
@@ -164,12 +164,12 @@ expect "report help" [string match "*-distinct_routes*" [man sta_paths]] 1
 expect "printed" [sta_paths -scenarios chain] ""
 sta_set_active_scenarios {}
 expect_error "none to report" {*STA-SCN-009*} { sta_paths }
-expect_error "none active" {*STA-SCN-009*} { sta_update_timing }
+expect_error "none active" {*STA-SCN-009*} { sta_run }
 
 # With no scenario the default one is made, and one undo takes it away; not
 # when the update fails.
 foreach scenario [get_sta_scenarios] { delete_sta_scenario $scenario }
-sta_update_timing
+sta_run
 expect "default scenario" [get_sta_scenarios] sta_scenario:default
 undo
 expect "undone" [get_sta_scenarios] {}
@@ -180,7 +180,7 @@ expect "undone again" [get_sta_scenarios] {}
 expect_error "refused" {*STA-RPT-001*} { sta_paths -count 0 }
 expect "none made" [get_sta_scenarios] {}
 delete_library library:d_chain
-expect_error "nothing to time" {*STA-LNK-001*} { sta_update_timing }
+expect_error "nothing to time" {*STA-LNK-001*} { sta_run }
 expect "rolled back" [get_sta_scenarios] {}
 
 puts "sta designs Tcl test passed"

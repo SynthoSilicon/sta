@@ -485,6 +485,7 @@ namespace sta
             in.libraries = *chosen;
         const le::StaAnalysisData options = model::options(root);
         in.crosstalk = std::move(deltas);
+        in.overrides = delaycalc::Overrides::read(root, scenario, *in.graph, messages);
         // With crosstalk the neighbours are worked out: their coupling is itself.
         in.options.coupling_factor = with_crosstalk(options, *s) ? 1.0 : options.coupling_cap_factor;
         in.options.extrapolation_warn = options.table_extrapolation_warn;

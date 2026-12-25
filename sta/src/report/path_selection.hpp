@@ -1,6 +1,6 @@
 #pragma once
 // Which paths a command is asked for: the options that sta_paths and
-// sta_update_timing share.
+// sta_run share.
 
 #include "netlist/flat_netlist.hpp"
 #include "sdc/args.hpp"

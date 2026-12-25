@@ -613,7 +613,7 @@ namespace
     };
     le::StaSnapshotId update(Clocks &f, const std::vector<std::string> &args = {})
     {
-        const auto made = results::update_timing(f.ctx, *f.engine, args);
+        const auto made = results::run(f.ctx, *f.engine, args);
         EXPECT_TRUE(made) << (made ? "" : made.error().text);
         return made.value_or(le::StaSnapshotId{});
     }
@@ -632,7 +632,7 @@ namespace
     std::vector<le::StaScenarioId> glitch_scenarios(Clocks &f, le::StaSnapshotId id) { return f.session.read().root().get_sta_snapshot(id)->glitch_scenarios; }
 }
 
-// sta_update_timing stores each failing receiver's glitches of each type, as worked out now.
+// sta_run stores each failing receiver's glitches of each type, as worked out now.
 TEST(StoredGlitches, AreTheFailingOnes)
 {
     Three f;

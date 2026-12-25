@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "31dbe18fcdd5f321",
+  "fingerprint": "50c0cf6d4bffdbe2",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -3428,6 +3428,24 @@
             "kind": "child",
             "type": "StaCrosstalkIgnore",
             "list": true
+          },
+          {
+            "name": "delay_overrides",
+            "kind": "child",
+            "type": "StaDelayOverride",
+            "list": true
+          },
+          {
+            "name": "transition_overrides",
+            "kind": "child",
+            "type": "StaTransitionOverride",
+            "list": true
+          },
+          {
+            "name": "check_overrides",
+            "kind": "child",
+            "type": "StaCheckOverride",
+            "list": true
           }
         ]
       },
@@ -3452,6 +3470,199 @@
             "kind": "occurrence",
             "type": "Net",
             "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaArcKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "CELL",
+            "value": 0
+          },
+          {
+            "name": "NET",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaLibraryCheck",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "SETUP",
+            "value": 0
+          },
+          {
+            "name": "HOLD",
+            "value": 1
+          },
+          {
+            "name": "RECOVERY",
+            "value": 2
+          },
+          {
+            "name": "REMOVAL",
+            "value": 3
+          },
+          {
+            "name": "NOCHANGE_SETUP",
+            "value": 4
+          },
+          {
+            "name": "NOCHANGE_HOLD",
+            "value": 5
+          }
+        ]
+      },
+      {
+        "name": "StaDelayOverride",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "scenario",
+            "kind": "parent",
+            "type": "StaScenario",
+            "parent_field": "delay_overrides"
+          },
+          {
+            "name": "kind",
+            "kind": "enum",
+            "type": "StaArcKind"
+          },
+          {
+            "name": "from",
+            "kind": "occurrence",
+            "type": "Pin",
+            "optional": true
+          },
+          {
+            "name": "from_port",
+            "kind": "ref",
+            "type": "Port",
+            "optional": true
+          },
+          {
+            "name": "to",
+            "kind": "occurrence",
+            "type": "Pin",
+            "optional": true
+          },
+          {
+            "name": "to_port",
+            "kind": "ref",
+            "type": "Port",
+            "optional": true
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall",
+            "default": "BOTH"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax",
+            "default": "BOTH"
+          },
+          {
+            "name": "add",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
+          }
+        ]
+      },
+      {
+        "name": "StaTransitionOverride",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "scenario",
+            "kind": "parent",
+            "type": "StaScenario",
+            "parent_field": "transition_overrides"
+          },
+          {
+            "name": "pin",
+            "kind": "occurrence",
+            "type": "Pin",
+            "optional": true
+          },
+          {
+            "name": "port",
+            "kind": "ref",
+            "type": "Port",
+            "optional": true
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall",
+            "default": "BOTH"
+          },
+          {
+            "name": "min_max",
+            "kind": "enum",
+            "type": "StaMinMax",
+            "default": "BOTH"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
+          }
+        ]
+      },
+      {
+        "name": "StaCheckOverride",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "scenario",
+            "kind": "parent",
+            "type": "StaScenario",
+            "parent_field": "check_overrides"
+          },
+          {
+            "name": "check",
+            "kind": "enum",
+            "type": "StaLibraryCheck"
+          },
+          {
+            "name": "from",
+            "kind": "occurrence",
+            "type": "Pin",
+            "optional": true
+          },
+          {
+            "name": "to",
+            "kind": "occurrence",
+            "type": "Pin",
+            "optional": true
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall",
+            "default": "BOTH"
+          },
+          {
+            "name": "add",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
+            "name": "value",
+            "kind": "scalar",
+            "type": "time"
           }
         ]
       },
@@ -3673,5 +3884,5 @@
       }
     ]
   },
-  "core_version": "0.58.0"
+  "core_version": "0.60.0"
 }

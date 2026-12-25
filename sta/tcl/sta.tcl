@@ -407,7 +407,7 @@ proc sta_set_active_scenarios {args} {
 }
 register_command_help sta_set_active_scenarios \
     "sta_set_active_scenarios \[-help\] scenarios" \
-    "Makes exactly the scenarios listed active (timed by sta_update_timing) and the others inactive, as one undo step. With no scenario defined, makes the default one first. Docs: COMMANDS.md." \
+    "Makes exactly the scenarios listed active (timed by sta_run) and the others inactive, as one undo step. With no scenario defined, makes the default one first. Docs: COMMANDS.md." \
     {
         {<scenarios> {type str required 1 description {A list of scenario names or sta_scenario tokens}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -431,17 +431,17 @@ register_command_help sta_report_scenarios \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
-proc sta_update_timing {args} {
+proc sta_run {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_update_timing \[-help\] \[options\] - Brings timing up to date and stores the results"
+        return "sta_run \[-help\] \[options\] - Brings timing up to date and stores the results"
     }
-    set status [sta_update_timing_cmd $args]
+    set status [sta_run_cmd $args]
     sta::_print_messages
-    sta::_check sta_update_timing $status
+    sta::_check sta_run $status
     return [sta_last_result_cmd]
 }
-register_command_help sta_update_timing \
-    "sta_update_timing \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\]" \
+register_command_help sta_run \
+    "sta_run \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\]" \
     "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_paths) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows paths. With the option glitches or a scenario's noise on, it also stores the glitches that fail (get_sta_glitches). Docs: COMMANDS.md." \
     {
         {-full {type flag required 0 description {Link and time everything again, whatever changed}}}

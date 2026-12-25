@@ -1,5 +1,5 @@
 // SWIG-facing C functions for timing (plan §5.8.10, §5.13.2):
-// sta_update_timing, sta_paths, sta_crosstalk_nets, sta_limits, sta_clock_pulses and sta_audit.
+// sta_run, sta_paths, sta_crosstalk_nets, sta_limits, sta_clock_pulses and sta_audit.
 // Built into the le_tcl module only.
 
 #include "engine/engine.hpp"
@@ -42,15 +42,15 @@ namespace
     }
 }
 
-int sta_update_timing_cmd(const char *args)
+int sta_run_cmd(const char *args)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto words = sta::util::split_tcl_list(args);
     if (!words)
         return sta::tcl::error(ctx, sta::model::describe(words.error()));
-    if (auto made = ensure_scenarios(ctx, "sta_update_timing"); !made)
+    if (auto made = ensure_scenarios(ctx, "sta_run"); !made)
         return sta::tcl::error(ctx, sta::model::describe(made.error()));
-    const auto snapshot = sta::results::update_timing(ctx, *sta::engine(ctx), *words);
+    const auto snapshot = sta::results::run(ctx, *sta::engine(ctx), *words);
     if (!snapshot)
         return sta::tcl::error(ctx, sta::model::describe(snapshot.error()));
     sta::tcl::result(ctx, snapshot->valid() ? ctx.read().format_token(*snapshot) : std::string());

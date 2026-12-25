@@ -123,10 +123,10 @@ simulation yet.
 
 ## Timing
 
-### sta_update_timing
+### sta_run
 
 ```
-sta_update_timing [-help] [-full] [-scenarios list] [-no_paths]
+sta_run [-help] [-full] [-scenarios list] [-no_paths]
     [-from list | -rise_from list | -fall_from list]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
@@ -174,14 +174,14 @@ changes one. When the design, its constraints or an option changes, a snapshot s
 its `.stale` and that of its paths read 1.
 
 ```tcl
-sta_update_timing -count 100 -per_endpoint 3
+sta_run -count 100 -per_endpoint 3
 foreach path [get_sta_paths -filter {.slack < 0}] {
     puts "[get_properties $path .end] [get_properties $path .slack]"
 }
-set before [sta_update_timing -keep]
+set before [sta_run -keep]
 
 sta_set_option glitches true
-sta_update_timing
+sta_run
 foreach glitch [get_sta_glitches -filter {.type == LOW_UP}] {
     puts "[get_properties $glitch .receiver] [get_properties $glitch .slack] [get_properties $glitch .neighbours.net_name]"
 }
@@ -589,7 +589,7 @@ the difference between the late and the early arrival at the last pin the two sh
 
 With the option `crosstalk`, or in the scenarios whose `crosstalk` is set (`update_sta_scenario`), STA works out what a
 net's neighbours do to its delay when they switch at the same time. It needs RC with
-coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before routing).
+coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate before routing).
 
 - **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
   ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
@@ -655,6 +655,13 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
 | `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number, and it adds to the earlier ones instead of replacing them. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
+
+Wire RC comes from Layout Engine's own commands, and STA times whatever is there:
+- `read_spef -rc_corner <corner> <file>` reads a SPEF file into an RC corner, made if it doesn't
+  exist. `-path` reads a block's file below its instance.
+- `write_spef -rc_corner <corner> <file>` writes one.
+- `create_net_parasitics` and `update_net_parasitics` make or change one net's RC;
+  `get_net_parasitics` finds it.
 
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
@@ -725,6 +732,42 @@ STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, f
 - derates on pins, `-net_delay` alone on leaf or library cells, and `-cell_delay` or `-cell_check` on nets;
 - `-cell_check` with only one of `-clock` and `-data`;
 - increments that bring a derate to 0 or less.
+
+### Overriding delays, transitions and checks
+
+Gives a delay, a transition time or a library check's time in one scenario instead of the
+calculated one, or adds to it:
+
+```
+create_sta_delay_override -scenario s -kind NET -from pin:u1/Z -to pin:u2/A -value 0.12
+create_sta_delay_override -scenario s -kind CELL -from pin:u1/A -to pin:u1/Z -rf RISE -min_max MAX -add true -value 0.02
+create_sta_transition_override -scenario s -pin pin:u1/Z -value 0.15
+create_sta_check_override -scenario s -check SETUP -from pin:r1/CK -to pin:r1/D -value 0.05
+```
+
+`s` is a scenario (`sta_scenario:default` once timing has made it). A top port at the end of a
+net is `-from_port` or `-to_port`, and `-port` for a transition. `-rf` and `-min_max` limit one to a
+transition (at the delay's end, or of the check's data) and an analysis; both by default. Their
+other fields are in `OBJECTS.md`. They are saved, undoable, and changed and removed with the generated
+commands: `update_sta_delay_override $d -value 0.1`,
+`delete_sta_delay_override [get_sta_delay_overrides -of $s]`.
+
+- **What they can be of.** A cell's arc from an input to an output, a net from its driver to one of its
+  loads, wherever they are in the hierarchy, and a check that the library has. Anything else is
+  refused (`STA-SCN-013`), so read the libraries first. One whose arc an edit takes away later is
+  left out with a warning (`STA-DLY-009`), and counts again when the arc is back. An overridden cell
+  delay is for every arc between the two pins, whatever its condition.
+- **Instead or added.** Without `-add` the value replaces the calculated one, and the last one
+  made for a case counts. Every `-add` value is added, whatever the order they were made in,
+  and also to a value given.
+- **Derates** scale a value given as they do the calculated one. What is added isn't derated.
+- **Crosstalk** comes on top of an overridden delay.
+- **A delay** changes no transition: give that too if it should. It counts on ideal nets too, but not
+  in the network of a clock that isn't propagated.
+- **A transition** is what the next cells' delays and checks are looked up with. At a driver, it also
+  sets out along the net. It wins over `set_input_transition` and `set_ideal_transition`.
+- **Reports.** `sta_paths` has "override" in the Properties column of a cell or net with one, and after
+  the check's name; `sta_report_delay_calculation` shows the values.
 
 ### Timing exceptions and path groups
 
@@ -816,7 +859,7 @@ sta_paths -stored paths [-with_clocks] ... [-list] [-digits n] [-file name [-app
 
 Brings timing up to date and prints the worst paths and clock checks of the active scenarios. By
 default that is the worst of every kind of timing check over all of them, so that none can be
-missed. Returns nothing. Where `sta_update_timing`
+missed. Returns nothing. Where `sta_run`
 gives an error instead of slack, so does this.
 
 **Which checks**
@@ -977,7 +1020,7 @@ net's factor there is the one for its delay without crosstalk.
 `-file` writes the report to a file instead of printing it, and `-append` adds it to the end of
 that file; when the command fails, the file is left as it was.
 
-**Stored paths:** `-stored` prints paths that `sta_update_timing` stored, given as a list of
+**Stored paths:** `-stored` prints paths that `sta_run` stored, given as a list of
 `StaPath` objects, instead of looking for paths. They are printed as they were then, kind by
 kind and otherwise in the list's order, and timing isn't brought up to date. The report says
 which update they are from, and when the design or its constraints changed since. It goes with the
@@ -987,7 +1030,7 @@ periods and skews aren't stored: the report says so, and `sta_paths` without `-s
 **Units:** times and loads, `-slack_...` limits included, are in the units of the
 mode's `set_units` where that chose other than ns and pF, else in the session's
 (`set_user_units`). With several modes, the first scenario's decides. The report's second line names them.
-`sta_update_timing` uses the same units for each scenario's slack.
+`sta_run` uses the same units for each scenario's slack.
 
 **A clock's pulse, period or skew** has the same blocks, without a data path:
 
@@ -1141,7 +1184,7 @@ because nothing says how strongly their driver holds them. Ideal nets, nets whos
 replaces and nets without coupling have no glitches; a constant net has only those of its level.
 
 Every call works the glitches out anew, whatever the option `glitches` and a scenario's `noise` say. With
-one of those on, `sta_update_timing` stores the failing ones as objects for scripts to read. It
+one of those on, `sta_run` stores the failing ones as objects for scripts to read. It
 doesn't need crosstalk to be on; where that is on, the transitions and windows are those with crosstalk.
 Voltages are in volts. `-scenarios`, `-digits`, `-file`, `-append` and the other units are as in `sta_paths`.
 
@@ -1390,16 +1433,16 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
 | `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
 | `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
-| `glitches` | `false` | switch | Glitch analysis in `sta_update_timing`, in every scenario; a scenario's `noise` turns it on for that one. `sta_glitches` doesn't need it |
+| `glitches` | `false` | switch | Glitch analysis in `sta_run`, in every scenario; a scenario's `noise` turns it on for that one. `sta_glitches` doesn't need it |
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
 | `report_significant_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |
 | `result_retention` | `1` | ≥ 0 | How many snapshots are kept, apart from those marked keep |
-| `path_max_paths` | `10` | ≥ 1 | Paths `sta_update_timing` keeps per path group |
-| `path_nworst` | `1` | ≥ 1 | Paths `sta_update_timing` keeps per endpoint |
-| `path_delay_type` | `min_max` | `min_max`, `min`, `max` | Checks `sta_update_timing` reports |
-| `max_violations` | `10000` | ≥ 0 | Most violations `sta_update_timing` keeps per kind |
+| `path_max_paths` | `10` | ≥ 1 | Paths `sta_run` keeps per path group |
+| `path_nworst` | `1` | ≥ 1 | Paths `sta_run` keeps per endpoint |
+| `path_delay_type` | `min_max` | `min_max`, `min`, `max` | Checks `sta_run` reports |
+| `max_violations` | `10000` | ≥ 0 | Most violations `sta_run` keeps per kind |
 
 ## Messages
 

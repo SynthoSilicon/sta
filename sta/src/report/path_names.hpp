@@ -45,6 +45,8 @@ namespace sta::report
         virtual double period(int c) const = 0;
         virtual std::string group(int g) const = 0;
         virtual search::CheckClass check_class(const search::Check &check) const = 0;
+        /// @brief Whether the user gave a library check's time, or adds to it.
+        virtual bool overridden(const search::Check &check) const = 0;
 
         /// @brief The arc between two pins of a cell: "u1/A -> Z".
         std::string arc(graph::VertexId from, graph::VertexId to) const { return name(from) + " -> " + pin(to); }
@@ -70,6 +72,7 @@ namespace sta::report
         double period(int c) const override;
         std::string group(int g) const override { return slacks_.group_name(g); }
         search::CheckClass check_class(const search::Check &check) const override { return search::check_class(graph_, check); }
+        bool overridden(const search::Check &check) const override;
 
         /// @brief Its place in netlist().pins().
         netlist::Index pin_index(graph::VertexId v) const { return graph_.vertices()[v].pin; }

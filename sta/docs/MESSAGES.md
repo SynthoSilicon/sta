@@ -116,14 +116,15 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_audit` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_audit` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner`, `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
-| `STA-SCN-009` | error | `sta_update_timing`, `sta_paths`, `sta_limits`, `sta_clock_pulses` or `sta_audit` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-009` | error | `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses` or `sta_audit` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
 | `STA-SCN-010` | error | A corner doesn't name its RC corner, for early or late analysis, and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner <rc corner>`, or `-rc_corner_early` and `-rc_corner_late` when they differ. With no corner defined yet, `create_sta_corner -name default -rc_corner <rc corner>`. |
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
+| `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `liberty_read`. |
 
 ## PAR: Parasitics
 
@@ -152,6 +153,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-006` | error | A net's RC (the message names the net and what wrote its RC) doesn't connect a driver to every pin and port on the net, or has no node for one of them, so its delays can't be worked out. The first such net is named, with how many more there are. | Extract the net again. If the RC comes from hierarchical SPEF, read every block's and the parent's file: a net crossing a block's boundary is open until both are read. |
 | `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_report_delay_calculation`; check the cell's transition tables, which should rise with load. |
 | `STA-DLY-008` | error | `sta_report_delay_calculation` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
+| `STA-DLY-009` | warning | Overridden delays, transitions or checks aren't used, as nothing in the linked design is what they name any more: a cell was deleted or resized to one without the arc, or a net connected elsewhere. | Delete them (`delete_sta_delay_override` and so on), or make them for the new pins. |
 
 ## SI: Crosstalk and glitch
 
@@ -159,7 +161,7 @@ liberty extension's `LIB-<nnn>` messages
 |---|---|---|---|
 | `STA-SI-001` | error | The noise on a net can't be worked out: a coupling is on a node the net doesn't have or is larger than that node's whole capacitance, a receiver isn't connected to the driver, or an aggressor's transition isn't a non-negative number. | Fix the extractor or the SPEF file that wrote the net's RC. |
 | `STA-SI-002` | warning | A crosstalk exclusion names a net that is gone or isn't in the linked design; that net is left out of it. | Give it the right nets with `update_sta_crosstalk_ignore`, or delete it. |
-| `STA-SI-003` | warning | `sta_glitches`, or `sta_update_timing` with glitch analysis on, in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report, and its snapshot has no glitches of it; when that leaves `sta_glitches` no scenario, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
+| `STA-SI-003` | warning | `sta_glitches`, or `sta_run` with glitch analysis on, in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report, and its snapshot has no glitches of it; when that leaves `sta_glitches` no scenario, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
 
 ## SRC: Search
 
@@ -182,7 +184,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-015` | error | An input or output delay's `-reference_pin` isn't reached by its clock or is no longer in the design, or it has no `-clock`. The scenario isn't timed. | Fix `-reference_pin` or `-clock`. |
 | `STA-SRC-016` | warning | `set_sense -type data -stop_propagation` on a pin where none of the clocks it names arrives as data. It stops nothing. | Move it to the clock's way as data, or use `-type clock`. |
 | `STA-SRC-017` | warning | `set_ideal_latency` on a pin that isn't on an ideal network; it is ignored. | Add `set_ideal_network`, or remove it. |
-| `STA-SRC-018` | info | What `sta_update_timing` did in a scenario: its clocks, and how many pins data arrives at. | None needed. |
+| `STA-SRC-018` | info | What `sta_run` did in a scenario: its clocks, and how many pins data arrives at. | None needed. |
 | `STA-SRC-019` | error | The mode has something STA can't apply: a `set_timing_derate` with an option or object it doesn't support, or derates that add up to 0 or less ("Timing derates" in `COMMANDS.md`); `set_max_delay` or `set_min_delay` with `-probe`, or one of those two whose `-from` or `-to` names a pin where paths don't start or end. Slack that ignored it would be wrong, so none is given; arrival times are. | The message says what to name instead. For `set_min_delay` that includes a register's output in `-from`. |
 | `STA-SRC-021` | warning | Two clocks' periods have no common multiple within `clock_lcm_limit` edges. They are timed by the edges nearest one launch period, which may not be the closest pair. | Usually the clocks are asynchronous: say so with `set_clock_groups`. Else give the periods more digits, or raise `clock_lcm_limit`. |
 | `STA-SRC-022` | warning | What the slack leaves out: what has no clock (an output delay without one, a data check between pins that no clock's data gets to), and clock gates whose function doesn't say when they are open. | Give output delays a `-clock`, or a `set_max_delay`; the gates `set_clock_gating_check -high` or `-low`. |
@@ -193,7 +195,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-028` | warning | Data going round a loop of open latches still got later after `latch_max_iterations` passes. At the latches named it counts as coming when they close, so their paths may be worse than they really are, never better. | Usually the loop is too slow: look at the setup violations in it. Else raise `latch_max_iterations`. |
 | `STA-SRC-029` | warning | `set_max_time_borrow` names a cell that isn't a latch, or a pin that isn't a latch's data or enable pin. That object is ignored. A latch that a constant holds open doesn't borrow either. | Name the latch, one of those pins, or its clock. |
 | `STA-SRC-030` | warning | `set_clock_gating_check` names a cell that isn't a plain cell where data gates a clock, or a pin that isn't such a cell's enable or clock pin. That object is ignored. Integrated clock-gating cells have their library's checks. | Name the gate, one of those pins, or its clock. |
-| `STA-SRC-031` | error | The design changed while `sta_update_timing` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
+| `STA-SRC-031` | error | The design changed while `sta_run` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
 | `STA-SRC-032` | info | A scenario's glitches, with glitch analysis on: how many receivers get a higher one than they bear, the worst slack, how many nets have coupling capacitances, and how many couldn't be checked. | None needed; `get_sta_glitches` finds the failing ones, and `sta_glitches` prints them. |
 
 ## RPT: Reports
