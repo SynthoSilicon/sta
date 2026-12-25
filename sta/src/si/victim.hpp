@@ -50,6 +50,9 @@ namespace sta::si
         double peak_time = 0;
 
         double at(double t) const;
+        /// @brief at(), for times asked for near each other: `place` is where the
+        /// last one was (any number at first).
+        double at(double t, std::size_t &place) const;
         /// @brief How long it is above half its peak.
         double width() const;
     };
@@ -91,7 +94,7 @@ namespace sta::si
         parasitics::Topology topology_;
         parasitics::Elimination elimination_;
         std::vector<double> node_caps_; // per node of the network
-        std::vector<double> caps_;      // per distinct node
+        std::vector<double> caps_;      // per distinct node, by its place in the elimination
         double driver_siemens_ = 0;     // infinite for an ideal driver
         // The largest Elmore delay, the driver's resistance included.
         double slowest_ = 0;

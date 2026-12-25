@@ -46,8 +46,9 @@ namespace sta::parasitics
         std::vector<bool> done(n, false);
         std::vector<std::uint32_t> made; // per link kept, its number while it was made
         std::size_t fewest = 0;
+        places_.resize(n);
         first_.push_back(0);
-        while (order_.size() < n)
+        for (std::uint32_t place = 0; place < n;)
         {
             while (waiting[fewest].empty())
                 ++fewest;
@@ -56,7 +57,7 @@ namespace sta::parasitics
             if (done[k] || near[k].size() != fewest)
                 continue;
             done[k] = true;
-            order_.push_back(k);
+            places_[k] = place++;
             for (const Neighbour &i : near[k])
                 std::erase_if(near[i.node], [&](const Neighbour &x) { return x.node == k; });
             for (std::size_t i = 0; i < near[k].size(); ++i)
@@ -83,10 +84,13 @@ namespace sta::parasitics
         }
         for (std::uint32_t &link : between_)
             link = place[link];
+        for (std::uint32_t &to : to_)
+            to = places_[to];
+        tree_ = to_.size() + 1 == n;
     }
 
     Elimination::Factor::Factor(const Elimination &elimination)
-        : e_(elimination), ground_(e_.order_.size()), link_(e_.own_.size()), share_(e_.own_.size()), total_inverse_(e_.order_.size())
+        : e_(elimination), ground_(e_.places_.size()), link_(e_.own_.size()), share_(e_.own_.size()), total_inverse_(e_.places_.size())
     {
     }
 
@@ -95,13 +99,13 @@ namespace sta::parasitics
         std::ranges::copy(ground, ground_.begin());
         std::ranges::copy(e_.own_, link_.begin());
         const std::uint32_t *between = e_.between_.data();
-        for (std::size_t i = 0; i < e_.order_.size(); ++i)
+        for (std::size_t i = 0; i < ground_.size(); ++i)
         {
-            const std::uint32_t k = e_.order_[i], begin = e_.first_[i], end = e_.first_[i + 1];
-            if (std::isinf(ground_[k]))
+            const std::uint32_t begin = e_.first_[i], end = e_.first_[i + 1];
+            if (std::isinf(ground_[i]))
             {
                 // At 0 V: its neighbours' links to it go to ground.
-                total_inverse_[k] = 0;
+                total_inverse_[i] = 0;
                 for (std::uint32_t l = begin; l < end; ++l)
                 {
                     ground_[e_.to_[l]] += link_[l];
@@ -110,35 +114,17 @@ namespace sta::parasitics
                 between += std::size_t{end - begin} * (end - begin - 1) / 2;
                 continue;
             }
-            double total = ground_[k];
+            double total = ground_[i];
             for (std::uint32_t l = begin; l < end; ++l)
                 total += link_[l];
-            total_inverse_[k] = 1 / total;
+            total_inverse_[i] = 1 / total;
             for (std::uint32_t l = begin; l < end; ++l)
             {
-                share_[l] = link_[l] * total_inverse_[k];
-                ground_[e_.to_[l]] += share_[l] * ground_[k];
+                share_[l] = link_[l] * total_inverse_[i];
+                ground_[e_.to_[l]] += share_[l] * ground_[i];
                 for (std::uint32_t m = l + 1; m < end; ++m)
                     link_[*between++] += share_[l] * link_[m];
             }
-        }
-    }
-
-    void Elimination::Factor::solve(std::span<double> x) const
-    {
-        for (std::size_t i = 0; i < e_.order_.size(); ++i)
-        {
-            const double b = x[e_.order_[i]];
-            for (std::uint32_t l = e_.first_[i]; l < e_.first_[i + 1]; ++l)
-                x[e_.to_[l]] += share_[l] * b;
-        }
-        for (std::size_t i = e_.order_.size(); i-- > 0;)
-        {
-            const std::uint32_t k = e_.order_[i];
-            double v = x[k] * total_inverse_[k];
-            for (std::uint32_t l = e_.first_[i]; l < e_.first_[i + 1]; ++l)
-                v += share_[l] * x[e_.to_[l]];
-            x[k] = v;
         }
     }
 }

@@ -728,6 +728,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
 | 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
 | 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
+| 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
 
 ### 4.9 Tcl conventions
 
@@ -2719,7 +2720,7 @@ Options: `-from/-rise_from/-fall_from`, `-through/-rise_through/-fall_through`
 
 - What the path is: start, end, clocks, check, slack, scenario, group, status.
 - The data path, whose total starts at zero: a row per cell, with the cell's and the wire's
-  delay in columns of their own. `-split_nets` gives each net a row.
+  delay and the fanout in columns of their own. `-split_nets` gives each net a row.
 - With `-with_clocks`, the start and the end clock path. Cells of both are marked `shared`.
 - The slack, as signed amounts that add up to it: the time between the clock edges, the data path,
   input and output delays, clock skew, the credit for the shared clock path, uncertainty and
@@ -3109,7 +3110,7 @@ uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fie
 pins 72a6d86. STA-040 pins 69ad3d7, with field defaults in creates (#463), root-level
 current objects (#464), unset optional fields read and cleared as `{}` (#468, #470)
 and bare bool filters (#456). LE-13 (#481), LE-14 (#490) and LE-15 (#493, #499) are
-merged too, and the pin is now 876664d; STA-023, STA-042 and the computed properties
+merged too, and the pin is now d5abdd6; STA-023, STA-042 and the computed properties
 (§3.5) can use them.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
