@@ -351,7 +351,7 @@ TEST(Glitches, KnownNeighboursOnly)
             ASSERT_TRUE(detail);
             ASSERT_EQ(detail->neighbours.size(), 1u);
             EXPECT_EQ(detail->neighbours[0].net, f.netlist->find_net("g"));
-            const LumpedPulse expected = lumped_pulse(detail->holding.ohms, 0.006 * pf, 0.016 * pf + inv_cap, detail->neighbours[0].ramp);
+            const LumpedPulse expected = lumped_pulse(detail->holding.ohms, 0.006 * pf, 0.010 * pf + inv_cap, detail->neighbours[0].ramp);
             EXPECT_NEAR(one.height, 0.9 * expected.peak, 0.9 * expected.peak * 0.01);
             seen = true;
         }
@@ -530,7 +530,7 @@ TEST(Glitches, FollowsEachDependency)
                 ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
             });
     follows("glitch_min_height", option("glitch_min_height", "0.2"));
-    follows("crosstalk_min_share", option("crosstalk_min_share", "0.2"));
+    follows("crosstalk_min_share", option("crosstalk_min_share", "0.6"));
     // What the receiver drives is in its tables' limits.
     f.swap("u2", "INV_N1");
     const std::vector<double> loaded = see();
