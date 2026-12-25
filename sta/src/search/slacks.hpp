@@ -40,6 +40,8 @@ namespace sta::search
         recovery, ///< an asynchronous preset or clear pin
         removal,
         output, ///< an output delay: setup when late, hold when early
+        data_setup, ///< data against other data: set_data_check, or a library's non-sequential check
+        data_hold,
     };
 
     /// @brief One arrival against one check: every number a report shows.
@@ -60,7 +62,12 @@ namespace sta::search
         /// @brief Its pin and the transition there; none for an output delay.
         graph::VertexId clock_vertex = graph::none;
         int clock_rf = 0;
-        /// @brief The graph's check (TimingGraph::checks()); none for an output delay.
+        /// @brief Of data against other data: the other's pin and its transition there.
+        /// `clock` launches that one, and `clock_arrival` is when it comes.
+        graph::VertexId against = graph::none;
+        int against_rf = 0;
+        /// @brief The graph's check (TimingGraph::checks()); none for an output delay
+        /// or a set_data_check.
         std::uint32_t check = graph::none;
         /// @brief The path group (Slacks::group_name()).
         int group = 0;
@@ -259,6 +266,18 @@ namespace sta::search
             Value value;
         };
 
+        // A set_data_check of one pair of pins, analysis and transition at `from`.
+        struct DataCheck
+        {
+            graph::VertexId to;
+            graph::VertexId from;
+            // -clock: only what this one launches counts at `from`; -1 for any.
+            int clock;
+            int mm;
+            int from_rf;
+            double value[2]; // by the transition at `to`; NaN: none
+        };
+
         int clock_count() const { return static_cast<int>(in_.arrivals->clocks().network().clocks().size()); }
         // A clock of -1 has a place too.
         std::size_t pair_index(int clock, int edge, int to_clock, int to_edge) const
@@ -267,6 +286,10 @@ namespace sta::search
             return (2 * static_cast<std::size_t>(clock + 1) + static_cast<std::size_t>(edge)) * n + 2 * static_cast<std::size_t>(to_clock + 1) +
                    static_cast<std::size_t>(to_edge);
         }
+        // Calls fn(clock, edge, arrival) for what a clock launches that gets to `from`,
+        // as data or as the clock itself.
+        template <typename Fn>
+        void each_reference(graph::VertexId from, int only_clock, int mm, int rf, Fn fn) const;
         template <typename Fn>
         void each_capture(graph::VertexId v, Fn fn) const;
         template <typename Fn>
@@ -287,6 +310,10 @@ namespace sta::search
         std::vector<std::vector<Value>> pin_uncertainty_;
         // Sorted by vertex, then in the order they were set.
         std::vector<Output> outputs_;
+        // Sorted by `to`.
+        std::vector<DataCheck> data_checks_;
+        // The pins that libraries' checks are against as data, in order.
+        std::vector<graph::VertexId> data_related_;
         // set_max_time_borrow: on latches' data and enable pins, on those of
         // the cells it names, and by clock (NaN: none). The first wins.
         std::unordered_map<graph::VertexId, double> pin_borrow_, cell_borrow_;

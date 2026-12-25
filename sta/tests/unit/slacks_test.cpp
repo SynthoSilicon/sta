@@ -679,7 +679,7 @@ TEST(Slacks, RefusesWhatItDoesntApply)
     f.sdc({"set_min_pulse_width 0.1 clk", "set_data_check -from [get_pins r1/D] -to [get_pins r2/D] -setup 0.1"});
     expect_near(slack(*f.slacks(), "r2/D", late), base);
     const std::string said = f.message("STA-SRC-022");
-    EXPECT_TRUE(said.contains("set_data_check (1)")) << said;
+    EXPECT_TRUE(said.contains("data checks between pins without data from a clock (1)")) << said;
     EXPECT_FALSE(said.contains("set_min_pulse_width")) << said; // sta_clock_pulses checks it
 }
 

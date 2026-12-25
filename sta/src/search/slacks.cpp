@@ -13,8 +13,10 @@
 #include <map>
 #include <optional>
 #include <queue>
+#include <span>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace sta::search
@@ -49,7 +51,9 @@ namespace sta::search
         {
             CheckKind kind;
             int clock_rf;
-            int mm() const { return kind == CheckKind::setup || kind == CheckKind::recovery ? late : early; }
+            int mm() const { return kind == CheckKind::setup || kind == CheckKind::recovery || kind == CheckKind::data_setup ? late : early; }
+            // Against data, not a clock.
+            bool data() const { return kind == CheckKind::data_setup || kind == CheckKind::data_hold; }
         };
         std::optional<Type> type_of(le::LibertyTimingType type)
         {
@@ -72,6 +76,14 @@ namespace sta::search
                 return Type{CheckKind::removal, rise};
             case T::REMOVAL_FALLING:
                 return Type{CheckKind::removal, fall};
+            case T::NON_SEQ_SETUP_RISING:
+                return Type{CheckKind::data_setup, rise};
+            case T::NON_SEQ_SETUP_FALLING:
+                return Type{CheckKind::data_setup, fall};
+            case T::NON_SEQ_HOLD_RISING:
+                return Type{CheckKind::data_hold, rise};
+            case T::NON_SEQ_HOLD_FALLING:
+                return Type{CheckKind::data_hold, fall};
             default:
                 return std::nullopt;
             }
@@ -106,7 +118,30 @@ namespace sta::search
             double arrival;
             double value[2]; // by the data's transition, derated; NaN: no such check
             double derate[2] = {1, 1};
+            // `clock` and `arrival` are those of data at this pin.
+            VertexId against = graph::none;
         };
+    }
+
+    template <typename Fn>
+    void Slacks::each_reference(VertexId from, int only_clock, int mm, int rf, Fn fn) const
+    {
+        const Arrivals &data = *in_.arrivals;
+        const ClockArrivals &clocks = data.clocks();
+        const auto here = data.at(from);
+        const auto wanted = [&](int clock) { return clock >= 0 && (only_clock < 0 || clock == only_clock); };
+        for (const Arrival &a : here)
+            if (const Tag tag = Arrivals::tag(a.tag); wanted(tag.clock) && !tag.no_latency && is_set(a.v[mm][rf]))
+                fn(tag.clock, tag.edge, a.v[mm][rf]);
+        for (const ClockNetwork::At &at : clocks.network().at(from))
+        {
+            // Where the clock has gone over into the data it is among those.
+            if (!wanted(at.clock) || std::ranges::any_of(here, [&](const Arrival &a) { const Tag tag = Arrivals::tag(a.tag); return tag.clock == at.clock && tag.clock_as_data; }))
+                continue;
+            for (int edge : {rise, fall})
+                if (const double arrival = clocks.arrival(at.clock, at.point, mm, edge, rf); is_set(arrival))
+                    fn(at.clock, edge, arrival);
+        }
     }
 
     // Calls fn(Capture) for each check of `v` and each clock edge that makes it.
@@ -120,6 +155,18 @@ namespace sta::search
         const graph::TimingGraph &graph = data.graph();
         // A set_max_delay or set_min_delay also times ends without a clock.
         const auto delayed = [&](int mm) { return data.exceptions().has_delays(mm); };
+        // The other data is early for setup and late for hold, as a capturing clock is.
+        const auto against = [&](Capture out, int only_clock)
+        {
+            each_reference(out.against, only_clock, 1 - out.mm, out.rf,
+                           [&](int clock, int edge, double arrival)
+                           {
+                               out.clock = out.group = clock;
+                               out.edge = edge;
+                               out.arrival = arrival;
+                               fn(out);
+                           });
+        };
         for (std::uint32_t c : graph.checks_at(v))
         {
             const graph::CheckArc &arc = graph.checks()[c];
@@ -149,6 +196,12 @@ namespace sta::search
                                           : unset;
                     out.derate[rf] = clocks.derates().check_factor(arc.instance, mm, rf);
                     out.value[rf] *= out.derate[rf];
+                }
+                if (type->data())
+                {
+                    out.against = std::exchange(out.vertex, graph::none);
+                    against(out, -1);
+                    continue;
                 }
                 const auto enables = type->kind == CheckKind::setup || type->kind == CheckKind::hold ? data.latch_enables(v) : std::span<const LatchEnable>();
                 const bool latch = std::ranges::find(enables, LatchEnable{arc.related, 1 - out.rf}) != enables.end();
@@ -184,6 +237,18 @@ namespace sta::search
                 }
             }
         }
+        for (auto it = std::ranges::lower_bound(data_checks_, v, {}, &DataCheck::to); it != data_checks_.end() && it->to == v; ++it)
+            if (it->mm == late ? in_.setup : in_.hold)
+                against(Capture{.kind = it->mm == late ? CheckKind::data_setup : CheckKind::data_hold,
+                                .mm = it->mm,
+                                .rf = it->from_rf,
+                                .clock = -1,
+                                .edge = 0,
+                                .group = 0,
+                                .arrival = 0,
+                                .value = {it->value[rise], it->value[fall]},
+                                .against = it->from},
+                        it->clock);
         // An output port's transitions without an output delay.
         const netlist::FlatPin &pin = graph.netlist().pins()[graph.vertices()[v].pin];
         const bool port = data.exceptions().has_delays() && pin.is_port() && pin.loads() && graph.vertex(graph.vertices()[v].pin, false) == v;
@@ -225,7 +290,7 @@ namespace sta::search
                          {
                              const Tag tag = Arrivals::tag(arrivals[i].tag);
                              const bool clocked = tag.clock >= 0 && c.clock >= 0;
-                             if (!clocked && !exceptions.has_delays(mm))
+                             if (!clocked && (c.against != graph::none || !exceptions.has_delays(mm)))
                                  continue;
                              const Pair &pair = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, c.edge)]];
                              if (!pair.timed)
@@ -254,6 +319,13 @@ namespace sta::search
                                  if (tag.no_latency != (no_latency && tag.clock >= 0 && !tag.clock_as_data))
                                      continue;
                                  Relation r = pair.relation;
+                                 // Data goes with the data launched together with it, not a
+                                 // cycle later.
+                                 if (c.against != graph::none)
+                                 {
+                                     r.setup -= period(c.clock);
+                                     r.hold -= period(c.clock);
+                                 }
                                  double opens = unset;
                                  if (clocked && c.opening >= 0)
                                  {
@@ -274,8 +346,8 @@ namespace sta::search
                                      launch_edge = tag.clock >= 0 ? clocks[static_cast<std::size_t>(tag.clock)].waveform[static_cast<std::size_t>(tag.edge)] : 0;
                                  }
                                  // The very same edge has no jitter against itself.
-                                 const bool same = mm == early && !effect.delay && clocked && tag.clock == c.clock && tag.edge == c.edge &&
-                                                   std::abs(r.hold) < 1e-6 * period(tag.clock);
+                                 const bool same = (mm == early || c.against != graph::none) && !effect.delay && clocked && tag.clock == c.clock && tag.edge == c.edge &&
+                                                   std::abs(mm == late ? r.setup : r.hold) < 1e-6 * period(tag.clock);
                                  // Of one clock, or of two that keep their source's times.
                                  const auto shifted = [&](int clock) { return clocks[static_cast<std::size_t>(clock)].shifted; };
                                  const bool same_edge = mm == early && !effect.delay && clocked && std::abs(r.hold) < 1e-6 * std::min(period(tag.clock), period(c.clock)) &&
@@ -289,11 +361,13 @@ namespace sta::search
                                            .clock_edge = c.edge,
                                            .clock_vertex = c.vertex,
                                            .clock_rf = c.rf,
+                                           .against = c.against,
+                                           .against_rf = c.rf,
                                            .check = c.check,
                                            .group = effect.group >= 0 ? effect.group : c.group,
                                            .launch_edge = launch_edge,
                                            .relation = mm == late ? r.setup : r.hold,
-                                           .clock_arrival = no_latency ? 0.0 : c.arrival,
+                                           .clock_arrival = no_latency && c.against == graph::none ? 0.0 : c.arrival,
                                            .uncertainty = uncertainty + (same ? 0.0 : pair.jitter[mm]),
                                            .value = c.value[rf],
                                            .derate = c.derate[rf],
@@ -345,6 +419,7 @@ namespace sta::search
                 return applied;
             if (auto read = read_outputs(); !read)
                 return read;
+            read_data_checks();
             make_pairs();
             read_borrow_limits();
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
@@ -445,7 +520,22 @@ namespace sta::search
             }
             // A required time is kept where there is an arrival, which may come or go.
             for (VertexId v : arrivals.vertices)
+            {
                 queue(v);
+                if (std::ranges::binary_search(out_.data_related_, v))
+                    checked_against(v);
+            }
+            // Data checked against data that comes at another time.
+            if (!out_.data_checks_.empty())
+            {
+                std::unordered_multimap<VertexId, VertexId> to;
+                for (const Slacks::DataCheck &c : out_.data_checks_)
+                    to.emplace(c.from, c.to);
+                for (const auto &list : {std::span<const VertexId>(arrivals.vertices), std::span<const VertexId>(clocks.vertices)})
+                    for (VertexId v : list)
+                        for (auto [it, end] = to.equal_range(v); it != end; ++it)
+                            queue(it->second);
+            }
             for (EdgeId e : delays.edges)
                 queue(graph_.edges()[e].from);
             for (VertexId v : arrivals.ideal)
@@ -513,6 +603,7 @@ namespace sta::search
         // is as before.
         Result<bool> same_constraints()
         {
+            const auto data_checks = std::exchange(out_.data_checks_, {});
             const auto pair_of = std::exchange(out_.pair_of_, {});
             const auto pairs = std::exchange(out_.pairs_, {});
             const auto clock_uncertainty = std::exchange(out_.clock_uncertainty_, {});
@@ -525,6 +616,7 @@ namespace sta::search
                 return std::unexpected(applied.error());
             if (auto read = read_outputs(); !read)
                 return std::unexpected(read.error());
+            read_data_checks();
             make_pairs();
             read_borrow_limits();
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
@@ -541,7 +633,11 @@ namespace sta::search
             for (std::size_t i = 0; i < pair_of.size() && i < out_.pair_of_.size(); ++i)
                 if (const std::uint32_t a = pair_of[i], b = out_.pair_of_[i]; a != graph::none && b != graph::none && !same_pair(pairs[a], out_.pairs_[b]))
                     return false;
-            return pair_of.size() == out_.pair_of_.size() &&
+            const auto same_check = [](const Slacks::DataCheck &a, const Slacks::DataCheck &b)
+            {
+                return a.to == b.to && a.from == b.from && a.clock == b.clock && a.mm == b.mm && a.from_rf == b.from_rf && util::same_bits(a.value, b.value);
+            };
+            return pair_of.size() == out_.pair_of_.size() && std::ranges::equal(data_checks, out_.data_checks_, same_check) &&
                    std::ranges::equal(clock_uncertainty, out_.clock_uncertainty_, same_value) &&
                    std::ranges::equal(pin_uncertainty, out_.pin_uncertainty_, [&](const auto &a, const auto &b) { return std::ranges::equal(a, b, same_value); }) &&
                    pin_borrow == out_.pin_borrow_ && cell_borrow == out_.cell_borrow_ &&
@@ -755,6 +851,54 @@ namespace sta::search
             return {};
         }
 
+        // set_data_check, for each pair of pins: of the same pair and transitions the
+        // later command counts.
+        void read_data_checks()
+        {
+            std::map<std::tuple<VertexId, VertexId, int, int, int>, std::array<double, 2>> all;
+            each(le::ChangeKlass::StaDataCheck, [&](auto i, auto g) { return root_.get_sta_data_check(le::StaDataCheckId{i, g}); },
+                 [&](const sdc::CompiledConstraint &c, const le::StaDataCheckData &d)
+                 {
+                     if (c.points.size() != 2)
+                         return;
+                     if (c.points[0].unresolved || c.points[1].unresolved)
+                         report("STA-SRC-011", util::Severity::warning,
+                                std::format("the data check from {} to {}: some of its objects are hierarchical, or no longer in the design", listed(d.from_objects), listed(d.to_objects)));
+                     const int only = d.clock.empty() ? -1 : network_.clock(d.clock);
+                     if (!d.clock.empty() && only < 0)
+                     {
+                         report("STA-SRC-011", util::Severity::warning,
+                                std::format("the data check from {} to {} is left out: there is no clock {}", listed(d.from_objects), listed(d.to_objects), d.clock));
+                         return;
+                     }
+                     for (const Index from : c.points[0].pins)
+                         for (const Index to : c.points[1].pins)
+                             for (int mm : {early, late})
+                                 for (int from_rf : {rise, fall})
+                                     for (int to_rf : {rise, fall})
+                                         if (applies(d.setup_hold, mm) && applies(d.from_rf, from_rf) && applies(d.to_rf, to_rf))
+                                             all.try_emplace({graph_.vertex(to, false), graph_.vertex(from, false), only, mm, from_rf}, std::array{unset, unset})
+                                                 .first->second[static_cast<std::size_t>(to_rf)] = d.value;
+                 });
+            out_.data_related_.clear();
+            for (const graph::CheckArc &arc : graph_.checks())
+                if (arc.related != graph::none && against_data(arc))
+                    out_.data_related_.push_back(arc.related);
+            std::ranges::sort(out_.data_related_);
+            for (const auto &[key, value] : all)
+            {
+                const auto &[to, from, only, mm, from_rf] = key;
+                out_.data_checks_.push_back({to, from, only, mm, from_rf, {value[rise], value[fall]}});
+            }
+        }
+
+        // Whether a library's check is against data.
+        bool against_data(const graph::CheckArc &arc) const
+        {
+            const auto type = type_of(n_.instances()[arc.instance].shape->arcs[static_cast<std::size_t>(arc.arc)].timing_type);
+            return type && type->data();
+        }
+
         std::vector<int> indices(const std::vector<std::string> &names) const { return clock_indices(network_, names); }
 
         void make_pairs()
@@ -907,6 +1051,17 @@ namespace sta::search
                         if (clock(at.clock).valid)
                             for (int edge : {rise, fall})
                                 capture(at.clock, edge);
+            const auto reference = [&](VertexId from, int only)
+            {
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        out_.each_reference(from, only, mm, rf, [&](int clock, int edge, double) { capture(clock, edge); });
+            };
+            for (std::uint32_t c : graph_.checks_at(v))
+                if (const graph::CheckArc &arc = graph_.checks()[c]; arc.related != graph::none && against_data(arc))
+                    reference(arc.related, -1);
+            for (auto it = std::ranges::lower_bound(out_.data_checks_, v, {}, &Slacks::DataCheck::to); it != out_.data_checks_.end() && it->to == v; ++it)
+                reference(it->from, it->clock);
             for (auto it = std::ranges::lower_bound(out_.outputs_, v, {}, &Slacks::Output::vertex); it != out_.outputs_.end() && it->vertex == v; ++it)
                 if (it->clock >= 0)
                     capture(it->clock, it->edge);
@@ -1069,7 +1224,18 @@ namespace sta::search
                 if (const std::size_t n = sdc_.of(klass).size())
                     left_out_.push_back(std::format("{} ({})", name, n));
             };
-            constraints(le::ChangeKlass::StaDataCheck, "set_data_check");
+            std::set<std::pair<VertexId, VertexId>> unmet;
+            for (const Slacks::DataCheck &c : out_.data_checks_)
+            {
+                bool met = false;
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        out_.each_reference(c.from, c.clock, mm, rf, [&](int, int, double) { met = true; });
+                if (!met || std::ranges::none_of(data_.at(c.to), [](const Arrival &a) { return Arrivals::tag(a.tag).clock >= 0; }))
+                    unmet.emplace(c.to, c.from);
+            }
+            if (!unmet.empty())
+                left_out_.push_back(std::format("data checks between pins without data from a clock ({})", unmet.size()));
             constraints(le::ChangeKlass::StaClockGatingCheck, "set_clock_gating_check");
             if (!network_.gates().empty())
                 left_out_.push_back(std::format("clock gating by plain cells ({})", network_.gates().size()));
@@ -1084,7 +1250,7 @@ namespace sta::search
                 others += !type_of(type) && type != le::LibertyTimingType::MIN_PULSE_WIDTH && type != le::LibertyTimingType::MINIMUM_PERIOD;
             }
             if (others)
-                left_out_.push_back(std::format("library skew, no-change and non-sequential checks ({})", others));
+                left_out_.push_back(std::format("library skew and no-change checks ({})", others));
             // Those a set_max_delay or set_min_delay doesn't time.
             std::set<VertexId> clockless;
             for (const Slacks::Output &o : out_.outputs_)
