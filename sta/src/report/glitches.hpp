@@ -12,7 +12,8 @@
 namespace sta::report
 {
     /// @brief The report for sta_glitches' arguments: each receiver's worst glitch
-    /// against what it bears. Brings timing up to date first. -file and -append are
+    /// against what it bears. Brings timing up to date first. Empty, with a warning, when no net
+    /// has a coupling capacitance to another. -file and -append are
     /// the caller's; `date` goes into the first lines.
     Result<std::string> glitches(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date);
 }

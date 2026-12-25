@@ -6,6 +6,7 @@
 #include "sta/sta.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <span>
 
@@ -368,6 +369,27 @@ namespace sta
         };
         const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
         return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+    }
+
+    Result<si::CoupledNets> Engine::coupled_nets(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
+        const le::StaScenarioData *s = root.get_sta_scenario(scenario);
+        const le::StaCornerData *corner = s ? root.get_sta_corner(s->corner) : nullptr;
+        if (!corner)
+            return fail("STA-SCN-007", "the scenario doesn't exist or has no corner");
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        std::array<std::optional<le::RcCornerId>, 2> corners;
+        for (const bool late : {false, true})
+        {
+            auto found = model::rc_corner(root, *corner, late);
+            if (!found)
+                return std::unexpected(found.error());
+            corners[late] = *found;
+        }
+        return si::coupled_nets(**rc, (*rc)->netlist_ptr()->nets().size(), corners);
     }
 
     Result<std::shared_ptr<const si::Glitches>> Engine::glitches(const le::ReadView &view, le::StaScenarioId scenario, unsigned regions)

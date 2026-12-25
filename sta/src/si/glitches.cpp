@@ -35,6 +35,34 @@ namespace sta::si
         }
     }
 
+    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::size_t nets, std::span<const std::optional<le::RcCornerId>> corners)
+    {
+        CoupledNets out{.nets = nets};
+        for (std::size_t i = 0; i < nets; ++i)
+        {
+            const auto net = static_cast<Index>(i);
+            bool known = false, estimated = false;
+            for (const auto &corner : corners)
+            {
+                const auto rc = corner ? parasitics.find(net, *corner) : nullptr;
+                if (!rc || !(rc->scales.cc > 0))
+                    continue;
+                for (const parasitics::Coupling &c : rc->couplings)
+                {
+                    if (!(c.farads > 0))
+                        continue;
+                    if (!c.other.valid())
+                        estimated = true;
+                    else if (const Index other = parasitics.net_of(c.other); other != netlist::none && other != net)
+                        known = true;
+                }
+            }
+            out.coupled += known;
+            out.estimated += estimated && !known;
+        }
+        return out;
+    }
+
     // One driver holding its net against its neighbours, at some of its loads.
     struct GlitchCalculator::Case
     {
@@ -92,20 +120,20 @@ namespace sta::si
             return false;
         };
         out.aggressors = select_aggressors(rc, parasitics_, farads, options_.limits, left_out);
+        std::erase_if(out.aggressors, [](const Aggressor &a) { return a.net == netlist::none; });
         const std::size_t n = out.aggressors.size();
         double volts = swing(rc.net, mm);
         for (const Index pin : n_.nets()[rc.net].pins)
             if (!(volts > 0))
                 volts = supply(pin, mm);
-        std::vector<Switching> when(n, Switching{.any_time = true});
+        std::vector<Switching> when(n);
         for (std::size_t i = 0; i < n; ++i)
         {
             const Index net = out.aggressors[i].net;
-            const double theirs = net == netlist::none ? 0 : swing(net, mm);
+            const double theirs = swing(net, mm);
             out.swings.push_back(theirs > 0 ? theirs : volts);
-            out.ramps.push_back(net == netlist::none ? 0 : sharpest(net, rf));
-            if (net != netlist::none)
-                when[i] = std::move(std::ranges::find(switching, net, &std::pair<Index, Switching>::first)->second);
+            out.ramps.push_back(sharpest(net, rf));
+            when[i] = std::move(std::ranges::find(switching, net, &std::pair<Index, Switching>::first)->second);
         }
         out.apart.assign(n * n, 0);
         for (std::size_t i = 0; i < n; ++i)

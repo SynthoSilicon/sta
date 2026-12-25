@@ -2407,6 +2407,8 @@ derates"):
   its peak offset). The worst total = max over t of `Σ{a : t ∈ W_a} V_p,a` (sweep line).
   With infinite windows, the sum of all. Aggressors of physically exclusive clocks are never summed;
   logically exclusive clocks both run, so theirs are.
+- Only couplings between nets of the design count. An estimate's, to unknown neighbours, is for delays
+  only: before routing it would fail many nets for noise nobody can place.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
   receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
