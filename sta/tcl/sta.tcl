@@ -557,11 +557,34 @@ proc sta_crosstalk_nets {args} {
 }
 register_command_help sta_crosstalk_nets \
     "sta_crosstalk_nets \[-help\] \[-check value\] \[-scenarios list\] \[-count n\] \[-digits n\] \[-file value\] \[-append\]" \
-    "Prints the nets whose delay crosstalk changes most, largest change first, after bringing timing up to date: for each its worst load, what is added to the delay and the slew there, the slack, and the neighbour with the highest noise. Needs crosstalk: the option crosstalk, or a scenario's si. Docs: COMMANDS.md." \
+    "Prints the nets whose delay crosstalk changes most, largest change first, after bringing timing up to date: for each its worst load, what is added to the delay and the slew there, the slack, and the neighbour with the highest noise. Needs crosstalk: the option crosstalk, or a scenario's crosstalk. Docs: COMMANDS.md." \
     {
         {-check {type str required 0 description {setup (the default), hold or both}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most nets for each check (default 10)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_glitches {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_glitches \[-help\] \[options\] - Prints the receivers that glitches from neighbouring nets may upset"
+    }
+    sta::_text_report sta_glitches sta_glitches_cmd $args
+    return
+}
+register_command_help sta_glitches \
+    "sta_glitches \[-help\] \[-types list\] \[-endpoints\] \[-scenarios list\] \[-count n\] \[-with_passing\] \[-neighbours\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Works out the glitches that neighbouring nets make on nets that don't switch, after bringing timing up to date, and prints the receivers that get a higher one than they bear, worst first. A receiver is listed once, with its worst type and scenario. Docs: COMMANDS.md." \
+    {
+        {-types {type str required 0 description {Only these glitches: any of low_up, high_down, high_up and low_down (the level the net has, and where the glitch goes from it)}}}
+        {-endpoints {type flag required 0 description {Only receivers that are data, asynchronous or clock pins of registers}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most receivers (default 10; 0: only the summary)}}}
+        {-with_passing {type flag required 0 description {Also list receivers that bear their glitch}}}
+        {-neighbours {type flag required 0 description {For each receiver listed, also list the neighbours behind its glitch}}}
         {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}

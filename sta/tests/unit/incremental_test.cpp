@@ -2042,6 +2042,14 @@ TEST(Incremental, BenchCrosstalk)
         f.option("crosstalk", "1");
         show(std::format("{} passes", passes));
     }
+    {
+        const le::ext::ReadView view = f.session.read();
+        f.engine->executor().set_concurrency(threads);
+        const auto start = std::chrono::steady_clock::now();
+        const auto glitches = f.engine->glitches(view, f.scenario);
+        ASSERT_TRUE(glitches);
+        std::cout << std::format("glitches     {:7.1f} ms, {} of them\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), (*glitches)->all().size());
+    }
     // After the memory, which they would leave to be used again.
     for (const char *passes : {"0", "1", "2"})
     {

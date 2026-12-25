@@ -1,0 +1,117 @@
+#pragma once
+// Two coupled nets of a timed design, for the crosstalk and glitch tests.
+
+#include "model/analysis.hpp"
+#include "search_fixture.hpp"
+
+#include <le/parasitics.hpp>
+
+#include <gtest/gtest.h>
+
+#include <format>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace sta::test
+{
+    using graph::EdgeId;
+    using graph::VertexId;
+
+    // Two rows of inverters: a -> v -> ya and b -> g -> yb, with v and g
+    // coupled over some wire.
+    inline const char *const two_rows = "module rows (a, b, ya, yb);\n  input a, b;\n  output ya, yb;\n  wire v, g;\n"
+                                        "  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(ya));\n"
+                                        "  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\nendmodule\n";
+
+    struct Rows : Clocks
+    {
+        le::RcCornerId corner;
+        le::NetParasiticsId neighbour;
+
+        explicit Rows(bool known = true, const std::vector<std::string> &liberty_texts = {}) : Clocks("rows", two_rows, liberty_texts)
+        {
+            corner = *session.write("corner").create_rc_corner({.name = "typ"});
+            neighbour = known ? wire("g", "w1/Z", "w2/A", {}, 0) : le::NetParasiticsId{};
+            wire("v", "u1/Z", "u2/A", neighbour, 6);
+            sdc({"create_clock -name c -period 10", "set_input_transition 0.05 [get_ports {a b}]"});
+            at(1, 1);
+        }
+
+        // `coupling` and `unknown` (to nobody knows what) in fF.
+        le::NetParasiticsId wire(const char *net, const char *from, const char *to, le::NetParasiticsId other, double coupling, double ohms = 400, double unknown = 0)
+        {
+            le::ext::WriteView view = session.write("extract");
+            le::ext::ParasiticsBuilder rc;
+            const std::uint32_t x = rc.add_node(), y = rc.add_node();
+            const Index first = netlist->find_pin(from);
+            if (netlist->pins()[first].is_port())
+                rc.add_port(x, {netlist->pins()[first].port, {}});
+            else
+                rc.add_pin(x, netlist->pin_occurrence(first));
+            rc.add_pin(y, netlist->pin_occurrence(netlist->find_pin(to)));
+            rc.add_resistor(x, y, ohms);
+            rc.add_capacitor(x, 0.003 * pf);
+            rc.add_capacitor(y, 0.003 * pf);
+            if (coupling > 0)
+                rc.add_coupling(y, other, 0, coupling * 0.001 * pf);
+            if (unknown > 0)
+                rc.add_coupling(y, {}, 0, unknown * 0.001 * pf);
+            const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(net)), "mock");
+            EXPECT_TRUE(made);
+            return *made;
+        }
+
+        void option(const char *name, const char *value)
+        {
+            le::ext::WriteView view = session.write("option");
+            ASSERT_TRUE(model::set_option(view, name, value));
+        }
+        // When the two rows' inputs switch.
+        void at(double a, double b)
+        {
+            sdc({std::format("set_input_delay {} -clock c [get_ports a]", a).c_str(), std::format("set_input_delay {} -clock c [get_ports b]", b).c_str()});
+        }
+        std::shared_ptr<const Arrivals> data()
+        {
+            const le::ext::ReadView view = session.read();
+            const auto result = engine->arrivals(view, scenario);
+            EXPECT_TRUE(result) << (result ? "" : result.error().text);
+            return *result;
+        }
+        std::shared_ptr<const DelayCalc> delays() { return data()->clocks().delays_ptr(); }
+        static EdgeId edge(const DelayCalc &d, const char *to)
+        {
+            const auto &graph = d.graph();
+            return graph.in_edges(graph.vertex(graph.netlist().find_pin(to), false)).front();
+        }
+        CrosstalkDelta delta(const char *to)
+        {
+            const auto d = delays();
+            const CrosstalkDelta *found = d->crosstalk(edge(*d, to));
+            return found ? *found : CrosstalkDelta{};
+        }
+        double arrival(const char *pin, int mm, int rf)
+        {
+            const auto a = data();
+            const VertexId v = a->graph().vertex(a->graph().netlist().find_pin(pin), false);
+            const auto here = a->at(v);
+            return here.empty() ? -1 : here.front().v[mm][rf];
+        }
+    };
+
+    // The report's lines that have `what`, split at spaces.
+    inline std::vector<std::vector<std::string>> lines(const std::string &text, const std::string &what)
+    {
+        std::vector<std::vector<std::string>> out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);)
+            if (line.find(what) != std::string::npos)
+            {
+                std::istringstream words(line);
+                out.emplace_back(std::istream_iterator<std::string>(words), std::istream_iterator<std::string>());
+            }
+        return out;
+    }
+}

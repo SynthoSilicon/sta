@@ -316,8 +316,8 @@ class Engine {                       // internally synchronized
 | 10 | Summaries (WNS, TNS, violator counts per path group and scenario) | no |
 | 11 | Publish: bump `timing_version` and update `StaMessage` counts; for `sta_update_timing` only, write the new `StaSnapshot` and its results (§5.8.10), then apply `result_retention` | WriteView (session-managed, no undo) |
 
-Noise (glitch) analysis runs on demand (`sta_report_noise`) or when
-`glitches` is set.
+Noise (glitch) analysis runs on demand (`sta_glitches`), and once `sta_update_timing` stores
+its results (STA-123's objects, with STA-069's snapshots) when `glitches` is set.
 
 ### 3.5 Database object model
 
@@ -2405,18 +2405,25 @@ derates"):
   input from the aggressors (§5.10.2 with `R_h`).
 - **Aggregation:** an aggressor's peak can occur anywhere in its window W_a (shifted by
   its peak offset). The worst total = max over t of `Σ{a : t ∈ W_a} V_p,a` (sweep line).
-  With infinite windows, the sum of all. Logically exclusive aggressors are never summed.
+  With infinite windows, the sum of all. Aggressors of physically exclusive clocks are never summed;
+  logically exclusive clocks both run, so theirs are.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
   receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
   `noise slack = threshold − height`.
-- **Scope:** every receiver by default; `-endpoints_only` restricts to sequential data,
+- **Scope:** every receiver by default; `-endpoints` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
   through cells with CCSN `propagated_noise` tables is RES-02.
-- `sta_report_noise ?-all_violators? ?-count n? ?-verbose?` reports net, receiver, type,
-  height, width, threshold, slack, top aggressors and their contributions.
-  For scripts, `sta_update_timing` stores the same results for noise violations as
-  `StaNoiseResult` objects with `StaAggressor` children in its snapshot.
+- `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
+  neighbour, and with `-neighbours` what each neighbour adds.
+  For scripts, `sta_update_timing` is to store the same results for noise violations as
+  `StaNoiseResult` objects with `StaAggressor` children in its snapshot (not built: there are no
+  snapshots yet).
+- How it is built: `si/glitch.hpp` adds the pulses up, `si/glitches.hpp` works each net out and finds the
+  limits, `Engine::glitches()` runs it on the last pass' arrivals and keeps nothing. The sum is
+  highest with every peak at once, or with one aggressor at an end of its window, so only those
+  placements are tried. The others are placed against that one, not against each other, so with three
+  or more clocks of different periods the height can be too high, never too low.
 
 #### 5.10.5 SI correlation decks (STA-124)
 
@@ -2758,7 +2765,7 @@ and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch co
 `sta_report_disable_timing`, `sta_report_annotated_parasitics ?-list_not_annotated?`,
 `sta_report_analysis_coverage` (checked vs unchecked, untested reasons),
 `sta_report_units`, `sta_report_scenarios`, `sta_report_crpr -from -to`,
-`sta_report_aocv`, `sta_report_noise`, `sta_crosstalk_nets`, `sta_report_mv`,
+`sta_report_aocv`, `sta_glitches`, `sta_crosstalk_nets`, `sta_report_mv`,
 `liberty_report`, `sta_report_messages`.
 
 #### 5.13.4 LE integration (STA-072)
@@ -2954,7 +2961,7 @@ create_sta_spice_pin_map -setup $setup -cell CELL -pin A -spice_pin a ;# excepti
 | Path slack | path + constraint | recomposed: capture edge + capture clock arrival − constraint − data arrival | STA slack in "correlation view" |
 | Clock gating setup/hold | constraint | as setup/hold on the gating cell's enable | gating check value |
 | SI delta delay | SI | victim delay with aggressors aligned − without | Delta column |
-| Glitch | SI | peak and width at victim receivers, victim held | `report_noise` height and width |
+| Glitch | SI | peak and width at victim receivers, victim held | `sta_glitches` height and width |
 | Arc (library check) | arc | a single cell at Liberty index points | the Liberty table value (finds library vs model mismatches) |
 
 **Correlation view.** The STA values compared are nominal: derates, uncertainty, POCV,
@@ -3992,7 +3999,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Acceptance: deltas positive for opposite-direction aggressors (late) and negative for
   same-direction (early); alignment honours windows; dynamic derates applied.
 
-**STA-123 · Glitch analysis and `sta_report_noise`** · M12 · area:si · depends STA-121
+**STA-123 · Glitch analysis and `sta_glitches`** · M12 · area:si · depends STA-121
 - Scope: §5.10.4; noise violations in `sta_update_timing`'s snapshot as
   `StaNoiseResult`/`StaAggressor` objects.
 - Acceptance: aggregation with overlapping and disjoint windows; thresholds from
