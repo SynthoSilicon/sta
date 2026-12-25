@@ -1113,7 +1113,8 @@ TEST(ReportPaths, SplitByScenario)
         const std::string other = clock == std::string("sta_clock:fast/clk") ? "default" : "second";
         EXPECT_NE(one.find("No path found in scenario " + other + ".\n"), std::string::npos) << one;
         EXPECT_EQ(count(one, "No path found"), 1u);
-        EXPECT_EQ(parse(one).size(), 1u);
+        // The slow scenario's worst setup and recovery, the fast one's setup: it has no reset paths.
+        EXPECT_EQ(parse(one).size(), other == "second" ? 2u : 1u);
     }
 }
 
@@ -1224,6 +1225,89 @@ TEST(ReportPaths, ClockChecksAddUp)
     from("set_min_pulse_width -high 0.6 clk", "minimum high pulse width, set on clock clk\n");
     from("set_min_pulse_width -low 0.6 [get_cells r2]", "minimum low pulse width, set on cell r2\n");
     from("set_min_pulse_width -low 0.6 [get_pins r2/CK]", "minimum low pulse width, set on the pin\n");
+}
+
+// The clock paths behind them, whatever the clock: generated, ideal, behind a derate,
+// or a pulse generator's, where one edge at the source makes both at the pin.
+TEST(ReportPaths, ClockChecksOfOtherClocks)
+{
+    const char *const shaper = R"(
+module shaper (clk, d, q);
+  input clk, d;
+  output q;
+  wire n, k;
+  INV_X1 i (.A(clk), .Z(n));
+  XOR2_X1 x (.A(clk), .B(n), .Z(k));
+  DFF_X1 r (.D(d), .CK(k), .Q(q));
+endmodule
+)";
+    struct Case
+    {
+        const char *design, *text;
+        std::vector<const char *> sdc;
+        bool ideal = false;
+    };
+    const std::vector<Case> cases{
+        {"multiclock", "", {}},
+        {"multiclock", "", {"set_drive 1 [get_ports clk_a]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9", "set_clock_latency -source -late 0.4 div2"}},
+        {"multiclock", "", {"set_clock_latency 0.3 [all_clocks]", "set_clock_latency -source -late 0.1 clk_a"}, true},
+        {"shaper", shaper, {"create_clock -name clk -period 4 -waveform {0 1} [get_ports clk]", "set_propagated_clock clk", "set_sense -pulse rise_triggered_high_pulse [get_pins x/Z]",
+                            "set_clock_jitter -clock clk -cycle 0.05 -duty_cycle 0.03"}},
+        {"reg2reg", "", {"create_clock -name clk -period 5 -waveform {0 1 2 2.5} [get_ports clk]", "set_propagated_clock clk"}},
+    };
+    std::size_t masters = 0;
+    for (const Case &c : cases)
+    {
+        Reports f(c.design, c.text);
+        if (std::string(c.design) == "multiclock")
+        {
+            constrain_multiclock(f);
+            f.sdc({"set_case_analysis 1 [get_ports sel]"}); // the divided clock at rm
+        }
+        if (c.ideal)
+            STA_DELETE(f, propagated_clock, propagated_clocks, all_objects);
+        for (const char *command : c.sdc)
+            f.sdc({command});
+        f.sdc({"set_min_pulse_width 0.05"});
+        for (const char *with : {"-with_clocks", "-with_master_clocks"})
+        {
+            const std::string text = f.report({"-check", "pulse_width", "-count", "50", "-digits", "9", with});
+            const auto checks = parse(text);
+            ASSERT_FALSE(checks.empty()) << c.design;
+            for (const Printed &p : checks)
+            {
+                SCOPED_TRACE(std::format("{} {} {} {}", c.design, with, p.fields.at("Check"), p.fields.at("End")));
+                double sum = 0;
+                for (const auto &[amount, name] : p.slack)
+                    sum += name == "slack" ? 0 : amount;
+                EXPECT_NEAR(sum, p.slack.back().first, 1e-8);
+                for (const auto &[title, table] : p.tables)
+                {
+                    double total = table.front().at("Total");
+                    masters += table.front().cells.at("Pin") == "clk_a" && p.fields.at("Group") == "div2";
+                    for (std::size_t r = 1; r < table.size(); ++r)
+                    {
+                        total += table[r].at("Cell") + table[r].at("Wire");
+                        const std::string properties = table[r].cells.at("Properties");
+                        if (const std::size_t at = properties.find("ideal latency "); at != std::string::npos)
+                            total += std::stod(properties.substr(at + 14));
+                        EXPECT_NEAR(table[r].at("Total"), total, 5e-9 * static_cast<double>(r + 1)) << title;
+                    }
+                }
+                const auto latency = std::ranges::find_if(p.slack, [](const auto &l) { return l.second.starts_with("clock latency"); });
+                std::smatch m;
+                ASSERT_TRUE(latency != p.slack.end() && std::regex_match(latency->second, m, std::regex(R"(clock latency: (\S+) at end, (\S+) at start)")));
+                EXPECT_EQ(p.tables.at("Start clock path").back().at("Total"), std::stod(m[2]));
+                EXPECT_EQ(p.tables.at("End clock path").back().at("Total"), std::stod(m[1]));
+            }
+            if (std::string(c.design) == "shaper")
+            {
+                EXPECT_NE(text.find("same edge of clk\n"), std::string::npos) << text;
+                EXPECT_NE(text.find("one period of clk\n"), std::string::npos) << text;
+            }
+        }
+    }
+    EXPECT_GT(masters, 0u);
 }
 
 TEST(ReportPaths, ClockChecksFilters)
