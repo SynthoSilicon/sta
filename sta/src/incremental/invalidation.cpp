@@ -50,6 +50,9 @@ namespace sta::incremental
         case K::StaWireLoadSetting:
         case K::StaVoltage:
         case K::StaCrosstalkIgnore:
+        case K::StaAnnotatedDelay:
+        case K::StaAnnotatedTransition:
+        case K::StaAnnotatedCheck:
             return Scope::delays;
         case K::StaVoltageArea:
         case K::StaLevelShifterRule:

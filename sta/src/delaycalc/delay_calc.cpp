@@ -110,6 +110,7 @@ namespace sta::delaycalc
             out_.passes_ = in_.passes;
             out_.libraries_ = in_.libraries;
             previous_crosstalk_ = std::exchange(out_.crosstalk_, in_.crosstalk);
+            previous_annotations_ = std::exchange(out_.annotations_, in_.annotations);
             for (int mm : {early, late})
                 out_.rc_corner_[mm] = in_.rc_corner[mm];
         }
@@ -322,6 +323,30 @@ namespace sta::delaycalc
                                 });
             }
 
+            if (previous_annotations_ || in_.annotations)
+            {
+                static const Annotations none;
+                const Annotations &a = previous_annotations_ ? *previous_annotations_ : none, &b = in_.annotations ? *in_.annotations : none;
+                const auto same_given = [](const Annotations::Given &x, const Annotations::Given &y)
+                { return util::same_bits(x.value, y.value) && util::same_bits(x.added, y.added); };
+                each_difference(a.delays, b.delays, &Annotations::Given::id, same_given,
+                                [&](EdgeId e)
+                                {
+                                    if (e >= other.edges)
+                                        return;
+                                    driver_changed(graph_.edges()[e].to);
+                                    changes.edges.push_back(e); // its increment isn't in its EdgeTiming
+                                });
+                each_difference(a.checks, b.checks, &Annotations::Given::id, same_given,
+                                [&](std::uint32_t c)
+                                {
+                                    if (c < other.checks)
+                                        changes.slews.push_back(graph_.checks()[c].constrained);
+                                });
+                each_difference(a.transitions, b.transitions, &Annotations::Transition::vertex,
+                                [](const Annotations::Transition &x, const Annotations::Transition &y) { return util::same_bits(x.value, y.value); }, seed);
+            }
+
             if (!repropagate(full_above, latches, executor, changes))
                 return false;
             std::ranges::sort(latches);
@@ -349,6 +374,7 @@ namespace sta::delaycalc
         // Driving cells whose effective capacitance didn't settle.
         std::size_t unsettled_drives_ = 0;
         std::shared_ptr<const std::vector<CrosstalkDelta>> previous_crosstalk_; // of update()
+        std::shared_ptr<const Annotations> previous_annotations_;
 
         static Thresholds transition_measure(const Options &options)
         {
@@ -1078,6 +1104,10 @@ namespace sta::delaycalc
             EdgeTiming t = no_timing();
             const VertexId u = edge.from, v = edge.to;
             const CrosstalkDelta *noise = edge.kind == graph::EdgeKind::net ? out_.crosstalk(e) : nullptr;
+            const Annotations::Given *given = out_.annotations_ ? out_.annotations_->delay(e) : nullptr;
+            // An annotated delay instead of the calculated one.
+            const auto delay_of = [given](double calculated, int mm, int rf)
+            { return given && given->value[mm][rf] == given->value[mm][rf] ? given->value[mm][rf] : calculated; };
             const auto passes = [mask = passes_of(e)](int in_rf, int out_rf) { return (mask >> (2 * in_rf + out_rf) & 1) != 0; };
             for (int mm : {early, late})
             {
@@ -1094,13 +1124,13 @@ namespace sta::delaycalc
                         const double s = out_.slews_[u].v[mm][rf];
                         if (net != netlist::none && out_.nets_[net].ideal)
                         {
-                            t.delay[mm][rf][rf] = 0;
+                            t.delay[mm][rf][rf] = delay_of(0, mm, rf);
                             t.slew[mm][rf][rf] = out_.nets_[net].ideal_slew[mm][rf];
                             continue;
                         }
                         // From the driver's threshold to the receiver's.
                         const WireTiming w = wire_timing(out_.wire_model(e, mm, rf), s, progress(drv.output[rf], rf), load_fractions(rcv, rf));
-                        t.delay[mm][rf][rf] = w.delay + (noise ? noise->delay[mm][rf] : 0.0);
+                        t.delay[mm][rf][rf] = delay_of(w.delay, mm, rf) + (noise ? noise->delay[mm][rf] : 0.0);
                         t.slew[mm][rf][rf] = std::max(0.0, w.slew + (noise ? noise->slew[mm][rf] : 0.0));
                     }
                     continue;
@@ -1123,7 +1153,7 @@ namespace sta::delaycalc
                             continue;
                         if (auto r = arc_delay(arc, th, in_rf, out_rf, out_.slews_[u].v[mm][in_rf], load))
                         {
-                            t.delay[mm][in_rf][out_rf] = r->delay;
+                            t.delay[mm][in_rf][out_rf] = delay_of(r->delay, mm, out_rf);
                             t.slew[mm][in_rf][out_rf] = r->slew;
                             t.beyond = std::max(t.beyond, r->beyond);
                             t.unsettled = t.unsettled || !r->converged;
@@ -1193,6 +1223,11 @@ namespace sta::delaycalc
                 for (double &x : mm)
                     if (x != x)
                         x = 0;
+            if (out_.annotations_)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        if (const double t = out_.annotations_->transition(v, mm, rf); t == t)
+                            s.v[mm][rf] = measure_.to_canonical(t, rf);
         }
 
         void mark_vertices()

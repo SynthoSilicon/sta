@@ -407,7 +407,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
 | `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner`, or `rc_corner_early` and `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
-| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `crosstalk`, `noise`, `active` (bools); child lists: annotation classes |
+| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `crosstalk`, `noise`, `active` (bools); child lists: `crosstalk_ignores`, `annotated_delays`, `annotated_transitions`, `annotated_checks` |
 
 **Libraries (imported, STA-011…017)**
 
@@ -1851,14 +1851,20 @@ the delay calculation when they are asked for: nothing more is saved.
 
 - Annotations are `StaAnnotatedDelay`, `StaAnnotatedTransition` and
   `StaAnnotatedCheck` objects under a scenario (simple inputs), made with the generated
-  `create_sta_annotated_delay -scenario s -kind cell|net -from pin -to pin ?-rise|-fall?
-  ?-min|-max? ?-incremental? -value v` (and `create_sta_annotated_transition`,
-  `create_sta_annotated_check -check setup|hold|recovery|removal|nochange`). STA's
-  create check resolves the arc and refuses one that doesn't exist.
-  `delete_sta_annotated_delay [get_sta_annotated_delays -of $s]` removes them.
-- An absolute annotation replaces the calculated value. `-incremental` adds to it (after
-  derates are applied to the base value, before SI). Annotated points are marked `*` in
-  reports.
+  `create_sta_annotated_delay -scenario s -kind CELL|NET -from pin -to pin ?-rf RISE|FALL|BOTH?
+  ?-min_max MIN|MAX|BOTH? ?-incremental true? -value v` (`-from_port` and `-to_port` for a net at a
+  top port), and `create_sta_annotated_transition`,
+  `create_sta_annotated_check -check SETUP|HOLD|RECOVERY|REMOVAL|NOCHANGE_SETUP|NOCHANGE_HOLD`. STA's
+  create check resolves the arc in the database, without the linked netlist, and refuses one that
+  doesn't exist. `delete_sta_annotated_delay [get_sta_annotated_delays -of $s]` removes them.
+- Per case, the last absolute annotation replaces the calculated value, and every incremental one is
+  added after derates, whatever the order. An absolute delay or check is derated as the calculated one
+  is. Crosstalk comes on top. A transition is absolute only.
+- `delaycalc::Annotations` holds a scenario's, resolved to edges, checks and vertices of the graph
+  each time the delays are brought up to date; absolute delays are in `DelayCalc::edge()`, increments
+  in `DelayCalc::added()`, which `Derates::delay()` adds, and checks are applied where
+  `Slacks` works them out. `DelayCalc::update` compares them with the last result's.
+- Reports have "annotated" at those points.
 
 ### 5.8 Search: clocks, arrivals, checks (STA-060…068)
 
@@ -3782,7 +3788,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-053 · Annotated delays, transitions and checks** · M5 · area:delaycalc · depends STA-050
 - Scope: §5.7.8: `StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`
   with generated create commands and STA's create checks (arc resolution).
-- Acceptance: absolute vs `-incremental` precedence; the `*` marker data; an annotation
+- Acceptance: absolute vs `-incremental` precedence; what reports mark; an annotation
   on a missing arc is refused; removal by `delete_sta_annotated_delay` and by undo give
   the same timing.
 

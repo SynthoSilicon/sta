@@ -181,6 +181,8 @@ namespace sta::graph
             [](std::uint32_t) { return true; });
     }
 
+    bool is_delay(le::LibertyTimingType type) { return !is_check(type) && !is_ignored(type); }
+
     std::shared_ptr<TimingGraph> TimingGraph::build(std::shared_ptr<const netlist::FlatNetlist> netlist)
     {
         auto graph = std::make_shared<TimingGraph>();

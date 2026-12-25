@@ -15,6 +15,7 @@
 // last one, working out again only what a change gets to; it is equal bit for
 // bit to a run().
 
+#include "delaycalc/annotations.hpp"
 #include "delaycalc/ceff.hpp"
 #include "delaycalc/nldm.hpp"
 #include "delaycalc/wire.hpp"
@@ -144,6 +145,8 @@ namespace sta::delaycalc
         std::vector<graph::VertexId> starts;
         /// @brief Crosstalk, by edge, each once; null: none.
         std::shared_ptr<const std::vector<CrosstalkDelta>> crosstalk;
+        /// @brief The scenario's annotations, of this graph; null: none.
+        std::shared_ptr<const Annotations> annotations;
         Options options;
     };
 
@@ -167,7 +170,8 @@ namespace sta::delaycalc
         /// @brief Where the graph is another one. The lists below leave out what is
         /// new in it, and edges that only come from another driver.
         graph::GraphChanges graph;
-        /// @brief Edges whose EdgeTiming changed, and vertices whose slew did.
+        /// @brief Edges whose EdgeTiming or added() changed, and vertices whose slew
+        /// did, or an annotated check there. Maybe repeated.
         std::vector<graph::EdgeId> edges;
         std::vector<graph::VertexId> slews;
         /// @brief Top ports (flat pins) whose drive_delay() changed.
@@ -209,6 +213,16 @@ namespace sta::delaycalc
         /// ideal clock network set_clock_transition's. 0 when nothing reaches it.
         double slew(graph::VertexId v, int mm, int rf) const { return slews_[v].v[mm][rf]; }
         const EdgeTiming &edge(graph::EdgeId e) const { return edges_[e]; }
+        /// @brief What the user gives for delays, transitions and checks, or null. The
+        /// delays and slews here have the absolute ones in them; added() is apart, for
+        /// what comes after derates.
+        const Annotations *annotations() const { return annotations_.get(); }
+        /// @brief An annotation's increment on an edge's delay, after its derate.
+        double added(graph::EdgeId e, int mm, int rf) const
+        {
+            const Annotations::Given *given = annotations_ ? annotations_->delay(e) : nullptr;
+            return given ? given->added[mm][rf] : 0.0;
+        }
         /// @brief The part of a net edge's delay and slew that is crosstalk, or null.
         const CrosstalkDelta *crosstalk(graph::EdgeId e) const;
         const std::shared_ptr<const std::vector<CrosstalkDelta>> &crosstalk_ptr() const { return crosstalk_; }
@@ -359,6 +373,7 @@ namespace sta::delaycalc
         std::vector<IdealSlew> clock_slews_;
         std::vector<graph::VertexId> starts_;
         std::shared_ptr<const std::vector<CrosstalkDelta>> crosstalk_;
+        std::shared_ptr<const Annotations> annotations_;
         // Which transitions happen at each vertex: bit `2 * mm + rf`. Case
         // analysis can leave only one, and the other's slew isn't merged.
         std::vector<std::uint8_t> happens_;

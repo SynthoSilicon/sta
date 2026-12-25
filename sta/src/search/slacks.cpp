@@ -230,6 +230,7 @@ namespace sta::search
                 // The capturing clock's edge is early for setup, late for hold; so is its slew.
                 const int clock_mm = 1 - mm;
                 const delaycalc::Thresholds thresholds = delaycalc::Thresholds::of(binding.libraries[arc.instance]);
+                const delaycalc::Annotations::Given *given = delays.annotations() ? delays.annotations()->check(c) : nullptr;
                 for (int rf : {rise, fall})
                 {
                     const liberty::CompiledTable *table =
@@ -238,8 +239,12 @@ namespace sta::search
                                                                        .constrained_transition = thresholds.to_table(delays.slew(v, mm, rf), rf)})
                                                 .value
                                           : unset;
+                    if (given && is_set(out.value[rf]) && is_set(given->value[mm][rf]))
+                        out.value[rf] = given->value[mm][rf];
                     out.derate[rf] = clocks.derates().check_factor(arc.instance, mm, rf);
                     out.value[rf] *= out.derate[rf];
+                    if (given)
+                        out.value[rf] += given->added[mm][rf];
                 }
                 if (type->data())
                 {

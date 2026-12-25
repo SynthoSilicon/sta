@@ -38,13 +38,15 @@ namespace sta::search
         static std::shared_ptr<const Derates> build(const le::Root &root, const sdc::CompiledSdc &sdc, std::shared_ptr<const graph::TimingGraph> graph,
                                                     const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages);
 
-        /// @brief An arc's delay with its derate; `out` is the transition at its end.
+        /// @brief An arc's delay with its derate, and an annotation's increment; `out` is
+        /// the transition at its end.
         /// Everything that adds up or retraces arrivals gets delays here: ways
         /// are found again by comparing sums, which must round the same.
         double delay(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int in, int out, PathUse use) const
         {
             const double delay = delays.edge(e).delay[mm][in][out];
-            return plain_ ? delay : derated(delays, delay, e, mm, out, use);
+            const double with_derate = plain_ ? delay : derated(delays, delay, e, mm, out, use);
+            return delays.annotations() ? with_derate + delays.added(e, mm, out) : with_derate;
         }
         double factor(graph::EdgeId e, int mm, int rf, PathUse use) const { return plain_ ? 1.0 : factors(e).arc[mm][rf][static_cast<int>(use)]; }
         /// @brief The part of delay() that is crosstalk, with its derate (-dynamic).

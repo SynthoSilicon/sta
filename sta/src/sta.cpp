@@ -2,6 +2,7 @@
 
 #include "engine/engine.hpp"
 #include "model/analysis.hpp"
+#include "model/annotations.hpp"
 #include "model/constraints.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
@@ -33,5 +34,6 @@ void le_ext_sta_register(le::ext::Registry &registry)
     sta::model::register_mode_checks(registry);
     sta::model::register_constraint_checks(registry);
     sta::model::register_scenario_checks(registry);
+    sta::model::register_annotation_checks(registry);
     sta::spice::register_checks(registry);
 }

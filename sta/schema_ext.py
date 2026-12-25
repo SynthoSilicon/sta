@@ -690,6 +690,72 @@ def _mode():
     )
 
 
+def _annotation_enums():
+    return [
+        enum("StaArcKind", "What a delay is of", [
+            ("CELL", "A cell, from one of its pins to another"),
+            ("NET", "A net, from a driver to a load"),
+        ]),
+        enum("StaLibraryCheck", "A library check at a register's or a clock gate's pin", [
+            ("SETUP", "Setup"),
+            ("HOLD", "Hold"),
+            ("RECOVERY", "Recovery"),
+            ("REMOVAL", "Removal"),
+            ("NOCHANGE_SETUP", "No-change: before the pulse"),
+            ("NOCHANGE_HOLD", "No-change: after the pulse"),
+        ]),
+    ]
+
+
+def _annotation_classes():
+    """What the user gives in place of a calculated delay, transition or check
+    (STA-053, plan §5.7.8), or adds to it."""
+    def scenario(children):
+        return Field(name="scenario", description="The scenario", type="StaScenario", parent=children)
+
+    def pin(name, description):
+        return Field(name=name, description=description, type="Pin", occurrence=True, is_optional=True, read_only=True)
+
+    def port(name, description):
+        return Field(name=name, description=description, type="Port", is_optional=True, read_only=True)
+
+    incremental = Field(name="incremental", description="Added to the calculated value, after derates, instead of replacing it", type="bool",
+                        example=True)
+    min_max = Field(name="min_max", description="Which analysis it is for", type="StaMinMax", example="MAX")
+    return [
+        input_class("StaAnnotatedDelay", "The delay between two pins in a scenario, given instead of calculated", [
+            scenario("annotated_delays"),
+            Field(name="kind", description="Of a cell or of a net", type="StaArcKind", example="NET", read_only=True),
+            pin("from", "The pin it starts at: a cell's input, or a net's driver"),
+            port("from_port", "The top port it starts at, for a net"),
+            pin("to", "The pin it ends at: a cell's output, or a net's load"),
+            port("to_port", "The top port it ends at, for a net"),
+            Field(name="rf", description="The transition at its end", type="StaRiseFall", example="RISE"),
+            min_max,
+            incremental,
+            Field(name="value", description="The delay, or what is added to it", type="time", example=2e-11),
+        ]),
+        input_class("StaAnnotatedTransition", "The transition time at a pin in a scenario, given instead of calculated", [
+            scenario("annotated_transitions"),
+            pin("pin", "The pin"),
+            port("port", "The top port"),
+            Field(name="rf", description="The transition", type="StaRiseFall", example="RISE"),
+            min_max,
+            Field(name="value", description="The transition time, measured between transition_lower_pct and transition_upper_pct", type="time",
+                  example=2e-11),
+        ]),
+        input_class("StaAnnotatedCheck", "The time a library check asks for in a scenario, given instead of looked up", [
+            scenario("annotated_checks"),
+            Field(name="check", description="Which check", type="StaLibraryCheck", example="HOLD", read_only=True),
+            pin("from", "The clock pin, or the pin it is checked against"),
+            pin("to", "The data pin"),
+            Field(name="rf", description="The data's transition", type="StaRiseFall", example="RISE"),
+            incremental,
+            Field(name="value", description="The time, or what is added to it", type="time", example=2e-11),
+        ]),
+    ]
+
+
 def _scenario_classes():
     """Corners and scenarios (STA-040, plan §5.5). Libraries and RC corners are
     named: neither is saved."""
@@ -730,6 +796,9 @@ def _scenario_classes():
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
         Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
         _children("crosstalk_ignores", "StaCrosstalkIgnore", "Nets that don't disturb each other"),
+        _children("annotated_delays", "StaAnnotatedDelay", "Delays given instead of calculated"),
+        _children("annotated_transitions", "StaAnnotatedTransition", "Transition times given instead of calculated"),
+        _children("annotated_checks", "StaAnnotatedCheck", "Setup, hold and other check times given instead of looked up"),
     ], has_current_access=True)
     exclusion = input_class("StaCrosstalkIgnore", "Nets whose switching a scenario's crosstalk leaves out: their coupling to the nets "
                             "counts as capacitance to ground", [
@@ -820,7 +889,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _scenario_classes() + _spice_enums() + _spice_classes())
+               + _scenario_classes() + _annotation_enums() + _annotation_classes() + _spice_enums() + _spice_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

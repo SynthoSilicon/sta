@@ -69,6 +69,8 @@ namespace sta::search
         std::uint32_t fanout = 0;
         /// @brief It came through a net with RC (delaycalc::DelayCalc::has_rc).
         bool rc = false;
+        /// @brief The edge's delay is annotated, or added to (StaAnnotatedDelay).
+        bool annotated = false;
     };
 
     /// @brief What a clock's way to a pin starts from.
