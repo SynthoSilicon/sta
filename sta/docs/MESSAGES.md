@@ -159,6 +159,7 @@ liberty extension's `LIB-<nnn>` messages
 |---|---|---|---|
 | `STA-SI-001` | error | The noise on a net can't be worked out: a coupling is on a node the net doesn't have or is larger than that node's whole capacitance, a receiver isn't connected to the driver, or an aggressor's transition isn't a non-negative number. | Fix the extractor or the SPEF file that wrote the net's RC. |
 | `STA-SI-002` | warning | A crosstalk exclusion names a net that is gone or isn't in the linked design; that net is left out of it. | Give it the right nets with `update_sta_crosstalk_ignore`, or delete it. |
+| `STA-SI-003` | warning | `sta_glitches` in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report; when that leaves none, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
 
 ## SRC: Search
 
@@ -216,3 +217,5 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SPC-006` | error | A cell's `.subckt` ports aren't its Liberty pins: a port that is none of them, a pin without a port, or a port that is the node of two of the setup's supplies. | Map the pin with `create_sta_spice_pin_map`, or the supply with `create_sta_spice_supply`. |
 | `STA-SPC-007` | error | A simulator's results can't be read, have no measurements, or aren't in the format of the setup's `simulator`. | Look at the simulation's log; check `simulator`, and that the command leaves the results beside the deck. |
 | `STA-SPC-008` | error | A SPICE setup or corner that doesn't exist, asked for by the engine. | Make it with `create_sta_spice_setup` or `create_sta_corner`. |
+| `STA-SPC-009` | error | What a cell does can't be worked out for a simulation: a function or condition that doesn't parse, a function that names something other than the cell's pins and stored values (such as a bundle), a statetable row that doesn't fit its nodes, a latch with `enable_also`, more than 20 inputs that matter to one arc, or too many stored states. | Correct the library. For the last two, constants on the cell's pins (`set_case_analysis`) leave less to go through. |
+| `STA-SPC-010` | error | No values of a cell's other pins make an arc switch, or a check end otherwise, in a simulation. The message says whether the scenario's constants, the arc's `when` or the function is in the way. | Often nothing: a path through such an arc may be a false one. Otherwise compare the cell's `function` with its `timing` groups. |

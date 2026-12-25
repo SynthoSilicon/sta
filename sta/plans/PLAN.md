@@ -286,7 +286,10 @@ class Engine {                       // internally synchronized
 
 - The engine is reached only through `ctx.with_data<SessionHolder>()`, which returns
   the `shared_ptr`. All engine methods are thread-safe through `mutex_`. The mutation
-  listener only appends to the change tracker (cheap; it never updates timing).
+  listener only appends to the change tracker (cheap; it never updates timing). It is
+  called when a typed command or a Transaction ends, so an edit and a report in one typed
+  line have it too late: `Engine::catch_up()` reads the rest of the database's change log
+  before anything is answered.
 - **Lazy update.** Any query that needs timing calls `ensure_updated()`, which runs the
   incremental pipeline if anything is dirty. `sta_update_timing` forces it, and is the
   only command that writes result objects (§3.5.2, Snapshots).
@@ -2416,6 +2419,8 @@ derates"):
   its peak offset). The worst total = max over t of `Σ{a : t ∈ W_a} V_p,a` (sweep line).
   With infinite windows, the sum of all. Aggressors of physically exclusive clocks are never summed;
   logically exclusive clocks both run, so theirs are.
+- Only couplings between nets of the design count. An estimate's, to unknown neighbours, is for delays
+  only: before routing it would fail many nets for noise nobody can place.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
   receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
@@ -3007,15 +3012,27 @@ delay-calc error is separated from upstream slew error.
 
 #### 5.16.4 Arc sensitization (STA-081)
 
-- For each cell on the path and the arc used (from pin, to pin, rf, the `when` condition
-  STA used), find side-input values such that the output depends on the input
-  (Boolean difference ∂f/∂x = 1), consistent with the `when` condition, the arc's sense,
-  and the scenario's case constants. Use the truth table for ≤ 16 inputs (pick the
-  assignment closest to the "when" default), else search.
-- Sequential cells: clock, D and async values that launch the transition (e.g. reset
-  inactive).
-- No assignment exists: the path is marked "not sensitizable in SPICE" (a false-path
-  candidate) and skipped, with a reason.
+- For each cell on the path and the arc used (from pin, to pin, both edges, the `when`
+  STA used), find the input values, and for a cell that stores something the changes
+  before the measured one, that make the output switch: consistent with the `when`, the
+  arc's sense and the scenario's case constants.
+- One search does it for all cells: breadth first over the inputs that matter × what is
+  stored, one pin changing at a time, so nothing races and the way found is the
+  shortest. Up to 20 inputs that matter (2²⁰ values). A cell without storage needs
+  no way there, so there it is the truth table.
+- An arc without a `when` prefers values for which every `when` of the same pins' other
+  arcs is false: it stands for what they leave.
+- Pins that don't matter are 0, or their constant; retention pins are as in normal use
+  (`retention_pin`'s value).
+- Sequential cells: the clock, data, clear, preset and enable changes that store the
+  opposite value first. Functions, `ff`, `latch`, `statetable`, `three_state` and inout
+  pins are modelled; `enable_also` isn't.
+- Checks: the last two changes are the pair, in the order that meets the check, and the
+  output watched is one that ends otherwise in the wrong order. Setup and recovery prefer
+  one that switches (a late one is delayed), hold and removal one that stays (a short one
+  shows as a glitch).
+- No values do it: the path is marked "not sensitizable in SPICE" (a false-path
+  candidate) and skipped, with a reason (`STA-SPC-010`).
 
 #### 5.16.5 Constraint decks (STA-083)
 

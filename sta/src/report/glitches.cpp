@@ -116,9 +116,21 @@ namespace sta::report
         std::vector<std::string> names;
         std::vector<Reported> all;
         std::vector<Index> unheld;
+        std::vector<si::CoupledNets> coupled;
         for (const le::StaScenarioId id : *ids)
         {
             const le::StaScenarioData &data = *root.get_sta_scenario(id);
+            const auto nets = engine.coupled_nets(view, id);
+            if (!nets)
+                return fail(nets.error().id, std::format("scenario {}: {}", data.name, nets.error().text));
+            if (!nets->coupled)
+            {
+                engine.messages().report("STA-SI-003", util::Severity::warning,
+                                         std::format("scenario {}: no net of {} has a coupling capacitance to another net{}: no glitch is worked out", data.name, nets->nets,
+                                                     nets->estimated ? std::format(" ({} only an estimate's, to unknown neighbours)", nets->estimated) : ""));
+                continue;
+            }
+            coupled.push_back(*nets);
             auto made = engine.glitches(view, id, regions);
             if (!made)
                 return fail(made.error().id, std::format("scenario {}: {}", data.name, made.error().text));
@@ -131,13 +143,24 @@ namespace sta::report
             unheld.insert(unheld.end(), s.glitches->unheld().begin(), s.glitches->unheld().end());
         }
 
+        if (scenarios.empty())
+            return "";
+
         const le::StaModeData &mode = *root.get_sta_mode(root.get_sta_scenario(ids->front())->mode);
         util::UserUnits units;
         for (const Quantity q : {Quantity::time, Quantity::capacitance})
             units.set_scale(q, model::shown_unit(q, mode, view.user_units()));
         const netlist::FlatNetlist &n = scenarios.front().delays().graph().netlist();
         std::string out = header("sta_glitches", args, n.top_name(), names, std::format("heights in V, times in {}", units.name(Quantity::time)), date);
-        out += "\n";
+        out += "Nets with coupling capacitances: ";
+        const bool alike = std::ranges::all_of(coupled, [&](const si::CoupledNets &c) { return c == coupled.front(); });
+        for (std::size_t i = 0; i < (alike ? 1 : coupled.size()); ++i)
+        {
+            const si::CoupledNets &c = coupled[i];
+            out += std::format("{}{} of {}{}{}", i ? "; " : "", c.coupled, c.nets, alike ? "" : " in " + names[i],
+                               c.estimated ? std::format(" ({} more only an estimate's, not used)", c.estimated) : "");
+        }
+        out += "\n\n";
         const auto volts = [&](double x) { return std::isfinite(x) ? number(x, *decimals) : std::string("none"); };
         const auto time = [&](double x) { return number(x / units.scale(Quantity::time), *decimals); };
 
@@ -201,7 +224,7 @@ namespace sta::report
             if (!detail)
                 return std::unexpected(detail.error());
             std::ranges::stable_sort(detail->neighbours, std::ranges::greater(), [](const auto &x) { return std::pair(x.adds, x.height); });
-            const auto name = [&](Index net) { return net == netlist::none ? std::string("(unknown)") : n.nets()[net].name; };
+            const auto name = [&](Index net) { return n.nets()[net].name; };
             std::vector<std::string> cells{volts(g.slack()), volts(g.height), volts(g.limit), time(g.width), type_names[r.type], source(g.from), std::to_string(detail->neighbours.size())};
             if (scenarios.size() > 1)
                 cells.push_back(s.name);
