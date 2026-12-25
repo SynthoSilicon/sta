@@ -519,19 +519,19 @@ namespace sta::report
                                           const std::string &date)
         {
             const le::Root &root = view.root();
-            std::vector<le::StaTimingPathId> ids;
+            std::vector<le::StaPathId> ids;
             for (const std::string &word : parsed.list("-stored"))
             {
-                const auto id = view.resolve_token<le::StaTimingPathId>(word);
+                const auto id = view.resolve_token<le::StaPathId>(word);
                 if (!id)
-                    return fail("STA-RPT-003", std::format("-stored: {} isn't a path of a snapshot ([get_sta_timing_paths])", word));
+                    return fail("STA-RPT-003", std::format("-stored: {} isn't a path of a snapshot ([get_sta_paths])", word));
                 ids.push_back(*id);
             }
 
             // Units as the scenario's mode has them; the session's when that is gone.
-            const auto scenario_of = [&](le::StaTimingPathId id)
+            const auto scenario_of = [&](le::StaPathId id)
             {
-                return root.get_sta_scenario(root.get_sta_timing_path(id)->scenario);
+                return root.get_sta_scenario(root.get_sta_path(id)->scenario);
             };
             const le::StaScenarioData *first = ids.empty() ? nullptr : scenario_of(ids.front());
             const le::StaModeData *mode = first ? root.get_sta_mode(first->mode) : nullptr;
@@ -552,10 +552,10 @@ namespace sta::report
                 if (std::ranges::find(all, x) == all.end())
                     all.push_back(x);
             };
-            for (const le::StaTimingPathId id : ids)
+            for (const le::StaPathId id : ids)
             {
                 const le::StaScenarioData *scenario = scenario_of(id);
-                add(snapshots, root.get_sta_timing_path(id)->snapshot);
+                add(snapshots, root.get_sta_path(id)->snapshot);
                 results::StoredPath stored = results::from_objects(root, id);
                 Reported r{scenario ? scenario->name : "(deleted)", std::move(stored.names), std::move(stored.path)};
                 add(scenarios, r.scenario);

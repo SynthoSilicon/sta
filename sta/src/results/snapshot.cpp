@@ -92,11 +92,11 @@ namespace sta::results
                 for (int g = 0; g < slacks.group_count(); ++g)
                     if (const search::SlackSummary &s = all[static_cast<std::size_t>(mm)][static_cast<std::size_t>(g)]; s.endpoints)
                         out.push_back({.scenario = scenario,
-                                       .path_group = slacks.group_name(g),
+                                       .group = slacks.group_name(g),
                                        .check = stored(mm),
-                                       .wns = s.worst,
-                                       .tns = s.total_negative,
-                                       .violating_endpoints = static_cast<int>(s.violations),
+                                       .worst_slack = s.worst,
+                                       .total_negative_slack = s.total_negative,
+                                       .failing_endpoints = static_cast<int>(s.violations),
                                        .endpoints = static_cast<int>(s.endpoints)});
         }
 
@@ -255,7 +255,7 @@ namespace sta::results
             if (const auto made = view.create_sta_summary_batch(std::move(objects.summaries)); !made)
                 return failed(made.error());
 
-            std::vector<le::StaTimingPathData> paths;
+            std::vector<le::StaPathData> paths;
             std::size_t total = 0;
             paths.reserve(objects.paths.size());
             for (PathObjects &p : objects.paths)
@@ -264,26 +264,26 @@ namespace sta::results
                 paths.push_back(std::move(p.path));
                 total += p.points.size() + p.launch_clock.size() + p.capture_clock.size() + p.launch_master.size() + p.capture_master.size();
             }
-            const auto ids = view.create_sta_timing_path_batch(std::move(paths));
+            const auto ids = view.create_sta_path_batch(std::move(paths));
             if (!ids)
                 return failed(ids.error());
-            std::vector<le::StaTimingPointData> points;
+            std::vector<le::StaPathStepData> points;
             points.reserve(total);
-            using Owner = le::StaTimingPointOwner;
+            using Owner = le::StaPathStepOwner;
             for (std::size_t i = 0; i < ids->size(); ++i)
             {
                 PathObjects &p = objects.paths[i];
-                const le::StaTimingPathId id = (*ids)[i];
-                for (auto &[list, owner] : {std::pair{&p.points, Owner::path(id)}, std::pair{&p.launch_clock, Owner::launch_clock_of(id)},
-                                            std::pair{&p.capture_clock, Owner::capture_clock_of(id)}, std::pair{&p.launch_master, Owner::launch_master_of(id)},
-                                            std::pair{&p.capture_master, Owner::capture_master_of(id)}})
-                    for (le::StaTimingPointData &point : *list)
+                const le::StaPathId id = (*ids)[i];
+                for (auto &[list, owner] : {std::pair{&p.points, Owner::path(id)}, std::pair{&p.launch_clock, Owner::start_clock_of(id)},
+                                            std::pair{&p.capture_clock, Owner::end_clock_of(id)}, std::pair{&p.launch_master, Owner::start_master_of(id)},
+                                            std::pair{&p.capture_master, Owner::end_master_of(id)}})
+                    for (le::StaPathStepData &point : *list)
                     {
                         point.owner = owner;
                         points.push_back(std::move(point));
                     }
             }
-            if (const auto made = view.create_sta_timing_point_batch(std::move(points)); !made)
+            if (const auto made = view.create_sta_path_step_batch(std::move(points)); !made)
                 return failed(made.error());
 
             std::vector<le::StaGlitchData> glitches;
@@ -371,11 +371,11 @@ namespace sta::results
                                                      const auto engine = existing_engine(ctx);
                                                      return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(id))};
                                                  });
-        registry.add_property<le::StaTimingPathId>({.name = "stale", .description = description},
-                                                   [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaTimingPathId id) -> le::ext::ComputedValue
+        registry.add_property<le::StaPathId>({.name = "stale", .description = description},
+                                                   [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaPathId id) -> le::ext::ComputedValue
                                                    {
                                                        const auto engine = existing_engine(ctx);
-                                                       const le::StaSnapshotId snapshot = view.root().get_sta_timing_path(id)->snapshot;
+                                                       const le::StaSnapshotId snapshot = view.root().get_sta_path(id)->snapshot;
                                                        return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
                                                    });
         registry.add_property<le::StaGlitchId>({.name = "stale", .description = description},

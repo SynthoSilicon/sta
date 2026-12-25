@@ -14,13 +14,14 @@ prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
 - `common.hpp` has what every report needs: the header, `-scenarios`, `-count`, `-digits`, lists of names (`chosen`),
   and each pin's worst scenario (`keep_worst`).
 - Layouts, wording and option names are our own: don't follow another timer's report.
+  The same goes for result classes and their fields (`StaPath`, `start`, `steps`): scripts read them.
 - Options go through `sdc::ArgSpec` in C++, so abbreviations and errors are the same as in SDC.
   One that needs what STA can't do yet isn't there: never accept and ignore it.
 - Units: `model::shown_unit(quantity, mode, view.user_units())`, for limits the user gives too.
 - Amounts add up (`ReportPaths.AmountsAddUp`): in `sta_paths` each `Total` is the one before plus
   the row's delays, and the lines under `Slack` give the slack. What changes the slack needs a line there.
 - `sta_paths -stored` prints database objects (`src/results/stored_path.hpp`) with the same printer. A
-  new value in a path's report needs a field in `StaTimingPath` or `StaTimingPoint`, both ways in
+  new value in a path's report needs a field in `StaPath` or `StaPathStep`, both ways in
   `stored_path.cpp`, and a row in `OBJECTS.md`; a printer takes names from `PathNames`, never the netlist.
 - Failing glitches are stored by `src/results/stored_glitch.cpp`, from the same `Engine::glitches()` as `sta_glitches`.
 - Reference reports are `tests/data/paths/*.rpt`, from the list in `report_paths_test.cpp`. After a
