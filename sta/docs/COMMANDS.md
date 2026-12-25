@@ -293,7 +293,7 @@ under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 | `set_propagated_clock` | clocks, pins, ports |
 | `set_clock_groups` | one of `-asynchronous`, `-logically_exclusive`, `-physically_exclusive`; `-group clocks` (repeated); `-allow_paths` (with `-asynchronous`); `-name` (else `clock_groups_<sequence>`; the same name replaces); `-comment` |
 | `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data` (`data` only with `-stop_propagation`, `STA-SDC-039`); `-clocks clocks`; pins. `set_clock_sense` is SDC 1.7 to 2.0's name for it, without `-type` |
-| `set_ideal_network` | `-no_propagate`, pins, ports, nets |
+| `set_ideal_network` | `-no_propagate`, pins, ports, nets. The later command says whether an object it names has `-no_propagate` |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
 | `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
 | `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
@@ -534,7 +534,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 
 | Command | Options and STA's choices |
 |---|---|
-| `set_input_delay`, `set_output_delay` | delay, ports or pins; `-clock clk` (one), `-clock_fall`, `-level_sensitive` (both need `-clock`), `-rise`, `-fall`, `-min`, `-max`, `-add_delay`, `-network_latency_included`, `-source_latency_included`, `-reference_pin pin`. Without `-add_delay` a delay replaces the objects' delays relative to any clock; with it, only those relative to the same clock edge |
+| `set_input_delay`, `set_output_delay` | delay, ports or pins; `-clock clk` (one), `-clock_fall`, `-level_sensitive` (both need `-clock`), `-rise`, `-fall`, `-min`, `-max`, `-add_delay`, `-network_latency_included`, `-source_latency_included`, `-reference_pin pin`. Without `-add_delay` a delay replaces the objects' delays relative to any clock; with it, only those relative to the same clock edge. An earlier command that named other objects too keeps its delay on those (a list of more than 128 becomes several `StaIoDelay`s) |
 | `set_load` | capacitance, ports or nets; `-min`, `-max`, `-rise`/`-fall` (2.2), `-pin_load`, `-wire_load`, `-subtract_pin_load` (a pin load and a wire load are separate settings) |
 | `set_driving_cell` | ports; `-lib_cell cell` (or `LIB/CELL`; `-cell` is the older name), `-library`, `-pin` (default: the cell's only output), `-from_pin` (must have an arc to `-pin`), `-input_transition_rise`, `-input_transition_fall` (default 0), `-dont_scale`, `-no_design_rule`, `-clock`, `-clock_fall`, `-rise`, `-fall`, `-min`, `-max`. The cell and pins are checked against the loaded libraries (`STA-SDC-042`); `-multiply_by` isn't SDC's and is refused |
 | `set_drive` | resistance, ports; `-rise`, `-fall`, `-min`, `-max` |
@@ -548,7 +548,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_logic_zero`, `set_logic_one`, `set_logic_dc` | ports or pins: case values 0, 1, and don't-care |
 | `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
-| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
+| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options replaces the old one on the objects both name. With `-increment` the factor may be any number. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
 
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
@@ -602,7 +602,8 @@ they mean together, so these are STA's choices:
   wins. Each case (early or late, transition, clock or data, kind) is settled on its own: a cell's
   `-late -clock` derate leaves its data delays to the design's.
 - **`-increment`** adds to the derate that wins (1 when there is none). Every increment that covers the
-  object counts: a cell's, its library cell's, its blocks' and the design's.
+  object counts: a cell's, its library cell's, its blocks' and the design's. A later increment with the same
+  options replaces an earlier one on each object both name.
 - **Library cells** are matched by the corner's own library. When no derate names the cell in that library,
   one that names the same cell in another library counts.
 - **`-static`** is every delay without crosstalk, and **`-dynamic`** what crosstalk adds to it (see

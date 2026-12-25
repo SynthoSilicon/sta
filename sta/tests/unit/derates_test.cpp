@@ -744,3 +744,32 @@ TEST(Derates, SavedAndWritten)
     ASSERT_TRUE(after) << after.error().text;
     EXPECT_TRUE(slacks_of(**after) == expected);
 }
+
+// An increment again on some of an earlier one's objects replaces it there.
+TEST(Derates, IncrementsOnPartOfAList)
+{
+    Derated f("hier");
+    f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_timing_derate -late -increment 0.02 [get_cells {u_out u_mid1/u_buf}]",
+           "set_timing_derate -late -increment 0.05 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.05, 1e-12);
+    EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.02, 1e-12);
+    f.undo();
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.02, 1e-12);
+    // Library cells and hierarchical cells, by their own names.
+    f.sdc({"set_timing_derate -late -increment 0.1 [concat [get_lib_cells {INV_X1 BUF_X1}] [get_cells u_mid2]]",
+           "set_timing_derate -late -increment 0.2 [get_lib_cells INV_X1]", "set_timing_derate -late -increment 0.3 [get_cells u_mid2]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.22, 1e-12);
+    EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.12, 1e-12);
+    EXPECT_NEAR(f.factor("u_mid2/u_buf/A", "u_mid2/u_buf/Z"), 1.4, 1e-12);
+    // The design's, with cells or alone, is one of the objects.
+    f.sdc({"set_timing_derate -early -increment -0.1 [concat [current_design] [get_cells u_out]]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.8, 1e-12);
+    f.sdc({"set_timing_derate -early -increment -0.2"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.7, 1e-12);
+    EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z", early), 0.8, 1e-12);
+    f.sdc({"set_timing_derate -early -increment -0.3 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.5, 1e-12);
+    // Other options are another increment.
+    f.sdc({"set_timing_derate -early -rise -increment -0.1 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.4, 1e-12);
+}
