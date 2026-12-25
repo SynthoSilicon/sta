@@ -1,0 +1,576 @@
+sta_paths -with_clocks
+Design every_check, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Summary
+================================
+Worst slack  Status  Path  Check
+================================
+ 0.094       pass     0    setup
+ 0.681       pass     1    recovery
+ 0.672       pass     2    clock gating setup
+-0.079       fail     3    data setup
+ 0.702       pass     4    no-change setup
+-0.002       fail     5    hold
+-0.030       fail     6    removal
+-0.304       fail     7    clock gating hold
+ 0.721       pass     8    data hold
+-0.410       fail     9    no-change hold
+-0.019       fail    10    high pulse width
+ 0.128       pass    11    low pulse width
+-0.110       fail    12    minimum period
+-0.019       fail    13    largest skew
+================================
+
+Path 0
+====================================================================
+Start:    r3/CK
+End:      out
+Clocks:   clk fall to clk rise
+Check:    setup
+Slack:    0.094 ns
+Scenario: default
+Group:    clk
+Status:   pass
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+0.089   0.000   1       0.089   rise                  DFF_X1     r3/CK -> Q
+        0.000           0.089   rise                             out
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   fall, source latency             clk
+0.060   0.000   6       0.110   fall                  CKBUF_X1   c0/A -> Z
+0.058   0.000   1       0.167   rise                  NAND2_X1   gate/A -> Z
+        0.000           0.167   rise                  DFF_X1     r3/CK
+====================================================================
+
+Slack
+====================================================================
+   0.440   clk fall at 0.360 to clk rise at 0.800
+  -0.089   data path
+  -0.137   clock skew: 0.030 at end, 0.167 at start
+  -0.020   clock uncertainty
+  -0.100   output delay
+   0.094   slack
+====================================================================
+
+Path 1
+====================================================================
+Start:    rst_n
+End:      r1/RN
+Clocks:   clk rise to clk rise
+Check:    recovery
+Slack:    0.681 ns
+Scenario: default
+Group:    auto_async
+Status:   pass
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.000   fall                             rst_n
+        0.000           0.000   fall                  DFFR_X1    r1/RN
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise                  CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  DFFR_X1    r1/CK
+====================================================================
+
+Slack
+====================================================================
+   0.800   one period of clk
+   0.000   data path
+  -0.100   input delay
+   0.042   clock skew: 0.092 at end, 0.050 at start
+  -0.010   clock uncertainty
+  -0.051   recovery time of end
+   0.681   slack
+====================================================================
+
+Path 2
+====================================================================
+Start:    r1/CK
+End:      gate/B
+Clocks:   clk rise to clk rise
+Check:    clock gating setup
+Slack:    0.672 ns
+Scenario: default
+Group:    auto_clock_gating
+Status:   pass
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+0.118   0.000   3       0.118   rise                  DFFR_X1    r1/CK -> Q
+        0.000           0.118   rise                  NAND2_X1   gate/B
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.119   rise                  DFFR_X1    r1/CK
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  NAND2_X1   gate/A
+====================================================================
+
+Slack
+====================================================================
+   0.800   one period of clk
+  -0.118   data path
+  -0.027   clock skew: 0.092 at end, 0.119 at start
+   0.027   credit for the shared clock path
+  -0.010   clock uncertainty
+   0.000   clock gating setup time of end
+   0.672   slack
+====================================================================
+
+Path 3
+====================================================================
+Start:    r2/CK
+End:      g/B
+Clocks:   clk rise to clk rise
+Check:    data setup against g/A fall
+Slack:    -0.079 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+0.126   0.000   1       0.126   fall                  AFF_X1     r2/CK -> Q
+        0.000           0.126   fall                  NAND2_X1   g/B
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise                  CKBUF_X1   c0/A -> Z
+        0.000           0.119   rise                  AFF_X1     r2/CK
+====================================================================
+
+Slack
+====================================================================
+   0.000   same edge of clk
+  -0.126   data path
+   0.067   0.186 at g/A fall, less the clock's 0.119 at start
+  -0.020   data setup time of end
+  -0.079   slack
+====================================================================
+
+Path 4
+====================================================================
+Start:    hold_still
+End:      still/H
+Clocks:   clk rise to clk rise
+Check:    no-change setup
+Slack:    0.702 ns
+Scenario: default
+Group:    clk
+Status:   pass
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.000   rise                             hold_still
+        0.000           0.000   rise                  STILL_X1   still/H
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise                  CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  STILL_X1   still/CK
+====================================================================
+
+Slack
+====================================================================
+   0.800   one period of clk
+   0.000   data path
+  -0.100   input delay
+   0.042   clock skew: 0.092 at end, 0.050 at start
+  -0.010   clock uncertainty
+  -0.030   no-change setup time of end
+   0.702   slack
+====================================================================
+
+Path 5
+====================================================================
+Start:    d
+End:      r1/D
+Clocks:   clk rise to clk rise
+Check:    hold
+Slack:    -0.002 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.000   fall                             d
+        0.000           0.000   fall                  DFFR_X1    r1/D
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise                  CKBUF_X1   c0/A -> Z
+        0.000           0.119   rise                  DFFR_X1    r1/CK
+====================================================================
+
+Slack
+====================================================================
+   0.000   same edge of clk
+   0.000   data path
+   0.100   input delay
+  -0.089   clock skew: 0.119 at end, 0.030 at start
+  -0.013   hold time of end
+  -0.002   slack
+====================================================================
+
+Path 6
+====================================================================
+Start:    rst_n
+End:      r1/RN
+Clocks:   clk rise to clk rise
+Check:    removal
+Slack:    -0.030 ns
+Scenario: default
+Group:    auto_async
+Status:   fail
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.000   fall                             rst_n
+        0.000           0.000   fall                  DFFR_X1    r1/RN
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise                  CKBUF_X1   c0/A -> Z
+        0.000           0.119   rise                  DFFR_X1    r1/CK
+====================================================================
+
+Slack
+====================================================================
+   0.000   same edge of clk
+   0.000   data path
+   0.100   input delay
+  -0.089   clock skew: 0.119 at end, 0.030 at start
+  -0.041   removal time of end
+  -0.030   slack
+====================================================================
+
+Path 7
+====================================================================
+Start:    r1/CK
+End:      gate/B
+Clocks:   clk rise to clk fall
+Check:    clock gating hold
+Slack:    -0.304 ns
+Scenario: default
+Group:    auto_clock_gating
+Status:   fail
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+0.093   0.000   3       0.093   fall                  DFFR_X1    r1/CK -> Q
+        0.000           0.093   fall                  NAND2_X1   gate/B
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  DFFR_X1    r1/CK
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   fall, source latency             clk
+0.060   0.000   6       0.110   fall, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.110   fall                  NAND2_X1   gate/A
+====================================================================
+
+Slack
+====================================================================
+  -0.360   clk rise at 0.000 to clk fall at 0.360
+   0.093   data path
+  -0.017   clock skew: 0.110 at end, 0.092 at start
+  -0.020   clock uncertainty
+   0.000   clock gating hold time of end
+  -0.304   slack
+====================================================================
+
+Path 8
+====================================================================
+Start:    r2/CK
+End:      g/B
+Clocks:   clk rise to clk rise
+Check:    data hold against g/A rise
+Slack:    0.721 ns
+Scenario: default
+Group:    clk
+Status:   pass
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+0.095   0.000   1       0.095   rise                  AFF_X1     r2/CK -> Q
+        0.000           0.095   rise                  NAND2_X1   g/B
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise                  CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  AFF_X1     r2/CK
+====================================================================
+
+Slack
+====================================================================
+   0.800   one period of clk
+   0.095   data path
+  -0.144   0.237 at g/A rise, less the clock's 0.092 at start
+  -0.010   clock uncertainty
+  -0.020   data hold time of end
+   0.721   slack
+====================================================================
+
+Path 9
+====================================================================
+Start:    hold_still
+End:      still/H
+Clocks:   clk rise to clk fall
+Check:    no-change hold
+Slack:    -0.410 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.000   fall                             hold_still
+        0.000           0.000   fall                  STILL_X1   still/H
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   fall, source latency             clk
+0.060   0.000   6       0.110   fall                  CKBUF_X1   c0/A -> Z
+        0.000           0.110   fall                  STILL_X1   still/CK
+====================================================================
+
+Slack
+====================================================================
+  -0.360   clk rise at 0.000 to clk fall at 0.360
+   0.000   data path
+   0.100   input delay
+  -0.080   clock skew: 0.110 at end, 0.030 at start
+  -0.020   clock uncertainty
+  -0.050   no-change hold time of end
+  -0.410   slack
+====================================================================
+
+Path 10
+====================================================================
+Start:    r2/CK
+End:      r2/CK
+Clocks:   clk rise to clk fall
+Check:    high pulse width
+Slack:    -0.019 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.119   rise                  AFF_X1     r2/CK
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   fall, source latency             clk
+0.054   0.000   6       0.084   fall, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.084   fall                  AFF_X1     r2/CK
+====================================================================
+
+Slack
+====================================================================
+   0.360   clk rise to clk fall
+  -0.035   clock latency: 0.084 at end, 0.119 at start
+   0.026   credit for the shared clock path
+  -0.020   clock jitter
+  -0.350   minimum high pulse width, from the library
+  -0.019   slack
+====================================================================
+
+Path 11
+====================================================================
+Start:    r2/CK
+End:      r2/CK
+Clocks:   clk fall to clk rise
+Check:    low pulse width
+Slack:    0.128 ns
+Scenario: default
+Group:    clk
+Status:   pass
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   fall, source latency             clk
+0.060   0.000   6       0.110   fall, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.110   fall                  AFF_X1     r2/CK
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  AFF_X1     r2/CK
+====================================================================
+
+Slack
+====================================================================
+   0.440   clk fall to clk rise
+  -0.017   clock latency: 0.092 at end, 0.110 at start
+   0.026   credit for the shared clock path
+  -0.020   clock jitter
+  -0.300   minimum low pulse width, from the library
+   0.128   slack
+====================================================================
+
+Path 12
+====================================================================
+Start:    r2/CK
+End:      r2/CK
+Clocks:   clk rise to clk rise
+Check:    minimum period
+Slack:    -0.110 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Slack
+====================================================================
+   0.800   one period of clk
+  -0.010   clock jitter
+  -0.900   minimum period, from the library
+  -0.110   slack
+====================================================================
+
+Path 13
+====================================================================
+Start:    two/C1
+End:      two/C2
+Clocks:   clk rise to clk rise
+Check:    largest skew
+Slack:    -0.019 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   rise, source latency             clk
+0.062   0.000   6       0.092   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.092   rise                  TWO_X1     two/C1
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise, shared          CKBUF_X1   c0/A -> Z
+0.055   0.000   1       0.174   rise                  CKBUF_X1   c1/A -> Z
+0.044   0.000   1       0.218   rise                  CKBUF_X1   c2/A -> Z
+        0.000           0.218   rise                  TWO_X1     two/C2
+====================================================================
+
+Slack
+====================================================================
+   0.080   largest skew, from the library
+  -0.126   clock latency: 0.218 at end, 0.092 at start
+   0.027   credit for the shared clock path
+  -0.019   slack
+====================================================================
+

@@ -145,8 +145,8 @@ apply something yet:
   `-to` names a pin where paths don't start or end.
 
 What the slack leaves out is listed in a warning (`STA-SRC-022`).
-Minimum pulse widths and periods and largest skews have no part in the slack: `sta_clock_pulses`
-checks them.
+Minimum pulse widths and periods and largest skews have no part in the slack: `sta_paths` and
+`sta_clock_pulses` check them.
 
 ## Netlist
 
@@ -324,7 +324,7 @@ under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 | `set_ideal_network` | `-no_propagate`, pins, ports, nets. The later command says whether an object it names has `-no_propagate` |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
 | `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before. See "Clock gates" below |
-| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design). `sta_clock_pulses` checks it |
+| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design). `sta_paths` and `sta_clock_pulses` check it |
 | `set_max_time_borrow` | value, objects (clocks, pins, cells) |
 | `set_clock_jitter` | 2.2: `-clock clocks`, `-cycle c` and/or `-duty_cycle d`; later settings for the same clocks merge |
 | `get_clocks` | `-regexp`, `-nocase`, patterns |
@@ -782,7 +782,8 @@ Each kind has a list of its own, worst first, in this order:
 | `skew` | `largest skew`, between two clock pins of a cell |
 
 Without `-check` it is all of them; `both` is `setup` and `hold`. A scenario that is off for setup or hold has
-no such paths. `-slack_below 0` gives what fails, of every kind.
+no such paths. `-slack_below 0 -count 100` gives what
+fails, up to 100 of every kind.
 
 The last three are about a clock at a pin (`sta_clock_pulses` says how they are worked out and lists them
 shortly). They have no path from or through anything, so with those options they are left out; `-to` can
@@ -934,7 +935,45 @@ mode's `set_units` where that chose other than ns and pF, else in the session's
 **A clock's pulse, period or skew** has the same blocks, without a data path:
 
 ```
-SAMPLE
+Path 10
+====================================================================
+Start:    r2/CK
+End:      r2/CK
+Clocks:   clk rise to clk fall
+Check:    high pulse width
+Slack:    -0.019 ns
+Scenario: default
+Group:    clk
+Status:   fail
+====================================================================
+
+Start clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.050   rise, source latency             clk
+0.069   0.000   6       0.119   rise, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.119   rise                  AFF_X1     r2/CK
+====================================================================
+
+End clock path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                1       0.030   fall, source latency             clk
+0.054   0.000   6       0.084   fall, shared          CKBUF_X1   c0/A -> Z
+        0.000           0.084   fall                  AFF_X1     r2/CK
+====================================================================
+
+Slack
+====================================================================
+   0.360   clk rise to clk fall
+  -0.035   clock latency: 0.084 at end, 0.119 at start
+   0.026   credit for the shared clock path
+  -0.020   clock jitter
+  -0.350   minimum high pulse width, from the library
+  -0.019   slack
+====================================================================
 ```
 
 `Start` and `End` are the pin or, for a skew, the two pins. `Clocks` are the clock's edges at its source, and
@@ -1167,6 +1206,9 @@ sta_sdc_eval { set_min_pulse_width -high 0.2 [get_clocks clk] }
 sta_clock_pulses
 sta_clock_pulses -kinds {high low} -with_passing -count 50 -file pulses.rpt
 ```
+
+`sta_paths` reports the worst of these checks too, with the amounts and, with `-with_clocks`, the clock
+paths behind each.
 
 ### sta_audit
 

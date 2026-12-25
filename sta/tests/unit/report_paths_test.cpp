@@ -554,8 +554,8 @@ TEST(ReportPaths, SlackIsTheEngines)
         for (const int mm : {early, late})
         {
             const auto paths = parse(f.report({"-check", mm == late ? "setup" : "hold", "-digits", "9"}));
-            ASSERT_EQ(paths.size(), 1u);
-            const double worst = paths[0].slack_field();
+            ASSERT_EQ(paths.size(), 2u); // and the resets
+            const double worst = std::min(paths[0].slack_field(), paths[1].slack_field());
             EXPECT_NEAR(worst * ns, slacks->summary(mm).worst, 1e-18);
             // Wire resistance changes it.
             EXPECT_GT(std::abs(worst - before[mm]), 1e-3);
@@ -872,7 +872,7 @@ TEST(ReportPaths, UnitsAndDigits)
     EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_below", std::format("{}", ps - 1)})).size(), 0u);
     EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_above", std::format("{}", ps - 1)})).size(), 1u);
     f.option("report_significant_digits", "5");
-    EXPECT_TRUE(std::regex_match(one(f.setup({})).fields.at("Slack"), std::regex(R"(-?\d+\.\d{5} ps)")));
+    EXPECT_TRUE(std::regex_match(one(f.setup({"-to", "out"})).fields.at("Slack"), std::regex(R"(-?\d+\.\d{5} ps)")));
     // Slews are between the option's thresholds: 10 to 90 % of 0.05.
     f.sdc({"set_units -time ns"});
     // (set_units back to ns: the session's units again.)
@@ -914,9 +914,9 @@ TEST(ReportPaths, Filters)
     // One path, or one per group, unless asked; and an abbreviated option.
     EXPECT_EQ(shown({"-to", "r3/D"}), 1u);
     EXPECT_EQ(shown({"-split_by", "group"}), 2u);
-    EXPECT_EQ(shown({"-cou", "3"}), 3u);
-    EXPECT_EQ(shown({"-count", "3", "-split_by", "group"}), 5u); // the asynchronous group has two endpoints
-    EXPECT_EQ(shown({"-per_endpoint", "2"}), 2u);
+    EXPECT_EQ(shown({"-cou", "3"}), 5u); // two endpoints have recovery checks
+    EXPECT_EQ(shown({"-count", "3", "-split_by", "group"}), 5u);
+    EXPECT_EQ(shown({"-per_endpoint", "2"}), 4u);
     EXPECT_EQ(shown({"-per_endpoint", "2", "-split_by", "group"}), 4u);
     EXPECT_NE(f.setup({"-from", "r3/CK", "-to", "r1/D"}).find("No path found."), std::string::npos);
 }
@@ -1092,19 +1092,19 @@ TEST(ReportPaths, SplitByScenario)
     EXPECT_TRUE(std::ranges::is_sorted(together));
     // The limits count in each list: the worst path overall, or of each scenario.
     const auto worst = [](const Slacks &all) { return std::ranges::min(all, {}, &Slacks::value_type::second).second; };
-    const Slacks grouped = slacks({"-count", "1", "-split_by", "group"}, false), overall = slacks({"-count", "1"}, false);
+    const Slacks grouped = slacks({"-count", "1", "-split_by", "group"}, false), overall = slacks({"-count", "1", "-in_group", "clk"}, false);
     EXPECT_EQ(grouped.size(), 2u); // clk, auto_async
     ASSERT_EQ(overall.size(), 1u);
     EXPECT_EQ(overall[0].second, worst(grouped));
     EXPECT_EQ(slacks({"-count", "1", "-split_by", "scenario group"}, false).size(), 3u); // the second has no reset paths
-    const Slacks each = slacks({"-count", "1", "-split_by", "scenario"}, false);
+    const Slacks each = slacks({"-count", "1", "-in_group", "clk", "-split_by", "scenario"}, false);
     ASSERT_EQ(each.size(), 2u);
     EXPECT_EQ(worst(each), overall[0].second);
-    EXPECT_EQ(slacks({"-count", "1", "-check", "both"}, false).size(), 2u);
-    EXPECT_EQ(slacks({"-count", "7", "-per_endpoint", "7"}, false).size(), 7u);
-    // The N worst of everything, whichever group and scenario they are in.
-    const Slacks most = slacks({"-count", "400", "-per_endpoint", "400"}, false), few = slacks({"-count", "9", "-per_endpoint", "400"}, false);
-    ASSERT_GT(most.size(), 20u);
+    EXPECT_EQ(slacks({"-count", "1", "-check", "both"}, false).size(), 4u);
+    EXPECT_EQ(slacks({"-count", "7", "-per_endpoint", "7", "-to", "clk"}, false).size(), 7u + 4u); // and the resets' transitions
+    // The N worst of a kind, whichever group and scenario they are in.
+    const Slacks most = slacks({"-count", "400", "-per_endpoint", "400", "-in_group", "clk"}, false), few = slacks({"-count", "9", "-per_endpoint", "400", "-in_group", "clk"}, false);
+    ASSERT_GT(most.size(), 12u);
     EXPECT_TRUE(std::ranges::equal(few, std::span(most).first(9)));
     // A scenario with nothing to list says so, first or last.
     for (const char *clock : {"sta_clock:default/clk", "sta_clock:fast/clk"})

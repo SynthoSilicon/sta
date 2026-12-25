@@ -1,0 +1,126 @@
+sta_paths -list -count 3
+Design every_check, scenario default, times in ns, loads in pF
+sta 0.1.0, 2026-01-02 03:04:05
+
+Summary
+================================
+Worst slack  Status  Path  Check
+================================
+ 0.094       pass     0    setup
+ 0.681       pass     3    recovery
+ 0.672       pass     4    clock gating setup
+-0.079       fail     5    data setup
+ 0.702       pass     6    no-change setup
+-0.002       fail     7    hold
+-0.030       fail    10    removal
+-0.304       fail    11    clock gating hold
+ 0.721       pass    12    data hold
+-0.410       fail    13    no-change hold
+-0.019       fail    14    high pulse width
+ 0.128       pass    15    low pulse width
+-0.110       fail    16    minimum period
+-0.019       fail    17    largest skew
+================================
+
+Setup paths
+==========================================
+Path  Slack  Check  Group  Start       End
+==========================================
+0     0.094  setup  clk    r3/CK rise  out rise
+1     0.135  setup  clk    r2/CK rise  r3/D rise
+2     0.622  setup  clk    r1/CK rise  r2/D rise
+==========================================
+
+Recovery paths
+==================================================
+Path  Slack  Check     Group       Start       End
+==================================================
+3     0.681  recovery  auto_async  rst_n fall  r1/RN fall
+==================================================
+
+Clock gating setup paths
+===================================================================
+Path  Slack  Check               Group              Start       End
+===================================================================
+4     0.672  clock gating setup  auto_clock_gating  r1/CK rise  gate/B rise
+===================================================================
+
+Data setup paths
+================================================
+Path  Slack   Check       Group  Start       End
+================================================
+5     -0.079  data setup  clk    r2/CK rise  g/B fall
+================================================
+
+No-change setup paths
+=========================================================
+Path  Slack  Check            Group  Start            End
+=========================================================
+6     0.702  no-change setup  clk    hold_still rise  still/H rise
+=========================================================
+
+Hold paths
+===========================================
+Path  Slack   Check  Group  Start       End
+===========================================
+7     -0.002  hold   clk    d fall      r1/D fall
+8      0.073  hold   clk    r1/CK rise  r2/D fall
+9      0.475  hold   clk    r2/CK rise  r3/D fall
+===========================================
+
+Removal paths
+==================================================
+Path  Slack   Check    Group       Start       End
+==================================================
+10    -0.030  removal  auto_async  rst_n fall  r1/RN fall
+==================================================
+
+Clock gating hold paths
+===================================================================
+Path  Slack   Check              Group              Start       End
+===================================================================
+11    -0.304  clock gating hold  auto_clock_gating  r1/CK rise  gate/B fall
+===================================================================
+
+Data hold paths
+==============================================
+Path  Slack  Check      Group  Start       End
+==============================================
+12    0.721  data hold  clk    r2/CK rise  g/B rise
+==============================================
+
+No-change hold paths
+=========================================================
+Path  Slack   Check           Group  Start            End
+=========================================================
+13    -0.410  no-change hold  clk    hold_still fall  still/H fall
+=========================================================
+
+High pulse width checks
+======================================================
+Path  Slack   Check             Group  Start       End
+======================================================
+14    -0.019  high pulse width  clk    r2/CK rise  r2/CK fall
+======================================================
+
+Low pulse width checks
+====================================================
+Path  Slack  Check            Group  Start       End
+====================================================
+15    0.128  low pulse width  clk    r2/CK fall  r2/CK rise
+====================================================
+
+Minimum period checks
+====================================================
+Path  Slack   Check           Group  Start       End
+====================================================
+16    -0.110  minimum period  clk    r2/CK rise  r2/CK rise
+====================================================
+
+Largest skew checks
+===================================================
+Path  Slack   Check         Group  Start        End
+===================================================
+17    -0.019  largest skew  clk    two/C1 rise  two/C2 rise
+===================================================
+
