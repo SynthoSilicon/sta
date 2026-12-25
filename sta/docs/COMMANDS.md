@@ -522,7 +522,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_logic_zero`, `set_logic_one`, `set_logic_dc` | ports or pins: case values 0, 1, and don't-care |
 | `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
-| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options replaces the old one on the objects both name. With `-increment` the factor may be any number. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
+| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number, and it adds to the earlier ones instead of replacing them. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
 
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
@@ -576,8 +576,9 @@ they mean together, so these are STA's choices:
   wins. Each case (early or late, transition, clock or data, kind) is settled on its own: a cell's
   `-late -clock` derate leaves its data delays to the design's.
 - **`-increment`** adds to the derate that wins (1 when there is none). Every increment that covers the
-  object counts: a cell's, its library cell's, its blocks' and the design's. A later increment with the same
-  options replaces an earlier one on each object both name.
+  object counts: a cell's, its library cell's, its blocks' and the design's. Two on the
+  same object with the same options both count, so reading a constraint file again into the same mode
+  adds its increments again: delete the mode's derates (`delete_sta_derate`) first.
 - **Library cells** are matched by the corner's own library. When no derate names the cell in that library,
   one that names the same cell in another library counts.
 - **`-static`** is every delay without crosstalk, so all of today's. `-dynamic` alone is crosstalk's
