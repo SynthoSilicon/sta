@@ -75,62 +75,80 @@ namespace sta::delaycalc
         return elmore(m.m1);
     }
 
-    double WireModel::response(double t, double ramp) const
+    double WireModel::response(double t, double ramp) const { return RampResponse(*this, ramp).at(t); }
+    double WireModel::crossing(double fraction, double ramp) const { return RampResponse(*this, ramp).crossing(fraction); }
+
+    RampResponse::RampResponse(const WireModel &model, double ramp) : model_(model), ramp_(ramp)
     {
-        if (t <= 0)
-            return 0;
-        double v = 1;
-        if (t < ramp)
+        for (int i = 0; i < model.poles; ++i)
         {
-            v = t / ramp;
-            for (int i = 0; i < poles; ++i)
-                v += k[i] * tau[i] / ramp * std::expm1(-t / tau[i]);
-            return v;
-        }
-        for (int i = 0; i < poles; ++i)
-        {
+            const double k = model.k[i], tau = model.tau[i];
             // A ramp's settling is a step's, averaged over the ramp.
-            const double average = ramp > 0 ? -std::expm1(-ramp / tau[i]) * tau[i] / ramp : 1.0;
-            v -= k[i] * average * std::exp(-(t - ramp) / tau[i]);
+            settling_[i] = k * (ramp > 0 ? -std::expm1(-ramp / tau) * tau / ramp : 1.0);
+            rising_[i] = ramp > 0 ? k * tau / ramp : 0;
         }
-        return v;
     }
 
-    double WireModel::crossing(double fraction, double ramp) const
+    RampResponse::Sample RampResponse::sample(double t) const
     {
-        const double driver = fraction * ramp;
-        if (poles == 0)
-            return driver;
-        auto slope = [&](double t)
+        Sample out;
+        if (t <= 0)
+            return out;
+        if (t < ramp_)
         {
-            // The step response, at t less at t - ramp, over the ramp.
-            double s = t < ramp ? 1 : 0;
-            for (int i = 0; i < poles; ++i)
-                if (ramp > 0)
-                    s -= k[i] * (std::exp(-t / tau[i]) - (t < ramp ? 0.0 : std::exp(-(t - ramp) / tau[i])));
-                else
-                    s += k[i] / tau[i] * std::exp(-t / tau[i]);
-            return ramp > 0 ? s / ramp : s;
-        };
+            out.volts = t / ramp_;
+            for (int i = 0; i < model_.poles; ++i)
+                out.volts += rising_[i] * std::expm1(-t / model_.tau[i]);
+            return out;
+        }
+        out.volts = 1;
+        for (int i = 0; i < model_.poles; ++i)
+        {
+            out.settling[i] = std::exp(-(t - ramp_) / model_.tau[i]);
+            out.volts -= settling_[i] * out.settling[i];
+        }
+        return out;
+    }
+
+    double RampResponse::slope(double t, const Sample &at) const
+    {
+        // The step response, at t less at t - ramp, over the ramp.
+        double s = t < ramp_ ? 1 : 0;
+        for (int i = 0; i < model_.poles; ++i)
+            if (ramp_ > 0)
+                s -= model_.k[i] * (std::exp(-t / model_.tau[i]) - at.settling[i]);
+            else
+                s += model_.k[i] / model_.tau[i] * at.settling[i];
+        return ramp_ > 0 ? s / ramp_ : s;
+    }
+
+    double RampResponse::crossing(double fraction) const
+    {
+        const double driver = fraction * ramp_;
+        if (model_.poles == 0)
+            return driver;
         // The load never leads the driver, and always gets there.
-        double low = driver, high = driver + tau[0];
-        while (response(high, ramp) < fraction)
+        double low = driver, high = driver + model_.tau[0];
+        Sample at = sample(high);
+        while (at.volts < fraction)
         {
             low = high;
             high += high - driver;
+            at = sample(high);
         }
         // Newton, bisecting when a step leaves the bracket.
-        const double tolerance = 1e-12 * (ramp + tau[0]);
+        const double tolerance = 1e-12 * (ramp_ + model_.tau[0]);
         double t = high;
         for (int i = 0; i < 100 && high - low > tolerance; ++i)
         {
-            const double error = response(t, ramp) - fraction;
+            const double error = at.volts - fraction;
             (error < 0 ? low : high) = t;
-            const double next = t - error / slope(t);
+            const double next = t - error / slope(t, at);
             const double to = next > low && next < high ? next : (low + high) / 2;
             if (std::abs(to - t) <= tolerance)
                 return to;
             t = to;
+            at = sample(t);
         }
         return t;
     }
@@ -139,7 +157,8 @@ namespace sta::delaycalc
     {
         if (model.fit == WireFit::none)
             return {.delay = (load.delay - driver_fraction) * ramp, .slew = ramp};
-        return {.delay = model.crossing(load.delay, ramp) - driver_fraction * ramp,
-                .slew = (model.crossing(load.upper, ramp) - model.crossing(load.lower, ramp)) / (load.upper - load.lower)};
+        const RampResponse at(model, ramp);
+        return {.delay = at.crossing(load.delay) - driver_fraction * ramp,
+                .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower)};
     }
 }

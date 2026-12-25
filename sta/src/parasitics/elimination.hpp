@@ -20,6 +20,10 @@ namespace sta::parasitics
     public:
         explicit Elimination(const Topology &topology);
 
+        /// @brief Per node of the topology, its place in the order: what a
+        /// Factor's values are indexed by.
+        const std::vector<std::uint32_t> &places() const { return places_; }
+
         /// @brief The matrix for one D, as each eliminated node's resistors
         /// replaced by ones between its neighbours (star to mesh). It only ever adds
         /// positive conductances, so nothing is lost to cancellation however
@@ -30,10 +34,16 @@ namespace sta::parasitics
             /// @brief `elimination` must outlive it.
             explicit Factor(const Elimination &elimination);
             /// @brief Sets D (siemens, non-negative; at least one positive;
-            /// infinite holds a node at 0 V).
+            /// infinite holds a node at 0 V), by the nodes' places.
             void set(std::span<const double> ground);
-            /// @brief Solves in place: `x` is b, then x.
-            void solve(std::span<double> x) const;
+            /// @brief Solves in place: `x` is b, then x, by the nodes' places.
+            void solve(std::span<double> x) const
+            {
+                solve(x, [](std::size_t, double) {});
+            }
+            /// @brief Calls `solved(place, value)` with each value of x as it is known, the last place first.
+            template <typename Solved>
+            void solve(std::span<double> x, Solved solved) const;
 
         private:
             const Elimination &e_;
@@ -44,9 +54,11 @@ namespace sta::parasitics
         };
 
     private:
-        // The nodes in order; node order_[i]'s links to later ones are
-        // [first_[i], first_[i + 1]), each to node to_[link].
-        std::vector<std::uint32_t> order_;
+        std::vector<std::uint32_t> places_;
+        // By place: the links of the node there to later ones are
+        // [first_[i], first_[i + 1]), each to the node at place to_[link]. In a
+        // tree every node but the last has one: `tree_`, and link i is node i's.
+        bool tree_ = false;
         std::vector<std::uint32_t> first_;
         std::vector<std::uint32_t> to_;
         // Per link: the network's own conductance (0 for one elimination makes).
@@ -55,4 +67,32 @@ namespace sta::parasitics
         // the two nodes they go to.
         std::vector<std::uint32_t> between_;
     };
+
+    template <typename Solved>
+    void Elimination::Factor::solve(std::span<double> values, Solved solved) const
+    {
+        const std::size_t n = ground_.size();
+        double *const x = values.data();
+        const double *const share = share_.data(), *const inverse = total_inverse_.data();
+        const std::uint32_t *const to = e_.to_.data(), *const first = e_.first_.data();
+        if (e_.tree_)
+        {
+            for (std::size_t i = 0; i + 1 < n; ++i)
+                x[to[i]] += share[i] * x[i];
+            solved(n - 1, x[n - 1] *= inverse[n - 1]);
+            for (std::size_t i = n - 1; i-- > 0;)
+                solved(i, x[i] = x[i] * inverse[i] + share[i] * x[to[i]]);
+            return;
+        }
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::uint32_t l = first[i]; l < first[i + 1]; ++l)
+                x[to[l]] += share[l] * x[i];
+        for (std::size_t i = n; i-- > 0;)
+        {
+            double v = x[i] * inverse[i];
+            for (std::uint32_t l = first[i]; l < first[i + 1]; ++l)
+                v += share[l] * x[to[l]];
+            solved(i, x[i] = v);
+        }
+    }
 }

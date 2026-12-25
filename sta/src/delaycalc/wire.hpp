@@ -52,6 +52,31 @@ namespace sta::delaycalc
         double crossing(double fraction, double ramp) const;
     };
 
+    /// @brief A load's response to one driver ramp, for asking many times:
+    /// what doesn't depend on the time is worked out once.
+    class RampResponse
+    {
+    public:
+        RampResponse(const WireModel &model, double ramp);
+
+        /// @brief WireModel::response() and WireModel::crossing().
+        double at(double t) const { return sample(t).volts; }
+        double crossing(double fraction) const;
+
+    private:
+        struct Sample
+        {
+            double volts = 0;
+            double settling[2] = {}; // per pole, once the ramp has ended: how far from it
+        };
+        Sample sample(double t) const;
+        double slope(double t, const Sample &at) const;
+
+        WireModel model_;
+        double ramp_;
+        double rising_[2] = {}, settling_[2] = {}; // per pole: its weight during the ramp and after it
+    };
+
     /// @brief The fractions of a transition a load is measured at: its delay
     /// threshold and its slew thresholds.
     struct LoadFractions
