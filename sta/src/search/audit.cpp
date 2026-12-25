@@ -1,0 +1,460 @@
+#include "search/audit.hpp"
+
+#include "search/clock_groups.hpp"
+#include "search/latches.hpp"
+#include "search/relations.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <format>
+#include <map>
+#include <optional>
+#include <set>
+#include <tuple>
+
+namespace sta::search
+{
+    namespace
+    {
+        using delaycalc::early;
+        using delaycalc::fall;
+        using delaycalc::late;
+        using delaycalc::rise;
+        using graph::EdgeId;
+        using graph::VertexId;
+        using netlist::Index;
+        using Object = Finding::Object;
+
+        std::string count_of(std::size_t n, const char *what) { return std::format("{} {}{}", n, what, n == 1 ? "" : "s"); }
+
+        class Auditor
+        {
+        public:
+            Auditor(AuditKind kind, const le::Root &root, const AuditInputs &in)
+                : kind_(kind), root_(root), in_(in), network_(in.network), graph_(network_.graph()), n_(graph_.netlist()), arcs_(*network_.arcs_ptr()),
+                  sdc_(*network_.sdc_ptr())
+            {
+            }
+
+            std::vector<Finding> run()
+            {
+                switch (kind_)
+                {
+                case AuditKind::clock_missing:
+                case AuditKind::several_clocks:
+                    clock_pins();
+                    break;
+                case AuditKind::clock_ideal:
+                    ideal_clocks();
+                    break;
+                case AuditKind::clocks_unexpanded:
+                    unexpanded();
+                    break;
+                case AuditKind::generated_clock_broken:
+                    generated();
+                    break;
+                case AuditKind::input_without_delay:
+                case AuditKind::output_without_delay:
+                    ports_without_delay(kind_ == AuditKind::output_without_delay);
+                    break;
+                case AuditKind::delay_incomplete:
+                    incomplete_delays();
+                    break;
+                case AuditKind::endpoint_unchecked:
+                    unchecked_endpoints();
+                    break;
+                case AuditKind::latches_in_series:
+                    latches_in_series();
+                    break;
+                case AuditKind::loop:
+                    loops();
+                    break;
+                case AuditKind::black_box:
+                    black_boxes();
+                    break;
+                case AuditKind::net_without_rc:
+                    nets_without_rc();
+                    break;
+                }
+                return std::move(out_);
+            }
+
+        private:
+            AuditKind kind_;
+            const le::Root &root_;
+            const AuditInputs &in_;
+            const ClockNetwork &network_;
+            const graph::TimingGraph &graph_;
+            const netlist::FlatNetlist &n_;
+            const ModeArcs &arcs_;
+            const sdc::CompiledSdc &sdc_;
+            std::vector<Finding> out_;
+
+            void found(Object object, Index index, std::string why) { out_.push_back({kind_, object, index, {}, std::move(why)}); }
+            void found_clock(std::string name, std::string why) { out_.push_back({kind_, Object::clock, netlist::none, std::move(name), std::move(why)}); }
+            const Clock &clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)]; }
+            Index pin_of(VertexId v) const { return graph_.vertices()[v].pin; }
+            std::string name(VertexId v) const { return n_.pin_name(pin_of(v)); }
+            bool clocked(VertexId v) const
+            {
+                return std::ranges::any_of(network_.at(v), [&](const ClockNetwork::At &at) { return clock(at.clock).valid; });
+            }
+
+            // Setup, hold, recovery and removal: what data has to meet; whether it is
+            // one of the late analysis.
+            static std::optional<bool> data_check(le::LibertyTimingType type)
+            {
+                using T = le::LibertyTimingType;
+                switch (type)
+                {
+                case T::SETUP_RISING:
+                case T::SETUP_FALLING:
+                case T::RECOVERY_RISING:
+                case T::RECOVERY_FALLING:
+                    return true;
+                case T::HOLD_RISING:
+                case T::HOLD_FALLING:
+                case T::REMOVAL_RISING:
+                case T::REMOVAL_FALLING:
+                    return false;
+                default:
+                    return std::nullopt;
+                }
+            }
+            std::optional<bool> data_check(std::uint32_t c) const
+            {
+                const graph::CheckArc &check = graph_.checks()[c];
+                if (check.related == graph::none || arcs_.check_disabled(c))
+                    return std::nullopt;
+                return data_check(n_.instances()[check.instance].shape->arcs[static_cast<std::size_t>(check.arc)].timing_type);
+            }
+
+            // The clock pins of registers, latches and clock-gating cells that
+            // aren't switched off, in order.
+            std::vector<VertexId> register_clock_pins() const
+            {
+                std::vector<std::uint8_t> is(graph_.vertices().size(), 0);
+                for (std::uint32_t c = 0; c < graph_.checks().size(); ++c)
+                    if (data_check(c))
+                        is[graph_.checks()[c].related] = 1;
+                for (EdgeId e = 0; e < graph_.edges().size(); ++e)
+                    if (!graph_.edges()[e].removed && network_.edge_kind(e) == ClockEdge::sequential)
+                        is[graph_.edges()[e].from] = 1;
+                std::vector<VertexId> out;
+                for (VertexId v = 0; v < is.size(); ++v)
+                    if (is[v] && !arcs_.value(v))
+                        out.push_back(v);
+                return out;
+            }
+
+            void clock_pins()
+            {
+                const ClocksApart apart(root_, network_);
+                for (const VertexId v : register_clock_pins())
+                {
+                    std::vector<int> here;
+                    for (const ClockNetwork::At &at : network_.at(v))
+                        if (clock(at.clock).valid)
+                            here.push_back(at.clock);
+                    if (kind_ == AuditKind::clock_missing)
+                    {
+                        if (here.empty())
+                            found(Object::pin, pin_of(v), network_.at(v).empty() ? "" : std::format("{} gets there, but has no edges", clock(network_.at(v).front().clock).name));
+                        continue;
+                    }
+                    // Those that some other here isn't kept apart from.
+                    std::string names;
+                    for (const int a : here)
+                        if (std::ranges::any_of(here, [&](int b) { return a != b && !(apart(a, b) && apart(b, a)); }))
+                            names += (names.empty() ? "" : ", ") + clock(a).name;
+                    if (!names.empty())
+                        found(Object::pin, pin_of(v), names);
+                }
+            }
+
+            void ideal_clocks()
+            {
+                for (std::size_t c = 0; c < network_.clocks().size(); ++c)
+                {
+                    std::size_t sinks = 0, ideal = 0;
+                    for (const ClockPoint &p : network_.points(static_cast<int>(c)))
+                    {
+                        sinks += p.sink;
+                        ideal += p.sink && !p.propagated;
+                    }
+                    if (ideal)
+                        found_clock(network_.clocks()[c].name, std::format("at {} of {}", ideal, count_of(sinks, "clock pin")));
+                }
+            }
+
+            void generated()
+            {
+                for (const Clock &c : network_.clocks())
+                {
+                    if (!c.generated)
+                        continue;
+                    if (!c.valid)
+                        found_clock(c.name, c.master < 0             ? "no edges: it has no master"
+                                            : !clock(c.master).valid ? std::format("no edges: its master {} has none", clock(c.master).name)
+                                                                     : "no edges: its options give none");
+                    else if (c.master_vertex == graph::none || network_.point(c.master, c.master_vertex) < 0)
+                        found_clock(c.name, std::format("its master {} doesn't get to its -source pin{}", clock(c.master).name,
+                                                        c.master_vertex == graph::none ? "" : " " + name(c.master_vertex)));
+                }
+            }
+
+            template <typename Fn>
+            void each_delay(Fn fn) const
+            {
+                for (const sdc::CompiledConstraint *c : sdc_.of(le::ChangeKlass::StaIoDelay))
+                    if (const le::StaIoDelayData *d = root_.get_sta_io_delay(le::StaIoDelayId{c->index, c->generation}))
+                        for (const Index pin : c->targets.pins)
+                            fn(pin, *d);
+            }
+
+            void ports_without_delay(bool output)
+            {
+                std::vector<std::uint8_t> has(n_.pins().size(), 0);
+                each_delay([&](Index pin, const le::StaIoDelayData &d) { has[pin] |= d.output == output; });
+                for (const Index port : n_.ports())
+                {
+                    const VertexId v = graph_.vertex(port, !output);
+                    if (has[port] || arcs_.value(v) || network_.is_clock_source(v))
+                        continue;
+                    bool connected = false;
+                    const auto edge = [&](EdgeId) { connected = true; };
+                    if (output && graph_.vertices()[v].loads)
+                        graph_.for_each_in(v, edge);
+                    else if (!output && graph_.vertices()[v].drives)
+                        graph_.for_each_out(v, edge);
+                    if (connected)
+                        found(Object::pin, port, "");
+                }
+            }
+
+            void incomplete_delays()
+            {
+                // By pin, input or output, clock and its edge: the cases it is set
+                // for, bit 2 * mm + rf.
+                std::map<std::tuple<Index, bool, std::string, bool>, unsigned> set;
+                each_delay(
+                    [&](Index pin, const le::StaIoDelayData &d)
+                    {
+                        unsigned &cases = set[{pin, d.output, d.clock, d.clock_fall}];
+                        for (int mm : {early, late})
+                            for (int rf : {rise, fall})
+                                if ((d.min_max == le::StaMinMax::BOTH || (d.min_max == le::StaMinMax::MAX) == (mm == late)) &&
+                                    (d.rf == le::StaRiseFall::BOTH || (d.rf == le::StaRiseFall::RISE) == (rf == rise)))
+                                    cases |= 1u << (2 * mm + rf);
+                    });
+                for (const auto &[of, cases] : set)
+                {
+                    const auto &[pin, output, clock, clock_fall] = of;
+                    std::string missing;
+                    for (int mm : {late, early})
+                    {
+                        // An input's late arrivals are for setup; so is an output's -max.
+                        const unsigned lacks = ~(cases >> (2 * mm)) & 0b11;
+                        if (!lacks || !(mm == late ? in_.setup : in_.hold))
+                            continue;
+                        missing += (missing.empty() ? "no " : ", no ") + std::string(mm == late ? "-max" : "-min") +
+                                   (lacks == 0b11 ? "" : lacks == 1u << rise ? " -rise" : " -fall");
+                    }
+                    const char *what = output ? "output delay" : "input delay";
+                    if (clock.empty())
+                        found(Object::pin, pin, std::format("{} without a clock{}", what, missing.empty() ? "" : ", " + missing));
+                    else if (!missing.empty())
+                        found(Object::pin, pin, std::format("{} from {} {}: {}", what, clock, clock_fall ? "fall" : "rise", missing));
+                }
+            }
+
+            void unchecked_endpoints()
+            {
+                const Arrivals &data = in_.slacks->arrivals();
+                // Outputs with a delay, and whether one has a clock.
+                std::map<Index, bool> outputs;
+                each_delay(
+                    [&](Index pin, const le::StaIoDelayData &d)
+                    {
+                        if (d.output)
+                            outputs[pin] |= !d.clock.empty();
+                    });
+                for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+                {
+                    std::vector<VertexId> related;
+                    for (const std::uint32_t c : graph_.checks_at(v))
+                        if (const auto is_late = data_check(c); is_late && (*is_late ? in_.setup : in_.hold))
+                            if (const VertexId pin = graph_.checks()[c].related; !arcs_.value(pin) && std::ranges::find(related, pin) == related.end())
+                                related.push_back(pin);
+                    const auto output = graph_.vertices()[v].loads ? outputs.find(pin_of(v)) : outputs.end();
+                    if ((related.empty() && output == outputs.end()) || arcs_.value(v) || data.defines_clock(v))
+                        continue;
+                    bool checked = false;
+                    in_.slacks->for_each_check(v, [&](const Check &) { checked = true; });
+                    if (checked)
+                        continue;
+                    std::string why;
+                    if (n_.pins()[pin_of(v)].net == netlist::none)
+                        why = "not connected";
+                    else if (!related.empty() && std::ranges::none_of(related, [&](VertexId r) { return clocked(r); }))
+                        why = "no clock gets to " + name(related.front());
+                    else if (related.empty() && !output->second)
+                        why = "its output delay has no clock";
+                    else if (std::ranges::none_of(data.at(v), [](const Arrival &a) { return Arrivals::tag(a.tag).clock >= 0; }))
+                        why = "no data that a clock launches gets there";
+                    else
+                        why = "only false paths, or between clocks kept apart";
+                    found(Object::pin, pin_of(v), std::move(why));
+                }
+            }
+
+            void unexpanded()
+            {
+                const Arrivals &data = in_.slacks->arrivals();
+                const std::size_t clocks = network_.clocks().size();
+                const ClocksApart apart(root_, network_);
+                // By [launching][capturing]: whether data goes between them.
+                std::vector<std::uint8_t> meet(clocks * clocks, 0);
+                const auto capture = [&](VertexId v, int to)
+                {
+                    for (const Arrival &a : data.at(v))
+                        if (const Tag tag = Arrivals::tag(a.tag); tag.clock >= 0)
+                            meet[static_cast<std::size_t>(tag.clock) * clocks + static_cast<std::size_t>(to)] = 1;
+                };
+                for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+                    if (!data.at(v).empty())
+                        for (const std::uint32_t c : graph_.checks_at(v))
+                            if (data_check(c))
+                                for (const ClockNetwork::At &at : network_.at(graph_.checks()[c].related))
+                                    capture(v, at.clock);
+                each_delay(
+                    [&](Index pin, const le::StaIoDelayData &d)
+                    {
+                        if (const int c = d.output ? network_.clock(d.clock) : -1; c >= 0)
+                            capture(graph_.vertex(pin, false), c);
+                    });
+                for (int a = 0; a < static_cast<int>(clocks); ++a)
+                    for (int b = a + 1; b < static_cast<int>(clocks); ++b)
+                    {
+                        const auto between = [&](int from, int to)
+                        { return meet[static_cast<std::size_t>(from) * clocks + static_cast<std::size_t>(to)] && !apart(from, to); };
+                        if (!clock(a).valid || !clock(b).valid || !(between(a, b) || between(b, a)))
+                            continue;
+                        const auto train = [&](int c) { return EdgeTrain{clock(c).waveform, rise, clock(c).period}; };
+                        if (!relate(train(a), train(b), {}, in_.edge_limit).expanded || !relate(train(b), train(a), {}, in_.edge_limit).expanded)
+                            found_clock(clock(a).name + ", " + clock(b).name, std::format("none within {} edges", in_.edge_limit));
+                    }
+            }
+
+            void latches_in_series()
+            {
+                // Each clock edge that opens latches is a phase: which of them the
+                // latches that a pin's data comes through share, 64 at a time.
+                struct Latch
+                {
+                    VertexId data, output;
+                    std::vector<std::size_t> phases; // sorted
+                };
+                std::vector<Latch> latches;
+                for (EdgeId e = 0; e < graph_.edges().size(); ++e)
+                {
+                    const graph::Edge &edge = graph_.edges()[e];
+                    if (edge.removed || !edge.latch_d_q || arcs_.disabled(e))
+                        continue;
+                    Latch latch{edge.from, edge.to, {}};
+                    for (const LatchEnable &enable : latch_enables(graph_, e))
+                        for (const ClockNetwork::At &at : network_.at(enable.pin))
+                            for (int opens : {rise, fall})
+                                if (clock(at.clock).valid && network_.points(at.clock)[static_cast<std::size_t>(at.point)].reaches(opens, enable.opening))
+                                    latch.phases.push_back(2 * static_cast<std::size_t>(at.clock) + static_cast<std::size_t>(opens));
+                    std::ranges::sort(latch.phases);
+                    latches.push_back(std::move(latch));
+                }
+                std::map<Index, std::string> ends;
+                std::vector<std::uint64_t> through(graph_.vertices().size());
+                for (std::size_t first = 0; first < 2 * network_.clocks().size() && !latches.empty(); first += 64)
+                {
+                    std::ranges::fill(through, 0);
+                    const auto bits = [&](const Latch &latch)
+                    {
+                        std::uint64_t out = 0;
+                        for (const std::size_t phase : latch.phases)
+                            if (phase >= first && phase < first + 64)
+                                out |= std::uint64_t{1} << (phase - first);
+                        return out;
+                    };
+                    for (const Latch &latch : latches)
+                        through[latch.output] |= bits(latch);
+                    for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
+                        for (const VertexId v : graph_.level_vertices(level))
+                            if (through[v])
+                                graph_.for_each_out(v,
+                                                    [&](EdgeId e)
+                                                    {
+                                                        if (graph_.is_delay_edge(e) && network_.edge_kind(e) == ClockEdge::combinational)
+                                                            through[graph_.edges()[e].to] |= through[v];
+                                                    });
+                    for (const Latch &latch : latches)
+                        if (const std::uint64_t both = through[latch.data] & bits(latch))
+                        {
+                            const std::size_t phase = first + static_cast<std::size_t>(std::countr_zero(both));
+                            ends.try_emplace(pin_of(latch.data), std::format("both open at {} {}", clock(static_cast<int>(phase / 2)).name, phase % 2 == rise ? "rise" : "fall"));
+                        }
+                }
+                for (auto &[pin, why] : ends)
+                    found(Object::pin, pin, std::move(why));
+            }
+
+            void loops()
+            {
+                for (const graph::LoopBreak &b : graph_.loop_breaks())
+                {
+                    const graph::Edge &edge = graph_.edges()[b.edge];
+                    found(Object::pin, pin_of(edge.to), std::format("cut after {}, a loop of {}", name(edge.from), count_of(b.vertices.size(), "pin")));
+                }
+            }
+
+            void black_boxes()
+            {
+                for (Index i = 0; i < n_.instances().size(); ++i)
+                    if (n_.instances()[i].black_box())
+                        found(Object::cell, i, "no library has it");
+                    else if (!in_.binding[early]->cells[i] || !in_.binding[late]->cells[i])
+                        found(Object::cell, i, "not in the corner's libraries");
+            }
+
+            void nets_without_rc()
+            {
+                for (Index net = 0; net < n_.nets().size(); ++net)
+                {
+                    if (in_.delays->ideal(net) || (in_.delays->has_rc(net, early) && in_.delays->has_rc(net, late)))
+                        continue;
+                    bool driven = false, loaded = false;
+                    for (const Index pin : n_.nets()[net].pins)
+                    {
+                        driven = driven || n_.pins()[pin].drives();
+                        loaded = loaded || n_.pins()[pin].loads();
+                    }
+                    if (driven && loaded)
+                        found(Object::net, net, "");
+                }
+            }
+        };
+    }
+
+    bool audit_possible(AuditKind kind, const AuditInputs &in)
+    {
+        switch (kind)
+        {
+        case AuditKind::endpoint_unchecked:
+        case AuditKind::clocks_unexpanded:
+            return in.slacks != nullptr;
+        case AuditKind::net_without_rc:
+            return in.delays != nullptr;
+        default:
+            return true;
+        }
+    }
+
+    std::vector<Finding> audit(AuditKind kind, const le::Root &root, const AuditInputs &in) { return Auditor(kind, root, in).run(); }
+}

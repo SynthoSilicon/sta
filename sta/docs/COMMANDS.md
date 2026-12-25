@@ -889,6 +889,99 @@ sta_crosstalk_nets
 sta_crosstalk_nets -check both -count 50 -file crosstalk.rpt
 ```
 
+### sta_limits
+
+```
+sta_limits [-help] [-kinds list] [-scenarios list] [-count n] [-with_passing] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and checks each pin's transition time, and what each driver drives,
+against their limits. It prints how many pins fail each kind of limit and lists them, worst first.
+
+| Kind | Compared | Set by |
+|---|---|---|
+| `max_transition` | The slowest transition time at each pin and port | `set_max_transition`, Liberty `max_transition` |
+| `max_capacitance` | The largest load of each driver, wire and pins | `set_max_capacitance`, Liberty `max_capacitance` |
+| `min_capacitance` | Its smallest load | `set_min_capacitance`, Liberty `min_capacitance` |
+| `max_fanout` | The fanout loads that each driver's net adds up to | `set_max_fanout`, Liberty `max_fanout` |
+
+**Which limit counts:** the tightest of all that apply to the pin. `Limit from` says where it is
+from:
+
+- `library`: the pin's own in its cell. An output pin without one has its library's
+  `default_max_transition`, `default_max_capacitance` or `default_max_fanout` (`library default`).
+- `driving cell`: at a port with `set_driving_cell`, the limits of the cell's output pin, unless
+  it was set with `-no_design_rule`, or a later `set_drive` or `set_input_transition` replaced it.
+- `design`: set on the current design.
+- `clock`: set on a clock. It applies in the clock's network (`-clock_path`), to data that the clock
+  launches (`-data_path`), or to both with neither option.
+- `cell`: set on a cell. It applies to the cell's outputs, and `set_max_transition` to its inputs too.
+- `pin` or `port`: set on it. A load or fanout limit on a pin or port that a net goes to
+  applies to the net's driver.
+
+A hierarchical cell or pin gets no limit, and a message says so (`STA-SRC-011`): name the leaf cells or
+pins. Two commands of the same kind on the same object don't add up: the later one counts, for the
+transitions and paths (`-rise`, `-clock_path` and so on) that it names.
+
+**Fanout:** a load pin counts as its Liberty `fanout_load`, else its library's `default_fanout_load`,
+else 1. An output port counts as its `set_fanout_load`, else its `set_port_fanout_number`, else 1.
+
+**Not checked:** ideal nets, the networks of ideal clocks (the summary says how many pins that
+is), and the transitions and loads of pins with a constant value. Scenarios whose `drv` is off are
+left out; when that is all of them it is an error (`STA-RPT-007`).
+
+Each pin has one row for each kind, for the transition and the scenario where it is worst. At
+most `-count` rows are shown for each kind (default 10; 0 gives only the summary).
+`-with_passing` lists pins that meet their limit too. Transition times are measured between
+the thresholds of `transition_lower_pct` and `transition_upper_pct`, and library limits are converted
+to them. `-scenarios`, `-digits`, `-file`, `-append` and the units are as in `sta_paths`.
+
+```tcl
+sta_sdc_eval { set_max_transition 0.2 [current_design] }
+sta_limits
+sta_limits -kinds {max_transition max_capacitance} -count 50 -file limits.rpt
+```
+
+### sta_audit
+
+```
+sta_audit [-help] [-only list | -skip list] [-scenarios list] [-count n] [-file name [-append]]
+```
+
+Looks for what keeps STA from timing the whole design, or makes its times less exact. It prints how many
+of each kind there are and lists the first `-count` (default 10; 0 gives only the summary).
+`-only` and `-skip` choose the kinds:
+
+| Kind | |
+|---|---|
+| `clock_missing` | Clock pins of registers, latches and clock-gating cells that no clock gets to |
+| `several_clocks` | Such pins with several clocks that `set_clock_groups` doesn't keep apart |
+| `clock_ideal` | Clocks with an ideal network at some registers: no `set_propagated_clock` |
+| `clocks_unexpanded` | Pairs of clocks that data goes between, with no common period within the option `clock_lcm_limit`, unless `set_clock_groups` keeps them apart. A false path between them doesn't count as that |
+| `generated_clock_broken` | Generated clocks without edges, or whose master doesn't get to their `-source` pin |
+| `input_without_delay` | Input ports that lead somewhere and have no `set_input_delay`. Not a clock's source |
+| `output_without_delay` | Output ports that something drives and that have no `set_output_delay` |
+| `delay_incomplete` | Input and output delays without a clock, or without a case that the scenario's analyses need, such as `-min` for hold |
+| `endpoint_unchecked` | Data pins of registers, and outputs with a delay, where no path is checked, with the reason |
+| `latches_in_series` | Latches that get data from another latch that the same clock edge opens, so data can run through both |
+| `loop` | Combinational loops, and where each was cut |
+| `black_box` | Cells that no library, or none of the corner's, has |
+| `net_without_rc` | Nets without parasitics in the scenario's corner. Not ideal nets |
+
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out. Each thing is listed
+once for all scenarios; `Scenarios` says which have it when not all do.
+
+When a scenario can't be timed, the report says why and still looks for what doesn't need
+timing. A kind that couldn't be looked for has `-` for its count.
+
+`-scenarios`, `-file` and `-append` are as in `sta_paths`.
+
+```tcl
+sta_audit
+sta_audit -skip {clock_ideal net_without_rc}
+sta_audit -only endpoint_unchecked -count 1000 -file unchecked.rpt
+```
+
 ### sta_report_delay_calculation
 
 ```

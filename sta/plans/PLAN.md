@@ -236,7 +236,7 @@ sta/
     parasitics/         reading NetParasitics, moments/reduction
     delaycalc/          NLDM, Ceff, wire delay, CCS, port drive, annotations
     search/             tags, clocks, arrivals, required, checks, exceptions, latches,
-                        CRPR, path enumeration, DRV, check_timing
+                        CRPR, path enumeration, electrical limits, audit
     variation/          derates, AOCV, POCV/LVF, moments, PBA
     si/                 coupling, timing windows, victim solver, delta delay, glitch
     incremental/        change tracker, invalidation
@@ -1127,7 +1127,7 @@ occurrence is the one `NetParasitics` uses.
   1. D's name matches a Liberty cell → leaf, even if D has a stub Schematic;
   2. else D has a Schematic with ≥ 1 Instance → hierarchical, descend;
   3. else → black box (`STA-LNK-003` warning). Its pins get no arcs and are reported by
-     `check_timing`.
+     `sta_audit`.
   A placeholder instance (`rtl_text`, no `reference_design`) is an error unless
   `-allow_black_boxes` is given.
 - **Flattening.**
@@ -1238,7 +1238,7 @@ How STA-022 builds it:
 - `TimingGraph::levelize(disabled, messages)`. Loops are broken in passes: each
   pass finds the strongly connected components left and breaks one edge in each,
   until none is left (two loops through one vertex take two passes). The breaks
-  are `loop_breaks()` and STA-GRF-005, for `check_timing -include loops` (STA-062).
+  are `loop_breaks()` and STA-GRF-005, for `sta_audit` (`loop`).
 - The user's disabled edges come in as a per-edge mask, so a `set_disable_timing`
   that breaks a loop is respected; until STA-033 the tests pass the mask
   themselves. Relevelizing (after a change of disables) clears the old breaks.
@@ -1248,7 +1248,7 @@ How STA-022 builds it:
   lists are bucketed per level for parallel propagation.
 - **Loops.** Iterative Tarjan SCC on the combinational graph. Each SCC is broken by
   disabling a deterministic edge (the lowest-id edge entering the lowest-id vertex of the
-  cycle), recorded and reported by `check_timing -include loops`. A user's
+  cycle), recorded and reported by `sta_audit`. A user's
   `set_disable_timing` that already breaks the loop takes precedence.
 
 ### 5.4 SDC (STA-030…036)
@@ -1843,8 +1843,8 @@ clocks (`set_propagated_clock`) use computed delays.
 
 #### 5.7.7 DRV quantities
 
-Each vertex's slew, each net's total capacitance and each driver's fanout are cached for
-DRV checks (§5.8.9).
+Each vertex's slew, each driver's load and each net's fanout, for the limits (§5.8.9), come from
+the delay calculation when they are asked for: nothing more is saved.
 
 #### 5.7.8 Annotations (STA-053)
 
@@ -2148,18 +2148,17 @@ reconvergence pessimism"):
   different credits.
 - SDC says nothing about any of this: the rules in `COMMANDS.md` are STA's choices.
 
-#### 5.8.9 DRV and `check_timing` (STA-068)
+#### 5.8.9 Electrical limits and the audit (STA-068)
 
-- **DRV:** max transition (the smallest of Liberty pin `max_transition`,
-  `default_max_transition`, and SDC `set_max_transition` on design, port, or clock with
-  `-clock_path`/`-data_path`), max/min capacitance, max fanout (by `fanout_load`).
-  Reported with limit, actual and slack.
-- **check_timing:** `no_clock` (register clock pins with no clock), `unconstrained_endpoints`,
-  `no_input_delay`, `no_output_delay`, `loops`, `generated_clocks` (unexpandable,
-  master not reaching the source), `multiple_clock` (several clocks at a register
-  without exclusivity), `latch_fanout`, `ideal_clocks`, `partial_input_delay`,
-  `unexpanded_clocks`, `black_boxes`, `unannotated_nets`, `mv` (§5.11.5),
-  `signal_level` (driver/receiver voltage mismatch).
+- **Limits** (`search/limits.hpp`, `sta_limits`): max transition, max and min capacitance and max
+  fanout, each against the tightest of the library pin's limit (or, for outputs, the library's default),
+  the driving cell's, and those SDC sets on the design, clocks, cells, pins and ports. On one object the
+  last command wins for the cases it names. SDC doesn't say which limit wins: these are STA's choices.
+- **Audit** (`search/audit.hpp`, `sta_audit`): what is missing from the constraints or stands in the way of timing.
+  `search::audit_kinds` lists the kinds. It still works, for the kinds that don't need slacks or delays,
+  when a scenario can't be timed.
+- Both work everything out when asked and save nothing.
+- To come: multi-voltage kinds (§5.11.5) and drivers and receivers at different signal levels.
 
 #### 5.8.10 Path enumeration (STA-067)
 
@@ -2520,7 +2519,7 @@ connectivity snapshot (LE-13).
 
 #### 5.11.5 MV checks and report (STA-133)
 
-`check_timing -include mv` and `sta_report_mv ?-verbose?` report:
+The audit's multi-voltage kinds and `sta_report_mv ?-verbose?` report:
 
 - domains, supplies, voltages per scenario, and power states;
 - missing level shifters: the voltage difference across a net exceeds
@@ -2748,11 +2747,10 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 
 #### 5.13.3 Other reports (STA-071)
 
-`sta_report_constraint ?-all_violators? ?-max_delay -min_delay -max_transition
--max_capacitance -max_fanout -min_pulse_width -min_period -clock_gating_setup
--clock_gating_hold -recovery -removal -noise? ?-verbose?`, `sta_report_qor` (per scenario
+A summary of all failing checks by kind (setup, hold, pulse width, period, clock gating, recovery,
+removal, noise; its name and options to be chosen), `sta_report_qor` (per scenario
 and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
-`sta_check_timing ?-verbose? ?-include? ?-exclude?`, `sta_report_clock ?-skew?
+`sta_limits` and `sta_audit` (§5.8.9, done), `sta_report_clock ?-skew?
 ?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
 `sta_report_delay_calculation -from -to`, `sta_report_net net`,
 `sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,
@@ -3806,7 +3804,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Acceptance: on small designs, the k-worst list equals brute-force enumeration; filters;
   distinct routes; deterministic order.
 
-**STA-068 · DRV checks and `check_timing`** · M6 · area:search · depends STA-062
+**STA-068 · Electrical limits and the audit of the constraints** · M6 · area:search · depends STA-062
 - Scope: §5.8.9.
 - Acceptance: each check category triggered by a fixture; limit precedence.
 
@@ -3839,7 +3837,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   `-delay_calculation` in `sta_update_timing`'s snapshot; `StaMessage` objects (§4.5);
   §5.13.4.
 - Acceptance: Tcl tests; `get_sta_violations` after `sta_update_timing` matches
-  `sta_report_constraint -all_violators`; a point's `.delay_calculation` matches
+  the text reports of failing checks; a point's `.delay_calculation` matches
   `sta_report_delay_calculation`; report tables appear in LE's `get_report_tables` and
   are not written by `write_db`.
 

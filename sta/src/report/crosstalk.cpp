@@ -3,10 +3,8 @@
 #include "model/analysis.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "report/common.hpp"
 #include "report/table.hpp"
-#include "report/version.hpp"
-#include "sdc/args.hpp"
-#include "util/tcl_list.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -105,29 +103,24 @@ namespace sta::report
     Result<std::string> crosstalk_nets(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)
     {
         const le::Root &root = view.root();
-        std::vector<std::string> words{"sta_crosstalk_nets"};
-        words.insert(words.end(), args.begin(), args.end());
-        const auto parsed = sdc::parse(spec(), words, util::UserUnits());
+        const auto parsed = parse(spec(), "sta_crosstalk_nets", args);
         if (!parsed)
             return std::unexpected(parsed.error());
-        if (parsed->has("-scenarios") && parsed->list("-scenarios").empty())
-            return fail("STA-RPT-001", "-scenarios is empty");
         const std::string check = parsed->text("-check", "setup");
         if (check != "setup" && check != "hold" && check != "both")
             return fail("STA-RPT-001", std::format("-check {}: expected one of setup, hold, both", check));
-        const std::int64_t count = parsed->integer("-count", 10);
-        if (count < 1)
-            return fail("STA-RPT-001", std::format("-count {}: expected 1 or more", count));
-        const le::StaAnalysisData options = model::options(root);
-        const std::int64_t digits = parsed->integer("-digits", options.report_significant_digits);
-        if (digits < 0 || digits > 15)
-            return fail("STA-RPT-001", std::format("-digits {}: expected 0 to 15", digits));
-        const auto ids = model::timed_scenarios(root, parsed->list("-scenarios"));
+        const auto most = count(*parsed, "-count", 10);
+        if (!most)
+            return std::unexpected(most.error());
+        const auto decimals = digits(*parsed, model::options(root));
+        if (!decimals)
+            return std::unexpected(decimals.error());
+        const auto ids = report::scenarios(root, *parsed);
         if (!ids)
             return std::unexpected(ids.error());
 
         std::vector<Scenario> scenarios;
-        std::string names, off;
+        std::vector<std::string> names, off;
         for (const le::StaScenarioId id : *ids)
         {
             const le::StaScenarioData &data = *root.get_sta_scenario(id);
@@ -138,33 +131,28 @@ namespace sta::report
             auto details = engine.crosstalk_details(view, id);
             if (!details)
                 return failed(details.error());
-            std::string &list = *details ? names : off;
-            list += (list.empty() ? "" : ", ") + data.name;
+            (*details ? names : off).push_back(data.name);
             if (*details)
                 scenarios.push_back({data.name, data.setup, data.hold, std::move(*slacks), std::move(*details)});
         }
         if (scenarios.empty())
-            return fail("STA-RPT-006", std::format("no crosstalk is worked out for {}", off));
+            return fail("STA-RPT-006", std::format("no crosstalk is worked out for {}", joined(off)));
 
         const le::StaModeData &mode = *root.get_sta_mode(root.get_sta_scenario(ids->front())->mode);
         const double time = model::shown_unit(Quantity::time, mode, view.user_units());
         util::UserUnits units;
         units.set_scale(Quantity::time, time);
         const netlist::FlatNetlist &n = scenarios.front().delays().graph().netlist();
-        std::string out = "sta_crosstalk_nets";
-        if (!args.empty())
-            out += " " + util::join_tcl_list({args.begin(), args.end()});
-        out += std::format("\nDesign {}, scenario{} {}, times in {}\nsta {}, {}\n", n.top_name(), scenarios.size() > 1 ? "s" : "", names, units.name(Quantity::time), version,
-                           date);
+        std::string out = header("sta_crosstalk_nets", args, n.top_name(), names, "times in " + units.name(Quantity::time), date);
         if (!off.empty())
-            out += std::format("Without crosstalk: {}\n", off);
-        const auto value = [&](double x) { return std::isfinite(x) ? number(x / time, static_cast<int>(digits)) : std::string("-"); };
+            out += std::format("Without crosstalk: {}\n", joined(off));
+        const auto value = [&](double x) { return std::isfinite(x) ? number(x / time, *decimals) : std::string("-"); };
         for (const int mm : {late, early})
         {
             if (check == (mm == late ? "hold" : "setup"))
                 continue;
             const std::vector<Worst> nets = worst_nets(scenarios, mm);
-            const std::size_t shown = std::min(nets.size(), static_cast<std::size_t>(count));
+            const std::size_t shown = std::min(nets.size(), *most);
             const std::string title = std::format("{}: crosstalk makes {} net{} {}", mm == late ? "Setup" : "Hold", nets.size(), nets.size() == 1 ? "" : "s", mm == late ? "slower" : "faster");
             if (!shown)
             {
