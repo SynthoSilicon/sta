@@ -2104,7 +2104,7 @@ How STA-064 builds it:
   the two rfs is used when they differ.
   - SI deltas on the clock network are excluded from the credit when launch and capture
     edges differ (cycle-to-cycle effects need not repeat), and included for same-edge
-    (hold) checks.
+    (hold) checks. That is the net delays' deltas; what the changed slews do to the cells behind them stays in.
   - Statistical credit with POCV: §5.9.3.
 - **GBA endpoint slack with CRPR, exactly** (credit ≥ 0, so it only helps):
   1. Compute GBA slacks without CRPR.
@@ -2333,7 +2333,9 @@ derates"):
   option.
 - **Iteration:** pass 0 without deltas (coupling grounded) → windows → pass 1 computes
   deltas → re-time what changed → pass 2 recomputes windows and deltas. Stop at
-  `crosstalk_passes` (default 2) or when the largest delta change is < 1 ps.
+  `crosstalk_passes` (default 2) or when the largest delta change is < 1 ps. Every update starts from
+  pass 0, so that a result depends on the design alone; each pass keeps its own timing
+  (`Engine::timing_`), so that an update works out only what changed in it, at the cost of memory for each.
 
 #### 5.10.2 Victim network solver (STA-121)
 
@@ -2376,8 +2378,9 @@ derates"):
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
-  `sta_paths` shows them; `sta_report_si_bottleneck` ranks nets by delta;
-  `sta_report_delay_calculation -si` shows the aggressors, alignment and pulses.
+  `sta_paths` shows them; `sta_crosstalk_nets` ranks nets by delta;
+  `sta_report_delay_calculation` shows the aggressors, their alignment and noise.
+- With crosstalk on, `coupling_cap_factor` counts as 1: it stands in for what is worked out.
 
 #### 5.10.4 Glitch analysis (STA-123)
 
@@ -2721,12 +2724,12 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
 `sta_check_timing ?-verbose? ?-include? ?-exclude?`, `sta_report_clock ?-skew?
 ?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
-`sta_report_delay_calculation -from -to ?-si?`, `sta_report_net net`,
+`sta_report_delay_calculation -from -to`, `sta_report_net net`,
 `sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,
 `sta_report_disable_timing`, `sta_report_annotated_parasitics ?-list_not_annotated?`,
 `sta_report_analysis_coverage` (checked vs unchecked, untested reasons),
 `sta_report_units`, `sta_report_scenarios`, `sta_report_crpr -from -to`,
-`sta_report_aocv`, `sta_report_noise`, `sta_report_si_bottleneck`, `sta_report_mv`,
+`sta_report_aocv`, `sta_report_noise`, `sta_crosstalk_nets`, `sta_report_mv`,
 `liberty_report`, `sta_report_messages`.
 
 #### 5.13.4 LE integration (STA-072)
@@ -2979,7 +2982,7 @@ delay-calc error is separated from upstream slew error.
 
 - **Delta delay:** the victim stage with its full coupled RC; each aggressor net's RC
   and its driver cell (or a Thevenin PWL source through `R_d`) switching at STA's chosen
-  alignment (from `report_delay_calculation -si`). Measure the victim delay, then run
+  alignment (from `sta_report_delay_calculation`). Measure the victim delay, then run
   again with aggressors quiet: delta = difference.
 - **Glitch:** the victim's driver input tied (victim held), aggressors switching at their
   worst alignment; measure the peak and the half-height width at each receiver.
@@ -2987,7 +2990,7 @@ delay-calc error is separated from upstream slew error.
 #### 5.16.7 Runner and report (STA-084)
 
 - `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
-  ?-si?` writes decks for path objects (typically
+  ?-crosstalk?` writes decks for path objects (typically
   `[get_sta_timing_paths -filter {.slack < 0}]` after `sta_update_timing`),
   `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
   startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
@@ -3942,8 +3945,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   networks with loops match a dense solution; R_h from CCSN vs NLDM.
 
 **STA-122 · Crosstalk delta delay and delta slew** · M12 · area:si · depends STA-121
-- Scope: §5.10.3; the Delta column; `sta_report_si_bottleneck`;
-  `report_delay_calculation -si`.
+- Scope: §5.10.3; the Delta column; `sta_crosstalk_nets`;
+  the neighbours in `sta_report_delay_calculation`.
 - Acceptance: deltas positive for opposite-direction aggressors (late) and negative for
   same-direction (early); alignment honours windows; dynamic derates applied.
 

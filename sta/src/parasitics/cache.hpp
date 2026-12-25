@@ -109,7 +109,8 @@ namespace sta::parasitics
         void rebuild(const le::Root &root, util::MessageLog *messages = nullptr);
         /// @brief Applies NetParasitics and RcCorner changes (others are
         /// ignored): only nets whose network changed become dirty, which
-        /// includes a net another net's coupling towards it changed. A bulk
+        /// includes a net another net's coupling towards it changed, and one with a
+        /// coupling to an object that came, went or is another net's now. A bulk
         /// change or an RcCorner change rebuilds.
         void update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages = nullptr);
         /// @brief How far a reader has read which nets changed: at first, not at all.
@@ -128,6 +129,10 @@ namespace sta::parasitics
         std::optional<le::RcCornerId> corner(std::string_view name) const;
         /// @brief The flat net a NetParasitics is read as, or none.
         netlist::Index net_of(le::NetParasiticsId id) const;
+        /// @brief The nets with a coupling to `net` in their own RC or in `net`'s, unsorted and
+        /// maybe repeated. More than its find()->couplings where it has several objects: other
+        /// nets' couplings to an older one still are to this net.
+        std::vector<netlist::Index> neighbours(netlist::Index net, le::RcCornerId corner) const;
         /// @brief Objects skipped: malformed or naming no net of the netlist.
         std::size_t skipped() const;
         const std::shared_ptr<const netlist::FlatNetlist> &netlist_ptr() const { return netlist_; }
@@ -152,6 +157,8 @@ namespace sta::parasitics
         // Reads one object into objects_/incoming_/by_net_, or counts it skipped.
         void read_object(const le::Root &root, le::NetParasiticsId id, util::MessageLog *messages);
         void forget_object(std::uint32_t index);
+        // Makes the nets with a coupling to an object dirty when that isn't the net it was `before`.
+        void note_neighbours(const std::unordered_map<std::uint32_t, Object> &before, std::uint32_t index);
         std::shared_ptr<const NetRc> make(const le::Root &root, const Corner &corner, const Object &object) const;
         // Each object's place among its corner's, by index; empty until needed.
         using Places = std::unordered_map<std::uint32_t, std::size_t>;

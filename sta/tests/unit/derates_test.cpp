@@ -210,7 +210,7 @@ TEST(Derates, KindsTransitionsAndPaths)
     EXPECT_EQ(f.factor("u/A", "u/Z", late, rise, data_use), 1.1);
     f.sdc({"set_timing_derate -late 1.2"});
     EXPECT_EQ(f.factor("u/A", "u/Z", late, rise, clock_use), 1.2);
-    // -static is every delay there is yet; -dynamic is crosstalk's alone.
+    // -static is every delay without crosstalk; -dynamic is crosstalk's alone.
     STA_DELETE(f, derate, derates, all_objects);
     f.sdc({"set_timing_derate -late -dynamic 3"});
     EXPECT_EQ(f.factor("u/A", "u/Z"), 1);

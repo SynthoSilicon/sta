@@ -200,3 +200,4 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
 | `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
+| `STA-RPT-006` | error | `sta_crosstalk_nets` with no crosstalk in any scenario it is for. | Turn it on with `sta_set_option crosstalk true`, or in one scenario with `update_sta_scenario -crosstalk true`. |
