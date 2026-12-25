@@ -233,6 +233,7 @@ TEST(SdcWriter, EveryStaClassHasAnInvalidation)
     EXPECT_EQ(sta::incremental::invalidation(K::StaCaseAnalysis), sta::incremental::Scope::edge_enables);
     EXPECT_EQ(sta::incremental::invalidation(K::StaExceptionPoint), sta::incremental::Scope::exception_cones);
     EXPECT_EQ(sta::incremental::invalidation(K::StaDerate), sta::incremental::Scope::delays);
+    EXPECT_EQ(sta::incremental::invalidation(K::StaSpiceSetup), sta::incremental::Scope::none);
     EXPECT_FALSE(sta::incremental::invalidation(K::Layer).has_value());
 }
 

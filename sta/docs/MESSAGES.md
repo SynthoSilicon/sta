@@ -197,3 +197,16 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
 | `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
+
+## SPC: SPICE correlation
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-SPC-001` | error | A SPICE setup, or one of its models, corners, supplies or pin maps, has a value that is out of range, isn't one word where a deck needs one, or repeats another of the setup. Nothing is changed. | The message says which. |
+| `STA-SPC-002` | error | Deleting a corner that a SPICE setup has a `StaSpiceCorner` for. | Delete that one first. |
+| `STA-SPC-003` | error | A SPICE setup without a `command` whose simulator has no default one (HSPICE, Spectre). | Give it: `update_sta_spice_setup sta_spice_setup:<name> -command {...}`, with `%deck` where the deck goes. |
+| `STA-SPC-004` | error | A cell netlist, or a file it includes, can't be read or includes itself. | Fix `cell_netlists`, or the `.include` the message names. |
+| `STA-SPC-005` | error | A cell netlist isn't well formed (a `.subckt` without `.ends`, `.ends` without `.subckt`, or one without a name), or has a cell twice with different ports. | Fix it at the line in the message, or leave out one of the files. |
+| `STA-SPC-006` | error | A cell's `.subckt` ports aren't its Liberty pins: a port that is none of them, a pin without a port, or a port that is the node of two of the setup's supplies. | Map the pin with `create_sta_spice_pin_map`, or the supply with `create_sta_spice_supply`. |
+| `STA-SPC-007` | error | A simulator's results can't be read, have no measurements, or aren't in the format of the setup's `simulator`. | Look at the simulation's log; check `simulator`, and that the command leaves the results beside the deck. |
+| `STA-SPC-008` | error | A SPICE setup or corner that doesn't exist, asked for by the engine. | Make it with `create_sta_spice_setup` or `create_sta_corner`. |

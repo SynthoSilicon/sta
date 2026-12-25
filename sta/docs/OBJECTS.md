@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario` |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaSpiceSetup` and its children |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -89,6 +89,40 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 
 `current_sta_scenario` is the scenario computed properties read (STA-090);
 `get_sta_scenarios` lists every one whichever is current.
+
+## SPICE setups
+
+How SPICE correlation simulates. Saved, undoable, made and changed with the generated
+commands (`COMMANDS.md`, SPICE setups). Values out of range are refused (`STA-SPC-001`).
+Changing one doesn't change timing.
+
+### StaSpiceSetup
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | Its name (`sta_spice_setup:NAME`) |
+| `simulator` | StaSpiceSimulator | `NGSPICE`, `XYCE`, `HSPICE` or `SPECTRE`: which results files STA reads, and the default command |
+| `command` | string | The command that runs one deck, a Tcl list that no shell reads. `%deck`, `%log` and `%dir` stand for the deck, its log and their directory; `%deck` must be there. Unset: `ngspice -b -o %log %deck` or `Xyce -l %log %deck`; the other simulators need one (`STA-SPC-003`) |
+| `cell_netlists` | string list | Files with a `.subckt` for each cell, SPICE or CDL; they may `.include` others |
+| `options` | string list | Lines added to every deck as they are |
+| `step` | time | The transient analysis's time step; default 1 ps |
+| `time_limit` | double | Seconds of real time one simulation may take; default 600 |
+| `pushout` | double | How much later than with ample margin a register's output may switch when a constraint is measured, as a fraction of that delay; default 0.1 |
+| `glitch_threshold` | double | The largest glitch on a register's output that a hold or removal measurement allows, as a fraction of the supply voltage; default 0.1 |
+| `resolution` | time | How closely a constraint is measured; default 0.5 ps |
+| `models`, `corners`, `supplies`, `pin_maps` | lists | Its children, below; deleting the setup deletes them |
+
+A relative file name, and a command's program with a `/` in it, is relative to the
+directory `le_shell` runs in when the setup is used.
+
+### Its children
+
+| Class | Fields |
+|---|---|
+| `StaSpiceModel` | `file` and `section`: a device model file, and the section of it that is read (`.lib`); without a section, the whole file (`.include`). Read in the order they were made |
+| `StaSpiceCorner` | `corner` (a StaCorner), `section`, `temperature`: at that corner, `section` replaces the section of every model that has one, and `temperature` (Celsius) the corner's own. One for each corner. The corner can't be deleted while a setup names it (`STA-SPC-002`) |
+| `StaSpiceSupply` | `supply`, `node`: the node that the netlists have for a supply net |
+| `StaSpicePinMap` | `cell`, `pin`, `spice_pin`: the `.subckt` port of a Liberty pin or pg_pin that the netlists name otherwise |
 
 ## Modes and constraints
 

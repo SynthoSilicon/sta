@@ -53,6 +53,11 @@ namespace sta::incremental
         case K::StaVoltageArea:
         case K::StaLevelShifterRule:
         case K::StaDesignLimit:
+        case K::StaSpiceSetup:
+        case K::StaSpiceModel:
+        case K::StaSpiceCorner:
+        case K::StaSpiceSupply:
+        case K::StaSpicePinMap:
             return Scope::none;
         case K::StaCorner:
         case K::StaSupplyVoltage:

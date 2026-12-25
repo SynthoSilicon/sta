@@ -13,7 +13,7 @@ namespace sta::incremental
 {
     enum class Scope : std::uint8_t
     {
-        none,             ///< recorded only (power and area limits, MV records)
+        none,             ///< recorded only (power and area limits, MV records, SPICE setups)
         clock_network,    ///< the clock's network and every arrival tagged with it
         port_fanout,      ///< the port's fanout cone (I/O delay, load, drive, transition)
         edge_enables,     ///< edge enables and constants from the pins, then the fanout cone

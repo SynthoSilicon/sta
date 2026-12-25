@@ -733,6 +733,76 @@ def _scenario_classes():
     return [corner, supply, scenario]
 
 
+# ---------------------------------------------------------------------------
+# SPICE correlation setup (STA-080, plan §5.16.1)
+# ---------------------------------------------------------------------------
+
+def _spice_enums():
+    return [
+        enum("StaSpiceSimulator", "The simulator a SPICE setup runs", [
+            ("NGSPICE", "ngspice"),
+            ("XYCE", "Xyce"),
+            ("HSPICE", "HSPICE"),
+            ("SPECTRE", "Spectre"),
+        ]),
+    ]
+
+
+def _spice_classes():
+    def setup(children):
+        return Field(name="setup", description="The setup", type="StaSpiceSetup", parent=children)
+
+    return [
+        input_class("StaSpiceSetup", "How SPICE correlation simulates: the simulator, the cells' netlists and the device models", [
+            Field(name="name", description="Its name", type="str", example="nominal", index=True, read_only=True),
+            Field(name="simulator", description="The simulator", type="StaSpiceSimulator", example="XYCE"),
+            Field(name="command", description="The command that runs one deck, a Tcl list; %deck, %log and %dir stand for the deck, the "
+                  "log and their directory (unset: the simulator's own, for ngspice and Xyce)", type="str",
+                  example="ngspice -b -o %log %deck", is_optional=True),
+            Field(name="cell_netlists", description="The files with a .subckt for each cell", type="str", example="cells.spice", is_list=True),
+            Field(name="options", description="Lines added to every deck as they are, such as .option", type="str",
+                  example=".option reltol=1e-4", is_list=True),
+            Field(name="step", description="The transient analysis's time step", type="time", example=2e-12, default=1e-12),
+            Field(name="time_limit", description="How long one simulation may run, in seconds of real time", type="double", example=60.0,
+                  default=600.0),
+            Field(name="pushout", description="How much later than with ample margin a register's output may switch when a constraint is "
+                  "measured, as a fraction of that delay", type="double", example=0.05, default=0.1),
+            Field(name="glitch_threshold", description="The largest glitch on a register's output that a hold or removal measurement "
+                  "allows, as a fraction of the supply voltage", type="double", example=0.2, default=0.1),
+            Field(name="resolution", description="How closely a constraint is measured", type="time", example=1e-12, default=0.5e-12),
+            _children("models", "StaSpiceModel", "Its device model files"),
+            _children("corners", "StaSpiceCorner", "What it does differently at a corner"),
+            _children("supplies", "StaSpiceSupply", "The nodes its netlists have for supply nets"),
+            _children("pin_maps", "StaSpicePinMap", "Cell pins its netlists name otherwise"),
+        ]),
+        input_class("StaSpiceModel", "A device model file of a SPICE setup", [
+            setup("models"),
+            Field(name="file", description="The file", type="str", example="models.lib"),
+            Field(name="section", description="Its section, as .lib reads it (unset: the whole file, as .include does)", type="str",
+                  example="tt", is_optional=True),
+        ]),
+        input_class("StaSpiceCorner", "What a SPICE setup does differently at a corner", [
+            setup("corners"),
+            Field(name="corner", description="The corner", type="StaCorner"),
+            Field(name="section", description="The section read at this corner from each model file that has one (unset: the model's own)",
+                  type="str", example="ss", is_optional=True),
+            Field(name="temperature", description="Temperature, Celsius (unset: the corner's)", type="double", example=125.0,
+                  is_optional=True),
+        ]),
+        input_class("StaSpiceSupply", "The node a SPICE setup's netlists have for a supply net", [
+            setup("supplies"),
+            Field(name="supply", description="The supply net, by name", type="str", example="VDD"),
+            Field(name="node", description="The node", type="str", example="vdd"),
+        ]),
+        input_class("StaSpicePinMap", "A cell's pin that a SPICE setup's netlists name otherwise", [
+            setup("pin_maps"),
+            Field(name="cell", description="The library cell, by name", type="str", example="INV_X1"),
+            Field(name="pin", description="Its Liberty pin or pg_pin", type="str", example="A"),
+            Field(name="spice_pin", description="The .subckt's port", type="str", example="in"),
+        ]),
+    ]
+
+
 def _children(name, type, description):
     return Field(name=name, description=description, type=type, is_list=True, is_child=True)
 
@@ -743,7 +813,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _scenario_classes())
+               + _scenario_classes() + _spice_enums() + _spice_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

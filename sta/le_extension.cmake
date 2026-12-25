@@ -51,6 +51,10 @@ le_add_extension(sta
         src/sdc/compiled.cpp
         src/sdc/objects.cpp
         src/sdc/waveform.cpp
+        src/spice/cell_netlists.cpp
+        src/spice/results.cpp
+        src/spice/runner.cpp
+        src/spice/setup.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -92,6 +96,10 @@ le_add_extension(sta
         tests/unit/sdc_conditions_test.cpp
         tests/unit/sdc_writer_test.cpp
         tests/unit/scenario_test.cpp
+        tests/unit/spice_netlists_test.cpp
+        tests/unit/spice_results_test.cpp
+        tests/unit/spice_runner_test.cpp
+        tests/unit/spice_setup_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
         tests/unit/parallel_test.cpp
