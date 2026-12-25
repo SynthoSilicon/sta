@@ -38,6 +38,9 @@ namespace
         le::RcCornerId corner;
         // Whether edit() makes couplings and changes what crosstalk depends on.
         bool crosstalk = false;
+        // The Schematic of the block used twice, if there is one, for edit() to change.
+        le::SchematicId block;
+        std::vector<le::PlacementId> placements;
 
         explicit Edited(const std::string &design, const std::string &text = {}, const std::vector<std::string> &liberty_texts = {}) : Paths(design, text, liberty_texts)
         {
@@ -131,7 +134,7 @@ namespace
             return out;
         }
 
-        // The instance pins a net leads to: instance and pin name.
+        // The pins of the top's own cells a net leads to: instance and pin name.
         std::vector<std::pair<std::string, std::string>> loads(const std::string &name)
         {
             std::vector<std::pair<std::string, std::string>> out;
@@ -139,7 +142,7 @@ namespace
             if (net == sta::netlist::none)
                 return out;
             for (const Index p : netlist->nets()[net].pins)
-                if (!netlist->pins()[p].is_port() && !netlist->pins()[p].drives())
+                if (!netlist->pins()[p].is_port() && !netlist->pins()[p].drives() && netlist->instances()[netlist->pins()[p].instance].hier_parent == 0)
                 {
                     const std::string pin = netlist->pin_name(p);
                     out.emplace_back(pin.substr(0, pin.rfind('/')), pin.substr(pin.rfind('/') + 1));
@@ -292,8 +295,8 @@ namespace
     std::vector<std::string> sizes() { return {sized_library("strong", "X4", 0.6), sized_library("other", "X3", 1.3, 30)}; }
 
     // Random logic between flops (and latches), with a buffered clock tree, a
-    // divided clock and ports.
-    std::string random_design(const std::string &name, std::mt19937 &random, int gates, int flops, bool latches)
+    // divided clock and ports; and maybe a block used twice in it.
+    std::string random_design(const std::string &name, std::mt19937 &random, int gates, int flops, bool latches, bool blocks = false)
     {
         const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
         std::string body = "  wire k0;\n  CKBUF_X1 c0 (.A(clk), .Z(k0));\n";
@@ -308,6 +311,22 @@ namespace
         {
             body += std::format("  wire q{0};\n", i);
             nets.push_back(std::format("q{}", i));
+        }
+        std::string block;
+        if (blocks)
+        {
+            block = std::format("module {}_block (ck, a, b, x, y);\n  input ck, a, b;\n  output x, y;\n  wire m0, m1, m2, m3, m4, h;\n"
+                                "  NAND2_X1 g0 (.A(a), .B(b), .Z(m0));\n  XOR2_X1 g1 (.A(m0), .B(h), .Z(m1));\n  CKBUF_X1 c0 (.A(ck), .Z(m4));\n"
+                                "  DFF_X1 r0 (.D(m1), .CK(m4), .Q(h));\n  NOR2_X1 g2 (.A(h), .B(b), .Z(m2));\n  BUF_X1 g3 (.A(m2), .Z(y));\n"
+                                "  DFF_X1 r1 (.D(m2), .CK(m4), .Q(m3));\n  INV_X1 g4 (.A(m3), .Z(x));\nendmodule\n",
+                                name);
+            for (int i : {0, 1})
+            {
+                body += std::format("  wire p{0}, p{1};\n  {2}_block u{3} (.ck({4}), .a(d{3}), .b(q{5}), .x(p{0}), .y(p{1}));\n", 2 * i, 2 * i + 1, name, i,
+                                    clocks[pick(clocks.size())], pick(static_cast<std::size_t>(flops)));
+                nets.push_back(std::format("p{}", 2 * i));
+                nets.push_back(std::format("p{}", 2 * i + 1));
+            }
         }
         for (int i = 0; i < gates; ++i)
         {
@@ -327,7 +346,7 @@ namespace
             body += latches && pick(3) == 0 ? std::format("  LATCH_X1 r{} (.D({}), .G({}), .Q(q{}));\n", i, data, clock, i)
                                             : std::format("  DFF_X1 r{} (.D({}), .CK({}), .Q(q{}));\n", i, data, clock, i);
         }
-        return std::format("module {} (clk, d0, d1, d2, y0, y1);\n  input clk, d0, d1, d2;\n  output y0, y1;\n{}  BUF_X1 o0 (.A(n{}), .Z(y0));\n  BUF_X1 o1 (.A(n{}), "
+        return block + std::format("module {} (clk, d0, d1, d2, y0, y1);\n  input clk, d0, d1, d2;\n  output y0, y1;\n{}  BUF_X1 o0 (.A(n{}), .Z(y0));\n  BUF_X1 o1 (.A(n{}), "
                            ".Z(y1));\nendmodule\n",
                            name, body, gates - 1, gates - 2);
     }
@@ -395,6 +414,42 @@ namespace
                 break;
             default:
                 sdc(std::format("set_timing_derate -late -dynamic {} [get_nets {}]", 1 + 10 * x, net()));
+            }
+            return;
+        }
+        // Where cells are, which changes nothing.
+        if (!f.placements.empty() && pick(12) == 0)
+        {
+            (void)f.session.write("move").update_placement(f.placements[pick(f.placements.size())], {.location = le::Point{static_cast<int>(pick(1000)), 0}});
+            return;
+        }
+        // In the block, or in one place it is used at.
+        if (f.block.valid() && pick(8) == 0)
+        {
+            const std::string in = std::format("u{}/", pick(2)), inner = std::format("m{}", pick(5));
+            switch (pick(7))
+            {
+            case 0:
+            case 1:
+                f.wire(in + inner, 100.0 * static_cast<double>(1 + pick(30)), ff * static_cast<double>(1 + pick(30)), f.crosstalk ? ff * static_cast<double>(1 + pick(9)) : 0, net());
+                break;
+            case 2:
+                f.swap("g0", pick(2) ? "NAND2_X4" : "NAND2_X1", f.block);
+                break;
+            case 3:
+                f.swap("r1", pick(2) ? "DFF_X4" : "DFF_X1", f.block);
+                break;
+            case 4:
+            {
+                le::ext::WriteView view = f.session.write("in the block");
+                f.connect(view, "g2", "B", pick(2) ? "a" : "b", f.block);
+                break;
+            }
+            case 5:
+                sdc(std::format("set_timing_derate -late {} [get_cells {}g{}]", 1 + x, in, pick(5)));
+                break;
+            default:
+                sdc(std::format("set_multicycle_path 2 -through [get_pins {}g{}/Z]", in, pick(5)));
             }
             return;
         }
@@ -593,28 +648,53 @@ namespace
     }
 }
 
-// Kept results, held by nobody or by someone, follow each edit; and those held
-// stay as they were. With crosstalk, its passes too.
-class IncrementalEdits : public testing::TestWithParam<bool>
+// Kept results, held by nobody or by someone, follow each edit, in two scenarios;
+// and those held stay as they were. With crosstalk, its passes too.
+class IncrementalEdits : public testing::TestWithParam<std::tuple<std::string, bool>>
 {
 };
-INSTANTIATE_TEST_SUITE_P(Crosstalk, IncrementalEdits, testing::Bool(), [](const auto &info) { return info.param ? "On" : "Off"; });
+INSTANTIATE_TEST_SUITE_P(Designs, IncrementalEdits, testing::Combine(testing::Values("Registers", "Latches", "Blocks"), testing::Bool()),
+                         [](const auto &info) { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
 
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
+    const auto &[kind, crosstalk] = GetParam();
     std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
-    for (unsigned seed = 1, last = seeds ? static_cast<unsigned>(std::atoi(seeds)) : 12; seed <= last; ++seed)
+    for (unsigned seed = 1, last = seeds ? static_cast<unsigned>(std::atoi(seeds)) : 2; seed <= last; ++seed)
     {
         SCOPED_TRACE(std::format("seed {}", seed));
         std::mt19937 random(seed);
         constexpr int gates = 60, flops = 12;
         const std::string name = std::format("edits{}", seed);
-        Edited f(name, random_design(name, random, gates, flops, seed % 3 == 0), sizes());
+        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), sizes());
+        const le::StaScenarioId first = f.scenario;
+        le::StaScenarioId second;
+        {
+            le::ext::WriteView view = f.session.write("setup");
+            const le::Root &root = view.root();
+            const le::LibraryId library = root.get_design(f.top)->library;
+            if (kind == "Blocks")
+                f.block = root.get_design_schematic(root.get_design_by_name(library, name + "_block"));
+            const auto corner = view.create_sta_corner(sta::model::default_corner("other")).value();
+            second = view.create_sta_scenario(sta::model::default_scenario("second", f.mode, corner)).value();
+            const auto layout = view.create_layout(le::LayoutData{.design = f.top}).value();
+            for (int i = 0; i < 4; ++i)
+            {
+                const le::InstanceId id = root.get_instance_by_name(f.schematic, std::format("g{}", i));
+                f.placements.push_back(view.create_placement({.layout = layout,
+                                                              .name = std::format("g{}", i),
+                                                              .reference_design = root.get_instance(id)->reference_design,
+                                                              .physical_only = false,
+                                                              .placement_status = le::PlacementStatus::PLACED,
+                                                              .location = le::Point{100 * i, 0}})
+                                           .value());
+            }
+        }
         constrain(f);
         f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
-        if ((f.crosstalk = GetParam()))
+        if ((f.crosstalk = crosstalk))
         {
             f.option("crosstalk", "1");
             for (int i = 0; i < gates; ++i)
@@ -634,7 +714,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             return out;
         };
         int undone = 0;
-        for (int step = 0; step < 60; ++step)
+        for (int step = 0; step < 200; ++step)
         {
             SCOPED_TRACE(std::format("step {}", step));
             const auto what = random() % 10;
@@ -658,6 +738,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                     if (const auto old = before.find(net); old != before.end() ? old->second != pins && f.wired(net) : random() % 2 == 0)
                         f.wire(net, 100.0 * static_cast<double>(1 + random() % 30), ff * static_cast<double>(1 + random() % 30),
                                f.crosstalk ? ff * static_cast<double>(1 + random() % 12) : 0, std::format("n{}", random() % gates));
+            f.scenario = random() % 4 == 0 ? second : first;
             // Sometimes several edits, or only the delays, between two reads.
             if (random() % 5 == 0)
                 continue;
@@ -666,12 +747,23 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 return;
             const auto w = f.worked();
             ++steps;
+            std::string refused;
             {
                 const le::ext::ReadView view = f.session.read();
                 const auto now = f.engine->delay_calc(view, f.scenario);
-                errors += !f.engine->slacks(view, f.scenario);
+                if (const auto timed = f.engine->slacks(view, f.scenario); !timed)
+                {
+                    ++errors;
+                    // "the RC of net <name> (..." has no node for a pin of it.
+                    const std::string &text = timed.error().text;
+                    if (const auto at = text.find("RC of net "); at != std::string::npos)
+                        refused = text.substr(at + 10, text.find(' ', at + 10) - at - 10);
+                }
                 disturbed += now && (*now)->crosstalk_ptr() && !(*now)->crosstalk_ptr()->empty();
             }
+            if (!refused.empty() && random() % 3)
+                f.wire(refused, 100.0 * static_cast<double>(1 + random() % 30), ff * static_cast<double>(1 + random() % 30),
+                       f.crosstalk ? ff * static_cast<double>(1 + random() % 12) : 0, std::format("n{}", random() % gates));
             updated[0] += !w.delays_full;
             updated[1] += !w.clocks_full;
             updated[2] += !w.arrivals_full;
@@ -696,21 +788,22 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                              disturbed, errors);
     for (const std::size_t n : updated)
         EXPECT_GT(n, steps / 5);
-    EXPECT_EQ(disturbed > steps / 2, GetParam());
+    EXPECT_EQ(disturbed > steps / 3, crosstalk);
 }
 
 namespace
 {
     // `chains` rows of flop, five gates, flop on one clock; y0 and y1 are the
-    // first two rows' outputs.
-    std::string rows(const std::string &name, int chains, const char *cell = "DFF_X1", const char *clock_pin = "CK")
+    // first two rows' outputs. The gates' other input is `e`, which so has a load in
+    // every row, or with `local` the row's own first net.
+    std::string rows(const std::string &name, int chains, const char *cell = "DFF_X1", const char *clock_pin = "CK", bool local = false)
     {
         std::string body = "  wire k0, k1;\n  CKBUF_X1 c0 (.A(clk), .Z(k0));\n  CKBUF_X1 c1 (.A(k0), .Z(k1));\n";
         for (int i = 0; i < chains; ++i)
         {
             body += std::format("  wire a{0}_0, a{0}_1, a{0}_2, a{0}_3, a{0}_4, a{0}_5, q{0};\n  {1} s{0} (.D(d), .{2}(k0), .Q(a{0}_0));\n", i, cell, clock_pin);
             for (int l = 0; l < 5; ++l)
-                body += std::format("  NAND2_X1 g{0}_{1} (.A(a{0}_{1}), .B(e), .Z(a{0}_{2}));\n", i, l, l + 1);
+                body += std::format("  NAND2_X1 g{0}_{1} (.A(a{0}_{1}), .B({3}), .Z(a{0}_{2}));\n", i, l, l + 1, local ? std::format("a{}_0", i) : "e");
             body += std::format("  {1} e{0} (.D(a{0}_5), .{2}(k1), .Q(q{0}));\n", i, cell, clock_pin);
         }
         return "module " + name + " (clk, d, e, y0, y1);\n  input clk, d, e;\n  output y0, y1;\n" + body +
@@ -1555,13 +1648,14 @@ TEST(Incremental, CrosstalkByThreads)
 }
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
-TEST(Incremental, BenchEditToSlack)
+static void bench_edits(bool local)
 {
     if (!std::getenv("STA_BENCH"))
         GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
     const char *size = std::getenv("STA_BENCH_ROWS");
     const int n = size ? std::atoi(size) : 10000;
-    Edited f("bench_rows", rows("bench_rows", n), sizes());
+    const std::string name = local ? "bench_rows" : "bench_huge_net";
+    Edited f(name, rows(name, n, "DFF_X1", "CK", local), sizes());
     constrain_rows(f, 2);
     const auto time = [&](sta::Engine &engine)
     {
@@ -1615,6 +1709,12 @@ TEST(Incremental, BenchEditToSlack)
           });
     bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
 }
+
+// Every net of a few loads but the clock's.
+TEST(Incremental, BenchEditToSlack) { bench_edits(true); }
+
+// Nearly every edit is next to a net with loads in every row, which are added up again.
+TEST(Incremental, BenchEditToSlackHugeNet) { bench_edits(false); }
 
 // What crosstalk costs: every net of a row next to the same one of the row before.
 TEST(Incremental, BenchCrosstalk)
