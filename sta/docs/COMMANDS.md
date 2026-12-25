@@ -757,16 +757,37 @@ sta_paths [-help]
     [-from list | -rise_from list | -fall_from list]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
-    [-check setup|hold|both] [-in_group list] [-scenarios list]
+    [-check {setup hold pulse_width period skew}] [-in_group list] [-scenarios list]
     [-count n] [-per_endpoint n] [-distinct_routes]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
     [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk}]
     [-list] [-digits n] [-file name [-append]]
 ```
 
-Brings timing up to date and prints the worst paths of the active scenarios, worst first. By
-default that is the one worst setup path over all of them. Returns nothing. Where `sta_update_timing`
+Brings timing up to date and prints the worst paths and clock checks of the active scenarios. By
+default that is the worst of every kind of timing check over all of them, so that none can be
+missed. Returns nothing. Where `sta_update_timing`
 gives an error instead of slack, so does this.
+
+**Which checks**
+
+Each kind has a list of its own, worst first, in this order:
+
+| `-check` | Kinds of check |
+|---|---|
+| `setup` | `setup` (output delays too), `recovery`, `clock gating setup`, `data setup` (`set_data_check` and libraries' non-sequential checks), `no-change setup` |
+| `hold` | `hold`, `removal`, `clock gating hold`, `data hold`, `no-change hold` |
+| `pulse_width` | `high pulse width`, `low pulse width` |
+| `period` | `minimum period` |
+| `skew` | `largest skew`, between two clock pins of a cell |
+
+Without `-check` it is all of them; `both` is `setup` and `hold`. A scenario that is off for setup or hold has
+no such paths. `-slack_below 0` gives what fails, of every kind.
+
+The last three are about a clock at a pin (`sta_clock_pulses` says how they are worked out and lists them
+shortly). They have no path from or through anything, so with those options they are left out; `-to` can
+name the pin, its cell or the clock, and their group is the clock's. A pin has one for each kind, for the clock
+where it is worst.
 
 **Which paths**
 
@@ -774,10 +795,10 @@ gives an error instead of slack, so does this.
 |---|---|
 | `-from`, `-through`, `-to` | Only paths from, through and to these. `-through` can be repeated: the path passes one object of each, in that order. |
 | `-rise_...`, `-fall_...` | The same, with that transition at the object. For a clock: launched (`-rise_from`) or captured (`-rise_to`) by that edge of it. |
-| `-check` | `setup` (with recovery; the default), `hold` (with removal) or `both`. A scenario that is off for setup or hold has no such paths. |
+| `-check` | What is checked (above). |
 | `-in_group` | Only these path groups: the capturing clock's name, or `auto_async` for recovery and removal, `auto_clock_gating` for clock gating cells. |
 | `-scenarios` | Only these active scenarios. |
-| `-count` | The most paths in each list (below); by default there is one list. Default: `-per_endpoint`. |
+| `-count` | The most paths in each list: one for each kind of check, and more with `-split_by`. Default: `-per_endpoint`. |
 | `-per_endpoint` | The most paths to each endpoint in a list. Default 1. |
 | `-distinct_routes` | Of paths over the same pins with other transitions, only the worst. |
 | `-slack_below`, `-slack_above` | Only paths with slack below or above this. |
@@ -791,18 +812,18 @@ launched through it, as in the timing exceptions; they are still shown from the 
 an output port, or the capturing clock. A hierarchical cell there means the cells in it. An
 object that doesn't exist is an error (`STA-RPT-003`), not an empty report.
 
-The paths are one list over all the active scenarios and path groups, ordered by slack, and each
+The paths of a kind are one list over all the active scenarios and path groups, ordered by slack, and each
 says which scenario and group it is from. `-split_by` makes lists of their own. `-count` and
 `-per_endpoint` count in each list:
 
-| | `-count N` gives |
+| | `-count N` gives, for each kind of check |
 |---|---|
 | (neither) | the N worst paths of all |
 | `-split_by group` | N per path group, over all scenarios; groups of the same name are one |
 | `-split_by scenario` | N per scenario, over all its path groups |
 | `-split_by {group scenario}` | N per path group in each scenario |
 
-Setup and hold paths (`-check both`) are always lists of their own. With `-split_by scenario`, a
+With `-split_by scenario`, a
 scenario with no paths to show says so.
 
 **What a path looks like**
@@ -860,7 +881,7 @@ Slack
 ====================================================================
 ```
 
-This one is from `sta_paths -in_group mine -with_clocks`. Paths are numbered from 0 through the
+This one is from `sta_paths -check setup -in_group mine -with_clocks`. Paths are numbered from 0 through the
 whole report.
 
 - **The first block** says what the path is. `Clocks` are the launching and the capturing clock's
@@ -910,10 +931,28 @@ mode's `set_units` where that chose other than ns and pF, else in the session's
 (`set_user_units`). With several modes, the first scenario's decides. The report's second line names them.
 `sta_update_timing` uses the same units for each scenario's slack.
 
+**A clock's pulse, period or skew** has the same blocks, without a data path:
+
+```
+SAMPLE
+```
+
+`Start` and `End` are the pin or, for a skew, the two pins. `Clocks` are the clock's edges at its source, and
+`Properties` has the transitions they become at the pins. With `-with_clocks` the start clock path is that of
+the edge that starts the pulse, late, and the end one that of the edge that ends it, early; for a skew the first is
+early and the second late. A period is the same everywhere, so it has no clock paths. The slack's lines are
+the time between the edges at the source, `clock latency` (the arrival at the end less the one at the start),
+the credit, `clock jitter`, and the minimum, or first the largest skew, with what set it.
+
+**Several kinds** in one report have a table before the paths: each kind's worst slack, whether that passes,
+and its path's number. `Not checked` counts the clock pins with a minimum or a largest skew that can't be
+compared: see `sta_clock_pulses`.
+
 Unconstrained paths aren't shown yet.
 
 ```tcl
 sta_paths
+sta_paths -slack_below 0 -count 20 -list
 sta_paths -check hold -count 10 -slack_below 0
 sta_paths -from [get_ports in*] -to u_core/r1 -with_clocks -split_nets -columns load
 sta_paths -list -count 100 -file worst.rpt

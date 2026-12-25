@@ -18,6 +18,8 @@ prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
 - Units: `model::shown_unit(quantity, mode, view.user_units())`, for limits the user gives too.
 - Amounts add up (`ReportPaths.AmountsAddUp`): in `sta_paths` each `Total` is the one before plus
   the row's delays, and the lines under `Slack` give the slack. What changes the slack needs a line there.
+- `sta_paths` reports every kind of timing check when no `-check` is given, each in its own list, so that
+  nobody can miss one: a new kind goes into `kind_names` in `paths.cpp` and into the test `EveryKindOfCheck`.
 - Reference reports are `tests/data/paths/*.rpt`, from the list in `report_paths_test.cpp`. After a
   change, write them with the disabled test `WriteReferenceReports` and read the diff.
 - `src/report/version.hpp` has STA's version for a report's first lines; a test compares it with

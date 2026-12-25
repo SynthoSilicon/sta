@@ -47,8 +47,7 @@ namespace sta::search
                 std::vector<TimingPath> out;
                 if (query_.max_paths == 0 || query_.nworst == 0)
                     return out;
-                // (setup first, group) -> its endpoints.
-                std::map<std::pair<int, int>, std::vector<Endpoint>> lists;
+                Lists lists;
                 VertexId last = graph::none;
                 for (const EndpointSlack &e : slacks_.endpoints())
                     if (e.endpoint != last)
@@ -62,6 +61,24 @@ namespace sta::search
                                      std::format("paths are missing: the search gave up on {} endpoint(s) (first {}) after skipping {} paths there that the "
                                                  "query leaves out (-distinct_routes, -slack_above); narrow it with -from, -through or -to",
                                                  gave_up, graph_.netlist().pin_name(graph_.vertices()[example].pin), query_.skip_limit));
+                return out;
+            }
+
+            PulseWays pulse(const PulseCheck &c) const
+            {
+                PulseWays out;
+                // A pulse is shortest, and a skew longest, with its ends apart like this.
+                const int start_mm = c.kind == PulseKind::skew ? early : late, end_mm = 1 - start_mm;
+                if (c.start.point >= 0)
+                {
+                    out.start = clock_way(c.clock, c.start.point, start_mm, c.start.edge, c.start.rf, c.opens);
+                    out.start_origin = origin(c.clock, out.start, start_mm, c.start.edge);
+                }
+                if (c.end.point >= 0)
+                {
+                    out.end = clock_way(c.clock, c.end.point, end_mm, c.end.edge, c.end.rf, c.closes);
+                    out.end_origin = origin(c.clock, out.end, end_mm, c.end.edge);
+                }
                 return out;
             }
 
@@ -286,7 +303,10 @@ namespace sta::search
                 }
             }
 
-            void read_endpoint(VertexId v, std::map<std::pair<int, int>, std::vector<Endpoint>> &lists)
+            // (setup first, the check's class with by_class, group) -> its endpoints.
+            using Lists = std::map<std::tuple<int, int, int>, std::vector<Endpoint>>;
+
+            void read_endpoint(VertexId v, Lists &lists)
             {
                 slacks_.for_each_check(v,
                                        [&](const Check &check)
@@ -299,7 +319,7 @@ namespace sta::search
                                            root.arrival = arrival({v, check.launch, check.mm, check.rf, through_});
                                            if (!is_set(root.arrival))
                                                return;
-                                           std::vector<Endpoint> &list = lists[{check.mm == late ? 0 : 1, check.group}];
+                                           std::vector<Endpoint> &list = lists[{check.mm == late ? 0 : 1, query_.by_class ? static_cast<int>(check_class(graph_, check)) : 0, check.group}];
                                            if (list.empty() || list.back().vertex != v)
                                                list.emplace_back().vertex = v;
                                            // Of a cell's checks of one kind (one per
@@ -655,6 +675,42 @@ namespace sta::search
                 return out;
             }
         };
+    }
+
+    CheckClass check_class(const graph::TimingGraph &graph, const Check &check)
+    {
+        switch (check.kind)
+        {
+        case CheckKind::setup:
+        case CheckKind::hold:
+        {
+            // A plain gate's has no check of the library's.
+            if (check.check == graph::none)
+                return CheckClass::clock_gating;
+            const netlist::FlatNetlist &n = graph.netlist();
+            const netlist::FlatPin &pin = n.pins()[graph.vertices()[check.endpoint].pin];
+            const liberty::CompiledCell *cell = pin.is_port() ? nullptr : n.instances()[pin.instance].shape;
+            return cell && cell->is_clock_gate ? CheckClass::clock_gating : CheckClass::data;
+        }
+        case CheckKind::recovery:
+        case CheckKind::removal:
+            return CheckClass::async;
+        case CheckKind::data_setup:
+        case CheckKind::data_hold:
+            return CheckClass::data_to_data;
+        case CheckKind::nochange_setup:
+        case CheckKind::nochange_hold:
+            return CheckClass::nochange;
+        case CheckKind::output:
+            break;
+        }
+        return CheckClass::data;
+    }
+
+    PulseWays pulse_ways(const Slacks &slacks, const PulseCheck &check)
+    {
+        const PathQuery none;
+        return PathFinder(slacks, none, nullptr).pulse(check);
     }
 
     std::vector<TimingPath> find_paths(const Slacks &slacks, const PathQuery &query, util::Executor *executor, util::MessageLog *messages)
