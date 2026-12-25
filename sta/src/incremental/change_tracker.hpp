@@ -43,8 +43,8 @@ namespace sta::incremental
     bool is_netlist_class(le::ChangeKlass klass);
 
     /// @brief What sta_update_timing stores: no input of timing.
-    inline constexpr le::ChangeKlass result_classes[] = {le::ChangeKlass::StaSnapshot, le::ChangeKlass::StaSummary, le::ChangeKlass::StaTimingPath,
-                                                          le::ChangeKlass::StaTimingPoint};
+    inline constexpr le::ChangeKlass result_classes[] = {le::ChangeKlass::StaSnapshot, le::ChangeKlass::StaSummary, le::ChangeKlass::StaPath,
+                                                          le::ChangeKlass::StaPathStep};
     bool is_result_class(le::ChangeKlass klass);
     /// @brief Whether timing depends on objects of this class.
     bool is_input_class(le::ChangeKlass klass);

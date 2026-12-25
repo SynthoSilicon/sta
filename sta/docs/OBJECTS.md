@@ -2,7 +2,7 @@
 
 Every STA object is a Layout Engine database object (plan §3.5), so Layout
 Engine's generated commands work on it: `get_sta_<type>s` (name patterns, `-of`,
-`-filter`), `get_properties` (with chained paths such as `.points.pin`),
+`-filter`), `get_properties` (with chained paths such as `.steps.pin`),
 `report_properties`, and, where a class allows them, `create_sta_<type>`,
 `update_sta_<type>` and `delete_sta_<type>`. Each pull request that adds or
 changes a class or field updates its entry here.
@@ -15,7 +15,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaSpiceSetup` and its children |
-| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaTimingPath`, `StaTimingPoint` |
+| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
@@ -239,7 +239,7 @@ objects. They aren't saved, `undo` doesn't touch them, and a later update delete
 except as the option `result_retention` says. A design that no longer has an object leaves the
 reference to it empty; the names stay.
 
-`get_sta_timing_paths` gives the paths of every snapshot there is; `-of $snapshot` those of one.
+`get_sta_paths` gives the paths of every snapshot there is; `-of $snapshot` those of one.
 
 ### StaSnapshot
 
@@ -259,7 +259,7 @@ reference to it empty; the names stay.
 | `slack_below` | time, optional | `-slack_below` |
 | `distinct_routes` | bool | `-distinct_routes` |
 | `keep` | bool | Later updates don't delete it |
-| `summaries`, `paths` | child lists | Its `StaSummary` and `StaTimingPath` objects |
+| `summaries`, `paths` | child lists | Its `StaSummary` and `StaPath` objects |
 | `stale` | 0 or 1, worked out when read | Whether the netlist, constraints, scenarios, libraries, parasitics or options changed since, or another design is the one to time now. Undoing the change leaves it 1. |
 
 ### StaSummary
@@ -269,64 +269,64 @@ One for each scenario, check and path group that has endpoints: `get_sta_summari
 | Field | Type | |
 |---|---|---|
 | `snapshot`, `scenario` | StaSnapshot, StaScenario | |
-| `path_group` | string | |
+| `group` | string | |
 | `check` | `StaPathCheck` | SETUP (with recovery) or HOLD (with removal) |
-| `wns` | time | The worst slack; positive when every endpoint passes |
-| `tns` | time | The sum of the endpoints' negative slacks |
-| `violating_endpoints`, `endpoints` | int | |
+| `worst_slack` | time | The worst slack; positive when every endpoint passes |
+| `total_negative_slack` | time | The sum of the endpoints' negative slacks |
+| `failing_endpoints`, `endpoints` | int | |
 
-### StaTimingPath
+### StaPath
 
-`get_sta_timing_paths`: by scenario, setup before hold, by kind of check, by path group, the worst first.
+`get_sta_paths`: by scenario, setup before hold, by kind of check, by path group, the worst first.
 Times are after the launching edge unless the table says otherwise.
 
 | Field | Type | |
 |---|---|---|
 | `snapshot`, `scenario` | StaSnapshot, StaScenario | |
-| `path_group` | string | |
+| `group` | string | |
 | `check` | `StaPathCheck` | SETUP or HOLD |
-| `check_type` | `StaCheckType` | SETUP, HOLD, RECOVERY, REMOVAL, CLOCK_GATING_SETUP, CLOCK_GATING_HOLD, DATA_SETUP, DATA_HOLD, NOCHANGE_SETUP, NOCHANGE_HOLD, OUTPUT_SETUP, OUTPUT_HOLD |
+| `check_kind` | `StaCheckKind` | SETUP, HOLD, RECOVERY, REMOVAL, CLOCK_GATING_SETUP, CLOCK_GATING_HOLD, DATA_SETUP, DATA_HOLD, NOCHANGE_SETUP, NOCHANGE_HOLD, OUTPUT_SETUP, OUTPUT_HOLD |
 | `slack`, `arrival`, `required` | time | |
-| `startpoint`, `endpoint` | string | The pin's or port's name |
+| `start`, `end` | string | The pin's or port's name |
 | `start_pin`, `start_port`, `end_pin`, `end_port` | Pin or Port | One of each two is set |
 | `start_rf`, `end_rf` | `StaRiseFall` | |
 | `start_type` | `StaPathStart` | REGISTER, INPUT, CLOCK (used as data) or LATCH (data that came while it was open) |
-| `launch_clock`, `capture_clock` | string | Names; empty for none |
-| `launch_clock_rf`, `capture_clock_rf` | `StaRiseFall` | |
-| `launch_time` | time | The launching edge's own time |
-| `launch_latency`, `capture_latency` | time | Each clock's arrival after its edge; for a data check, when the other data arrives |
-| `capture_period` | time | |
+| `start_clock`, `end_clock` | string | Names; empty for none |
+| `start_clock_rf`, `end_clock_rf` | `StaRiseFall` | |
+| `start_clock_time` | time | The launching edge's own time |
+| `start_clock_arrival`, `end_clock_arrival` | time | Each clock's arrival after its edge; for a data check, when the other data arrives |
+| `end_clock_period` | time | |
 | `available` | time | From the launching edge to the capturing one, or what `set_max_delay` or `set_min_delay` gives |
 | `by_delay_exception`, `delay_exception`, `ignores_clock_latency` | bool, StaException, bool | That `set_max_delay` or `set_min_delay` |
-| `input_delay`, `uncertainty`, `crpr` | time | |
+| `input_delay`, `uncertainty`, `shared_clock_credit` | time | |
 | `check_value`, `check_derate`, `library_check` | time, number, bool | The library's setup or hold time with its derate, or the output delay |
 | `borrowed`, `borrowed_before` | time | How long after the latch at the end, and at the start, opened its data came |
 | `latch_opens`, `borrow_limit` | time, optional | When the latch at the end opens; its `set_max_time_borrow` |
 | `borrow_limit_cost` | time | By how much that limit makes the data required earlier |
 | `against`, `against_rf` | string, `StaRiseFall` | A data check's other pin |
-| `launch_source_latency`, `capture_source_latency`, `launch_master_latency`, `capture_master_latency` | time | Source latencies of the clocks, and of the clocks they are generated from |
-| `launch_propagated`, `capture_propagated` | bool | Whether the clock's network has its delays; else it is ideal |
-| `points` | child list | The pins from start to end |
-| `launch_clock_points`, `capture_clock_points` | child lists | The clocks' ways to the start and the end |
-| `launch_master_points`, `capture_master_points` | child lists | The ways to a generated clock's source from its master's |
+| `start_clock_source_latency`, `end_clock_source_latency`, `start_clock_master_latency`, `end_clock_master_latency` | time | Source latencies of the clocks, and of the clocks they are generated from |
+| `start_clock_propagated`, `end_clock_propagated` | bool | Whether the clock's network has its delays; else it is ideal |
+| `steps` | child list | The pins from start to end |
+| `start_clock_steps`, `end_clock_steps` | child lists | The clocks' ways to the start and the end |
+| `start_master_steps`, `end_master_steps` | child lists | The ways to a generated clock's source from its master's |
 | `stale` | 0 or 1, worked out when read | As the snapshot's |
 
-### StaTimingPoint
+### StaPathStep
 
-One pin of a path or of a clock's way, read through its path: `get_properties $path .points.name`.
+One pin of a path or of a clock's way, read through its path: `get_properties $path .steps.name`.
 
 | Field | Type | |
 |---|---|---|
-| `path`, `launch_clock_of`, `capture_clock_of`, `launch_master_of`, `capture_master_of` | StaTimingPath | The one set says which of the path's lists it is in |
+| `path`, `start_clock_of`, `end_clock_of`, `start_master_of`, `end_master_of` | StaPath | The one set says which of the path's lists it is in |
 | `name`, `pin`, `port` | string, Pin, Port | |
 | `net_name`, `net` | string, Net | The net it is on |
 | `cell` | string | The library cell; empty for a port |
 | `rf` | `StaRiseFall` | |
 | `arrival` | time | After the launching edge |
-| `incr`, `derate` | time, number | The delay from the point before, with its derate in it |
+| `delay`, `derate` | time, number | The delay from the point before, with its derate in it |
 | `through_cell` | bool | Whether that is a cell's delay; else a net's |
-| `crosstalk`, `ideal_latency` | time | The parts of `incr` that are crosstalk, and an ideal clock network's latency |
-| `parasitics` | bool | Whether `incr` is over a net with parasitics |
+| `crosstalk`, `ideal_latency` | time | The parts of `delay` that are crosstalk, and an ideal clock network's latency |
+| `parasitics` | bool | Whether `delay` is over a net with parasitics |
 | `slew` | time | Between the thresholds of `transition_lower_pct` and `transition_upper_pct` |
 | `capacitance` | capacitance, optional | What it drives, wire and pins |
 | `fanout` | int | How many pins the net it drives goes to |

@@ -442,7 +442,7 @@ proc sta_update_timing {args} {
 }
 register_command_help sta_update_timing \
     "sta_update_timing \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\]" \
-    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_timing_paths) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows paths. Docs: COMMANDS.md." \
+    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_paths) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows paths. Docs: COMMANDS.md." \
     {
         {-full {type flag required 0 description {Link and time everything again, whatever changed}}}
         {-no_paths {type flag required 0 description {Store no paths, only each path group's slack}}}
@@ -544,7 +544,7 @@ register_command_help sta_paths \
         {-split_nets {type flag required 0 description {A row for each net, apart from the cells}}}
         {-columns {type str required 0 description {More columns: any of slew, load, derate (which splits the nets too) and crosstalk}}}
         {-list {type flag required 0 description {One line per path}}}
-        {-stored {type str required 0 description {Print these paths of a snapshot ([get_sta_timing_paths]) as they were stored, instead of looking for paths}}}
+        {-stored {type str required 0 description {Print these paths of a snapshot ([get_sta_paths]) as they were stored, instead of looking for paths}}}
         {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}

@@ -817,7 +817,7 @@ def _result_enums():
             ("HOLD", "The earliest arrivals against hold, removal and minimum delays"),
             ("BOTH", "Both"),
         ], persistent=False),
-        enum("StaCheckType", "What a timing path is checked for at its end", [
+        enum("StaCheckKind", "What a timing path is checked for at its end", [
             ("SETUP", "A register's or latch's setup time"),
             ("HOLD", "A register's or latch's hold time"),
             ("RECOVERY", "An asynchronous set or reset that ends before the clock"),
@@ -878,7 +878,7 @@ def _result_classes():
         flag("distinct_routes", "Of paths over the same pins, it has only the worst"),
         flag("keep", "Not deleted by later updates, whatever the option result_retention says"),
         _children("summaries", "StaSummary", "The slack of each scenario, check and path group"),
-        _children("paths", "StaTimingPath", "Its paths: by scenario, setup before hold, by path group, the worst first"),
+        _children("paths", "StaPath", "Its paths: by scenario, setup before hold, by path group, the worst first"),
     ], tcl_update=True)
     for field in snapshot.fields:
         if field.name != "keep" and not field.is_child:
@@ -887,17 +887,17 @@ def _result_classes():
     summary = result_class("StaSummary", "The slack in one path group of a scenario, for setup or for hold", [
         Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="summaries"),
         scenario,
-        text("path_group", "clk", "The path group"),
+        text("group", "clk", "The path group"),
         check("SETUP or HOLD"),
-        time("wns", "The worst slack, positive when every endpoint passes"),
-        time("tns", "The sum of the endpoints' negative slacks"),
-        number("violating_endpoints", "How many endpoints have negative slack"),
+        time("worst_slack", "The worst slack, positive when every endpoint passes"),
+        time("total_negative_slack", "The sum of the endpoints' negative slacks"),
+        number("failing_endpoints", "How many endpoints have negative slack"),
         number("endpoints", "How many endpoints the group has"),
     ], tcl_plural="sta_summaries")
 
     def end(name, what):
         return [
-            text(f"{name}point", "u1/r1/CK", f"The name of the pin or port where it {what}s"),
+            text(name, "u1/r1/CK", f"The name of the pin or port where it {what}s"),
             ref(f"{name}_pin", "Pin", f"The pin where it {what}s", occurrence=True),
             ref(f"{name}_port", "Port", f"The port where it {what}s"),
             rf(f"{name}_rf", f"The transition where it {what}s"),
@@ -911,36 +911,36 @@ def _result_classes():
 
     def origin(name, what):
         return [
-            time(f"{name}_source_latency", f"The {what} clock's source latency"),
-            flag(f"{name}_propagated", f"Whether delays count in the {what} clock's network; else it is ideal"),
-            time(f"{name}_master_latency", f"The source latency of the clock that the {what} clock is generated from"),
+            time(f"{name}_clock_source_latency", f"The {what} clock's source latency"),
+            flag(f"{name}_clock_propagated", f"Whether delays count in the {what} clock's network; else it is ideal"),
+            time(f"{name}_clock_master_latency", f"The source latency of the clock that the {what} clock is generated from"),
         ]
 
-    path = result_class("StaTimingPath", "One path of a snapshot and its slack", [
+    path = result_class("StaPath", "One path of a snapshot and its slack", [
         Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="paths"),
         scenario,
-        text("path_group", "clk", "Its path group"),
+        text("group", "clk", "Its path group"),
         check("SETUP or HOLD"),
-        Field(name="check_type", description="What it is checked for", type="StaCheckType", example="RECOVERY"),
+        Field(name="check_kind", description="What it is checked for", type="StaCheckKind", example="RECOVERY"),
         time("slack", "Its slack"),
         time("arrival", "When data arrives at its end, after the launching edge"),
         time("required", "When it has to be there: the latest for setup, the earliest for hold; after the launching edge"),
         *end("start", "start"),
         Field(name="start_type", description="How it starts", type="StaPathStart", example="INPUT"),
         *end("end", "end"),
-        *clock("launch", "launching"),
-        time("launch_time", "The launching edge's time"),
-        time("launch_latency", "The launching clock's arrival at the start, after its edge"),
-        *clock("capture", "capturing"),
-        time("capture_period", "The capturing clock's period"),
-        time("capture_latency", "The capturing clock's arrival at the end, after its edge; of a data check, when the other data arrives"),
+        *clock("start", "launching"),
+        time("start_clock_time", "The launching edge's time"),
+        time("start_clock_arrival", "The launching clock's arrival at the start, after its edge"),
+        *clock("end", "capturing"),
+        time("end_clock_period", "The capturing clock's period"),
+        time("end_clock_arrival", "The capturing clock's arrival at the end, after its edge; of a data check, when the other data arrives"),
         time("available", "The time from the launching edge to the capturing one, or what set_max_delay or set_min_delay gives"),
         flag("by_delay_exception", "Whether a set_max_delay or set_min_delay gives that time"),
         ref("delay_exception", "StaException", "That set_max_delay or set_min_delay"),
         flag("ignores_clock_latency", "Whether that has -ignore_clock_latency"),
         time("input_delay", "The set_input_delay at its start"),
         time("uncertainty", "The clock uncertainty taken from the slack"),
-        time("crpr", "The clock reconvergence pessimism given back"),
+        time("shared_clock_credit", "The clock reconvergence pessimism given back"),
         time("check_value", "The library's setup or hold time, or the set_output_delay"),
         Field(name="check_derate", description="The derate in check_value", type="double", example=1.1, default=1.0),
         flag("library_check", "Whether check_value is a library's"),
@@ -951,24 +951,24 @@ def _result_classes():
         time("borrowed_before", "How long after the latch at its start opened the data came there"),
         text("against", "u2/D", "Of a data check, the name of the pin with the other data"),
         rf("against_rf", "The other data's transition"),
-        *origin("launch", "launching"),
-        *origin("capture", "capturing"),
-        _children("points", "StaTimingPoint", "Its pins, from start to end"),
-        _children("launch_clock_points", "StaTimingPoint", "The launching clock's way to the start"),
-        _children("capture_clock_points", "StaTimingPoint", "The capturing clock's way to the end"),
-        _children("launch_master_points", "StaTimingPoint", "The way to a generated launching clock's source from its master's"),
-        _children("capture_master_points", "StaTimingPoint", "The way to a generated capturing clock's source from its master's"),
+        *origin("start", "launching"),
+        *origin("end", "capturing"),
+        _children("steps", "StaPathStep", "Its pins, from start to end"),
+        _children("start_clock_steps", "StaPathStep", "The launching clock's way to the start"),
+        _children("end_clock_steps", "StaPathStep", "The capturing clock's way to the end"),
+        _children("start_master_steps", "StaPathStep", "The way to a generated launching clock's source from its master's"),
+        _children("end_master_steps", "StaPathStep", "The way to a generated capturing clock's source from its master's"),
     ])
 
     def owner(name, children, description):
-        return Field(name=name, description=description, type="StaTimingPath", parent=children, owner=True)
+        return Field(name=name, description=description, type="StaPath", parent=children, owner=True)
 
-    point = result_class("StaTimingPoint", "One pin on a timing path, or on the way of a clock to it", [
-        owner("path", "points", "The path it is on"),
-        owner("launch_clock_of", "launch_clock_points", "The path whose launching clock's way it is on"),
-        owner("capture_clock_of", "capture_clock_points", "The path whose capturing clock's way it is on"),
-        owner("launch_master_of", "launch_master_points", "The path whose launching clock's master's way it is on"),
-        owner("capture_master_of", "capture_master_points", "The path whose capturing clock's master's way it is on"),
+    point = result_class("StaPathStep", "One pin on a timing path, or on the way of a clock to it", [
+        owner("path", "steps", "The path it is on"),
+        owner("start_clock_of", "start_clock_steps", "The path whose launching clock's way it is on"),
+        owner("end_clock_of", "end_clock_steps", "The path whose capturing clock's way it is on"),
+        owner("start_master_of", "start_master_steps", "The path whose launching clock's master's way it is on"),
+        owner("end_master_of", "end_master_steps", "The path whose capturing clock's master's way it is on"),
         text("name", "u1/A", "The name of the pin or port"),
         ref("pin", "Pin", "The pin", occurrence=True),
         ref("port", "Port", "The port"),
@@ -977,12 +977,12 @@ def _result_classes():
         text("cell", "INV_X1", "The library cell the pin is on; empty for a port"),
         rf("rf", "The transition"),
         time("arrival", "When it arrives, after the launching edge"),
-        time("incr", "The delay from the point before, with its derate"),
+        time("delay", "The delay from the point before, with its derate"),
         flag("through_cell", "Whether that is a cell's delay; else it is a net's"),
-        Field(name="derate", description="The derate in incr", type="double", example=1.1, default=1.0),
-        time("crosstalk", "The part of incr that is crosstalk"),
-        time("ideal_latency", "The part of incr that is an ideal clock network's latency"),
-        flag("parasitics", "Whether incr is over a net with parasitics"),
+        Field(name="derate", description="The derate in delay", type="double", example=1.1, default=1.0),
+        time("crosstalk", "The part of delay that is crosstalk"),
+        time("ideal_latency", "The part of delay that is an ideal clock network's latency"),
+        flag("parasitics", "Whether delay is over a net with parasitics"),
         time("slew", "The transition time there, between the thresholds of the options transition_lower_pct and transition_upper_pct"),
         Field(name="capacitance", description="What the pin drives, wire and pins (unset: it drives no net)", type="capacitance",
               example=2e-15, is_optional=True),

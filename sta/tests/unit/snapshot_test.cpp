@@ -59,17 +59,17 @@ namespace
         {
             const le::ext::ReadView view = session.read();
             std::vector<std::string> out;
-            for (const le::StaTimingPathId path : view.root().get_sta_snapshot_paths(id))
+            for (const le::StaPathId path : view.root().get_sta_snapshot_paths(id))
                 out.push_back(view.format_token(path));
             return sta::util::join_tcl_list(out);
         }
         le::StaSnapshotData data(le::StaSnapshotId id) { return *session.read().root().get_sta_snapshot(id); }
-        std::vector<le::StaTimingPathData> paths(le::StaSnapshotId id)
+        std::vector<le::StaPathData> paths(le::StaSnapshotId id)
         {
             const le::ext::ReadView view = session.read();
-            std::vector<le::StaTimingPathData> out;
-            for (const le::StaTimingPathId path : view.root().get_sta_snapshot_paths(id))
-                out.push_back(*view.root().get_sta_timing_path(path));
+            std::vector<le::StaPathData> out;
+            for (const le::StaPathId path : view.root().get_sta_snapshot_paths(id))
+                out.push_back(*view.root().get_sta_path(path));
             return out;
         }
         std::vector<std::string> names()
@@ -92,8 +92,8 @@ namespace
             std::array<std::size_t, 4> n{};
             view.root().for_each_sta_snapshot_id([&](auto) { ++n[0]; });
             view.root().for_each_sta_summary_id([&](auto) { ++n[1]; });
-            view.root().for_each_sta_timing_path_id([&](auto) { ++n[2]; });
-            view.root().for_each_sta_timing_point_id([&](auto) { ++n[3]; });
+            view.root().for_each_sta_path_id([&](auto) { ++n[2]; });
+            view.root().for_each_sta_path_step_id([&](auto) { ++n[3]; });
             return n;
         }
     };
@@ -268,14 +268,14 @@ TEST(Snapshot, HoldsWhatWasAsked)
     {
         const le::StaSummaryData &x = *root.get_sta_summary(each);
         int group = 0;
-        while (s.group_name(group) != x.path_group)
+        while (s.group_name(group) != x.group)
             ++group;
         const SlackSummary expected = s.summary(x.check == le::StaPathCheck::SETUP ? late : early, group);
         EXPECT_EQ(x.scenario, std::optional(f.scenario));
-        EXPECT_EQ(x.wns, expected.worst);
-        EXPECT_EQ(x.tns, expected.total_negative);
+        EXPECT_EQ(x.worst_slack, expected.worst);
+        EXPECT_EQ(x.total_negative_slack, expected.total_negative);
         EXPECT_EQ(x.endpoints, static_cast<int>(expected.endpoints));
-        EXPECT_EQ(x.violating_endpoints, static_cast<int>(expected.violations));
+        EXPECT_EQ(x.failing_endpoints, static_cast<int>(expected.violations));
     }
 
     // Paths: setup first, worst first, at most what was asked for.
@@ -283,26 +283,26 @@ TEST(Snapshot, HoldsWhatWasAsked)
     ASSERT_EQ(paths.size(), 6u);
     for (std::size_t i = 0; i < paths.size(); ++i)
     {
-        const le::StaTimingPathData &p = *root.get_sta_timing_path(paths[i]);
+        const le::StaPathData &p = *root.get_sta_path(paths[i]);
         EXPECT_EQ(p.check, i < 3 ? le::StaPathCheck::SETUP : le::StaPathCheck::HOLD);
         if (i % 3)
-            EXPECT_GE(p.slack, root.get_sta_timing_path(paths[i - 1])->slack);
+            EXPECT_GE(p.slack, root.get_sta_path(paths[i - 1])->slack);
         EXPECT_EQ(p.scenario, f.scenario);
-        EXPECT_EQ(p.path_group, "clk");
-        const auto points = root.get_sta_timing_path_points(paths[i]);
+        EXPECT_EQ(p.group, "clk");
+        const auto points = root.get_sta_path_steps(paths[i]);
         ASSERT_FALSE(points.empty());
-        const le::StaTimingPointData &first = *root.get_sta_timing_point(points.front()), &last = *root.get_sta_timing_point(points.back());
-        EXPECT_EQ(first.name, p.startpoint);
+        const le::StaPathStepData &first = *root.get_sta_path_step(points.front()), &last = *root.get_sta_path_step(points.back());
+        EXPECT_EQ(first.name, p.start);
         EXPECT_EQ(first.pin, p.start_pin);
         EXPECT_EQ(first.port, p.start_port);
         EXPECT_NE(first.pin.id.valid(), first.port.valid());
-        EXPECT_EQ(last.name, p.endpoint);
+        EXPECT_EQ(last.name, p.end);
         EXPECT_EQ(last.pin, p.end_pin);
         EXPECT_EQ(last.port, p.end_port);
         EXPECT_EQ(last.arrival, p.arrival);
         for (std::size_t k = 0; k < points.size(); ++k)
         {
-            const le::StaTimingPointData &x = *root.get_sta_timing_point(points[k]);
+            const le::StaPathStepData &x = *root.get_sta_path_step(points[k]);
             const auto pin = f.netlist->find_pin(x.name);
             ASSERT_NE(pin, sta::netlist::none) << x.name;
             if (x.pin.id.valid())
@@ -313,7 +313,7 @@ TEST(Snapshot, HoldsWhatWasAsked)
             EXPECT_EQ(f.netlist->net(x.net), f.netlist->pins()[pin].net);
             EXPECT_EQ(x.net_name, f.netlist->nets()[f.netlist->pins()[pin].net].name);
             if (k)
-                expect_near(root.get_sta_timing_point(points[k - 1])->arrival + x.incr, x.arrival);
+                expect_near(root.get_sta_path_step(points[k - 1])->arrival + x.delay, x.arrival);
         }
     }
 }
@@ -334,7 +334,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(d.check, le::StaPathCheck::HOLD);
     EXPECT_EQ(d.count, 5); // room for one endpoint's
     EXPECT_EQ(d.per_endpoint, 5);
-    for (const le::StaTimingPathData &p : f.paths(id))
+    for (const le::StaPathData &p : f.paths(id))
         EXPECT_EQ(p.check, le::StaPathCheck::HOLD);
     f.option("path_delay_type", "max");
     EXPECT_EQ(f.data(f.update({"-count", "1"})).check, le::StaPathCheck::SETUP);
@@ -575,7 +575,7 @@ TEST(Snapshot, StoredPathsAreChosenAlready)
     EXPECT_EQ(refused({"-stored", "sta_scenario:default"}), "STA-RPT-003");
     EXPECT_TRUE(f.report({"-stored", ""}).ends_with("\n\nNo path found.\n"));
     EXPECT_TRUE(f.report({"-stor", stored, "-list"}).starts_with("sta_paths -stor {")) << f.report({"-stor", stored, "-list"});
-    EXPECT_FALSE(f.report({"-stored", stored}).contains("sta_timing_path:"));
+    EXPECT_FALSE(f.report({"-stored", stored}).contains("sta_path:"));
 }
 
 // Each kind of check is stored, whatever the others' slacks are, and what isn't
@@ -585,11 +585,11 @@ TEST(Snapshot, EveryKindOfPath)
     Snapshots f("gates", gates);
     f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_data_check -from [get_pins v/A] -to [get_pins u/A] -setup 0.04",
            "set_data_check -from [get_pins v/A] -to [get_pins u/A] -hold 0.03", "set_min_pulse_width 0.1", "set_input_delay 0.1 -clock clk [concat [get_ports d] [get_ports e]]"});
-    using T = le::StaCheckType;
+    using T = le::StaCheckKind;
     std::vector<T> types;
     const le::StaSnapshotId id = f.update({"-check", "both", "-count", "1"});
-    for (const le::StaTimingPathData &p : f.paths(id))
-        types.push_back(p.check_type);
+    for (const le::StaPathData &p : f.paths(id))
+        types.push_back(p.check_kind);
     std::ranges::sort(types);
     std::vector<T> expected{T::SETUP, T::HOLD, T::CLOCK_GATING_SETUP, T::CLOCK_GATING_HOLD, T::DATA_SETUP, T::DATA_HOLD};
     std::ranges::sort(expected);
