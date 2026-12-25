@@ -1,0 +1,153 @@
+#pragma once
+// Glitches on one scenario's nets (plan §5.10.4, STA-123): the noise neighbours
+// make on a net that is held at a rail, at each of its receivers, against what
+// the receiver bears.
+
+#include "si/glitch.hpp"
+#include "si/holding.hpp"
+#include "si/net_reader.hpp"
+#include "util/parallel.hpp"
+
+#include <array>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace sta::si
+{
+    inline constexpr std::array noise_regions{NoiseRegion::above_low, NoiseRegion::below_high, NoiseRegion::above_high, NoiseRegion::below_low};
+
+    struct GlitchOptions
+    {
+        CrosstalkOptions neighbours;
+        /// @brief glitch_min_height: the limit where the library gives none.
+        double min_height = 0.3;
+        /// @brief The regions to work out: a bit per NoiseRegion.
+        unsigned regions = 0xf;
+    };
+
+    /// @brief Where a receiver's limit is from.
+    enum class GlitchLimit : unsigned char
+    {
+        table,  ///< its cell's noise_immunity_* tables
+        curve,  ///< its pin's hyperbolic_noise_*
+        option, ///< glitch_min_height of its supply
+    };
+
+    /// @brief One receiver's worst glitch in one region.
+    struct Glitch
+    {
+        /// @brief The net edge that ends at the receiver.
+        graph::EdgeId edge = graph::none;
+        NoiseRegion region = NoiseRegion::above_low;
+        /// @brief Volts from the rail, and how long above half of that.
+        double height = 0;
+        double width = 0;
+        /// @brief The highest one it bears at that width: infinite for none.
+        double limit = 0;
+        GlitchLimit from = GlitchLimit::option;
+
+        double slack() const { return limit - height; }
+    };
+
+    /// @brief What is behind one glitch, for a report.
+    struct GlitchDetail
+    {
+        Glitch glitch;
+        HoldingResistance holding;
+        struct Neighbour
+        {
+            netlist::Index net;
+            double farads;
+            double ramp;
+            /// @brief The height of its noise alone, and what it adds to the glitch.
+            double height, adds;
+        };
+        std::vector<Neighbour> neighbours;
+    };
+
+    /// @brief How many nets have a neighbour to get a glitch from.
+    struct CoupledNets
+    {
+        std::size_t nets = 0; ///< in the design
+        /// @brief Those with a coupling capacitance to another net of the design.
+        std::size_t coupled = 0;
+        /// @brief Those with only an estimate's, to neighbours nobody knows.
+        std::size_t estimated = 0;
+        bool operator==(const CoupledNets &) const = default;
+    };
+    /// @brief Counted at these RC corners (early's and late's): a net counts when it has one at either.
+    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::size_t nets, std::span<const std::optional<le::RcCornerId>> corners);
+
+    /// @brief Works nets' glitches out, from neighbours that are known only: an estimate's
+    /// coupling to unknown ones is capacitance to ground here. Reads what it is given, so that has to
+    /// outlive it; safe to share between threads.
+    class GlitchCalculator : public NetReader
+    {
+    public:
+        GlitchCalculator(const le::Root &root, std::shared_ptr<const search::Arrivals> arrivals, const parasitics::ParasiticCache &parasitics,
+                         const Exclusions &exclusions, const GlitchOptions &options);
+
+        struct Net
+        {
+            std::vector<Glitch> glitches; ///< those higher than 0
+            /// @brief A neighbour disturbs it, but nothing says how strongly it is held.
+            bool unheld = false;
+        };
+        Result<Net> net(netlist::Index net) const;
+        /// @brief One of net()'s glitches again, with its neighbours.
+        Result<GlitchDetail> detail(const Glitch &glitch) const;
+
+    private:
+        // What may disturb a held net by one transition, and when.
+        struct Neighbours
+        {
+            std::vector<Aggressor> aggressors;
+            std::vector<double> ramps; // 0: not known
+            std::vector<double> swings;
+            std::vector<GlitchPlacement> placements;
+            std::vector<std::uint8_t> apart;
+        };
+        struct Case;
+        Neighbours neighbours(const parasitics::NetRc &rc, int mm, int rf, double farads) const;
+        std::optional<HoldingResistance> holding(graph::VertexId driver, int mm, NoiseRegion region, double farads) const;
+        Result<Case> solve(graph::VertexId driver, int mm, NoiseRegion region, std::span<const Load> loads) const;
+        void limit(Glitch &glitch, int mm) const;
+        // The two analyses, or only early where late is the same.
+        std::span<const int> analyses() const;
+        // Whether what is read of both analyses is the same on every net.
+        bool alike() const;
+
+        GlitchOptions glitch_options_;
+        bool alike_ = false;
+    };
+
+    /// @brief A scenario's glitches, and what they were made from.
+    class Glitches
+    {
+    public:
+        static Result<std::shared_ptr<const Glitches>> run(const le::Root &root, std::shared_ptr<const search::Arrivals> arrivals,
+                                                           std::shared_ptr<const parasitics::ParasiticCache> parasitics, Exclusions exclusions,
+                                                           const GlitchOptions &options, util::Executor *executor);
+
+        /// @brief By net, then by driver, region and receiver.
+        const std::vector<Glitch> &all() const { return all_; }
+        /// @brief Nets that weren't checked: what drives them doesn't say how strongly.
+        const std::vector<netlist::Index> &unheld() const { return unheld_; }
+        Result<GlitchDetail> detail(const Glitch &glitch) const { return calculator_.detail(glitch); }
+        const search::Arrivals &arrivals() const { return *arrivals_; }
+
+    private:
+        Glitches(const le::Root &root, std::shared_ptr<const search::Arrivals> arrivals, std::shared_ptr<const parasitics::ParasiticCache> parasitics,
+                 Exclusions exclusions, const GlitchOptions &options);
+
+        std::shared_ptr<const search::Arrivals> arrivals_;
+        std::shared_ptr<const parasitics::ParasiticCache> parasitics_;
+        Exclusions exclusions_;
+        GlitchCalculator calculator_;
+        std::vector<Glitch> all_;
+        std::vector<netlist::Index> unheld_;
+    };
+}

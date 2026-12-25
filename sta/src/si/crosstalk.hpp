@@ -4,12 +4,8 @@
 // to its delays, from timing worked out before.
 
 #include "delaycalc/delay_calc.hpp"
-#include "parasitics/cache.hpp"
-#include "search/arrivals.hpp"
-#include "si/aggressors.hpp"
 #include "si/delta.hpp"
-#include "si/exclusions.hpp"
-#include "si/windows.hpp"
+#include "si/net_reader.hpp"
 #include "util/error.hpp"
 #include "util/parallel.hpp"
 
@@ -19,13 +15,6 @@
 
 namespace sta::si
 {
-    struct CrosstalkOptions
-    {
-        AggressorLimits limits;
-        WindowOptions windows;
-        bool operator==(const CrosstalkOptions &) const = default;
-    };
-
     /// @brief One neighbour in one case of a victim.
     struct CaseAggressor
     {
@@ -48,43 +37,22 @@ namespace sta::si
 
     /// @brief Works nets' crosstalk out. Reads what it is given, so that has to
     /// outlive it; safe to share between threads.
-    class CrosstalkCalculator
+    class CrosstalkCalculator : public NetReader
     {
     public:
-        /// @brief `root` is read while it is made only (the clock groups).
-        CrosstalkCalculator(const le::Root &root, std::shared_ptr<const search::Arrivals> arrivals, const parasitics::ParasiticCache &parasitics,
-                            const Exclusions &exclusions, const CrosstalkOptions &options);
+        using NetReader::NetReader;
 
         /// @brief The net edges of `net` that crosstalk changes, by edge.
         Result<std::vector<delaycalc::CrosstalkDelta>> net(netlist::Index net) const;
         /// @brief One edge's case; empty where the net has no aggressor then.
         Result<CaseDetail> detail(graph::EdgeId edge, int mm, int rf) const;
 
-        /// @brief Another set of them means other windows for every net.
-        const Windows::Pairs &clock_pairs() const { return windows_.pairs(); }
-
     private:
-        struct Load
-        {
-            graph::EdgeId edge;
-            std::uint32_t node;
-        };
         struct Case;
         bool ideal_clock(graph::VertexId driver) const;
         double driver_ohms(graph::VertexId driver, int mm, int rf) const;
-        double swing(netlist::Index net, int mm) const;
-        double sharpest(netlist::Index net, int rf) const;
         std::vector<CaseAggressor> aggressors(const parasitics::NetRc &rc, netlist::Index net, int mm, int rf, double farads, double ramp) const;
         Result<Case> solve(graph::VertexId driver, int mm, int rf, std::span<const Load> loads) const;
-        std::vector<Load> loads(graph::VertexId driver, const parasitics::NetRc &rc) const;
-
-        const parasitics::ParasiticCache &parasitics_;
-        const Exclusions &exclusions_;
-        CrosstalkOptions options_;
-        Windows windows_;
-        const delaycalc::DelayCalc &delays_;
-        const graph::TimingGraph &graph_;
-        const netlist::FlatNetlist &n_;
     };
 
     /// @brief A scenario's deltas. Immutable once made.

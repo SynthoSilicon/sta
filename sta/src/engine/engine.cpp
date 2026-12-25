@@ -6,6 +6,7 @@
 #include "sta/sta.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <span>
 
@@ -416,6 +417,45 @@ namespace sta
         };
         const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
         return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+    }
+
+    Result<si::CoupledNets> Engine::coupled_nets(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
+        const le::StaScenarioData *s = root.get_sta_scenario(scenario);
+        const le::StaCornerData *corner = s ? root.get_sta_corner(s->corner) : nullptr;
+        if (!corner)
+            return fail("STA-SCN-007", "the scenario doesn't exist or has no corner");
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        std::array<std::optional<le::RcCornerId>, 2> corners;
+        for (const bool late : {false, true})
+        {
+            auto found = model::rc_corner(root, *corner, late);
+            if (!found)
+                return std::unexpected(found.error());
+            corners[late] = *found;
+        }
+        return si::coupled_nets(**rc, (*rc)->netlist_ptr()->nets().size(), corners);
+    }
+
+    Result<std::shared_ptr<const si::Glitches>> Engine::glitches(const le::ReadView &view, le::StaScenarioId scenario, unsigned regions)
+    {
+        const le::StaScenarioData *s = view.root().get_sta_scenario(scenario);
+        if (!s)
+            return fail("STA-SCN-007", "the scenario doesn't exist");
+        const le::StaAnalysisData options = model::options(view.root());
+        auto data = arrivals(view, scenario);
+        if (!data)
+            return std::unexpected(data.error());
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        // Crosstalk's own first pass reports what is wrong with them, if it is on.
+        si::Exclusions exclusions(view.root(), scenario, (*data)->graph().netlist(), with_crosstalk(options, *s) ? nullptr : &messages_);
+        return si::Glitches::run(view.root(), std::move(*data), std::move(*rc), std::move(exclusions),
+                                 {.neighbours = crosstalk_options(options), .min_height = options.glitch_min_height, .regions = regions}, &executor_);
     }
 
     Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass)

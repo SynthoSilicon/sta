@@ -6,16 +6,12 @@
 #include "report/crosstalk.hpp"
 #include "report/delay_calculation.hpp"
 #include "report/paths.hpp"
-#include "search_fixture.hpp"
+#include "rows_fixture.hpp"
 #include "si/crosstalk.hpp"
-
-#include <le/parasitics.hpp>
 
 #include <gtest/gtest.h>
 
 #include <functional>
-#include <iterator>
-#include <sstream>
 
 using namespace sta;
 using namespace sta::test;
@@ -25,98 +21,6 @@ using sta::graph::VertexId;
 
 namespace
 {
-    // Two rows of inverters: a -> v -> ya and b -> g -> yb, with v and g
-    // coupled over some wire.
-    const char *const two_rows = "module rows (a, b, ya, yb);\n  input a, b;\n  output ya, yb;\n  wire v, g;\n"
-                                 "  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(ya));\n"
-                                 "  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\nendmodule\n";
-
-    struct Rows : Clocks
-    {
-        le::RcCornerId corner;
-        le::NetParasiticsId neighbour;
-
-        explicit Rows(bool known = true, const std::vector<std::string> &liberty_texts = {}) : Clocks("rows", two_rows, liberty_texts)
-        {
-            corner = *session.write("corner").create_rc_corner({.name = "typ"});
-            neighbour = known ? wire("g", "w1/Z", "w2/A", {}, 0) : le::NetParasiticsId{};
-            wire("v", "u1/Z", "u2/A", neighbour, 6);
-            sdc({"create_clock -name c -period 10", "set_input_transition 0.05 [get_ports {a b}]"});
-            at(1, 1);
-        }
-
-        // `coupling` and `unknown` (to nobody knows what) in fF.
-        le::NetParasiticsId wire(const char *net, const char *from, const char *to, le::NetParasiticsId other, double coupling, double ohms = 400, double unknown = 0)
-        {
-            le::ext::WriteView view = session.write("extract");
-            le::ext::ParasiticsBuilder rc;
-            const std::uint32_t x = rc.add_node(), y = rc.add_node();
-            rc.add_pin(x, netlist->pin_occurrence(netlist->find_pin(from)));
-            rc.add_pin(y, netlist->pin_occurrence(netlist->find_pin(to)));
-            rc.add_resistor(x, y, ohms);
-            rc.add_capacitor(x, 0.003 * pf);
-            rc.add_capacitor(y, 0.003 * pf);
-            if (coupling > 0)
-                rc.add_coupling(y, other, 0, coupling * 0.001 * pf);
-            if (unknown > 0)
-                rc.add_coupling(y, {}, 0, unknown * 0.001 * pf);
-            const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(net)), "mock");
-            EXPECT_TRUE(made);
-            return *made;
-        }
-
-        void option(const char *name, const char *value)
-        {
-            le::ext::WriteView view = session.write("option");
-            ASSERT_TRUE(model::set_option(view, name, value));
-        }
-        // When the two rows' inputs switch.
-        void at(double a, double b)
-        {
-            sdc({std::format("set_input_delay {} -clock c [get_ports a]", a).c_str(), std::format("set_input_delay {} -clock c [get_ports b]", b).c_str()});
-        }
-        std::shared_ptr<const Arrivals> data()
-        {
-            const le::ext::ReadView view = session.read();
-            const auto result = engine->arrivals(view, scenario);
-            EXPECT_TRUE(result) << (result ? "" : result.error().text);
-            return *result;
-        }
-        std::shared_ptr<const DelayCalc> delays() { return data()->clocks().delays_ptr(); }
-        static EdgeId edge(const DelayCalc &d, const char *to)
-        {
-            const auto &graph = d.graph();
-            return graph.in_edges(graph.vertex(graph.netlist().find_pin(to), false)).front();
-        }
-        CrosstalkDelta delta(const char *to)
-        {
-            const auto d = delays();
-            const CrosstalkDelta *found = d->crosstalk(edge(*d, to));
-            return found ? *found : CrosstalkDelta{};
-        }
-        double arrival(const char *pin, int mm, int rf)
-        {
-            const auto a = data();
-            const VertexId v = a->graph().vertex(a->graph().netlist().find_pin(pin), false);
-            const auto here = a->at(v);
-            return here.empty() ? -1 : here.front().v[mm][rf];
-        }
-    };
-
-    // The report's lines that have `what`, split at spaces.
-    std::vector<std::vector<std::string>> lines(const std::string &text, const std::string &what)
-    {
-        std::vector<std::vector<std::string>> out;
-        std::istringstream in(text);
-        for (std::string line; std::getline(in, line);)
-            if (line.find(what) != std::string::npos)
-            {
-                std::istringstream words(line);
-                out.emplace_back(std::istream_iterator<std::string>(words), std::istream_iterator<std::string>());
-            }
-        return out;
-    }
-
     bool none(const CrosstalkDelta &d)
     {
         return std::ranges::all_of(std::span(&d.delay[0][0], 4), [](double x) { return x == 0; }) &&
@@ -442,6 +346,45 @@ TEST(Crosstalk, Detail)
             EXPECT_GT(d->pulses.at(0).peak, 0.01);
             EXPECT_EQ(d->delta.delay, deltas->front().delay[mm][rf]);
             EXPECT_EQ(d->delta.slew, deltas->front().slew[mm][rf]);
+        }
+}
+
+// With RC corners of its own a neighbour's early transition can be the slower
+// one: the faster of the two counts.
+TEST(Crosstalk, NeighbourFasterInTheLateCorner)
+{
+    Rows f;
+    {
+        le::ext::WriteView view = f.session.write("corner");
+        ASSERT_TRUE(view.create_rc_corner({.name = "heavy", .capacitance_scale = 5.0}));
+        const auto corner = view.root().get_sta_scenario(f.scenario)->corner;
+        ASSERT_TRUE(view.update_sta_corner(corner, {.rc_corner_early = "heavy", .rc_corner_late = "typ"}));
+    }
+    f.corner = f.session.read().root().get_rc_corner_by_name("heavy");
+    f.wire("v", "u1/Z", "u2/A", f.wire("g", "w1/Z", "w2/A", {}, 0), 6);
+    f.option("crosstalk", "1");
+    f.option("crosstalk_passes", "1");
+    const auto quiet = [&]
+    {
+        f.option("crosstalk", "0");
+        const auto d = f.delays();
+        f.option("crosstalk", "1");
+        return d;
+    }();
+    const VertexId neighbour = quiet->graph().vertex(f.netlist->find_pin("w1/Z"), true);
+    const EdgeId e = Rows::edge(*quiet, "u2/A");
+    const le::ext::ReadView view = f.session.read();
+    const auto details = f.engine->crosstalk_details(view, f.scenario);
+    ASSERT_TRUE(details && *details);
+    for (int mm : {early, late})
+        for (int rf : {rise, fall})
+        {
+            ASSERT_GT(quiet->slew(neighbour, early, rf), quiet->slew(neighbour, late, rf));
+            const auto d = (*details)(e, mm, rf);
+            ASSERT_TRUE(d);
+            ASSERT_EQ(d->aggressors.size(), 1u);
+            // Late the neighbour goes the other way, early the same.
+            EXPECT_EQ(d->aggressors[0].ramp, quiet->slew(neighbour, late, mm == late ? 1 - rf : rf));
         }
 }
 
