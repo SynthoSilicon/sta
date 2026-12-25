@@ -6,6 +6,7 @@
 #include "sta/sta.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <span>
 
@@ -90,7 +91,54 @@ namespace sta
         return out;
     }
 
-    void Engine::note_changes(const le::ext::MutationEvent &event)
+    void Engine::note_changes(const le::ext::MutationEvent &event, const le::Root &root)
+    {
+        {
+            std::lock_guard lock(seen_mutex_);
+            if (seen_ == unseen)
+            {
+                note(event);
+                seen_ = root.change_log().end_sequence();
+                return;
+            }
+        }
+        catch_up(root);
+        // Liberty's own listener makes it compile the libraries again, even when
+        // catch_up() had them compiled already.
+        if (event.everything || std::ranges::any_of(event.changes, [](const le::ChangeLogEntry &change) { return liberty::is_library_class(change.klass); }))
+        {
+            std::lock_guard lock(netlist_mutex_);
+            netlist_everything_ = true;
+            netlist_log_.clear();
+        }
+    }
+
+    void Engine::catch_up(const le::Root &root)
+    {
+        const le::ChangeLog &log = root.change_log();
+        const std::uint64_t end = log.end_sequence();
+        if (seen_ == end)
+            return;
+        std::lock_guard lock(seen_mutex_);
+        const std::uint64_t since = seen_;
+        if (since == end)
+            return;
+        // Nothing is worked out yet that a change could make old.
+        if (since != unseen)
+        {
+            std::vector<le::ChangeLogEntry> changes;
+            const bool everything = !log.covers(since);
+            if (!everything)
+                log.for_each_since(since, [&](const le::ChangeLogEntry &change) { changes.push_back(change); });
+            const le::ext::MutationEvent event{.everything = everything, .changes = changes};
+            liberty::note_changes(liberty_, event);
+            note(event);
+        }
+        // Only now: another thread's query waits for the mutex until all is noted.
+        seen_ = end;
+    }
+
+    void Engine::note(const le::ext::MutationEvent &event)
     {
         changes_.note(event);
         {
@@ -252,6 +300,7 @@ namespace sta
 
     Result<int> Engine::crosstalk_pass(const le::ReadView &view, le::StaScenarioId scenario)
     {
+        catch_up(view.root());
         const le::StaScenarioData *s = view.root().get_sta_scenario(scenario);
         const le::StaAnalysisData options = model::options(view.root());
         int last = 0;
@@ -368,6 +417,27 @@ namespace sta
         };
         const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
         return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+    }
+
+    Result<si::CoupledNets> Engine::coupled_nets(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
+        const le::StaScenarioData *s = root.get_sta_scenario(scenario);
+        const le::StaCornerData *corner = s ? root.get_sta_corner(s->corner) : nullptr;
+        if (!corner)
+            return fail("STA-SCN-007", "the scenario doesn't exist or has no corner");
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        std::array<std::optional<le::RcCornerId>, 2> corners;
+        for (const bool late : {false, true})
+        {
+            auto found = model::rc_corner(root, *corner, late);
+            if (!found)
+                return std::unexpected(found.error());
+            corners[late] = *found;
+        }
+        return si::coupled_nets(**rc, (*rc)->netlist_ptr()->nets().size(), corners);
     }
 
     Result<std::shared_ptr<const si::Glitches>> Engine::glitches(const le::ReadView &view, le::StaScenarioId scenario, unsigned regions)
@@ -542,7 +612,11 @@ namespace sta
         return std::string("none");
     }
 
-    std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
+    std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root)
+    {
+        catch_up(root);
+        return liberty::libraries(liberty_, root);
+    }
 
     namespace
     {
@@ -560,6 +634,7 @@ namespace sta
 
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::netlist(const le::ReadView &view)
     {
+        catch_up(view.root());
         {
             std::lock_guard lock(netlist_mutex_);
             if (netlist_ && !netlist_everything_ && netlist_->options() == link_options(view))
@@ -584,6 +659,7 @@ namespace sta
 
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::link(const le::ReadView &view)
     {
+        catch_up(view.root());
         auto compiled = libraries(view.root());
         std::lock_guard lock(netlist_mutex_);
         auto linked = netlist::FlatNetlist::link(view.root(), std::move(compiled), link_options(view), &messages_);
@@ -891,6 +967,7 @@ namespace sta
 
     std::shared_ptr<const sdc::CompiledSdc> Engine::compiled_sdc(const le::ReadView &view, le::StaModeId mode)
     {
+        catch_up(view.root());
         if (!view.root().get_sta_mode(mode))
             return nullptr;
         std::shared_ptr<const netlist::FlatNetlist> linked;

@@ -22,7 +22,9 @@
 
 #include <le/extension.hpp>
 
+#include <atomic>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -42,7 +44,11 @@ namespace sta
 
         /// @brief Called by the mutation listener: records the change, never
         /// updates timing.
-        void note_changes(const le::ext::MutationEvent &event);
+        void note_changes(const le::ext::MutationEvent &event, const le::Root &root);
+        /// @brief Records what changed since the listener's last call, which comes only when a
+        /// typed command or a Transaction ends. Everything that answers from the
+        /// database calls it first. Thread-safe.
+        void catch_up(const le::Root &root);
         incremental::ChangeTracker &changes() { return changes_; }
         /// @brief The session's diagnostics (plan §4.5); thread-safe.
         util::MessageLog &messages() { return messages_; }
@@ -123,6 +129,8 @@ namespace sta
         /// @brief That for the deltas in delay_calc(view, scenario); null when the
         /// scenario has no crosstalk. To call only while `view` is there.
         Result<CrosstalkDetails> crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief How many nets have neighbours for glitches(): works no timing out.
+        Result<si::CoupledNets> coupled_nets(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief The glitches on a scenario's nets (plan §5.10.4), from
         /// arrivals(view, scenario), the last pass' with crosstalk: worked out anew by
         /// every call. `regions`: a bit per si::NoiseRegion. To use only while `view` is there.
@@ -194,6 +202,12 @@ namespace sta
         std::shared_ptr<parasitics::ParasiticCache> parasitics_;
         std::vector<le::ChangeLogEntry> parasitics_log_;
         bool parasitics_everything_ = false;
+        // How far in the database's change log the changes are recorded; `unseen`
+        // before the first.
+        static constexpr std::uint64_t unseen = std::numeric_limits<std::uint64_t>::max();
+        std::mutex seen_mutex_;
+        std::atomic<std::uint64_t> seen_ = unseen;
+        void note(const le::ext::MutationEvent &event);
         // How many times the database changed.
         std::mutex delay_mutex_;
         std::uint64_t changes_seen_ = 0;
