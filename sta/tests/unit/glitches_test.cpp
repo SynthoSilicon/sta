@@ -80,6 +80,16 @@ namespace
         }
     };
 
+    // What STA-SI-003 said since the last call.
+    std::vector<std::string> warnings(Noisy &f)
+    {
+        std::vector<std::string> out;
+        for (const std::string &line : f.engine->messages().take_output())
+            if (line.contains("STA-SI-003"))
+                out.push_back(line);
+        return out;
+    }
+
     // Two rows more than Rows, w3 and w4 driving h next to v, and a register on v.
     const char *const three_rows = "module trio (a, b, d, clk, ya, yb, yd, q);\n  input a, b, d, clk;\n  output ya, yb, yd, q;\n  wire v, g, h;\n"
                                    "  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(ya));\n  DFF_X1 r (.D(v), .CK(clk), .Q(q));\n"
@@ -304,18 +314,93 @@ TEST(Glitches, HeldNet)
     EXPECT_TRUE(f.glitches()->all().empty());
 }
 
-// An estimate's neighbours: at any time, by the net's own transition.
-TEST(Glitches, UnknownNeighbours)
+// An estimate's coupling, to neighbours nobody knows: none in the glitches, and
+// capacitance to ground on a net that has known ones too.
+TEST(Glitches, KnownNeighboursOnly)
 {
+    const auto counts = [](Noisy &f)
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto made = f.engine->coupled_nets(view, f.scenario);
+        EXPECT_TRUE(made);
+        return made.value_or(CoupledNets{});
+    };
     Noisy f(false);
+    const std::size_t nets = f.netlist->nets().size();
+    EXPECT_EQ(counts(f), (CoupledNets{.nets = nets, .coupled = 0, .estimated = 1}));
+    EXPECT_TRUE(f.glitches()->all().empty());
+    warnings(f);
+    EXPECT_EQ(f.text({"-with_passing"}), "");
+    const std::vector<std::string> said = warnings(f);
+    ASSERT_EQ(said.size(), 1u);
+    EXPECT_TRUE(said[0].contains(std::format("no net of {} has a coupling capacitance to another net (1 only an estimate's", nets))) << said[0];
+
+    // The same options as ever are refused, couplings or not.
+    EXPECT_EQ(f.report({"-types", "up"}).error().id, "STA-RPT-001");
+
+    // One known neighbour: both nets have a coupling, and the estimate's is only a load.
+    const le::NetParasiticsId g = f.wire("g", "w1/Z", "w2/A", {}, 0);
+    f.wire("v", "u1/Z", "u2/A", g, 6, 0.001, 4);
+    EXPECT_EQ(counts(f), (CoupledNets{.nets = nets, .coupled = 2, .estimated = 0}));
     const auto all = f.glitches();
-    ASSERT_EQ(all->all().size(), 4u);
-    const auto detail = all->detail(all->all()[0]);
-    ASSERT_TRUE(detail);
-    ASSERT_EQ(detail->neighbours.size(), 1u);
-    EXPECT_EQ(detail->neighbours[0].net, netlist::none);
-    EXPECT_GT(detail->neighbours[0].ramp, 0);
-    EXPECT_NE(f.text({"-with_passing"}).find("(unknown)"), std::string::npos);
+    bool seen = false;
+    for (const Glitch &one : all->all())
+        if (Noisy::receiver(*all, one) == "u2/A")
+        {
+            const auto detail = all->detail(one);
+            ASSERT_TRUE(detail);
+            ASSERT_EQ(detail->neighbours.size(), 1u);
+            EXPECT_EQ(detail->neighbours[0].net, f.netlist->find_net("g"));
+            const LumpedPulse expected = lumped_pulse(detail->holding.ohms, 0.006 * pf, 0.010 * pf + inv_cap, detail->neighbours[0].ramp);
+            EXPECT_NEAR(one.height, 0.9 * expected.peak, 0.9 * expected.peak * 0.01);
+            seen = true;
+        }
+    EXPECT_TRUE(seen);
+    EXPECT_TRUE(f.text({}).contains(std::format("\nNets with coupling capacitances: 2 of {}\n\n", nets))) << f.text({});
+    // A net with only an estimate's beside them.
+    f.wire("a", "a", "u1/A", {}, 6);
+    EXPECT_EQ(counts(f), (CoupledNets{.nets = nets, .coupled = 2, .estimated = 1}));
+    EXPECT_TRUE(f.text({}).contains(std::format("Nets with coupling capacitances: 2 of {} (1 more only an estimate's, not used)\n", nets)));
+    // Scaled to nothing at the RC corner.
+    ASSERT_TRUE(f.session.write("scale").update_rc_corner(f.corner, {.coupling_scale = 0}));
+    EXPECT_EQ(counts(f).coupled, 0u);
+    EXPECT_EQ(f.text({}), "");
+}
+
+// Scenarios whose RC corners differ: one without couplings is left out, with a warning.
+TEST(Glitches, CouplingsPerScenario)
+{
+    Noisy f;
+    const std::size_t nets = f.netlist->nets().size();
+    {
+        le::ext::WriteView view = f.session.write("second");
+        const le::StaScenarioData first = *view.root().get_sta_scenario(f.scenario);
+        const auto more = view.create_rc_corner({.name = "more"});
+        ASSERT_TRUE(more);
+        ASSERT_TRUE(view.update_sta_corner(first.corner, {.rc_corner = "typ"}));
+        le::StaCornerData corner = *view.root().get_sta_corner(first.corner);
+        corner.name = "other";
+        corner.rc_corner = "more";
+        const auto made = view.create_sta_corner(corner);
+        ASSERT_TRUE(made);
+        const auto scenario = view.create_sta_scenario({.name = "second", .mode = first.mode, .corner = *made, .active = true});
+        ASSERT_TRUE(scenario);
+        f.corner = *more;
+    }
+    warnings(f);
+    const std::string one = f.text({"-with_passing"});
+    EXPECT_TRUE(one.contains(std::format("Nets with coupling capacitances: 2 of {}\n", nets))) << one;
+    EXPECT_TRUE(one.contains("u2/A"));
+    EXPECT_FALSE(one.contains("second"));
+    const std::vector<std::string> said = warnings(f);
+    ASSERT_EQ(said.size(), 1u);
+    EXPECT_TRUE(said[0].contains("scenario second: no net")) << said[0];
+    // Every net coupled in the second: two counts.
+    const le::NetParasiticsId g = f.wire("g", "w1/Z", "w2/A", {}, 0);
+    const le::NetParasiticsId a = f.wire("a", "a", "u1/A", g, 5);
+    f.wire("v", "u1/Z", "u2/A", a, 6);
+    const std::string both = f.text({"-with_passing"});
+    EXPECT_TRUE(both.contains(std::format("Nets with coupling capacitances: 2 of {0} in default; 3 of {0} in second\n", nets))) << both;
 }
 
 // Early and late analysis see other loads: the worse counts.
@@ -445,7 +530,7 @@ TEST(Glitches, FollowsEachDependency)
                 ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
             });
     follows("glitch_min_height", option("glitch_min_height", "0.2"));
-    follows("crosstalk_min_share", option("crosstalk_min_share", "0.2"));
+    follows("crosstalk_min_share", option("crosstalk_min_share", "0.6"));
     // What the receiver drives is in its tables' limits.
     f.swap("u2", "INV_N1");
     const std::vector<double> loaded = see();

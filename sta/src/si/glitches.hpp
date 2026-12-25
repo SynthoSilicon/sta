@@ -9,7 +9,9 @@
 #include "util/parallel.hpp"
 
 #include <array>
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -57,7 +59,7 @@ namespace sta::si
         HoldingResistance holding;
         struct Neighbour
         {
-            netlist::Index net; ///< `netlist::none`: those an RC estimate doesn't know
+            netlist::Index net;
             double farads;
             double ramp;
             /// @brief The height of its noise alone, and what it adds to the glitch.
@@ -66,7 +68,21 @@ namespace sta::si
         std::vector<Neighbour> neighbours;
     };
 
-    /// @brief Works nets' glitches out. Reads what it is given, so that has to
+    /// @brief How many nets have a neighbour to get a glitch from.
+    struct CoupledNets
+    {
+        std::size_t nets = 0; ///< in the design
+        /// @brief Those with a coupling capacitance to another net of the design.
+        std::size_t coupled = 0;
+        /// @brief Those with only an estimate's, to neighbours nobody knows.
+        std::size_t estimated = 0;
+        bool operator==(const CoupledNets &) const = default;
+    };
+    /// @brief Counted at these RC corners (early's and late's): a net counts when it has one at either.
+    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::size_t nets, std::span<const std::optional<le::RcCornerId>> corners);
+
+    /// @brief Works nets' glitches out, from neighbours that are known only: an estimate's
+    /// coupling to unknown ones is capacitance to ground here. Reads what it is given, so that has to
     /// outlive it; safe to share between threads.
     class GlitchCalculator : public NetReader
     {

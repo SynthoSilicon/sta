@@ -2,6 +2,16 @@ sta_paths -list -count 10 -check both -split_by group
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
 
+Summary
+================================
+Worst slack  Status  Path  Check
+================================
+0.493        pass     0    setup
+0.763        pass     4    recovery
+0.103        pass     6    hold
+0.073        pass    10    removal
+================================
+
 Setup paths in group clk
 ==========================================
 Path  Slack  Check  Group  Start       End
@@ -12,7 +22,7 @@ Path  Slack  Check  Group  Start       End
 3     0.754  setup  clk    a fall      r1/D fall
 ==========================================
 
-Setup paths in group auto_async
+Recovery paths in group auto_async
 ==================================================
 Path  Slack  Check     Group       Start       End
 ==================================================
@@ -30,7 +40,7 @@ Path  Slack  Check  Group  Start       End
 9     0.413  hold   clk    r3/CK rise  out fall
 ==========================================
 
-Hold paths in group auto_async
+Removal paths in group auto_async
 =================================================
 Path  Slack  Check    Group       Start       End
 =================================================

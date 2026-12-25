@@ -1,6 +1,14 @@
-sta_paths -with_clocks -columns {slew load derate} -digits 5 -split_by group
+sta_paths -check setup -with_clocks -columns {slew load derate} -digits 5 -split_by group
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
+
+Summary
+================================
+Worst slack  Status  Path  Check
+================================
+0.45051      pass    0     setup
+0.77844      pass    1     recovery
+================================
 
 Path 0
 ======================================================================================================

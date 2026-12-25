@@ -1,6 +1,14 @@
-sta_paths
+sta_paths -check setup
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
+
+Summary
+================================
+Worst slack  Status  Path  Check
+================================
+0.493        pass    0     setup
+0.763        pass    1     recovery
+================================
 
 Path 0
 ====================================================================
@@ -30,5 +38,36 @@ Slack
   -0.020   clock uncertainty
   -0.300   output delay
    0.493   slack
+====================================================================
+
+Path 1
+====================================================================
+Start:    rst_n
+End:      r1/RN
+Clocks:   clk rise to clk rise
+Check:    recovery
+Slack:    0.763 ns
+Scenario: default
+Group:    auto_async
+Status:   pass
+====================================================================
+
+Data path
+====================================================================
+Cell    Wire    Fanout  Total   Properties            Reference  Pin
+====================================================================
+                2       0.000   fall                             rst_n
+        0.000           0.000   fall                  DFFR_X1    r1/RN
+====================================================================
+
+Slack
+====================================================================
+   1.000   one period of clk
+   0.000   data path
+  -0.200   input delay
+   0.030   clock skew: 0.080 at end, 0.050 at start
+  -0.020   clock uncertainty
+  -0.047   recovery time of end
+   0.763   slack
 ====================================================================
 

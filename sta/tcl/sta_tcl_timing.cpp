@@ -12,6 +12,7 @@
 #include "report/limits.hpp"
 #include "report/paths.hpp"
 #include "report/pulses.hpp"
+#include "results/snapshot.hpp"
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
 
@@ -39,57 +40,20 @@ namespace
         }
         return {};
     }
-
-    // "setup: worst slack 0.123, total negative 0, 0 of 12 endpoints violated"
-    std::string line(const sta::search::Slacks &slacks, bool on, int mm, double unit)
-    {
-        const std::string_view name = mm == sta::delaycalc::late ? "setup" : "hold";
-        if (!on)
-            return std::format("{} is off", name);
-        const sta::search::SlackSummary s = slacks.summary(mm);
-        if (!s.endpoints)
-            return std::format("{}: no endpoint is constrained", name);
-        return std::format("{}: worst slack {:.4f}, total negative {:.4f}, {} of {} endpoint(s) violated", name, s.worst / unit, s.total_negative / unit,
-                           s.violations, s.endpoints);
-    }
 }
 
-int sta_update_timing_cmd(int full, const char *scenarios)
+int sta_update_timing_cmd(const char *args)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
-    auto names = sta::util::split_tcl_list(scenarios);
-    if (!names)
-        return sta::tcl::error(ctx, sta::model::describe(names.error()));
+    auto words = sta::util::split_tcl_list(args);
+    if (!words)
+        return sta::tcl::error(ctx, sta::model::describe(words.error()));
     if (auto made = ensure_scenarios(ctx, "sta_update_timing"); !made)
         return sta::tcl::error(ctx, sta::model::describe(made.error()));
-    auto engine = sta::engine(ctx);
-    le::ext::ReadView view = ctx.read();
-    engine->sync_concurrency(view);
-    const auto ids = sta::model::timed_scenarios(view.root(), *names);
-    if (!ids)
-        return sta::tcl::error(ctx, sta::model::describe(ids.error()));
-    // Everything timing keeps hangs from the linked netlist.
-    if (full)
-        if (auto linked = engine->link(view); !linked)
-            return sta::tcl::error(ctx, sta::model::describe(linked.error()));
-    for (const le::StaScenarioId id : *ids)
-    {
-        const std::string &name = view.root().get_sta_scenario(id)->name;
-        auto arrivals = engine->arrivals(view, id);
-        if (!arrivals)
-            return sta::tcl::error(ctx, std::format("scenario {}: {}", name, sta::model::describe(arrivals.error())));
-        engine->messages().report("STA-SRC-018", sta::util::Severity::info,
-                                  std::format("scenario {}: {} clock(s); data arrives at {} of {} pins", name, (*arrivals)->clocks().network().clocks().size(),
-                                              (*arrivals)->reached(), (*arrivals)->graph().vertices().size()));
-        auto slacks = engine->slacks(view, id);
-        if (!slacks)
-            return sta::tcl::error(ctx, std::format("scenario {}: {}", name, sta::model::describe(slacks.error())));
-        const le::StaScenarioData &data = *view.root().get_sta_scenario(id);
-        const double unit = sta::model::shown_unit(sta::util::Quantity::time, *view.root().get_sta_mode(data.mode), view.user_units());
-        engine->messages().report("STA-SRC-025", sta::util::Severity::info,
-                                  std::format("scenario {}: {}; {}", name, line(**slacks, data.setup, sta::delaycalc::late, unit),
-                                              line(**slacks, data.hold, sta::delaycalc::early, unit)));
-    }
+    const auto snapshot = sta::results::update_timing(ctx, *sta::engine(ctx), *words);
+    if (!snapshot)
+        return sta::tcl::error(ctx, sta::model::describe(snapshot.error()));
+    sta::tcl::result(ctx, snapshot->valid() ? ctx.read().format_token(*snapshot) : std::string());
     return 0;
 }
 
@@ -102,8 +66,10 @@ namespace
         auto words = sta::util::split_tcl_list(args);
         if (!words)
             return sta::tcl::error(ctx, sta::model::describe(words.error()));
-        if (auto made = ensure_scenarios(ctx, command); !made)
-            return sta::tcl::error(ctx, sta::model::describe(made.error()));
+        // Stored paths are there already, whatever the scenarios.
+        if (&report != &sta::report::report_paths || !sta::report::stored_paths_asked(*words))
+            if (auto made = ensure_scenarios(ctx, command); !made)
+                return sta::tcl::error(ctx, sta::model::describe(made.error()));
         auto engine = sta::engine(ctx);
         sta::Result<std::string> text;
         {

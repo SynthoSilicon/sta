@@ -32,6 +32,8 @@ fails on a class made otherwise. To add a class:
 - Register create/update checks in `model::register_checks` (they guard Tcl
   and C++ alike) and tell the change tracker which kind of input changed
   (`ChangeTracker::note`, like `options_changed`).
+- A `result_class` goes in `incremental::result_classes` too (`change_tracker.hpp`): writing results
+  must not make timing out of date.
 - Document it in `docs/OBJECTS.md`.
 - A change to a saved class: until sta's first release, delete
   `schema_history/0.1.0.json`, rebuild to re-record it, and rewrite the golden

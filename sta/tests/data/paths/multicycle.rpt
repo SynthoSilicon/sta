@@ -2,6 +2,14 @@ sta_paths -to r3/D -check both
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
 
+Summary
+================================
+Worst slack  Status  Path  Check
+================================
+ 1.705       pass    0     setup
+-0.867       fail    1     hold
+================================
+
 Path 0
 ====================================================================
 Start:    r1/CK

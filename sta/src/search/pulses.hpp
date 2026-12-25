@@ -59,6 +59,15 @@ namespace sta::search
         double limit = 0;
         /// @brief Of a skew: the pin it is measured from.
         netlist::Index from = netlist::none;
+        /// @brief One end of it: the edge at the clock's source, and where it gets to
+        /// (ClockNetwork::points()) as which transition there; point -1 for a period.
+        struct End
+        {
+            int edge = delaycalc::rise;
+            int point = -1;
+            int rf = delaycalc::rise;
+        };
+        End start, end;
 
         double sign() const { return kind == PulseKind::skew ? -1 : 1; }
         double actual() const { return ideal + closes - opens + sign() * (credit - jitter); }

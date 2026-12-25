@@ -301,7 +301,8 @@ namespace sta::search
                     // Two transitions from one and the same edge don't jitter apart.
                     const Jitter &jitter = jitter_[static_cast<std::size_t>(here.clock)];
                     PulseCheck c{.kind = kind, .clock = here.clock, .ideal = ideal, .opens = arrival(late, edge, open), .closes = arrival(early, ends, close),
-                                 .jitter = ends != edge ? jitter.duty : ideal > 0 ? jitter.cycle : 0.0};
+                                 .jitter = ends != edge ? jitter.duty : ideal > 0 ? jitter.cycle : 0.0,
+                                 .start = {edge, here.point, open}, .end = {ends, here.point, close}};
                     if (!is_set(c.opens) || !is_set(c.closes))
                         continue;
                     if (crpr_)
@@ -327,7 +328,8 @@ namespace sta::search
                 for (int edge : {rise, fall})
                     if (point.reaches(edge, rise) || point.reaches(edge, fall))
                         if (const double ideal = shortest(clock, edge, edge); !worst || ideal < worst->ideal)
-                            worst = PulseCheck{.kind = PulseKind::period, .clock = here.clock, .ideal = ideal, .jitter = jitter_[static_cast<std::size_t>(here.clock)].cycle};
+                            worst = PulseCheck{.kind = PulseKind::period, .clock = here.clock, .ideal = ideal, .jitter = jitter_[static_cast<std::size_t>(here.clock)].cycle,
+                                               .start = {.edge = edge}, .end = {.edge = edge}};
                 return worst;
             }
 
@@ -397,7 +399,8 @@ namespace sta::search
                                                      .ideal = same ? 0.0 : longest(clock, from_edge),
                                                      .opens = clocks_.arrival(here.clock, from, early, from_edge, from_rf),
                                                      .closes = clocks_.arrival(here.clock, here.point, late, edge, rf),
-                                                     .jitter = same ? 0.0 : jitter.duty, .limit = limit, .from = graph_.vertices()[check.related].pin};
+                                                     .jitter = same ? 0.0 : jitter.duty, .limit = limit, .from = graph_.vertices()[check.related].pin,
+                                                     .start = {from_edge, from, from_rf}, .end = {edge, here.point, rf}};
                                         if (!is_set(s.opens) || !is_set(s.closes))
                                             continue;
                                         if (skew_crpr_)

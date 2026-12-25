@@ -47,6 +47,12 @@ namespace
             EXPECT_TRUE(text) << (text ? "" : text.error().text);
             return text ? *text : "";
         }
+        // Setup paths and what else is on the setup side.
+        std::string setup(std::vector<std::string> args)
+        {
+            args.insert(args.begin(), {"-check", "setup"});
+            return report(args);
+        }
         std::string refused(const std::vector<std::string> &args)
         {
             auto text = run_report(args);
@@ -123,42 +129,108 @@ namespace
         wire(f, *corner, "out", 1000, {"r3/Q", "out"});
     }
 
+    // A design with a check of every kind.
+    struct EveryCheck : Reports
+    {
+        static constexpr const char *library = R"(library (checked) {
+  time_unit : "1ns"; capacitive_load_unit (1, pf);
+  cell (AFF_X1) { ff (IQ, IQN) { clocked_on : "CK"; next_state : "D"; }
+    pin (CK) { direction : input; clock : true; capacitance : 0.0018; min_pulse_width_high : 0.35; min_pulse_width_low : 0.3; min_period : 0.9; }
+    pin (D) { direction : input; capacitance : 0.0015;
+      timing () { related_pin : "CK"; timing_type : setup_rising; rise_constraint (scalar) { values ("0.05"); } fall_constraint (scalar) { values ("0.06"); } }
+      timing () { related_pin : "CK"; timing_type : hold_rising; rise_constraint (scalar) { values ("0.01"); } fall_constraint (scalar) { values ("0.02"); } } }
+    pin (Q) { direction : output; function : "IQ";
+      timing () { related_pin : "CK"; timing_type : rising_edge; timing_sense : non_unate; cell_rise (scalar) { values ("0.1"); } cell_fall (scalar) { values ("0.12"); }
+        rise_transition (scalar) { values ("0.01"); } fall_transition (scalar) { values ("0.01"); } } } }
+  cell (TWO_X1) {
+    pin (C1) { direction : input; clock : true; capacitance : 0.002; }
+    pin (C2) { direction : input; clock : true; capacitance : 0.002;
+      timing () { related_pin : "C1"; timing_type : skew_rising; rise_constraint (scalar) { values ("0.08"); } } } }
+  cell (STILL_X1) {
+    pin (CK) { direction : input; clock : true; capacitance : 0.002; }
+    pin (H) { direction : input; capacitance : 0.002;
+      timing () { related_pin : "CK"; timing_type : nochange_high_high; rise_constraint (scalar) { values ("0.03"); } fall_constraint (scalar) { values ("0.05"); } } } }
+}
+)";
+        static constexpr const char *text = R"(
+module AFF_X1 (CK, D, Q);
+  input CK, D;
+  output Q;
+endmodule
+module TWO_X1 (C1, C2);
+  input C1, C2;
+endmodule
+module STILL_X1 (CK, H);
+  input CK, H;
+endmodule
+module every_check (clk, rst_n, d, hold_still, out);
+  input clk, rst_n, d, hold_still;
+  output out;
+  wire k, k1, k2, gk, a, b, n;
+  CKBUF_X1 c0 (.A(clk), .Z(k));
+  CKBUF_X1 c1 (.A(k), .Z(k1));
+  CKBUF_X1 c2 (.A(k1), .Z(k2));
+  DFFR_X1 r1 (.D(d), .CK(k), .RN(rst_n), .Q(a));
+  AFF_X1 r2 (.D(a), .CK(k), .Q(b));
+  NAND2_X1 gate (.A(k), .B(a), .Z(gk));
+  NAND2_X1 g (.A(a), .B(b), .Z(n));
+  DFF_X1 r3 (.D(n), .CK(gk), .Q(out));
+  TWO_X1 two (.C1(k), .C2(k2));
+  STILL_X1 still (.CK(k), .H(hold_still));
+endmodule
+)";
+        EveryCheck() : Reports("every_check", text, {library})
+        {
+            sdc({"create_clock -name clk -period 0.8 -waveform {0 0.36} [get_ports clk]", "set_propagated_clock clk", "set_clock_latency -source -late 0.05 clk",
+                 "set_clock_latency -source -early 0.03 clk", "set_timing_derate -late 1.05", "set_timing_derate -early 0.95", "set_clock_jitter -clock clk -cycle 0.01 -duty_cycle 0.02",
+                 "set_input_delay 0.1 -clock clk [get_ports {d rst_n hold_still}]", "set_output_delay 0.1 -clock clk [get_ports out]", "set_input_transition 0.05 [all_inputs]",
+                 "set_data_check 0.02 -from [get_pins g/A] -to [get_pins g/B]"});
+        }
+    };
+    const std::vector<std::string> every_kind{"setup", "recovery", "clock gating setup", "data setup", "no-change setup", "hold", "removal", "clock gating hold", "data hold", "no-change hold",
+                                              "high pulse width", "low pulse width", "minimum period", "largest skew"};
+
     struct Reference
     {
         const char *name;
-        bool multiclock;
+        const char *design; // reg2reg, multiclock or every_check
         std::vector<std::string> args;
         bool wires = false;
         std::vector<const char *> sdc;
     };
     const std::vector<Reference> references{
-        {"setup", false, {}},
-        {"clocks", false, {"-with_clocks", "-split_by", "group", "-check", "both"}},
-        {"master_clocks", true, {"-with_master_clocks", "-split_by", "group", "-from", "sta_clock:default/div2", "-check", "both"}},
-        {"ideal_master_clocks", true, {"-with_master_clocks", "-from", "rm", "-to", "rb"}, false, {"set_clock_latency 0.3 [all_clocks]"}},
-        {"ideal_clocks", false, {"-with_clocks", "-to", "r3/D"}, false, {"set_clock_latency 0.3 clk"}},
-        {"list", false, {"-list", "-count", "10", "-check", "both", "-split_by", "group"}},
-        {"list_all", true, {"-list", "-count", "4", "-per_endpoint", "2"}},
-        {"split_nets", false, {"-split_nets", "-to", "r3/D"}},
-        {"slew", false, {"-columns", "slew", "-to", "r3/D"}},
-        {"load", false, {"-columns", "load", "-to", "r3/D"}},
-        {"derates", false, {"-columns", "derate", "-with_clocks", "-to", "r3/D", "-check", "both"}, false, {"set_timing_derate -late -cell_delay -cell_check 1.1", "set_timing_derate -late -net_delay 1.05"}},
-        {"every_column", false, {"-with_clocks", "-columns", "slew load derate", "-digits", "5", "-split_by", "group"}, true},
-        {"async", false, {"-in_group", "auto_async", "-check", "both", "-from", "rst_n"}},
-        {"output", false, {"-to", "out", "-check", "both"}},
-        {"input", false, {"-from", "a", "-with_clocks", "-check", "both"}},
-        {"wires", false, {"-with_clocks", "-columns", "slew load"}, true},
-        {"multicycle", false, {"-to", "r3/D", "-check", "both"}, false, {"set_multicycle_path 2 -to [get_pins r3/D]"}},
-        {"max_delay", true, {"-with_clocks", "-to", "out"}, false, {"set_max_delay 0.7 -to [get_ports out]"}},
-        {"max_delay_no_latency", true, {"-with_clocks", "-to", "out"}, false, {"set_max_delay 0.7 -ignore_clock_latency -to [get_ports out]"}},
-        {"path_group", false, {"-in_group", "mine", "-with_clocks"}, false, {"group_path -name mine -to [get_pins r3/D]"}},
+        {"setup", "reg2reg", {"-check", "setup"}},
+        {"clocks", "reg2reg", {"-with_clocks", "-split_by", "group", "-check", "both"}},
+        {"master_clocks", "multiclock", {"-with_master_clocks", "-split_by", "group", "-from", "sta_clock:default/div2", "-check", "both"}},
+        {"ideal_master_clocks", "multiclock", {"-check", "setup", "-with_master_clocks", "-from", "rm", "-to", "rb"}, false, {"set_clock_latency 0.3 [all_clocks]"}},
+        {"ideal_clocks", "reg2reg", {"-check", "setup", "-with_clocks", "-to", "r3/D"}, false, {"set_clock_latency 0.3 clk"}},
+        {"list", "reg2reg", {"-list", "-count", "10", "-check", "both", "-split_by", "group"}},
+        {"list_all", "multiclock", {"-check", "setup", "-list", "-count", "4", "-per_endpoint", "2"}},
+        {"split_nets", "reg2reg", {"-check", "setup", "-split_nets", "-to", "r3/D"}},
+        {"slew", "reg2reg", {"-check", "setup", "-columns", "slew", "-to", "r3/D"}},
+        {"load", "reg2reg", {"-check", "setup", "-columns", "load", "-to", "r3/D"}},
+        {"derates", "reg2reg", {"-columns", "derate", "-with_clocks", "-to", "r3/D", "-check", "both"}, false, {"set_timing_derate -late -cell_delay -cell_check 1.1", "set_timing_derate -late -net_delay 1.05"}},
+        {"every_column", "reg2reg", {"-check", "setup", "-with_clocks", "-columns", "slew load derate", "-digits", "5", "-split_by", "group"}, true},
+        {"async", "reg2reg", {"-in_group", "auto_async", "-check", "both", "-from", "rst_n"}},
+        {"output", "reg2reg", {"-to", "out", "-check", "both"}},
+        {"input", "reg2reg", {"-from", "a", "-with_clocks", "-check", "both"}},
+        {"wires", "reg2reg", {"-check", "setup", "-with_clocks", "-columns", "slew load"}, true},
+        {"multicycle", "reg2reg", {"-to", "r3/D", "-check", "both"}, false, {"set_multicycle_path 2 -to [get_pins r3/D]"}},
+        {"max_delay", "multiclock", {"-check", "setup", "-with_clocks", "-to", "out"}, false, {"set_max_delay 0.7 -to [get_ports out]"}},
+        {"max_delay_no_latency", "multiclock", {"-check", "setup", "-with_clocks", "-to", "out"}, false, {"set_max_delay 0.7 -ignore_clock_latency -to [get_ports out]"}},
+        {"path_group", "reg2reg", {"-check", "setup", "-in_group", "mine", "-with_clocks"}, false, {"group_path -name mine -to [get_pins r3/D]"}},
+        {"every_check", "every_check", {"-with_clocks"}},
+        {"every_check_list", "every_check", {"-list", "-count", "3"}},
     };
     std::filesystem::path reference_file(const Reference &g) { return data_dir / "paths" / (std::string(g.name) + ".rpt"); }
 
     std::string make(const Reference &g)
     {
-        Reports f(g.multiclock ? "multiclock" : "reg2reg");
-        g.multiclock ? constrain_multiclock(f) : g.wires ? constrain_wires(f) : constrain_reg2reg(f);
+        const std::string design = g.design;
+        if (design == "every_check")
+            return EveryCheck().report(g.args);
+        Reports f(design);
+        design == "multiclock" ? constrain_multiclock(f) : g.wires ? constrain_wires(f) : constrain_reg2reg(f);
         if (std::string(g.name).starts_with("ideal"))
             STA_DELETE(f, propagated_clock, propagated_clocks, all_objects);
         for (const char *command : g.sdc)
@@ -206,7 +278,10 @@ namespace
                 continue;
             const std::string title = lines[i];
             i += 2;
-            if (title.starts_with("Path "))
+            if (title == "Summary")
+                for (i += 2; !rule(i); ++i)
+                    ;
+            else if (title.starts_with("Path "))
             {
                 EXPECT_EQ(title, std::format("Path {}", out.size()));
                 out.emplace_back();
@@ -479,8 +554,8 @@ TEST(ReportPaths, SlackIsTheEngines)
         for (const int mm : {early, late})
         {
             const auto paths = parse(f.report({"-check", mm == late ? "setup" : "hold", "-digits", "9"}));
-            ASSERT_EQ(paths.size(), 1u);
-            const double worst = paths[0].slack_field();
+            ASSERT_EQ(paths.size(), 2u); // and the resets
+            const double worst = std::min(paths[0].slack_field(), paths[1].slack_field());
             EXPECT_NEAR(worst * ns, slacks->summary(mm).worst, 1e-18);
             // Wire resistance changes it.
             EXPECT_GT(std::abs(worst - before[mm]), 1e-3);
@@ -495,8 +570,8 @@ TEST(ReportPaths, WireResistance)
 {
     Reports f("reg2reg");
     constrain_wires(f);
-    const auto together = parse(f.report({"-columns", "slew", "-digits", "9", "-to", "r3/D"}));
-    const auto apart = parse(f.report({"-columns", "slew", "-split_nets", "-digits", "9", "-to", "r3/D"}));
+    const auto together = parse(f.setup({"-columns", "slew", "-digits", "9", "-to", "r3/D"}));
+    const auto apart = parse(f.setup({"-columns", "slew", "-split_nets", "-digits", "9", "-to", "r3/D"}));
     ASSERT_EQ(together.size(), 1u);
     ASSERT_EQ(apart.size(), 1u);
     const Printed::Row &end = together[0].tables.at("Data path").back();
@@ -533,7 +608,7 @@ TEST(ReportPaths, Fanout)
     const auto fanouts = [&](std::vector<std::string> args, const char *table)
     {
         args.insert(args.end(), {"-with_clocks", "-from", "r1/CK", "-through", "g1/A", "-to", "r3/D"});
-        const auto paths = parse(f.report(args));
+        const auto paths = parse(f.setup(args));
         EXPECT_EQ(paths.size(), 1u);
         Fanouts out;
         for (const Printed::Row &row : paths.at(0).tables.at(table))
@@ -556,7 +631,7 @@ TEST(ReportPaths, Fanout)
         EXPECT_EQ(fanouts(args, "Data path"), (Fanouts{{"q1", "2"}, {"n1", "1"}, {"n2", "1"}}));
         EXPECT_EQ(fanouts(args, "Start clock path"), (Fanouts{{"clk", "1"}, {"ck1", "3"}}));
         // The net's row, not that of the port of the same name.
-        const auto &rows = parse(f.report([&] { auto a = args; a.insert(a.end(), {"-with_clocks", "-to", "r3/D"}); return a; }())).at(0).tables.at("End clock path");
+        const auto rows = parse(f.setup([&] { auto a = args; a.insert(a.end(), {"-with_clocks", "-to", "r3/D"}); return a; }())).at(0).tables.at("End clock path");
         EXPECT_EQ(rows.at(0).cells.at("Fanout"), "");
         EXPECT_EQ(rows.at(1).cells.at("Fanout"), "1");
     }
@@ -572,7 +647,7 @@ TEST(ReportPaths, FanoutOfPorts)
 {
     Reports f("reg2reg");
     constrain_reg2reg(f);
-    const auto driver = [&] { return parse(f.report({"-to", "out", "-columns", "load"})).at(0).tables.at("Data path").at(0); };
+    const auto driver = [&] { return parse(f.setup({"-to", "out", "-columns", "load"})).at(0).tables.at("Data path").at(0); };
     const std::string load = driver().cells.at("Load");
     EXPECT_EQ(driver().cells.at("Fanout"), "1");
     EXPECT_FALSE(load.empty());
@@ -581,7 +656,7 @@ TEST(ReportPaths, FanoutOfPorts)
         f.sdc({std::format("set_port_fanout_number {} [get_ports out]", number).c_str()});
         EXPECT_EQ(driver().cells.at("Fanout"), number);
         EXPECT_EQ(driver().cells.at("Load"), load);
-        const auto split = parse(f.report({"-to", "out", "-split_nets"})).at(0).tables.at("Data path");
+        const auto split = parse(f.setup({"-to", "out", "-split_nets"})).at(0).tables.at("Data path");
         EXPECT_EQ(split.at(0).cells.at("Fanout"), "");
         EXPECT_EQ(split.at(1).cells.at("Fanout"), number);
     }
@@ -593,9 +668,9 @@ TEST(ReportPaths, Derates)
     Reports f("reg2reg");
     constrain_wires(f);
     const std::vector<std::string> args{"-columns", "derate", "-digits", "9", "-to", "r3/D", "-from", "r1/CK", "-through", "g2/A1"};
-    const auto plain = parse(f.report(args));
+    const auto plain = parse(f.setup(args));
     f.sdc({"set_timing_derate -late -cell_delay 1.2", "set_timing_derate -late -net_delay 1.1", "set_timing_derate -late -cell_check 1.3"});
-    const auto derated = parse(f.report(args));
+    const auto derated = parse(f.setup(args));
     ASSERT_EQ(plain.size(), 1u);
     ASSERT_EQ(derated.size(), 1u);
     const auto &a = plain[0].tables.at("Data path"), &b = derated[0].tables.at("Data path");
@@ -632,7 +707,7 @@ endmodule
     f.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_propagated_clock clk"});
     for (const char *more : {"-distinct_routes", "-with_master_clocks", "-split_nets"})
     {
-        const auto paths = parse(f.report({"-with_clocks", more, "-to", "r2/D"}));
+        const auto paths = parse(f.setup({"-with_clocks", more, "-to", "r2/D"}));
         ASSERT_EQ(paths.size(), 1u);
         for (const auto &[title, own] : {std::pair{"Start clock path", "left/A -> Z"}, {"End clock path", "right/A -> Z"}})
         {
@@ -660,7 +735,7 @@ TEST(ReportPaths, IdealMasterLatency)
             std::vector<std::string> args{"-from", "sta_clock:default/d", "-through", "rm/Q", "-to", "rb", "-with_master_clocks"};
             if (std::string(more) != args.back())
                 args.push_back(more);
-            const std::string text = f.report(args);
+            const std::string text = f.setup(args);
             SCOPED_TRACE(text);
             const auto paths = parse(text);
             ASSERT_EQ(paths.size(), 1u);
@@ -687,7 +762,7 @@ TEST(ReportPaths, FromAnOutput)
     constrain_reg2reg(f);
     auto paths = [&](std::vector<std::string> args)
     {
-        const std::string text = f.report(args);
+        const std::string text = f.setup(args);
         return text.substr(std::min(text.find("Path 0"), text.size()));
     };
     const std::string from_q = paths({"-from", "r1/Q", "-to", "r3/D"});
@@ -696,11 +771,11 @@ TEST(ReportPaths, FromAnOutput)
     EXPECT_NE(paths({"-fall_from", "r1/Q", "-to", "r3/D"}).find("r1/CK -> Q"), std::string::npos);
     EXPECT_NE(paths({"-fall_from", "r1/Q", "-to", "r3/D"}), paths({"-rise_from", "r1/Q", "-to", "r3/D"}));
     // Not a pin further on, nor another register's.
-    EXPECT_NE(f.report({"-from", "g1/Z"}).find("No path found."), std::string::npos);
-    EXPECT_NE(f.report({"-from", "r3/Q", "-to", "r3/D"}).find("No path found."), std::string::npos);
+    EXPECT_NE(f.setup({"-from", "g1/Z"}).find("No path found."), std::string::npos);
+    EXPECT_NE(f.setup({"-from", "r3/Q", "-to", "r3/D"}).find("No path found."), std::string::npos);
     Reports g("latchy");
     g.sdc({"create_clock -name clk -period 4 [get_ports clk]"});
-    EXPECT_NE(g.report({"-from", "la/Q"}).find("End:      lb/"), std::string::npos);
+    EXPECT_NE(g.setup({"-from", "la/Q"}).find("End:      lb/"), std::string::npos);
 }
 
 // Time borrowed at a latch: said of the path into it, and in the amounts of the next.
@@ -717,7 +792,7 @@ endmodule
 )");
     f.sdc({"create_clock -name clk -period 4 [get_ports clk]", "set_clock_latency -source 0.25 clk",
            "set_input_delay 3 -clock clk -clock_fall [get_ports d]"});
-    const std::string into = f.report({"-to", "l/D"}), out = f.report({"-to", "r/D"});
+    const std::string into = f.setup({"-to", "l/D"}), out = f.setup({"-to", "r/D"});
     EXPECT_NE(into.find("\nBorrows:  1.000"), std::string::npos) << into;
     EXPECT_NE(into.find(" from the next path\n"), std::string::npos) << into;
     EXPECT_NE(out.find("\nStart:    l/D\n"), std::string::npos) << out;
@@ -725,7 +800,7 @@ endmodule
     EXPECT_EQ(out.find("Borrows:"), std::string::npos) << out;
     // The amounts add up, with a limit too.
     f.sdc({"set_max_time_borrow 0.5 [get_clocks clk]"});
-    const std::string limited = f.report({"-to", "l/D"});
+    const std::string limited = f.setup({"-to", "l/D"});
     EXPECT_NE(limited.find("  borrowing limit of 0.5"), std::string::npos) << limited;
     for (const std::string &text : {into, out, limited})
     {
@@ -754,8 +829,8 @@ TEST(ReportPaths, Status)
 {
     Reports f("reg2reg");
     f.sdc({"create_clock -name clk -period 0.1 [get_ports clk]"});
-    EXPECT_NE(f.report({}).find("Status:   fail\n"), std::string::npos);
-    EXPECT_NE(f.report({"-digits", "0"}).find("Status:   fail, by less than the digits shown\n"), std::string::npos);
+    EXPECT_NE(f.setup({}).find("Status:   fail\n"), std::string::npos);
+    EXPECT_NE(f.setup({"-digits", "0"}).find("Status:   fail, by less than the digits shown\n"), std::string::npos);
     EXPECT_NE(f.report({"-check", "hold"}).find("Status:   pass\n"), std::string::npos);
 }
 
@@ -770,7 +845,7 @@ TEST(ReportPaths, UnitsAndDigits)
         return paths.empty() ? Printed{} : paths[0];
     };
     const auto load = [](const Printed &p) { return p.tables.at("Data path").front().at("Load"); };
-    const std::string ns_text = f.report({"-to", "out", "-columns", "load", "-digits", "6"});
+    const std::string ns_text = f.setup({"-to", "out", "-columns", "load", "-digits", "6"});
     EXPECT_NE(ns_text.find("times in ns, loads in pF"), std::string::npos);
     const Printed in_ns = one(ns_text);
     EXPECT_TRUE(in_ns.fields.at("Slack").ends_with(" ns"));
@@ -782,26 +857,26 @@ TEST(ReportPaths, UnitsAndDigits)
         units.time = 1e-6;
         ASSERT_TRUE(view.set_user_units(units));
     }
-    const std::string us_text = f.report({"-to", "out", "-digits", "9"});
+    const std::string us_text = f.setup({"-to", "out", "-digits", "9"});
     EXPECT_NE(us_text.find("times in us, loads in pF"), std::string::npos);
     EXPECT_NEAR(one(us_text).slack_field(), in_ns.slack_field() / 1000, 2e-9);
     f.sdc({"set_units -time ps -capacitance fF"});
-    const std::string ps_text = f.report({"-to", "out", "-columns", "load"});
+    const std::string ps_text = f.setup({"-to", "out", "-columns", "load"});
     EXPECT_NE(ps_text.find("times in ps, loads in fF"), std::string::npos);
     EXPECT_TRUE(one(ps_text).fields.at("Slack").ends_with(" ps"));
     EXPECT_NEAR(one(ps_text).slack_field(), in_ns.slack_field() * 1000, 1e-3);
     EXPECT_NEAR(load(one(ps_text)), load(in_ns) * 1000, 1e-3);
     // Slack limits are in them too.
     const double ps = in_ns.slack_field() * 1000;
-    EXPECT_EQ(parse(f.report({"-to", "out", "-slack_below", std::format("{}", ps + 1)})).size(), 1u);
-    EXPECT_EQ(parse(f.report({"-to", "out", "-slack_below", std::format("{}", ps - 1)})).size(), 0u);
-    EXPECT_EQ(parse(f.report({"-to", "out", "-slack_above", std::format("{}", ps - 1)})).size(), 1u);
+    EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_below", std::format("{}", ps + 1)})).size(), 1u);
+    EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_below", std::format("{}", ps - 1)})).size(), 0u);
+    EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_above", std::format("{}", ps - 1)})).size(), 1u);
     f.option("report_significant_digits", "5");
-    EXPECT_TRUE(std::regex_match(one(f.report({})).fields.at("Slack"), std::regex(R"(-?\d+\.\d{5} ps)")));
+    EXPECT_TRUE(std::regex_match(one(f.setup({"-to", "out"})).fields.at("Slack"), std::regex(R"(-?\d+\.\d{5} ps)")));
     // Slews are between the option's thresholds: 10 to 90 % of 0.05.
     f.sdc({"set_units -time ns"});
     // (set_units back to ns: the session's units again.)
-    const Printed slews = one(f.report({"-from", "b", "-columns", "slew", "-split_nets", "-digits", "6"}));
+    const Printed slews = one(f.setup({"-from", "b", "-columns", "slew", "-split_nets", "-digits", "6"}));
     EXPECT_NEAR(slews.tables.at("Data path").front().at("Slew"), 0.00005, 1e-6);
 }
 
@@ -812,9 +887,9 @@ TEST(ReportPaths, Filters)
     auto paths = [&](std::vector<std::string> args)
     {
         args.insert(args.end(), {"-list", "-split_by", "group", "-count", "100", "-per_endpoint", "100"});
-        return listed(f.report(args)).size();
+        return listed(f.setup(args)).size();
     };
-    const auto shown = [&](const std::vector<std::string> &args) { return parse(f.report(args)).size(); };
+    const auto shown = [&](const std::vector<std::string> &args) { return parse(f.setup(args)).size(); };
     const std::size_t all = paths({});
     EXPECT_GT(all, 10u);
     // Names and tokens alike, and lists in lists.
@@ -837,13 +912,13 @@ TEST(ReportPaths, Filters)
     EXPECT_EQ(paths({"-in_group", "clk"}) + paths({"-in_group", "auto_async"}), all);
     EXPECT_LT(paths({"-distinct_routes"}), all);
     // One path, or one per group, unless asked; and an abbreviated option.
-    EXPECT_EQ(shown({}), 1u);
+    EXPECT_EQ(shown({"-to", "r3/D"}), 1u);
     EXPECT_EQ(shown({"-split_by", "group"}), 2u);
-    EXPECT_EQ(shown({"-cou", "3"}), 3u);
-    EXPECT_EQ(shown({"-count", "3", "-split_by", "group"}), 5u); // the asynchronous group has two endpoints
-    EXPECT_EQ(shown({"-per_endpoint", "2"}), 2u);
+    EXPECT_EQ(shown({"-cou", "3"}), 5u); // two endpoints have recovery checks
+    EXPECT_EQ(shown({"-count", "3", "-split_by", "group"}), 5u);
+    EXPECT_EQ(shown({"-per_endpoint", "2"}), 4u);
     EXPECT_EQ(shown({"-per_endpoint", "2", "-split_by", "group"}), 4u);
-    EXPECT_NE(f.report({"-from", "r3/CK", "-to", "r1/D"}).find("No path found."), std::string::npos);
+    EXPECT_NE(f.setup({"-from", "r3/CK", "-to", "r1/D"}).find("No path found."), std::string::npos);
 }
 
 TEST(ReportPaths, Refuses)
@@ -890,8 +965,8 @@ TEST(ReportPaths, HierarchicalCells)
     const auto &n = *f.netlist;
     ASSERT_GT(n.hier_instances().size(), 1u);
     const std::string block = n.hier_instances()[1].name;
-    EXPECT_FALSE(f.report({"-from", block}).empty());
-    EXPECT_FALSE(f.report({"-to", "instance:" + block}).empty());
+    EXPECT_FALSE(f.setup({"-from", block}).empty());
+    EXPECT_FALSE(f.setup({"-to", "instance:" + block}).empty());
     EXPECT_TRUE(f.refused({"-through", block}).starts_with("STA-RPT-003"));
     ASSERT_FALSE(n.hier_pins().empty());
     const auto &pin = n.hier_pins().front();
@@ -912,31 +987,31 @@ TEST(ReportPaths, Scenarios)
         f.mode = data.mode;
     }
     f.sdc({"create_clock -name quick -period 0.5 [get_ports clk]", "create_clock -name clk -period 0.4 -add [get_ports clk]"});
-    const std::string all = f.report({"-list", "-count", "50", "-per_endpoint", "50", "-split_by", "group"});
+    const std::string all = f.setup({"-list", "-count", "50", "-per_endpoint", "50", "-split_by", "group"});
     EXPECT_NE(all.find("\nDesign reg2reg, scenarios default, second, times in ns"), std::string::npos) << all;
     EXPECT_NE(all.find("  default  "), std::string::npos);
     EXPECT_NE(all.find("Setup paths in group quick\n"), std::string::npos);
     // The clk groups of both are one, in order.
     EXPECT_EQ(count(all, "Setup paths in group clk\n"), 1u);
-    const std::vector<double> slacks = listed(f.report({"-list", "-count", "12", "-per_endpoint", "50", "-in_group", "clk", "-digits", "6"}));
+    const std::vector<double> slacks = listed(f.setup({"-list", "-count", "12", "-per_endpoint", "50", "-in_group", "clk", "-digits", "6"}));
     EXPECT_EQ(slacks.size(), 12u);
     EXPECT_TRUE(std::ranges::is_sorted(slacks));
     // One path per endpoint over both.
-    const auto worst = parse(f.report({"-count", "50", "-in_group", "clk", "-to", "r3/D"}));
+    const auto worst = parse(f.setup({"-count", "50", "-in_group", "clk", "-to", "r3/D"}));
     ASSERT_EQ(worst.size(), 1u);
     EXPECT_EQ(worst[0].fields.at("Scenario"), "second");
     // Only one of them, by name; then its clocks are the only ones.
-    const std::string one = f.report({"-scenarios", "sta_scenario:default"});
+    const std::string one = f.setup({"-scenarios", "sta_scenario:default"});
     EXPECT_EQ(one.find("second"), std::string::npos);
     EXPECT_NE(one.find("\nDesign reg2reg, scenario default, times"), std::string::npos);
     EXPECT_TRUE(f.refused({"-scenarios", "default", "-from", "quick"}).starts_with("STA-RPT-003"));
     EXPECT_TRUE(f.refused({"-scenarios", "default", "-from", "sta_clock:fast/clk"}).starts_with("STA-RPT-003"));
     // A clock's token is of its own mode.
-    const std::string fast = f.report({"-from", "sta_clock:fast/clk", "-count", "50", "-per_endpoint", "9", "-list"});
+    const std::string fast = f.setup({"-from", "sta_clock:fast/clk", "-count", "50", "-per_endpoint", "9", "-list"});
     EXPECT_GT(count(fast, "  second  "), 0u);
     EXPECT_EQ(count(fast, "  default  "), 0u) << fast;
     // One list of all groups, each line with its own.
-    const std::string sorted = f.report({"-list", "-count", "50", "-per_endpoint", "50"});
+    const std::string sorted = f.setup({"-list", "-count", "50", "-per_endpoint", "50"});
     EXPECT_EQ(count(sorted, "Setup paths\n"), 1u);
     EXPECT_TRUE(std::regex_search(sorted, std::regex("Path +Slack +Check +Group +Scenario +Start +End\n"))) << sorted;
     EXPECT_NE(sorted.find("  quick  "), std::string::npos);
@@ -960,6 +1035,8 @@ TEST(ReportPaths, SplitByScenario)
     using Slacks = std::vector<std::pair<std::string, double>>;
     const auto slacks = [&](std::vector<std::string> args, bool list)
     {
+        if (std::ranges::find(args, "-check") == args.end())
+            args.insert(args.end(), {"-check", "setup"});
         args.insert(args.end(), {"-digits", "6"});
         Slacks out;
         if (!list)
@@ -1001,7 +1078,7 @@ TEST(ReportPaths, SplitByScenario)
             EXPECT_EQ(with({"-scenarios", "default"}, true), first);
             EXPECT_NE(with({}, false), each);
         }
-    EXPECT_NE(f.report({"-list", "-split_by", "scenario group"}).find("\nSetup paths in group clk in scenario second\n"), std::string::npos);
+    EXPECT_NE(f.setup({"-list", "-split_by", "scenario group"}).find("\nSetup paths in group clk in scenario second\n"), std::string::npos);
     // Together is one list over all scenarios and groups, worst first.
     std::set<std::string> from;
     std::vector<double> together;
@@ -1015,28 +1092,29 @@ TEST(ReportPaths, SplitByScenario)
     EXPECT_TRUE(std::ranges::is_sorted(together));
     // The limits count in each list: the worst path overall, or of each scenario.
     const auto worst = [](const Slacks &all) { return std::ranges::min(all, {}, &Slacks::value_type::second).second; };
-    const Slacks grouped = slacks({"-count", "1", "-split_by", "group"}, false), overall = slacks({"-count", "1"}, false);
+    const Slacks grouped = slacks({"-count", "1", "-split_by", "group"}, false), overall = slacks({"-count", "1", "-in_group", "clk"}, false);
     EXPECT_EQ(grouped.size(), 2u); // clk, auto_async
     ASSERT_EQ(overall.size(), 1u);
     EXPECT_EQ(overall[0].second, worst(grouped));
     EXPECT_EQ(slacks({"-count", "1", "-split_by", "scenario group"}, false).size(), 3u); // the second has no reset paths
-    const Slacks each = slacks({"-count", "1", "-split_by", "scenario"}, false);
+    const Slacks each = slacks({"-count", "1", "-in_group", "clk", "-split_by", "scenario"}, false);
     ASSERT_EQ(each.size(), 2u);
     EXPECT_EQ(worst(each), overall[0].second);
-    EXPECT_EQ(slacks({"-count", "1", "-check", "both"}, false).size(), 2u);
-    EXPECT_EQ(slacks({"-count", "7", "-per_endpoint", "7"}, false).size(), 7u);
-    // The N worst of everything, whichever group and scenario they are in.
-    const Slacks most = slacks({"-count", "400", "-per_endpoint", "400"}, false), few = slacks({"-count", "9", "-per_endpoint", "400"}, false);
-    ASSERT_GT(most.size(), 20u);
+    EXPECT_EQ(slacks({"-count", "1", "-check", "both"}, false).size(), 4u);
+    EXPECT_EQ(slacks({"-count", "7", "-per_endpoint", "7", "-to", "clk"}, false).size(), 7u + 4u); // and the resets' transitions
+    // The N worst of a kind, whichever group and scenario they are in.
+    const Slacks most = slacks({"-count", "400", "-per_endpoint", "400", "-in_group", "clk"}, false), few = slacks({"-count", "9", "-per_endpoint", "400", "-in_group", "clk"}, false);
+    ASSERT_GT(most.size(), 12u);
     EXPECT_TRUE(std::ranges::equal(few, std::span(most).first(9)));
     // A scenario with nothing to list says so, first or last.
     for (const char *clock : {"sta_clock:default/clk", "sta_clock:fast/clk"})
     {
-        const std::string one = f.report({"-split_by", "scenario", "-from", clock});
+        const std::string one = f.setup({"-split_by", "scenario", "-from", clock});
         const std::string other = clock == std::string("sta_clock:fast/clk") ? "default" : "second";
         EXPECT_NE(one.find("No path found in scenario " + other + ".\n"), std::string::npos) << one;
         EXPECT_EQ(count(one, "No path found"), 1u);
-        EXPECT_EQ(parse(one).size(), 1u);
+        // The slow scenario's worst setup and recovery, the fast one's setup: it has no reset paths.
+        EXPECT_EQ(parse(one).size(), other == "second" ? 2u : 1u);
     }
 }
 
@@ -1055,4 +1133,279 @@ TEST(ReportPaths, ScenarioAnalyses)
     EXPECT_EQ(both[0].fields.at("Check"), "setup");
     EXPECT_EQ(both[1].fields.at("Check"), "recovery");
     EXPECT_NE(f.report({"-check", "hold"}).find("No path found."), std::string::npos);
+}
+
+// With no option there is the worst of every kind, so that none is hidden by another.
+TEST(ReportPaths, EveryKindOfCheck)
+{
+    EveryCheck f;
+    const auto kinds = [&](const std::vector<std::string> &args)
+    {
+        std::vector<std::string> out;
+        for (const Printed &p : parse(f.report(args)))
+            out.push_back(p.fields.at("Check").substr(0, p.fields.at("Check").find(" against")));
+        return out;
+    };
+    EXPECT_EQ(kinds({}), every_kind);
+    EXPECT_EQ(kinds({"-check", "setup"}), (std::vector<std::string>(every_kind.begin(), every_kind.begin() + 5)));
+    EXPECT_EQ(kinds({"-check", "hold"}), (std::vector<std::string>(every_kind.begin() + 5, every_kind.begin() + 10)));
+    EXPECT_EQ(kinds({"-check", "both"}), (std::vector<std::string>(every_kind.begin(), every_kind.begin() + 10)));
+    EXPECT_EQ(kinds({"-check", "setup hold"}), kinds({"-check", "both"}));
+    EXPECT_EQ(kinds({"-check", "pulse_width"}), (std::vector<std::string>{"high pulse width", "low pulse width"}));
+    EXPECT_EQ(kinds({"-check", "skew period"}), (std::vector<std::string>{"minimum period", "largest skew"}));
+    // Each is the worst of its kind, and what is asked of a list holds in each.
+    const auto worst = parse(f.report({"-digits", "9"}));
+    std::map<std::string, std::vector<double>> each;
+    for (const Printed &p : parse(f.report({"-count", "100", "-per_endpoint", "20", "-digits", "9"})))
+        each[p.fields.at("Check")].push_back(p.slack_field());
+    ASSERT_EQ(worst.size(), 14u);
+    for (const Printed &p : worst)
+    {
+        const std::vector<double> &all = each.at(p.fields.at("Check"));
+        EXPECT_TRUE(std::ranges::is_sorted(all));
+        EXPECT_EQ(p.slack_field(), all.front()) << p.fields.at("Check");
+    }
+    // One that fails is there whatever the others' slack.
+    f.sdc({"set_max_delay 0.01 -to [get_pins r3/D]"});
+    EXPECT_EQ(kinds({}), every_kind);
+}
+
+// The clocks' own checks: amounts that add up, over the same clock paths as others'.
+TEST(ReportPaths, ClockChecksAddUp)
+{
+    EveryCheck f;
+    const auto checks = parse(f.report({"-check", "pulse_width period skew", "-with_clocks", "-count", "50", "-digits", "9"}));
+    ASSERT_EQ(checks.size(), 4u); // r2's three and the skew
+    for (const Printed &p : checks)
+    {
+        const std::string kind = p.fields.at("Check");
+        SCOPED_TRACE(kind);
+        double sum = 0;
+        for (const auto &[amount, name] : p.slack)
+            sum += name == "slack" ? 0 : amount;
+        EXPECT_NEAR(sum, p.slack.back().first, 1e-8);
+        EXPECT_EQ(p.slack.back().first, p.slack_field());
+        EXPECT_EQ(p.fields.at("Group"), "clk");
+        EXPECT_EQ(p.fields.at("End"), kind == "largest skew" ? "two/C2" : "r2/CK");
+        EXPECT_EQ(p.fields.at("Start"), kind == "largest skew" ? "two/C1" : "r2/CK");
+        EXPECT_FALSE(p.tables.contains("Data path"));
+        if (kind == "minimum period")
+        {
+            EXPECT_TRUE(p.tables.empty());
+            continue;
+        }
+        const auto latency = std::ranges::find_if(p.slack, [](const auto &l) { return l.second.starts_with("clock latency"); });
+        ASSERT_NE(latency, p.slack.end());
+        std::smatch m;
+        ASSERT_TRUE(std::regex_match(latency->second, m, std::regex(R"(clock latency: (\S+) at end, (\S+) at start)")));
+        const auto &start = p.tables.at("Start clock path"), &end = p.tables.at("End clock path");
+        EXPECT_EQ(start.back().at("Total"), std::stod(m[2]));
+        EXPECT_EQ(end.back().at("Total"), std::stod(m[1]));
+        // The edges that make it, with their transitions at the pins.
+        const std::string opens = kind == "low pulse width" ? "fall" : "rise", closes = kind == "high pulse width" ? "fall" : "rise";
+        EXPECT_EQ(p.fields.at("Clocks"), "clk " + opens + " to clk " + closes);
+        EXPECT_TRUE(start.back().cells.at("Properties").starts_with(opens));
+        EXPECT_TRUE(end.back().cells.at("Properties").starts_with(closes));
+        // Late and early the other way round for a maximum.
+        const bool skew = kind == "largest skew";
+        EXPECT_NEAR(start.front().at("Total"), skew ? 0.03 : 0.05, 1e-9);
+        EXPECT_NEAR(end.front().at("Total"), skew ? 0.05 : 0.03, 1e-9);
+    }
+    // What a minimum was set on.
+    const auto from = [&](const char *command, const char *text)
+    {
+        f.sdc({command});
+        EXPECT_NE(f.report({"-check", "pulse_width"}).find(text), std::string::npos) << f.report({"-check", "pulse_width"});
+        ASSERT_TRUE(f.session.write().undo());
+    };
+    EXPECT_NE(f.report({"-check", "pulse_width"}).find("minimum high pulse width, from the library\n"), std::string::npos);
+    EXPECT_NE(f.report({"-check", "period"}).find("minimum period, from the library\n"), std::string::npos);
+    EXPECT_NE(f.report({"-check", "skew"}).find("largest skew, from the library\n"), std::string::npos);
+    from("set_min_pulse_width -high 0.6", "minimum high pulse width, set on the design\n");
+    from("set_min_pulse_width -high 0.6 clk", "minimum high pulse width, set on clock clk\n");
+    from("set_min_pulse_width -low 0.6 [get_cells r2]", "minimum low pulse width, set on cell r2\n");
+    from("set_min_pulse_width -low 0.6 [get_pins r2/CK]", "minimum low pulse width, set on the pin\n");
+}
+
+// The clock paths behind them, whatever the clock: generated, ideal, behind a derate,
+// or a pulse generator's, where one edge at the source makes both at the pin.
+TEST(ReportPaths, ClockChecksOfOtherClocks)
+{
+    const char *const shaper = R"(
+module shaper (clk, d, q);
+  input clk, d;
+  output q;
+  wire n, k;
+  INV_X1 i (.A(clk), .Z(n));
+  XOR2_X1 x (.A(clk), .B(n), .Z(k));
+  DFF_X1 r (.D(d), .CK(k), .Q(q));
+endmodule
+)";
+    struct Case
+    {
+        const char *design, *text;
+        std::vector<const char *> sdc;
+        bool ideal = false;
+    };
+    const std::vector<Case> cases{
+        {"multiclock", "", {}},
+        {"multiclock", "", {"set_drive 1 [get_ports clk_a]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9", "set_clock_latency -source -late 0.4 div2"}},
+        {"multiclock", "", {"set_clock_latency 0.3 [all_clocks]", "set_clock_latency -source -late 0.1 clk_a"}, true},
+        {"shaper", shaper, {"create_clock -name clk -period 4 -waveform {0 1} [get_ports clk]", "set_propagated_clock clk", "set_sense -pulse rise_triggered_high_pulse [get_pins x/Z]",
+                            "set_clock_jitter -clock clk -cycle 0.05 -duty_cycle 0.03"}},
+        {"reg2reg", "", {"create_clock -name clk -period 5 -waveform {0 1 2 2.5} [get_ports clk]", "set_propagated_clock clk"}},
+    };
+    std::size_t masters = 0;
+    for (const Case &c : cases)
+    {
+        Reports f(c.design, c.text);
+        if (std::string(c.design) == "multiclock")
+        {
+            constrain_multiclock(f);
+            f.sdc({"set_case_analysis 1 [get_ports sel]"}); // the divided clock at rm
+        }
+        if (c.ideal)
+            STA_DELETE(f, propagated_clock, propagated_clocks, all_objects);
+        for (const char *command : c.sdc)
+            f.sdc({command});
+        f.sdc({"set_min_pulse_width 0.05"});
+        for (const char *with : {"-with_clocks", "-with_master_clocks"})
+        {
+            const std::string text = f.report({"-check", "pulse_width", "-count", "50", "-digits", "9", with});
+            const auto checks = parse(text);
+            ASSERT_FALSE(checks.empty()) << c.design;
+            for (const Printed &p : checks)
+            {
+                SCOPED_TRACE(std::format("{} {} {} {}", c.design, with, p.fields.at("Check"), p.fields.at("End")));
+                double sum = 0;
+                for (const auto &[amount, name] : p.slack)
+                    sum += name == "slack" ? 0 : amount;
+                EXPECT_NEAR(sum, p.slack.back().first, 1e-8);
+                for (const auto &[title, table] : p.tables)
+                {
+                    double total = table.front().at("Total");
+                    masters += table.front().cells.at("Pin") == "clk_a" && p.fields.at("Group") == "div2";
+                    for (std::size_t r = 1; r < table.size(); ++r)
+                    {
+                        total += table[r].at("Cell") + table[r].at("Wire");
+                        const std::string properties = table[r].cells.at("Properties");
+                        if (const std::size_t at = properties.find("ideal latency "); at != std::string::npos)
+                            total += std::stod(properties.substr(at + 14));
+                        EXPECT_NEAR(table[r].at("Total"), total, 5e-9 * static_cast<double>(r + 1)) << title;
+                    }
+                }
+                const auto latency = std::ranges::find_if(p.slack, [](const auto &l) { return l.second.starts_with("clock latency"); });
+                std::smatch m;
+                ASSERT_TRUE(latency != p.slack.end() && std::regex_match(latency->second, m, std::regex(R"(clock latency: (\S+) at end, (\S+) at start)")));
+                EXPECT_EQ(p.tables.at("Start clock path").back().at("Total"), std::stod(m[2]));
+                EXPECT_EQ(p.tables.at("End clock path").back().at("Total"), std::stod(m[1]));
+            }
+            if (std::string(c.design) == "shaper")
+            {
+                EXPECT_NE(text.find("same edge of clk\n"), std::string::npos) << text;
+                EXPECT_NE(text.find("one period of clk\n"), std::string::npos) << text;
+            }
+        }
+    }
+    EXPECT_GT(masters, 0u);
+}
+
+TEST(ReportPaths, ClockChecksFilters)
+{
+    EveryCheck f;
+    const std::vector<std::string> kinds{"-check", "pulse_width period skew"};
+    const auto shown = [&](std::vector<std::string> args)
+    {
+        args.insert(args.begin(), kinds.begin(), kinds.end());
+        return parse(f.report(args)).size();
+    };
+    EXPECT_EQ(shown({}), 4u);
+    EXPECT_EQ(shown({"-to", "r2/CK"}), 3u);
+    EXPECT_EQ(shown({"-to", "r2"}), 3u);
+    EXPECT_EQ(shown({"-to", "r2/D"}), 0u);
+    EXPECT_EQ(shown({"-to", "two"}), 1u);
+    EXPECT_EQ(shown({"-to", "clk"}), 4u);
+    // By the edge that ends it, or either for a period.
+    EXPECT_EQ(shown({"-rise_to", "r2/CK"}), 2u);
+    EXPECT_EQ(shown({"-fall_to", "clk"}), 2u);
+    // No path goes from or through anything to them.
+    EXPECT_EQ(shown({"-from", "clk"}), 0u);
+    EXPECT_EQ(shown({"-through", "c0/Z"}), 0u);
+    EXPECT_EQ(shown({"-in_group", "clk"}), 4u);
+    EXPECT_EQ(shown({"-in_group", "auto_async"}), 0u);
+    EXPECT_EQ(shown({"-split_by", "group scenario"}), 4u);
+    const auto all = parse(f.report({"-check", "pulse_width period skew", "-digits", "9"}));
+    std::size_t failing = 0;
+    for (const Printed &p : all)
+        failing += p.slack_field() < 0;
+    EXPECT_GT(failing, 0u);
+    EXPECT_LT(failing, 4u);
+    EXPECT_EQ(shown({"-slack_below", "0"}), failing);
+    EXPECT_EQ(shown({"-slack_above", "0"}), 4 - failing);
+    EXPECT_EQ(shown({"-slack_below", "10"}), 4u);
+    // Several pins, worst first, as many as asked for.
+    f.sdc({"set_min_pulse_width 0.1"});
+    const auto high = [&](const char *count) { return listed(f.report({"-check", "pulse_width", "-list", "-count", count})).size(); };
+    EXPECT_EQ(high("1"), 2u);
+    EXPECT_EQ(high("3"), 6u);
+}
+
+// Each pin once over the scenarios, or in each with -split_by.
+TEST(ReportPaths, ClockChecksOfScenarios)
+{
+    EveryCheck f;
+    {
+        le::ext::WriteView view = f.session.write("second");
+        auto data = *view.root().get_sta_scenario(f.scenario);
+        data.name = "second";
+        data.mode = *sta::model::ensure_mode(view, "fast");
+        ASSERT_TRUE(view.create_sta_scenario(data));
+        f.mode = data.mode;
+    }
+    f.sdc({"create_clock -name clk -period 0.7 -waveform {0 0.5} [get_ports clk]"});
+    const auto of = [&](std::vector<std::string> args)
+    {
+        args.insert(args.end(), {"-check", "pulse_width", "-count", "9"});
+        std::vector<std::string> out;
+        for (const Printed &p : parse(f.report(args)))
+            out.push_back(p.fields.at("Check").substr(0, p.fields.at("Check").find(' ')) + " " + p.fields.at("Scenario"));
+        return out;
+    };
+    EXPECT_EQ(of({}), (std::vector<std::string>{"high default", "low second"}));
+    EXPECT_EQ(of({"-per_endpoint", "2"}), (std::vector<std::string>{"high default", "high second", "low second", "low default"}));
+    EXPECT_EQ(of({"-split_by", "scenario"}), (std::vector<std::string>{"high default", "low default", "high second", "low second"}));
+}
+
+// The first table points at each kind's worst, wherever that is.
+TEST(ReportPaths, Summary)
+{
+    EveryCheck f;
+    for (const std::vector<std::string> &args : std::vector<std::vector<std::string>>{{}, {"-count", "3", "-per_endpoint", "2"}, {"-count", "2", "-split_by", "group"}})
+    {
+        const std::string text = f.report(args);
+        const auto paths = parse(text);
+        std::istringstream lines(text.substr(text.find("Summary\n"), text.find("Path 0\n") - text.find("Summary\n")));
+        std::vector<std::string> kinds;
+        std::smatch m;
+        for (std::string line; std::getline(lines, line);)
+            if (std::regex_match(line, m, std::regex(R"( *(-?\d+\.\d+) +(pass|fail) +(\d+) +(.*))")))
+            {
+                const Printed &p = paths.at(std::stoul(m[3]));
+                kinds.push_back(m[4]);
+                EXPECT_TRUE(p.fields.at("Check").starts_with(m[4].str())) << line;
+                EXPECT_EQ(p.slack_field(), std::stod(m[1]));
+                EXPECT_EQ(p.fields.at("Status"), m[2]);
+                for (const Printed &other : paths)
+                    if (other.fields.at("Check") == p.fields.at("Check"))
+                        EXPECT_GE(other.slack_field(), p.slack_field());
+            }
+        EXPECT_EQ(kinds, every_kind);
+    }
+    // One kind alone needs none.
+    EXPECT_EQ(f.report({"-check", "period"}).find("Summary"), std::string::npos);
+    // Pins that can't be checked are counted, for the whole design only.
+    f.sdc({"set_min_pulse_width 0.1 [get_pins r1/D]"});
+    EXPECT_NE(f.report({}).find("Not checked: 1 clock pin whose pulse, period or skew isn't known (sta_clock_pulses).\n"), std::string::npos) << f.report({});
+    EXPECT_EQ(f.report({"-to", "r1"}).find("Not checked"), std::string::npos);
+    EXPECT_EQ(f.report({"-check", "setup"}).find("Not checked"), std::string::npos);
 }

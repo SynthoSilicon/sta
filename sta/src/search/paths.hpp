@@ -6,6 +6,7 @@
 // query makes it skip.
 
 #include "search/point_set.hpp"
+#include "search/pulses.hpp"
 #include "search/slacks.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
@@ -18,6 +19,18 @@
 
 namespace sta::search
 {
+    /// @brief What a path's check is there for; each has a setup and a hold side.
+    enum class CheckClass : std::uint8_t
+    {
+        data,         ///< a register's or a latch's data, or an output delay
+        async,        ///< recovery and removal
+        clock_gating, ///< an integrated clock-gating cell's or a plain gate's enable
+        data_to_data, ///< data against other data
+        nochange,     ///< data that holds still during a clock's pulse
+    };
+    inline constexpr std::size_t check_classes = 5;
+    CheckClass check_class(const graph::TimingGraph &graph, const Check &check);
+
     struct PathQuery
     {
         /// @brief A startpoint (a register's clock pin, an input, a clock's
@@ -32,6 +45,8 @@ namespace sta::search
         std::vector<int> groups;
         bool setup = true;
         bool hold = true;
+        /// @brief Count the limits below for each CheckClass on its own.
+        bool by_class = false;
         /// @brief The most paths per path group and analysis, and per
         /// endpoint in each of those.
         std::size_t max_paths = 1;
@@ -123,4 +138,13 @@ namespace sta::search
     /// first. The same for the same input every time.
     std::vector<TimingPath> find_paths(const Slacks &slacks, const PathQuery &query, util::Executor *executor = nullptr,
                                        util::MessageLog *messages = nullptr);
+
+    /// @brief The clock's ways to the two ends of a pulse check, as a TimingPath has
+    /// them; empty for a period, which is the same everywhere.
+    struct PulseWays
+    {
+        std::vector<PathPoint> start, end;
+        ClockOrigin start_origin, end_origin;
+    };
+    PulseWays pulse_ways(const Slacks &slacks, const PulseCheck &check);
 }

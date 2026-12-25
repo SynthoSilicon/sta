@@ -1,4 +1,4 @@
-sta_paths -in_group mine -with_clocks
+sta_paths -check setup -in_group mine -with_clocks
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
 

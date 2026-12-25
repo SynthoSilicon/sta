@@ -2,6 +2,7 @@
 
 #include "liberty/session.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace sta::incremental
@@ -86,6 +87,14 @@ namespace sta::incremental
     bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }
 
     bool is_parasitics_class(le::ChangeKlass klass) { return klass == le::ChangeKlass::RcCorner || klass == le::ChangeKlass::NetParasitics; }
+
+    bool is_result_class(le::ChangeKlass klass) { return std::ranges::find(result_classes, klass) != std::ranges::end(result_classes); }
+
+    bool is_input_class(le::ChangeKlass klass)
+    {
+        return klass == le::ChangeKlass::StaAnalysis || is_netlist_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
+               is_parasitics_class(klass);
+    }
 
     void ChangeTracker::note(const le::ext::MutationEvent &event)
     {

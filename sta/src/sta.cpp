@@ -6,6 +6,7 @@
 #include "model/constraints.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "results/snapshot.hpp"
 #include "spice/setup.hpp"
 
 // Fails the build if Layout Engine's extension API moves on: the changelog in
@@ -14,14 +15,15 @@ static_assert(LE_EXTENSION_API_VERSION == 1, "sta targets extension API v1");
 
 namespace
 {
-    // Runs after every database change, with no lock held. It only records
-    // what changed: timing is brought up to date lazily (§3.3). Without an
-    // engine there is nothing to keep up to date - one created later
-    // compiles everything.
+    // Runs after the database changes, with no lock held: once per typed command or
+    // Transaction, when it ends. It only records what changed: timing is brought up
+    // to date lazily (§3.3), and Engine::catch_up() sees to edits this hasn't
+    // told of yet. Without an engine there is nothing to keep up to date - one
+    // created later compiles everything.
     void on_mutation(le::ext::ExtensionContext &ctx, const le::ext::MutationEvent &event)
     {
         if (auto engine = sta::existing_engine(ctx))
-            engine->note_changes(event);
+            engine->note_changes(event, ctx.read().root());
     }
 }
 
@@ -36,4 +38,5 @@ void le_ext_sta_register(le::ext::Registry &registry)
     sta::model::register_scenario_checks(registry);
     sta::model::register_override_checks(registry);
     sta::spice::register_checks(registry);
+    sta::results::register_properties(registry);
 }

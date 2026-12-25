@@ -38,7 +38,8 @@ added there, or makes it run in full, and goes into `incremental_test.cpp`'s ran
 Glitches (STA-123, plan §5.10.4): `worst_glitch()` (`glitch.hpp`) adds neighbours' pulses on a held net up as their
 windows allow, `GlitchCalculator` (`glitches.hpp`) works one net out and finds each receiver's limit, and
 `Engine::glitches()` does all nets anew each time: nothing is saved. A net nothing says how strongly
-it is held is listed (`unheld()`), not passed. What both calculators read of a net is in `NetReader` (`net_reader.hpp`).
+it is held is listed (`unheld()`), not passed. Unknown neighbours (an estimate's couplings) are for crosstalk delays
+only: glitches leave them out, and without a known one `sta_glitches` only warns (`STA-SI-003`). What both calculators read of a net is in `NetReader` (`net_reader.hpp`).
 
 Not to be mistaken: `DelayCalc::edge()` has the deltas in it, `DelayCalc::crosstalk(edge)` is that part alone, without
 derates; `Derates::crosstalk()` has its derate. CRPR leaves it out unless launch and capture are the same edge.

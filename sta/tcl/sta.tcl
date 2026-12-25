@@ -433,37 +433,36 @@ register_command_help sta_report_scenarios \
 
 proc sta_update_timing {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_update_timing \[-help\] \[-full\] \[-scenarios scenarios\] - Brings timing up to date"
+        return "sta_update_timing \[-help\] \[options\] - Brings timing up to date and stores the results"
     }
-    set full 0
-    set scenarios {}
-    for {set i 0} {$i < [llength $args]} {incr i} {
-        set arg [lindex $args $i]
-        switch -exact -- $arg {
-            -full { set full 1 }
-            -scenarios {
-                if {$i + 1 >= [llength $args]} {
-                    error "sta_update_timing: -scenarios needs a list of scenarios"
-                }
-                set scenarios [lindex $args [incr i]]
-                if {[llength $scenarios] == 0} {
-                    error "sta_update_timing: -scenarios is empty"
-                }
-            }
-            default { error "sta_update_timing: unexpected argument $arg" }
-        }
-    }
-    set status [sta_update_timing_cmd $full $scenarios]
+    set status [sta_update_timing_cmd $args]
     sta::_print_messages
     sta::_check sta_update_timing $status
-    return
+    return [sta_last_result_cmd]
 }
 register_command_help sta_update_timing \
-    "sta_update_timing \[-help\] \[-full\] \[-scenarios scenarios\]" \
-    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows the paths. Docs: COMMANDS.md." \
+    "sta_update_timing \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\]" \
+    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_paths) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows paths. Docs: COMMANDS.md." \
     {
         {-full {type flag required 0 description {Link and time everything again, whatever changed}}}
-        {-scenarios {type str required 0 description {Only these active scenarios: a list of names or sta_scenario tokens}}}
+        {-no_paths {type flag required 0 description {Store no paths, only each path group's slack}}}
+        {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
+        {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
+        {-fall_from {type str required 0 description {The same, falling}}}
+        {-through {type str required 0 description {Pins, ports, cells or nets the path passes; give it again for more, in order}}}
+        {-rise_through {type str required 0 description {The same, passed by a rising transition}}}
+        {-fall_through {type str required 0 description {The same, falling}}}
+        {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
+        {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
+        {-fall_to {type str required 0 description {The same, falling}}}
+        {-check {type str required 0 description {setup, hold or both (default: the option path_delay_type)}}}
+        {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most paths of each scenario, kind of check and path group (default: the option path_max_paths)}}}
+        {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option path_nworst)}}}
+        {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
+        {-slack_below {type double required 0 description {Only slack below this}}}
+        {-keep {type flag required 0 description {Keep this snapshot when later ones are made}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
@@ -505,7 +504,10 @@ proc sta::_text_report {command cmd arguments} {
     set status [$cmd $rest [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]]
     sta::_print_messages
     sta::_check $command $status
-    sta::_put_report $command [sta_last_result_cmd] $file $append
+    # Nothing to report: a warning said why.
+    if {[sta_last_result_cmd] ne ""} {
+        sta::_put_report $command [sta_last_result_cmd] $file $append
+    }
 }
 
 proc sta_paths {args} {
@@ -516,8 +518,8 @@ proc sta_paths {args} {
     return
 }
 register_command_help sta_paths \
-    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-scenarios list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-split_by list\] \[-with_clocks\] \[-with_master_clocks\] \[-split_nets\] \[-columns list\] \[-list\] \[-digits n\] \[-file value\] \[-append\]" \
-    "Prints the worst timing paths of the active scenarios, worst first, after bringing timing up to date: by default the one worst setup path over all scenarios and path groups. Times and loads are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
+    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check list\] \[-in_group list\] \[-scenarios list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-split_by list\] \[-with_clocks\] \[-with_master_clocks\] \[-split_nets\] \[-columns list\] \[-list\] \[-digits n\] \[-stored list\] \[-file value\] \[-append\]" \
+    "Prints the worst timing paths and clock checks of the active scenarios, after bringing timing up to date: by default the worst of every kind of check (setup, hold, recovery, removal, clock gating, data against data, no-change, pulse width, period and skew) over all scenarios and path groups. Times and loads are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
     {
         {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
         {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
@@ -528,7 +530,7 @@ register_command_help sta_paths \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {setup (the default), hold or both}}}
+        {-check {type str required 0 description {Any of setup, hold, pulse_width, period and skew; both is setup and hold. Default: all}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most paths, or with -split_by the most in each part (default: -per_endpoint)}}}
@@ -542,6 +544,7 @@ register_command_help sta_paths \
         {-split_nets {type flag required 0 description {A row for each net, apart from the cells}}}
         {-columns {type str required 0 description {More columns: any of slew, load, derate (which splits the nets too) and crosstalk}}}
         {-list {type flag required 0 description {One line per path}}}
+        {-stored {type str required 0 description {Print these paths of a snapshot ([get_sta_paths]) as they were stored, instead of looking for paths}}}
         {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
@@ -577,7 +580,7 @@ proc sta_glitches {args} {
 }
 register_command_help sta_glitches \
     "sta_glitches \[-help\] \[-types list\] \[-endpoints\] \[-scenarios list\] \[-count n\] \[-with_passing\] \[-neighbours\] \[-digits n\] \[-file value\] \[-append\]" \
-    "Works out the glitches that neighbouring nets make on nets that don't switch, after bringing timing up to date, and prints the receivers that get a higher one than they bear, worst first. A receiver is listed once, with its worst type and scenario. Docs: COMMANDS.md." \
+    "Works out the glitches that neighbouring nets make on nets that don't switch, after bringing timing up to date, and prints the receivers that get a higher one than they bear, worst first. A receiver is listed once, with its worst type and scenario. Only coupling capacitances between nets of the design count, not an estimate's to unknown neighbours; without any it prints a warning and no report. Docs: COMMANDS.md." \
     {
         {-types {type str required 0 description {Only these glitches: any of low_up, high_down, high_up and low_down (the level the net has, and where the glitch goes from it)}}}
         {-endpoints {type flag required 0 description {Only receivers that are data, asynchronous or clock pins of registers}}}

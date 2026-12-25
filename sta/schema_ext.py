@@ -879,6 +879,189 @@ def _spice_classes():
     ]
 
 
+def _result_enums():
+    return [
+        enum("StaPathCheck", "Which checks: setup, with recovery, or hold, with removal", [
+            ("SETUP", "The latest arrivals against setup, recovery and maximum delays"),
+            ("HOLD", "The earliest arrivals against hold, removal and minimum delays"),
+            ("BOTH", "Both"),
+        ], persistent=False),
+        enum("StaCheckKind", "What a timing path is checked for at its end", [
+            ("SETUP", "A register's or latch's setup time"),
+            ("HOLD", "A register's or latch's hold time"),
+            ("RECOVERY", "An asynchronous set or reset that ends before the clock"),
+            ("REMOVAL", "An asynchronous set or reset that ends after the clock"),
+            ("CLOCK_GATING_SETUP", "A clock gate's enable before the clock"),
+            ("CLOCK_GATING_HOLD", "A clock gate's enable after the clock"),
+            ("DATA_SETUP", "Data before other data"),
+            ("DATA_HOLD", "Data after other data"),
+            ("NOCHANGE_SETUP", "Data that settles before the clock's pulse"),
+            ("NOCHANGE_HOLD", "Data that holds until after the clock's pulse"),
+            ("OUTPUT_SETUP", "An output's maximum delay"),
+            ("OUTPUT_HOLD", "An output's minimum delay"),
+        ], persistent=False),
+        enum("StaPathStart", "How a timing path starts", [
+            ("REGISTER", "At a register's or latch's clock pin"),
+            ("INPUT", "At an input, or wherever set_input_delay is"),
+            ("CLOCK", "With a clock that is used as data"),
+            ("LATCH", "At a latch, with data that came while it was open"),
+        ], persistent=False),
+    ]
+
+
+def _result_classes():
+    def ref(name, type, description, **extra):
+        return Field(name=name, description=description, type=type, is_optional=True, **extra)
+
+    def text(name, example, description, **extra):
+        return Field(name=name, description=description, type="str", example=example, **extra)
+
+    def time(name, description, **extra):
+        return Field(name=name, description=description, type="time", example=1.5e-10, **extra)
+
+    def flag(name, description):
+        return Field(name=name, description=description, type="bool", example=True)
+
+    def number(name, description, example=3, **extra):
+        return Field(name=name, description=description, type="int", example=example, **extra)
+
+    def rf(name, description):
+        return Field(name=name, description=description, type="StaRiseFall", example="FALL")
+
+    def check(description):
+        return Field(name="check", description=description, type="StaPathCheck", example="HOLD")
+
+    scenario = ref("scenario", "StaScenario", "Its scenario")
+    snapshot = result_class("StaSnapshot", "What one sta_update_timing found: a record of the timing then", [
+        text("name", "update_3", "Its name: update_ and its number", index=True),
+        number("number", "Its place among the snapshots: a later one has a higher number"),
+        text("command", "sta_update_timing -count 5", "The command that made it"),
+        ref("design", "Design", "The design that was timed"),
+        number("timing_version", "Which state of the design and its constraints it is of: a number that grows with every change"),
+        Field(name="scenarios", description="The scenarios timed", type="StaScenario", is_list=True),
+        check("The checks whose paths it has"),
+        number("count", "The most paths it has for each scenario, check and path group; 0 for none"),
+        number("per_endpoint", "The most of those to one endpoint"),
+        Field(name="groups", description="The only path groups its paths are from (empty: all)", type="str", example="clk", is_list=True),
+        time("slack_below", "Its paths' slack is below this (unset: any)", is_optional=True),
+        flag("distinct_routes", "Of paths over the same pins, it has only the worst"),
+        flag("keep", "Not deleted by later updates, whatever the option result_retention says"),
+        _children("summaries", "StaSummary", "The slack of each scenario, check and path group"),
+        _children("paths", "StaPath", "Its paths: by scenario, setup before hold, by path group, the worst first"),
+    ], tcl_update=True)
+    for field in snapshot.fields:
+        if field.name != "keep" and not field.is_child:
+            field.read_only = True
+
+    summary = result_class("StaSummary", "The slack in one path group of a scenario, for setup or for hold", [
+        Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="summaries"),
+        scenario,
+        text("group", "clk", "The path group"),
+        check("SETUP or HOLD"),
+        time("worst_slack", "The worst slack, positive when every endpoint passes"),
+        time("total_negative_slack", "The sum of the endpoints' negative slacks"),
+        number("failing_endpoints", "How many endpoints have negative slack"),
+        number("endpoints", "How many endpoints the group has"),
+    ], tcl_plural="sta_summaries")
+
+    def end(name, what):
+        return [
+            text(name, "u1/r1/CK", f"The name of the pin or port where it {what}s"),
+            ref(f"{name}_pin", "Pin", f"The pin where it {what}s", occurrence=True),
+            ref(f"{name}_port", "Port", f"The port where it {what}s"),
+            rf(f"{name}_rf", f"The transition where it {what}s"),
+        ]
+
+    def clock(name, what):
+        return [
+            text(f"{name}_clock", "clk", f"The {what} clock's name; empty for none"),
+            rf(f"{name}_clock_rf", "Which of its edges"),
+        ]
+
+    def origin(name, what):
+        return [
+            time(f"{name}_clock_source_latency", f"The {what} clock's source latency"),
+            flag(f"{name}_clock_propagated", f"Whether delays count in the {what} clock's network; else it is ideal"),
+            time(f"{name}_clock_master_latency", f"The source latency of the clock that the {what} clock is generated from"),
+        ]
+
+    path = result_class("StaPath", "One path of a snapshot and its slack", [
+        Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="paths"),
+        scenario,
+        text("group", "clk", "Its path group"),
+        check("SETUP or HOLD"),
+        Field(name="check_kind", description="What it is checked for", type="StaCheckKind", example="RECOVERY"),
+        time("slack", "Its slack"),
+        time("arrival", "When data arrives at its end, after the launching edge"),
+        time("required", "When it has to be there: the latest for setup, the earliest for hold; after the launching edge"),
+        *end("start", "start"),
+        Field(name="start_type", description="How it starts", type="StaPathStart", example="INPUT"),
+        *end("end", "end"),
+        *clock("start", "launching"),
+        time("start_clock_time", "The launching edge's time"),
+        time("start_clock_arrival", "The launching clock's arrival at the start, after its edge"),
+        *clock("end", "capturing"),
+        time("end_clock_period", "The capturing clock's period"),
+        time("end_clock_arrival", "The capturing clock's arrival at the end, after its edge; of a data check, when the other data arrives"),
+        time("available", "The time from the launching edge to the capturing one, or what set_max_delay or set_min_delay gives"),
+        flag("by_delay_exception", "Whether a set_max_delay or set_min_delay gives that time"),
+        ref("delay_exception", "StaException", "That set_max_delay or set_min_delay"),
+        flag("ignores_clock_latency", "Whether that has -ignore_clock_latency"),
+        time("input_delay", "The set_input_delay at its start"),
+        time("uncertainty", "The clock uncertainty taken from the slack"),
+        time("shared_clock_credit", "The clock reconvergence pessimism given back"),
+        time("check_value", "The library's setup or hold time, or the set_output_delay"),
+        Field(name="check_derate", description="The derate in check_value", type="double", example=1.1, default=1.0),
+        flag("library_check", "Whether check_value is a library's"),
+        flag("check_overridden", "Whether a StaCheckOverride gave check_value or added to it"),
+        time("borrowed", "How long after the latch at its end opened the data came"),
+        time("latch_opens", "When that latch opens, after the launching edge (unset: not a latch)", is_optional=True),
+        time("borrow_limit", "The set_max_time_borrow there", is_optional=True),
+        time("borrow_limit_cost", "By how much that makes the data required earlier"),
+        time("borrowed_before", "How long after the latch at its start opened the data came there"),
+        text("against", "u2/D", "Of a data check, the name of the pin with the other data"),
+        rf("against_rf", "The other data's transition"),
+        *origin("start", "launching"),
+        *origin("end", "capturing"),
+        _children("steps", "StaPathStep", "Its pins, from start to end"),
+        _children("start_clock_steps", "StaPathStep", "The launching clock's way to the start"),
+        _children("end_clock_steps", "StaPathStep", "The capturing clock's way to the end"),
+        _children("start_master_steps", "StaPathStep", "The way to a generated launching clock's source from its master's"),
+        _children("end_master_steps", "StaPathStep", "The way to a generated capturing clock's source from its master's"),
+    ])
+
+    def owner(name, children, description):
+        return Field(name=name, description=description, type="StaPath", parent=children, owner=True)
+
+    point = result_class("StaPathStep", "One pin on a timing path, or on the way of a clock to it", [
+        owner("path", "steps", "The path it is on"),
+        owner("start_clock_of", "start_clock_steps", "The path whose launching clock's way it is on"),
+        owner("end_clock_of", "end_clock_steps", "The path whose capturing clock's way it is on"),
+        owner("start_master_of", "start_master_steps", "The path whose launching clock's master's way it is on"),
+        owner("end_master_of", "end_master_steps", "The path whose capturing clock's master's way it is on"),
+        text("name", "u1/A", "The name of the pin or port"),
+        ref("pin", "Pin", "The pin", occurrence=True),
+        ref("port", "Port", "The port"),
+        ref("net", "Net", "The net it is on", occurrence=True),
+        text("net_name", "n1", "That net's name"),
+        text("cell", "INV_X1", "The library cell the pin is on; empty for a port"),
+        rf("rf", "The transition"),
+        time("arrival", "When it arrives, after the launching edge"),
+        time("delay", "The delay from the point before, with its derate"),
+        flag("through_cell", "Whether that is a cell's delay; else it is a net's"),
+        Field(name="derate", description="The derate in delay", type="double", example=1.1, default=1.0),
+        time("crosstalk", "The part of delay that is crosstalk"),
+        time("ideal_latency", "The part of delay that is an ideal clock network's latency"),
+        flag("parasitics", "Whether delay is over a net with parasitics"),
+        flag("overridden", "Whether a StaDelayOverride gave delay or added to it"),
+        time("slew", "The transition time there, between the thresholds of the options transition_lower_pct and transition_upper_pct"),
+        Field(name="capacitance", description="What the pin drives, wire and pins (unset: it drives no net)", type="capacitance",
+              example=2e-15, is_optional=True),
+        number("fanout", "How many pins the net it drives goes to"),
+    ])
+    return [snapshot, summary, path, point]
+
+
 def _children(name, type, description):
     return Field(name=name, description=description, type=type, is_list=True, is_child=True)
 
@@ -889,7 +1072,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _scenario_classes() + _override_enums() + _override_classes() + _spice_enums() + _spice_classes())
+               + _scenario_classes() + _override_enums() + _override_classes() + _spice_enums() + _spice_classes() + _result_enums() + _result_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))
