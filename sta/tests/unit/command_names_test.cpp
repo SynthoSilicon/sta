@@ -31,7 +31,7 @@ namespace
     TEST(CommandNames, GoodNamesPass)
     {
         for (const char *name : {"sta_run", "sta_set_option", "sta_paths", "sta_read_sdc",
-                                 "sta_reset", "sta_report_analysis", "sta_set_active_scenarios"})
+                                 "sta_reset", "sta_show_analysis", "sta_use_scenarios"})
             EXPECT_EQ(check_command_name(name, generated), std::nullopt) << name;
     }
 

@@ -1,5 +1,5 @@
 #pragma once
-// sta_report_delay_calculation (plan §5.7.3): how the delays from one pin to
+// sta_explain_delay (plan §5.7.3): how the delays from one pin to
 // another were worked out, step by step.
 
 #include "delaycalc/delay_calc.hpp"

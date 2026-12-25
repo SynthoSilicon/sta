@@ -27,7 +27,7 @@ liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
 create_library -name work
 read_verilog -netlist -library work [file join [liberty::test_data] cells.v] [file join $data verilog reg2reg.v]
 current_schematic [get_schematics -of design:reg2reg]
-sta_link -top design:reg2reg
+sta_bind -top design:reg2reg
 sta_sdc_eval { create_clock -name c -period 10 [get_ports clk] }
 
 expect_match "no minimum" [report sta_clock_pulses] {\n0 +0 +- +high *\n}

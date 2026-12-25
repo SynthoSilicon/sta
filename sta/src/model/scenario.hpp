@@ -39,7 +39,7 @@ namespace sta::model
     Result<std::vector<le::StaScenarioId>> ensure_scenarios(le::ext::WriteView &view);
 
     /// @brief Makes exactly the named scenarios active (STA-SCN-005 for an unknown name).
-    Result<void> set_active_scenarios(le::ext::WriteView &view, const std::vector<std::string> &names);
+    Result<void> use_scenarios(le::ext::WriteView &view, const std::vector<std::string> &names);
 
     /// @brief A corner's libraries for early or late analysis, in link order:
     /// its early/late names, else its library names, else every loaded
@@ -54,8 +54,8 @@ namespace sta::model
     /// that doesn't exist.
     Result<std::optional<le::RcCornerId>> rc_corner(const le::Root &root, const le::StaCornerData &corner, bool late);
 
-    /// @brief sta_report_scenarios's table.
-    std::string report_scenarios(const le::Root &root);
+    /// @brief sta_show_scenarios's table.
+    std::string show_scenarios(const le::Root &root);
 
     /// @brief Registers the corner, supply voltage and scenario checks, and
     /// the delete checks that keep a used mode or corner.

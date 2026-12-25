@@ -110,7 +110,7 @@ namespace
         std::string report()
         {
             le::ext::ReadView view = session.read();
-            return sta::model::report_scenarios(view.root());
+            return sta::model::show_scenarios(view.root());
         }
 
         std::optional<std::string> rc_source()

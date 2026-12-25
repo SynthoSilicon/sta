@@ -28,7 +28,7 @@ liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
 create_library -name work
 read_verilog -netlist -library work [file join [liberty::test_data] cells.v] [file join $data verilog reg2reg.v]
 current_schematic [get_schematics -of design:reg2reg]
-sta_link -top design:reg2reg
+sta_bind -top design:reg2reg
 sta_sdc_eval {
     create_clock -name clk -period 0.25 [get_ports clk]
     set_input_delay 0.1 -clock clk [concat [get_ports a] [get_ports b] [get_ports rst_n]]

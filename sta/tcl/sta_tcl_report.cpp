@@ -44,7 +44,7 @@ namespace
                 return current;
             const auto active = sta::model::active_scenarios(root);
             if (active.empty())
-                return sta::fail("STA-SCN-009", "no scenario is active: use sta_set_active_scenarios");
+                return sta::fail("STA-SCN-009", "no scenario is active: use sta_use_scenarios");
             return active.front();
         }
         constexpr std::string_view prefix = "sta_scenario:";
@@ -56,7 +56,7 @@ namespace
     }
 }
 
-int sta_report_delay_calculation_cmd(const char *from, const char *to, const char *scenario, int min)
+int sta_explain_delay_cmd(const char *from, const char *to, const char *scenario, int min)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto engine = sta::engine(ctx);
@@ -67,7 +67,7 @@ int sta_report_delay_calculation_cmd(const char *from, const char *to, const cha
     }
     if (none)
     {
-        le::ext::WriteView view = ctx.write("sta_report_delay_calculation");
+        le::ext::WriteView view = ctx.write("sta_explain_delay");
         if (auto made = sta::model::ensure_scenarios(view); !made)
         {
             view.fail();

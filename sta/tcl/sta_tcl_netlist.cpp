@@ -1,4 +1,4 @@
-// SWIG-facing C functions for the netlist (plan §5.2): sta_link. Built into
+// SWIG-facing C functions for the netlist (plan §5.2): sta_bind. Built into
 // the le_tcl module only.
 
 #include "engine/engine.hpp"
@@ -8,13 +8,13 @@
 #include <format>
 #include <string>
 
-int sta_link_cmd(const char *top, int allow_black_boxes)
+int sta_bind_cmd(const char *top, int allow_black_boxes)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto engine = sta::engine(ctx);
     // What to link is a user input, saved with the design (plan §4.4).
     {
-        le::ext::WriteView view = ctx.write(std::format("sta_link{}{}", *top ? std::string(" -top ") + top : "",
+        le::ext::WriteView view = ctx.write(std::format("sta_bind{}{}", *top ? std::string(" -top ") + top : "",
                                                         allow_black_boxes ? " -allow_black_boxes" : ""));
         le::DesignId design;
         if (*top)

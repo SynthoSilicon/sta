@@ -19,7 +19,7 @@ proc expect_error {what pattern script} {
 }
 
 proc message_count {id} {
-    if {[regexp "$id\\s+\\S+\\s+(\\d+)" [sta_report_messages_cmd] -> n]} {
+    if {[regexp "$id\\s+\\S+\\s+(\\d+)" [sta_message_counts_cmd] -> n]} {
         return $n
     }
     return 0

@@ -925,7 +925,7 @@ TEST(Netlist, AssignedNetsAreOneNet)
     EXPECT_FALSE(same_net());
 }
 
-// sta_link's settings are StaAnalysis fields; the defaults make no object.
+// sta_bind's settings are StaAnalysis fields; the defaults make no object.
 TEST(Netlist, LinkSettingsAreSaved)
 {
     Fixture f("hier");

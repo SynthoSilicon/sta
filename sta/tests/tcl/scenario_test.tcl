@@ -1,7 +1,7 @@
 # Corners, modes and scenarios (STA-040): the generated commands with STA's
-# checks, sta_set_active_scenarios and undo,
+# checks, sta_use_scenarios and undo,
 # corners listing libraries, independent mode interpreters and
-# sta_report_scenarios. Any error fails it.
+# sta_show_scenarios. Any error fails it.
 
 proc expect {what actual expected} {
     if {$actual ne $expected} {
@@ -26,7 +26,7 @@ set data [file normalize [file join [file dirname [file normalize [info script]]
 set nldm [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
 liberty_read $nldm
 
-expect "nothing yet" [string match "No scenarios*" [sta_report_scenarios_cmd; sta_last_result_cmd]] 1
+expect "nothing yet" [string match "No scenarios*" [sta_show_scenarios_cmd; sta_last_result_cmd]] 1
 
 create_sta_corner -name slow -library_names {sta_tt_0p9v} -temperature 125
 create_sta_corner -name fast
@@ -59,12 +59,12 @@ expect_error "negative supply" {*STA-SCN-002*} { create_sta_supply_voltage -corn
 expect "still there" [llength [get_sta_corners]] 2
 
 # Activation is one undo step.
-sta_set_active_scenarios {test_fast}
+sta_use_scenarios {test_fast}
 expect "func_slow off" [active func_slow] 0
 expect "test_fast on" [active test_fast] 1
 undo
 expect "undone" [active func_slow] 1
-expect_error "unknown" {*STA-SCN-005*} { sta_set_active_scenarios {nope} }
+expect_error "unknown" {*STA-SCN-005*} { sta_use_scenarios {nope} }
 update_sta_scenario sta_scenario:func_slow -active false
 expect "update" [active func_slow] 0
 undo
@@ -83,13 +83,13 @@ sta_sdc_eval -mode func {set period 5}
 expect "independent" [sta_sdc_eval -mode test {info exists period}] 0
 expect "kept" [sta_sdc_eval -mode func {set period}] 5
 
-set report [sta_report_scenarios_cmd; sta_last_result_cmd]
+set report [sta_show_scenarios_cmd; sta_last_result_cmd]
 expect "report scenario" [regexp {test_fast\s+test\s+fast\s+yes\s+setup drv} $report] 1
 expect "report corner" [regexp {corner slow: libraries sta_tt_0p9v; process 1, voltage the libraries', temperature 125 C} $report] 1
 
 # The RC corners each corner is timed with.
 proc corner_line {name} {
-    regexp -line "^corner $name: .*; (RC corners .*)$" [sta_report_scenarios_cmd; sta_last_result_cmd] -> line
+    regexp -line "^corner $name: .*; (RC corners .*)$" [sta_show_scenarios_cmd; sta_last_result_cmd] -> line
     return $line
 }
 expect "no RC corners" [corner_line slow] {RC corners early none, late none}

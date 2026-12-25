@@ -39,7 +39,7 @@ liberty extension's `LIB-<nnn>` messages
 
 | Id | Severity | When | What to do |
 |---|---|---|---|
-| `STA-LNK-001` | error | `sta_link` has no design: no `-top` and no current Layout or Schematic, a `-top` that isn't a design, or a design with no Schematic. | Read the Verilog netlist (`read_verilog -netlist`), make a Layout or Schematic current, or give `-top`. |
+| `STA-LNK-001` | error | `sta_bind` has no design: no `-top` and no current Layout or Schematic, a `-top` that isn't a design, or a design with no Schematic. | Read the Verilog netlist (`read_verilog -netlist`), make a Layout or Schematic current, or give `-top`. |
 | `STA-LNK-002` | error | Instances with no design (placeholders; up to ten are named). | Read the missing modules or Liberty cells, or link with `-allow_black_boxes`. |
 | `STA-LNK-003` | warning | An instance whose design is neither a Liberty cell nor a netlist with instances: a black box, whose pins get no timing arcs. | Read the library that has the cell, or the module's netlist. |
 | `STA-LNK-004` | warning | A leaf's input pin is unconnected. | Connect it, or set a case constant once SDC is supported. |
@@ -48,7 +48,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-LNK-007` | warning | An instance has a database pin its Liberty cell has neither as a signal pin nor as a `pg_pin`. | Check that the netlist and the library match. |
 | `STA-LNK-008` | warning | A hierarchical instance has a pin with no port of the same name in its design: that connection is dropped. | Fix the netlist. |
 | `STA-LNK-009` | error | A design is instantiated inside itself. | Fix the netlist. |
-| `STA-LNK-010` | info | `sta_link`'s summary: leaf instances, black boxes, hierarchical instances, pins, ports and nets. | None. |
+| `STA-LNK-010` | info | `sta_bind`'s summary: leaf instances, black boxes, hierarchical instances, pins, ports and nets. | None. |
 
 ## SDC: Constraints
 
@@ -67,13 +67,13 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-011` | warning | An `sdc_version` outside 1.1 to 2.2; the file is read as 2.2. | Fix the variable. |
 | `STA-SDC-012` | error | `set_units` with a unit STA can't read, or a mode's units that aren't positive. | Use units such as `ps`, `fF`, `kohm`. |
 | `STA-SDC-013` | error | A hierarchy separator other than `/ @ ^ # . \|`. | Use one of those. |
-| `STA-SDC-014` | error | `current_design` names no design, or one other than the linked one. | Name the linked design, or link another (`sta_link -top`). |
-| `STA-SDC-015` | error | `current_instance` names no hierarchical instance, goes above the top, or no design is linked. | Fix the path, or `sta_link` first. |
+| `STA-SDC-014` | error | `current_design` names no design, or one other than the linked one. | Name the linked design, or link another (`sta_bind -top`). |
+| `STA-SDC-015` | error | `current_instance` names no hierarchical instance, goes above the top, or no design is linked. | Fix the path, or `sta_bind` first. |
 | `STA-SDC-016` | error | `sta_read_sdc` failed: the file and line, then the error. Nothing the file did is kept. | Fix that line, or read with `-continue_on_error`. |
 | `STA-SDC-017` | warning | With `-continue_on_error`, an SDC command that failed was skipped (its error follows). | Fix it if it matters. |
 | `STA-SDC-018` | error | No such mode, or a mode that can't be made or updated. | Check the mode's name. |
 | `STA-SDC-019` | error | `sta_read_sdc` can't read the file. | Check the path. |
-| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_link`, or `liberty_read`. |
+| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_bind`, or `liberty_read`. |
 | `STA-SDC-023` | error | A token that names nothing in the linked design or the loaded libraries. | Check the object; tokens come from the `get_*` commands. |
 | `STA-SDC-024` | warning | A bare name matches objects of two classes; the first in the lookup order (ports, pins, cells, nets, library objects) is used. | Use a `get_*` command to say which. |
 | `STA-SDC-025` | error | A bare name matches no object of the classes the argument takes. | Check the name and the current instance. |
@@ -116,11 +116,11 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_audit` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_use_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_audit` or `sta_explain_delay` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner`, `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
-| `STA-SCN-009` | error | `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses` or `sta_audit` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-009` | error | `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses` or `sta_audit` when no scenario is active, or for one that isn't; `sta_explain_delay` without `-scenario` when none is. | Make it active with `sta_use_scenarios`. |
 | `STA-SCN-010` | error | A corner doesn't name its RC corner, for early or late analysis, and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner <rc corner>`, or `-rc_corner_early` and `-rc_corner_late` when they differ. With no corner defined yet, `create_sta_corner -name default -rc_corner <rc corner>`. |
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
@@ -151,8 +151,8 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-003` | info | A mode has wire-load settings (`set_wire_load_*`): STA doesn't use wire-load models, so they don't affect timing. Once per mode. | None; they are kept so `sta_write_sdc` writes them back. |
 | `STA-DLY-005` | warning | A `set_driving_cell` case can't be used: the cell isn't in the corner's libraries, it has several outputs and no `-pin`, or no arc reaches the pin for that transition. The port is then driven ideally for that case. | Fix the cell, `-pin` or `-from_pin`. |
 | `STA-DLY-006` | error | A net's RC (the message names the net and what wrote its RC) doesn't connect a driver to every pin and port on the net, or has no node for one of them, so its delays can't be worked out. The first such net is named, with how many more there are. | Extract the net again. If the RC comes from hierarchical SPEF, read every block's and the parent's file: a net crossing a block's boundary is open until both are read. |
-| `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_report_delay_calculation`; check the cell's transition tables, which should rise with load. |
-| `STA-DLY-008` | error | `sta_report_delay_calculation` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
+| `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_explain_delay`; check the cell's transition tables, which should rise with load. |
+| `STA-DLY-008` | error | `sta_explain_delay` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
 | `STA-DLY-009` | warning | Overridden delays, transitions or checks aren't used, as nothing in the linked design is what they name any more: a cell was deleted or resized to one without the arc, or a net connected elsewhere. | Delete them (`delete_sta_delay_override` and so on), or make them for the new pins. |
 
 ## SI: Crosstalk and glitch

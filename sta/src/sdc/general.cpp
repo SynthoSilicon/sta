@@ -81,7 +81,7 @@ namespace sta::sdc
                 return fail("STA-SDC-014", std::format("current_design: there is no design {}", name));
             if (const netlist::FlatNetlist *n = context.netlist(); n && n->top() != id)
                 return fail("STA-SDC-014",
-                            std::format("current_design {}: the linked design is {} (sta_link -top selects another)", name, n->top_name()));
+                            std::format("current_design {}: the linked design is {} (sta_bind -top selects another)", name, n->top_name()));
             le::StaModeChanges changes;
             changes.current_design = id;
             if (auto updated = update_mode(context, changes); !updated)
@@ -99,7 +99,7 @@ namespace sta::sdc
             {
                 const netlist::FlatNetlist *n = context.netlist();
                 if (!n)
-                    return fail("STA-SDC-015", "current_instance: no design is linked (sta_link)");
+                    return fail("STA-SDC-015", "current_instance: no design is linked (sta_bind)");
                 // SDC names use the mode's separator; the netlist uses '/'.
                 std::string name = args.text("instance");
                 const char separator = context.mode_data().hierarchy_separator.empty() ? '/' : context.mode_data().hierarchy_separator[0];

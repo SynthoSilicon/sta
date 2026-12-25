@@ -84,7 +84,7 @@ namespace sta::sdc
         Result<const FlatNetlist *> need_netlist(const SdcContext &context, std::string_view command)
         {
             if (!context.netlist())
-                return fail("STA-SDC-021", std::format("{}: no design is linked (read a netlist, then sta_link)", command));
+                return fail("STA-SDC-021", std::format("{}: no design is linked (read a netlist, then sta_bind)", command));
             return context.netlist();
         }
 
