@@ -725,6 +725,8 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
 | 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
+| 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net), on a PC that was building other things | resize 210 ms, **over the 100 ms target**; one net's RC 119 ms; reconnected pin 575 ms; inserted buffer 654 ms; in full 3.7 to 4 s. What is left grows with the design, not with the edit: passes over all vertices, pins or endpoints, for STA-140. `Incremental.BenchEditToSlack` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
+| 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
 
 ### 4.9 Tcl conventions
 
@@ -2679,6 +2681,15 @@ analysis, exception, clock latency). Constraint edits are made in three ways at 
 the SDC command, the generated `update_sta_*`/`delete_sta_*s`, and `undo`/`redo` of an
 earlier edit. After each, the incremental results (every vertex's arrivals, slews,
 required and slack, in every scenario) must equal a from-scratch run bit for bit. A benchmark measures single-edit latency on the large designs (§4.8).
+
+How STA-092 builds it:
+- `IncrementalEdits.SameAsAFullRun` (`tests/unit/incremental_test.cpp`): two seeds of 200
+  edits on each of three generated designs, one with registers, one with latches too and one with
+  a block used twice, without and with crosstalk. Each read is of one of two scenarios. A new engine
+  gives what to compare with. `STA_SEEDS=60` for a longer search.
+- The designs are generated, so that a seed also varies the logic; `edit()` names every kind
+  of edit.
+- `Incremental.FollowsEachDependency` and those after it change one input at a time.
 
 ### 5.13 Reports (STA-070…072)
 
