@@ -15,7 +15,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaSpiceSetup` and its children |
-| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaTimingPath`, `StaTimingPoint` |
+| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
