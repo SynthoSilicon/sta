@@ -996,8 +996,22 @@ namespace sta::search
                    a.sources == b.sources && a.paths == b.paths && a.propagated == b.propagated && std::ranges::equal(a.source_latency, b.source_latency, cases) &&
                    std::ranges::equal(a.source_dynamic, b.source_dynamic, cases) && cases(a.network_latency, b.network_latency) && cases(a.transition, b.transition);
         };
-        return graph_ == other.graph_ && arcs_ == other.arcs_ && std::ranges::equal(clocks_, other.clocks_, same) && ranks_ == other.ranks_ &&
-               points_ == other.points_ && at_offsets_ == other.at_offsets_ && at_ == other.at_ && is_source_ == other.is_source_ && gates_ == other.gates_;
+        if (!std::ranges::equal(clocks_, other.clocks_, same) || ranks_ != other.ranks_ || points_ != other.points_ || gates_ != other.gates_)
+            return false;
+        if (graph_ == other.graph_ && arcs_ == other.arcs_)
+            return true;
+        const auto changes = graph::difference(*other.graph_, *graph_);
+        if (!changes || !arcs_->same_as(*other.arcs_, *changes))
+            return false;
+        // What has the same number in both has to be the same. (The rest follows from the points.)
+        const auto kept = [&](VertexId v) { return v == graph::none || v < changes->vertices; };
+        return std::ranges::all_of(points_, [&](const auto &points) { return std::ranges::all_of(points, kept, &ClockPoint::vertex); }) &&
+               std::ranges::all_of(clocks_,
+                                   [&](const Clock &c)
+                                   {
+                                       return kept(c.master_vertex) && std::ranges::all_of(c.sources, kept) &&
+                                              std::ranges::all_of(c.paths, [&](const SourcePath &path) { return std::ranges::all_of(path.vertices, kept); });
+                                   });
     }
 
     int ClockNetwork::clock(std::string_view name) const

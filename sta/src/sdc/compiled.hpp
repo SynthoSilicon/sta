@@ -2,7 +2,7 @@
 // A mode's constraints compiled for propagation (plan §5.4.4, STA-036): each
 // constraint object's occurrence references resolved to flat netlist indices,
 // and the clock table. Built from the objects, patched from the listener's
-// change entries, rebuilt when the netlist is linked again.
+// change entries, rebuilt when the netlist is another.
 
 #include "netlist/flat_netlist.hpp"
 

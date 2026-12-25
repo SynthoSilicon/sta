@@ -121,8 +121,10 @@ namespace sta::search
     {
         /// @brief Everything may have, the tags and their places too.
         bool full = false;
-        /// @brief The vertices some of whose arrivals changed. The tags are the same.
+        /// @brief The vertices some of whose arrivals changed.
         std::vector<graph::VertexId> vertices;
+        /// @brief Of those, the ones with arrivals of other tags or in another place.
+        std::vector<graph::VertexId> other_tags;
         /// @brief The vertices whose ideal_latency() changed.
         std::vector<graph::VertexId> ideal;
         /// @brief How many vertices were worked out.
@@ -151,7 +153,8 @@ namespace sta::search
 
         /// @brief run(), from the `previous` result, of delays and clock arrivals
         /// that changed since as given. Works everything out again when the
-        /// tags change somewhere (other exceptions, clocks or starts), when a change
+        /// exceptions, clocks or starts are others, when paths match exceptions in a
+        /// way none did before, when a change
         /// gets to a latch that passes data on, or when more than `full_above`
         /// vertices would be worked out. Uses up `previous` when nobody else
         /// holds it.
@@ -173,7 +176,7 @@ namespace sta::search
         const Arrival *find(graph::VertexId v, TagId tag) const;
 
         /// @brief Where at(v) starts in the list of every arrival, for values
-        /// kept beside them; and the length of that list.
+        /// kept beside them; and the length of that list, which may have unused places.
         std::size_t first(graph::VertexId v) const { return first_[v]; }
         std::size_t size() const { return arrivals_.size(); }
 
@@ -256,11 +259,14 @@ namespace sta::search
             double bare[2][2], bare_external[2][2];
         };
         std::shared_ptr<const Exceptions> exceptions_;
-        // Every state some arrival had; [0] is empty.
+        // Every state some arrival had, in order, so that arrivals are in the same
+        // order whatever they were worked out from; [0] is empty.
         std::vector<PathState> states_{PathState{}};
         std::map<PathState, std::uint32_t> state_numbers_{{PathState{}, 0u}};
         std::unordered_map<graph::VertexId, std::vector<Start>> starts_;
         std::size_t reached_ = 0;
+        // Places in arrivals_ no vertex uses any more, since an update.
+        std::size_t unused_ = 0;
 
         // A latch's data to output arc that isn't disabled, and an enable of it.
         struct LatchArc

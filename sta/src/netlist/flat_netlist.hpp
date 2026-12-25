@@ -4,9 +4,11 @@
 // name indexes and the mapping back to Layout Engine's objects and
 // occurrences. Built by link() under a view, then immutable: share it freely.
 // An instance given another cell alike (alike()) leaves it as it is: which cell
-// each leaf has now is kept beside it, in LeafCells.
+// each leaf has now is kept beside it, in LeafCells. After a small edit, follow()
+// makes the next netlist from the last one, sharing what didn't change.
 
 #include "liberty/compiled.hpp"
+#include "util/chunks.hpp"
 #include "util/error.hpp"
 #include "util/match.hpp"
 #include "util/messages.hpp"
@@ -187,6 +189,11 @@ namespace sta::netlist
     class FlatNetlist
     {
     public:
+        // Numbering: the top's ports, then the leaves in the order the hierarchy
+        // is walked, each with its pins in its cell's order; the blocks' nets,
+        // then the top's own. So what is added to the top's Schematic has the
+        // highest numbers, and following an edit numbers as linking does.
+
         /// @brief Flattens `options.top`. Errors: no Schematic (STA-LNK-001), a
         /// placeholder instance without allow_black_boxes (STA-LNK-002), a
         /// design instantiated inside itself (STA-LNK-009). Warnings and the
@@ -195,26 +202,37 @@ namespace sta::netlist
                                                                 std::shared_ptr<const liberty::CompiledLibraries> libraries,
                                                                 const LinkOptions &options, util::MessageLog *messages = nullptr);
 
-        le::DesignId top() const { return top_; }
-        const std::string &top_name() const { return top_name_; }
-        const liberty::CompiledLibraries &libraries() const { return *libraries_; }
-        const LinkOptions &options() const { return options_; }
-        /// @brief The cells the leaves had when it was linked.
+        le::DesignId top() const { return linked_->options.top; }
+        const std::string &top_name() const { return linked_->top_name; }
+        const liberty::CompiledLibraries &libraries() const { return *linked_->libraries; }
+        const LinkOptions &options() const { return linked_->options; }
+        /// @brief The cells the leaves had when it was made.
         const std::shared_ptr<const LeafCells> &linked_cells() const { return linked_cells_; }
-        /// @brief `cells`, the leaves' cells, after `changes` of the database;
-        /// the same object when no cell changed. Null when they need a new link:
-        /// anything but another cell alike, a Placement that places the same leaf as
-        /// before, or a new Design.
-        std::shared_ptr<const LeafCells> follow(const le::Root &root, std::span<const le::ChangeLogEntry> changes,
-                                                std::shared_ptr<const LeafCells> cells) const;
-        const std::vector<HierInstance> &hier_instances() const { return hier_; }
-        const std::vector<FlatInstance> &instances() const { return instances_; }
-        const std::vector<FlatPin> &pins() const { return pins_; }
-        const std::vector<FlatNet> &nets() const { return nets_; }
-        const std::vector<HierPin> &hier_pins() const { return hier_pins_; }
+        /// @brief A netlist and its leaves' cells.
+        struct Followed
+        {
+            std::shared_ptr<const FlatNetlist> netlist;
+            std::shared_ptr<const LeafCells> cells;
+        };
+        /// @brief `last`, after `changes` of the database: what link() gives, but
+        /// worked out from what changed. The same netlist when only cells did, for
+        /// others alike; the same cells when none did. Nothing when they need a new
+        /// link: it follows leaves' pins that connect to other nets, leaves and nets
+        /// added last to the top's Schematic, and the last ones deleted (an addition undone).
+        /// Problems with what changed go to `messages`.
+        static std::optional<Followed> follow(const Followed &last, const le::Root &root, std::span<const le::ChangeLogEntry> changes,
+                                              util::MessageLog *messages = nullptr);
+        /// @brief Whether both followed from one link, so that what has the same
+        /// number in both is the same but for what follow() says it changes.
+        bool same_link(const FlatNetlist &other) const { return linked_ == other.linked_; }
+        const std::vector<HierInstance> &hier_instances() const { return linked_->hier; }
+        const util::Chunks<FlatInstance> &instances() const { return instances_; }
+        const util::Chunks<FlatPin> &pins() const { return pins_; }
+        const util::Chunks<FlatNet> &nets() const { return nets_; }
+        const std::vector<HierPin> &hier_pins() const { return linked_->hier_pins; }
         const std::vector<PgConnection> &pg_connections() const { return pg_; }
         /// @brief The top ports, as indices into pins().
-        const std::vector<Index> &ports() const { return ports_; }
+        const std::vector<Index> &ports() const { return linked_->ports; }
         NetlistStats stats() const;
 
         /// @brief A pin's full name: `u1/A`, or the port's name.
@@ -269,34 +287,71 @@ namespace sta::netlist
         };
     private:
         friend class Linker;
+        friend class Follower;
+        // What linking gave, shared by every netlist that followed from it.
+        struct Linked
+        {
+            LinkOptions options;
+            std::string top_name;
+            std::shared_ptr<const liberty::CompiledLibraries> libraries;
+            std::vector<HierInstance> hier;
+            std::vector<HierPin> hier_pins;
+            std::vector<Index> ports;
+            // (hierarchical parent, Instance index) -> hierarchical child or leaf.
+            std::unordered_map<Key, Index, KeyHash> hier_children;
+            std::unordered_map<Key, Index, KeyHash> leaves;
+            // (hierarchical occurrence, Net index) -> flat net.
+            std::unordered_map<Key, Index, KeyHash> net_segments;
+            std::unordered_map<std::uint32_t, Index> port_pins;
+            std::unordered_map<std::uint32_t, std::vector<Index>> instance_occurrences;
+            std::unordered_map<std::uint32_t, Index> placements;
+            // The arrays as they were then, for the names.
+            util::Chunks<FlatInstance> instances;
+            util::Chunks<FlatPin> pins;
+            util::Chunks<FlatNet> nets;
+            mutable std::once_flag names_once;
+            mutable std::unique_ptr<Names> names;
+        };
+        // The names as they were linked: they hold below the counts in kept_.
         const Names &names() const;
+        // Leaf `id` of a hierarchical occurrence, and the flat net of a Net in it.
+        Index leaf_of(Index hier, le::InstanceId id) const;
+        Index net_of(Index hier, le::NetId id) const;
         // The leaf a Placement places: by its name, else at the top by its Instance.
         Index placed_leaf(const le::PlacementData &placement) const;
 
-        LinkOptions options_;
-        std::shared_ptr<const LeafCells> linked_cells_;
-        le::DesignId top_;
-        std::string top_name_;
-        std::shared_ptr<const liberty::CompiledLibraries> libraries_;
-        std::vector<HierInstance> hier_;
-        std::vector<FlatInstance> instances_;
-        std::vector<FlatPin> pins_;
-        std::vector<FlatNet> nets_;
-        std::vector<HierPin> hier_pins_;
+        std::shared_ptr<Linked> linked_;
+        util::Chunks<FlatInstance> instances_;
+        util::Chunks<FlatPin> pins_;
+        util::Chunks<FlatNet> nets_;
         std::vector<PgConnection> pg_;
-        std::vector<Index> ports_;
-        // (hierarchical parent, Instance index) -> hierarchical child or leaf.
-        std::unordered_map<Key, Index, KeyHash> hier_children_;
-        std::unordered_map<Key, Index, KeyHash> leaves_;
-        // (hierarchical occurrence, Net index) -> flat net.
-        std::unordered_map<Key, Index, KeyHash> net_segments_;
-        std::unordered_map<std::uint32_t, Index> port_pins_;
-        std::unordered_map<std::uint32_t, std::vector<Index>> instance_occurrences_;
-        std::unordered_map<std::uint32_t, Index> placements_;
-
-        mutable std::once_flag names_once_;
-        mutable std::unique_ptr<Names> names_;
+        std::shared_ptr<const LeafCells> linked_cells_;
+        // How many of the first ones are those linked. Later ones aren't in the
+        // indexes of `linked_`: they are few, and searched.
+        struct Counts
+        {
+            Index instances = 0, pins = 0, nets = 0;
+        } kept_;
+        // Pins linked that have another database Pin now, and leaves placed since.
+        std::vector<Index> repinned_;
+        std::vector<std::pair<le::PlacementId, Index>> placed_;
+        // The top Schematic's Instances and Nets.
+        std::size_t top_instances_ = 0, top_nets_ = 0;
     };
+
+    /// @brief What differs between two netlists that followed from one link.
+    struct NetlistChanges
+    {
+        /// @brief How many of the first ones are the same in both, though pins may
+        /// connect elsewhere and nets have other pins. Those after are other ones,
+        /// whatever their numbers.
+        Index instances = 0, pins = 0, nets = 0;
+        /// @brief Of those, the pins that connect elsewhere or are another database
+        /// Pin's now, and the nets with such a pin or one of those after; each once, in order.
+        std::vector<Index> moved_pins, other_nets;
+    };
+    /// @brief That, or nothing when they aren't of one link.
+    std::optional<NetlistChanges> difference(const FlatNetlist &a, const FlatNetlist &b);
 
     /// @brief The design `sta_link` times when no -top is given: the current
     /// Layout's Design, else the current Schematic's; invalid for none.

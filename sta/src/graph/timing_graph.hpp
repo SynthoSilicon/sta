@@ -8,6 +8,7 @@
 #include "netlist/flat_netlist.hpp"
 #include "util/messages.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -94,6 +95,11 @@ namespace sta::graph
     public:
         /// @brief Builds the graph of `netlist` (kept alive by the graph).
         static std::shared_ptr<TimingGraph> build(std::shared_ptr<const netlist::FlatNetlist> netlist);
+        /// @brief build() and levelize(), from `last`, a graph levelized with nothing
+        /// disabled, of a netlist that `netlist` followed from or the other way
+        /// round. Null when it takes a new graph: where a combinational loop is
+        /// broken, or a pin has more or fewer drivers than before.
+        static std::shared_ptr<TimingGraph> follow(const TimingGraph &last, std::shared_ptr<const netlist::FlatNetlist> netlist);
 
         const netlist::FlatNetlist &netlist() const { return *netlist_; }
         const std::shared_ptr<const netlist::FlatNetlist> &netlist_ptr() const { return netlist_; }
@@ -162,6 +168,19 @@ namespace sta::graph
         const std::vector<LoopBreak> &loop_breaks() const { return loop_breaks_; }
 
     private:
+        // Adds the vertices of the pins from `pin` on, and the edges and checks of
+        // the instances from `instance` on. `each_driver(net, fn)`: the net's, in pin order.
+        void add_vertices(netlist::Index pin);
+        template <typename EachDriver>
+        void add_load(netlist::Index pin, EachDriver &each_driver);
+        template <typename EachDriver>
+        void add_instances(netlist::Index instance, EachDriver &each_driver);
+        void index_checks();
+        void index_levels();
+        // Brings the levels up to date where the edges into `changed` are others;
+        // false when there is a loop.
+        bool relevelize(std::span<const VertexId> changed);
+
         template <typename Fn>
         void visit(const std::vector<std::uint32_t> &offsets, const std::vector<EdgeId> &csr,
                    const std::unordered_map<VertexId, std::vector<EdgeId>> &overflow, VertexId v, Fn &fn) const
@@ -193,6 +212,43 @@ namespace sta::graph
         std::vector<LoopBreak> loop_breaks_;
     };
 
+    /// @brief What differs between two graphs of netlists that followed from one link,
+    /// for what is brought up to date from a result of the other. By default, nothing.
+    struct GraphChanges
+    {
+        /// @brief How many of the first ones are the same in both: later ones are others,
+        /// whatever their numbers. Edges may come from another driver.
+        std::uint32_t instances = none, pins = none, nets = none, vertices = none, edges = none, checks = none;
+        /// @brief Of those, the edges from another vertex, the vertices with other edges
+        /// out, the pins on another net, and the nets with other pins. Maybe repeated.
+        std::vector<EdgeId> other_edges;
+        std::vector<VertexId> drivers;
+        std::vector<netlist::Index> moved_pins, other_nets;
+
+        /// @brief Whether they may differ at all.
+        bool any() const { return vertices != none; }
+        /// @brief These, and then `more`.
+        void add(const GraphChanges &more);
+        /// @brief Whether the values kept for two graphs' vertices, edges, ... are the
+        /// same for the first `kept` ones, which both have.
+        template <typename T>
+        static bool same(const std::vector<T> &a, const std::vector<T> &b, std::uint32_t kept)
+        {
+            return kept >= a.size() && kept >= b.size() ? a == b : std::equal(a.begin(), a.begin() + kept, b.begin(), b.begin() + kept);
+        }
+    };
+    /// @brief That; nothing when anything may differ.
+    std::optional<GraphChanges> difference(const TimingGraph &a, const TimingGraph &b);
+    /// @brief Makes the values kept for each of a graph's vertices, edges, ... those for
+    /// another graph's `size`, of which the first `kept` are the same: `fresh` for the rest.
+    template <typename T>
+    void refit(std::vector<T> &values, std::uint32_t kept, std::size_t size, const T &fresh = {})
+    {
+        if (kept < values.size())
+            values.resize(kept);
+        values.resize(size, fresh);
+    }
+
     /// @brief One corner's binding (plan §5.3): each leaf's cell in the
     /// corner's libraries, and each cell edge's and check's arc in it
     /// (-1: disabled in this corner).
@@ -221,14 +277,16 @@ namespace sta::graph
                                             const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages = nullptr);
 
-    /// @brief `previous`, a binding of `graph` in the same `libraries`, with the cells
-    /// of `leaves`: equal to bind_corners(), but only the leaves whose cell differs
-    /// are bound again and reported.
+    /// @brief `previous`, a binding in the same `libraries` of a graph that differs
+    /// from `graph` by `changes`, with the cells of `leaves`: equal to bind_corners(),
+    /// but only other leaves and those whose cell differs are bound again and reported.
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
-                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr);
-    /// @brief The leaves whose cell or library differs between two bindings of one
-    /// graph, in order; empty (nullopt) when an arc is disabled in only one of them.
-    std::optional<std::vector<netlist::Index>> rebound_leaves(const CornerBinding &a, const CornerBinding &b);
+                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr,
+                         const GraphChanges &changes = {});
+    /// @brief The leaves whose cell or library differs between two bindings, in order,
+    /// of those the same in both graphs; empty (nullopt) when an arc of theirs is
+    /// disabled in only one of them.
+    std::optional<std::vector<netlist::Index>> rebound_leaves(const CornerBinding &a, const CornerBinding &b, const GraphChanges &changes = {});
 
     /// @brief Whether a timing type is a check (kept in checks(), not edges).
     bool is_check(le::LibertyTimingType type);

@@ -83,7 +83,9 @@ namespace sta::search
         static std::shared_ptr<const Exceptions> build(const le::Root &root, const ClockNetwork &network,
                                                        const std::function<bool(graph::VertexId)> &starts);
 
-        bool operator==(const Exceptions &) const = default;
+        /// @brief Whether they are the same, of what the graphs have in common where
+        /// they differ by `changes`.
+        bool same_as(const Exceptions &other, const graph::GraphChanges &changes) const;
 
         bool empty() const { return all_.empty(); }
         const std::vector<Exception> &all() const { return all_; }

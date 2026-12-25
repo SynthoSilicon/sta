@@ -57,7 +57,7 @@ namespace sta
         /// @brief The linked netlist (plan §5.2): linked again only when the
         /// netlist, the libraries, the link's options or the top design changed
         /// since the last link, and not for an instance that got another cell alike
-        /// (leaf_cells() has it). Link messages go to messages(). Call it with
+        /// (leaf_cells() has it), nor for what FlatNetlist::follow() can follow. Link messages go to messages(). Call it with
         /// a view open; the result stays valid after it closes.
         Result<std::shared_ptr<const netlist::FlatNetlist>> netlist(const le::ReadView &view);
         /// @brief The cell each leaf of netlist(view) has.
@@ -68,15 +68,15 @@ namespace sta
         std::shared_ptr<const netlist::FlatNetlist> linked_netlist();
         /// @brief The cells its leaves had when it was last asked for.
         std::shared_ptr<const netlist::LeafCells> linked_cells();
-        /// @brief The timing graph of netlist(view) (plan §5.3), rebuilt when
-        /// the netlist was linked again.
+        /// @brief The timing graph of netlist(view) (plan §5.3), patched
+        /// (TimingGraph::follow()) or built again when the netlist is another.
         Result<std::shared_ptr<const graph::TimingGraph>> graph(const le::ReadView &view);
         /// @brief The timing graph of the last netlist linked (null for none);
         /// never links, so it needs no view.
         std::shared_ptr<const graph::TimingGraph> linked_graph();
         /// @brief A mode's compiled constraints (plan §5.4.4): patched from the
         /// constraint changes seen since the last call, compiled again when
-        /// the netlist was linked again. Without a netlist, references stay
+        /// the netlist is another. Without a netlist, references stay
         /// unresolved.
         std::shared_ptr<const sdc::CompiledSdc> compiled_sdc(const le::ReadView &view, le::StaModeId mode);
         /// @brief What a mode's constants and set_disable_timing leave of
@@ -90,8 +90,8 @@ namespace sta
         /// leaf got another cell alike, that leaf only.
         Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
-        /// when the netlist was linked again, else brought up to date with
-        /// the NetParasitics and RcCorner changes seen since the last call.
+        /// when the netlist was linked again, else brought up to date with the
+        /// netlist, NetParasitics and RcCorner changes seen since the last call.
         /// Its changed_since() lists the nets whose network changed.
         Result<std::shared_ptr<parasitics::ParasiticCache>> parasitics(const le::ReadView &view);
         /// @brief A scenario's delay calculation (plan §5.7): its corner's

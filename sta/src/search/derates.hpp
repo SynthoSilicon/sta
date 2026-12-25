@@ -59,8 +59,9 @@ namespace sta::search
         /// @brief Whether some are of library cells, so that the leaves' cells count.
         bool by_library_cell() const { return by_library_cell_; }
 
-        /// @brief Whether every factor is the same.
-        bool operator==(const Derates &) const = default;
+        /// @brief Whether every factor is the same, of what the graphs have in common
+        /// where they differ by `changes`.
+        bool same_as(const Derates &other, const graph::GraphChanges &changes) const;
 
     private:
         friend class DerateBuilder;

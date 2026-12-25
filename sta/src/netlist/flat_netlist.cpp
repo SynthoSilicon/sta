@@ -1,9 +1,11 @@
 #include "netlist/flat_netlist.hpp"
 
+#include "util/held_messages.hpp"
+
 #include <algorithm>
 #include <format>
 #include <numeric>
-#include <tuple>
+#include <set>
 #include <unordered_set>
 
 namespace sta::netlist
@@ -110,6 +112,81 @@ namespace sta::netlist
         };
     }
 
+    namespace
+    {
+        void check_pin(const FlatNetlist &n, Index p, util::HeldMessages &messages)
+        {
+            const FlatPin &pin = n.pins()[p];
+            if (!pin.is_port() && pin.net == none && pin.direction == PinDirection::input && !n.instances()[pin.instance].black_box())
+                messages.report("STA-LNK-004", util::Severity::warning, std::format("input pin {} is unconnected", n.pin_name(p)));
+        }
+
+        void check_net(const FlatNetlist &n, const FlatNet &net, util::HeldMessages &messages)
+        {
+            std::size_t drivers = 0, three_state = 0, loads = 0;
+            for (Index p : net.pins)
+            {
+                const FlatPin &pin = n.pins()[p];
+                if (pin.drives() && pin.direction != PinDirection::inout)
+                {
+                    ++drivers;
+                    three_state += pin.three_state;
+                }
+                loads += pin.loads() || pin.direction == PinDirection::inout;
+            }
+            if (drivers > 1 && three_state < drivers)
+            {
+                std::string names;
+                for (Index p : net.pins)
+                    if (n.pins()[p].drives() && n.pins()[p].direction != PinDirection::inout)
+                        names += " " + n.pin_name(p);
+                messages.report("STA-LNK-005", util::Severity::error,
+                                std::format("net {} has {} drivers and they aren't all three-state:{}", net.name, drivers, names));
+            }
+            else if (drivers == 0 && loads > 0 &&
+                     std::ranges::none_of(net.pins, [&](Index p) { return n.pins()[p].direction == PinDirection::inout ||
+                                                                          n.pins()[p].direction == PinDirection::unknown; }))
+                messages.report("STA-LNK-006", util::Severity::warning, std::format("net {} has loads and no driver", net.name));
+        }
+
+        // A leaf's pins, connected to nothing yet, as `cell` has them.
+        void each_signal_pin(const le::Root &root, le::InstanceId id, const liberty::CompiledCell &cell, Index leaf, auto fn)
+        {
+            for (std::size_t i = 0; i < cell.pins.size(); ++i)
+            {
+                const liberty::CompiledPin &lib_pin = cell.pins[i];
+                const PinDirection direction = from_liberty(lib_pin.direction);
+                if (direction == PinDirection::internal)
+                    continue;
+                const le::PinId p = root.get_pin_by_name(id, lib_pin.name);
+                const le::PinData *pin = root.get_pin(p);
+                fn(FlatPin{.instance = leaf,
+                           .pin = pin ? p : le::PinId{},
+                           .lib_pin = static_cast<int>(i),
+                           .direction = direction,
+                           .three_state = lib_pin.three_state != nullptr,
+                           .name = lib_pin.name},
+                   pin ? pin->net : le::NetId{});
+            }
+        }
+        // Its database Pins the cell has no signal pin for: its supplies, or a mismatch.
+        void each_other_pin(const le::Root &root, le::InstanceId id, const std::string &name, const liberty::CompiledCell &cell, Index leaf,
+                            util::HeldMessages &messages, auto fn)
+        {
+            for (le::PinId p : root.get_instance_pins(id))
+            {
+                const le::PinData *pin = root.get_pin(p);
+                if (!pin || cell.pin(pin->name) >= 0)
+                    continue;
+                const auto pg = std::ranges::find(cell.pg_pins, pin->name, &liberty::CompiledPgPin::name);
+                if (pg != cell.pg_pins.end())
+                    fn(PgConnection{.instance = leaf, .pin = p, .pg_pin = static_cast<int>(pg - cell.pg_pins.begin())}, pin->net);
+                else
+                    messages.report("STA-LNK-007", util::Severity::warning, std::format("{}: cell {} has no pin {}", name, cell.name, pin->name));
+            }
+        }
+    }
+
     // Name indexes: full name -> index, sorted for pattern scans.
     struct FlatNetlist::Names
     {
@@ -136,7 +213,7 @@ namespace sta::netlist
     {
     public:
         Linker(const le::Root &root, const LinkOptions &options, util::MessageLog *messages, FlatNetlist &out)
-            : root_(root), options_(options), messages_(messages), out_(out)
+            : root_(root), options_(options), messages_(messages), out_(out), linked_(*out.linked_)
         {
         }
 
@@ -145,21 +222,22 @@ namespace sta::netlist
             const le::DesignData *top = root_.get_design(options_.top);
             if (!top)
                 return fail("STA-LNK-001", "no design to link: give -top, or make a Layout or Schematic current");
-            out_.top_ = options_.top;
-            out_.top_name_ = top->name;
+            linked_.options = options_;
+            linked_.top_name = top->name;
             const le::SchematicId schematic = root_.get_design_schematic(options_.top);
             if (!schematic.valid())
                 return fail("STA-LNK-001", std::format("design {} has no Schematic: read its Verilog netlist first", top->name));
 
             // Liberty cells by name, the first library loaded winning.
-            const auto &libraries = out_.libraries_->libraries();
+            const auto &libraries = linked_.libraries->libraries();
             for (const auto &library : libraries)
                 for (const liberty::CompiledCell &cell : library->cells())
                     cells_.try_emplace(cell.name, library.get(), &cell);
 
-            out_.hier_.push_back(HierInstance{.parent = none, .design = options_.top, .schematic = schematic});
+            linked_.hier.push_back(HierInstance{.parent = none, .design = options_.top, .schematic = schematic});
             add_segments(0);
             ancestors_.push_back(options_.top);
+            add_ports(schematic);
             if (auto walked = walk(0); !walked)
                 return walked;
             if (!placeholders_.empty())
@@ -173,17 +251,26 @@ namespace sta::netlist
                     text += " ...";
                 return fail("STA-LNK-002", text);
             }
-            add_ports(schematic);
             make_nets();
+            out_.kept_ = {static_cast<Index>(instances_.size()), static_cast<Index>(pins_.size()), static_cast<Index>(nets_.size())};
+            out_.top_instances_ = root_.get_schematic_instances(schematic).size();
+            out_.top_nets_ = root_.get_schematic_nets(schematic).size();
+            linked_.instances = util::Chunks(std::move(instances_));
+            linked_.pins = util::Chunks(std::move(pins_));
+            linked_.nets = util::Chunks(std::move(nets_));
             place();
-            out_.options_ = options_;
-            leaf_cells_.libraries = out_.libraries_;
+            out_.instances_ = linked_.instances;
+            out_.pins_ = linked_.pins;
+            out_.nets_ = linked_.nets;
+            leaf_cells_.libraries = linked_.libraries;
             out_.linked_cells_ = std::make_shared<const LeafCells>(std::move(leaf_cells_));
-            check();
+            // The connectivity checks, reported once per link.
+            for (Index p = 0; p < out_.pins_.size(); ++p)
+                check_pin(out_, p, pending_);
+            for (const FlatNet &net : out_.nets_)
+                check_net(out_, net, pending_);
             // Reported only for a netlist that was made.
-            if (messages_)
-                for (auto &[id, severity, text] : pending_)
-                    messages_->report(id, severity, std::move(text));
+            pending_.send(messages_);
             return {};
         }
 
@@ -210,13 +297,13 @@ namespace sta::netlist
         void add_segments(Index hier)
         {
             base_.push_back(static_cast<Index>(uf_.parent.size()));
-            for (std::size_t i = 0; i < nets_of(out_.hier_[hier].schematic).nets.size(); ++i)
+            for (std::size_t i = 0; i < nets_of(linked_.hier[hier].schematic).nets.size(); ++i)
             {
                 uf_.add();
                 slot_hier_.push_back(hier);
             }
             // Nets the netlist joins, as Verilog's assign does.
-            for (le::NetId net : nets_of(out_.hier_[hier].schematic).nets)
+            for (le::NetId net : nets_of(linked_.hier[hier].schematic).nets)
                 if (const le::NetData *data = root_.get_net(net); data && root_.get_net(data->joined_to))
                     if (const Index other = slot(hier, data->joined_to); other != none)
                         uf_.unite(slot(hier, net), other);
@@ -227,16 +314,16 @@ namespace sta::netlist
         {
             if (!net.valid())
                 return none;
-            const SchematicNets &nets = nets_of(out_.hier_[hier].schematic);
+            const SchematicNets &nets = nets_of(linked_.hier[hier].schematic);
             auto it = nets.local.find(net.index);
             return it == nets.local.end() ? none : base_[hier] + it->second;
         }
 
         Result<void> walk(Index hier)
         {
-            // Copied: out_.hier_ grows below.
-            const le::SchematicId schematic = out_.hier_[hier].schematic;
-            const std::string prefix = out_.hier_[hier].name;
+            // Copied: linked_.hier grows below.
+            const le::SchematicId schematic = linked_.hier[hier].schematic;
+            const std::string prefix = linked_.hier[hier].name;
             for (le::InstanceId id : root_.get_schematic_instances(schematic))
             {
                 const le::InstanceData *instance = root_.get_instance(id);
@@ -264,14 +351,14 @@ namespace sta::netlist
                 {
                     if (std::ranges::find(ancestors_, instance->reference_design) != ancestors_.end())
                         return fail("STA-LNK-009", std::format("{}: design {} is instantiated inside itself", name, design->name));
-                    const Index h = static_cast<Index>(out_.hier_.size());
-                    out_.hier_.push_back(HierInstance{.parent = hier,
+                    const Index h = static_cast<Index>(linked_.hier.size());
+                    linked_.hier.push_back(HierInstance{.parent = hier,
                                                       .instance = id,
                                                       .design = instance->reference_design,
                                                       .schematic = child,
                                                       .name = name,
-                                                      .depth = out_.hier_[hier].depth + 1});
-                    out_.hier_children_.emplace(FlatNetlist::Key{hier, id.index}, h);
+                                                      .depth = linked_.hier[hier].depth + 1});
+                    linked_.hier_children.emplace(FlatNetlist::Key{hier, id.index}, h);
                     add_segments(h);
                     connect_hier_pins(hier, h, id, child);
                     ancestors_.push_back(instance->reference_design);
@@ -294,14 +381,14 @@ namespace sta::netlist
                 if (!pin)
                     continue;
                 const Index outer = slot(parent, pin->net);
-                out_.hier_pins_.push_back(
-                    HierPin{.hier_instance = child, .pin = p, .name = join_name(out_.hier_[child].name, pin->name), .net = outer});
+                linked_.hier_pins.push_back(
+                    HierPin{.hier_instance = child, .pin = p, .name = join_name(linked_.hier[child].name, pin->name), .net = outer});
                 const le::PortId port = root_.get_port_by_name(child_schematic, pin->name);
                 const le::PortData *port_data = root_.get_port(port);
                 if (!port_data)
                 {
-                    warn("STA-LNK-008", std::format("{}: design {} has no port {}", out_.hier_pins_.back().name,
-                                                    root_.get_design(out_.hier_[child].design)->name, pin->name));
+                    warn("STA-LNK-008", std::format("{}: design {} has no port {}", linked_.hier_pins.back().name,
+                                                    root_.get_design(linked_.hier[child].design)->name, pin->name));
                     continue;
                 }
                 const Index inner = slot(child, port_data->net);
@@ -313,47 +400,28 @@ namespace sta::netlist
         void add_leaf(Index hier, le::InstanceId id, const le::InstanceData &instance, const std::string &name,
                       const liberty::CompiledLibrary *library, const liberty::CompiledCell *cell)
         {
-            const Index index = static_cast<Index>(out_.instances_.size());
+            const Index index = static_cast<Index>(instances_.size());
             FlatInstance flat{.hier_parent = hier,
                               .instance = id,
                               .name = name,
                               .shape = cell,
-                              .first_pin = static_cast<Index>(out_.pins_.size())};
-            for (std::size_t i = 0; i < cell->pins.size(); ++i)
-            {
-                const liberty::CompiledPin &lib_pin = cell->pins[i];
-                const PinDirection direction = from_liberty(lib_pin.direction);
-                if (direction == PinDirection::internal)
-                    continue;
-                const le::PinId p = root_.get_pin_by_name(id, lib_pin.name);
-                const le::PinData *pin = root_.get_pin(p);
-                out_.pins_.push_back(FlatPin{.instance = index,
-                                             .pin = pin ? p : le::PinId{},
-                                             .lib_pin = static_cast<int>(i),
-                                             .direction = direction,
-                                             .three_state = lib_pin.three_state != nullptr,
-                                             .name = lib_pin.name});
-                pin_slots_.push_back(pin ? slot(hier, pin->net) : none);
-            }
-            flat.pin_count = static_cast<Index>(out_.pins_.size()) - flat.first_pin;
-            // Database pins the cell has no signal pin for: supplies, or a mismatch.
-            for (le::PinId p : root_.get_instance_pins(id))
-            {
-                const le::PinData *pin = root_.get_pin(p);
-                if (!pin || cell->pin(pin->name) >= 0)
-                    continue;
-                const auto pg = std::ranges::find(cell->pg_pins, pin->name, &liberty::CompiledPgPin::name);
-                if (pg != cell->pg_pins.end())
-                {
-                    out_.pg_.push_back(PgConnection{.instance = index, .pin = p, .pg_pin = static_cast<int>(pg - cell->pg_pins.begin())});
-                    pg_slots_.push_back(slot(hier, pin->net));
-                    continue;
-                }
-                warn("STA-LNK-007", std::format("{}: cell {} has no pin {}", name, cell->name, pin->name));
-            }
-            out_.leaves_.emplace(FlatNetlist::Key{hier, id.index}, index);
-            out_.instance_occurrences_[id.index].push_back(index);
-            out_.instances_.push_back(std::move(flat));
+                              .first_pin = static_cast<Index>(pins_.size())};
+            each_signal_pin(root_, id, *cell, index,
+                            [&](FlatPin pin, le::NetId net)
+                            {
+                                pins_.push_back(std::move(pin));
+                                pin_slots_.push_back(slot(hier, net));
+                            });
+            flat.pin_count = static_cast<Index>(pins_.size()) - flat.first_pin;
+            each_other_pin(root_, id, name, *cell, index, pending_,
+                           [&](const PgConnection &pg, le::NetId net)
+                           {
+                               out_.pg_.push_back(pg);
+                               pg_slots_.push_back(slot(hier, net));
+                           });
+            linked_.leaves.emplace(FlatNetlist::Key{hier, id.index}, index);
+            linked_.instance_occurrences[id.index].push_back(index);
+            instances_.push_back(std::move(flat));
             leaf_cells_.leaves.push_back({.cell = cell, .library = library, .design = instance.reference_design});
         }
 
@@ -362,11 +430,11 @@ namespace sta::netlist
         {
             warn("STA-LNK-003", std::format("{}: {} is a black box (no Liberty cell and no netlist); its pins have no timing arcs",
                                             name, design_name));
-            const Index index = static_cast<Index>(out_.instances_.size());
+            const Index index = static_cast<Index>(instances_.size());
             FlatInstance flat{.hier_parent = hier,
                               .instance = id,
                               .name = name,
-                              .first_pin = static_cast<Index>(out_.pins_.size())};
+                              .first_pin = static_cast<Index>(pins_.size())};
             const le::SchematicId schematic = root_.get_design_schematic(instance.reference_design);
             for (le::PinId p : root_.get_instance_pins(id))
             {
@@ -377,13 +445,13 @@ namespace sta::netlist
                 if (direction == PinDirection::unknown && schematic.valid())
                     if (const le::PortData *port = root_.get_port(root_.get_port_by_name(schematic, pin->name)))
                         direction = from_signal(port->direction);
-                out_.pins_.push_back(FlatPin{.instance = index, .pin = p, .direction = direction, .name = pin->name});
+                pins_.push_back(FlatPin{.instance = index, .pin = p, .direction = direction, .name = pin->name});
                 pin_slots_.push_back(slot(hier, pin->net));
             }
-            flat.pin_count = static_cast<Index>(out_.pins_.size()) - flat.first_pin;
-            out_.leaves_.emplace(FlatNetlist::Key{hier, id.index}, index);
-            out_.instance_occurrences_[id.index].push_back(index);
-            out_.instances_.push_back(std::move(flat));
+            flat.pin_count = static_cast<Index>(pins_.size()) - flat.first_pin;
+            linked_.leaves.emplace(FlatNetlist::Key{hier, id.index}, index);
+            linked_.instance_occurrences[id.index].push_back(index);
+            instances_.push_back(std::move(flat));
             leaf_cells_.leaves.push_back({.design = instance.reference_design});
         }
 
@@ -394,41 +462,42 @@ namespace sta::netlist
                 const le::PortData *port = root_.get_port(id);
                 if (!port)
                     continue;
-                const Index index = static_cast<Index>(out_.pins_.size());
-                out_.pins_.push_back(FlatPin{.port = id, .direction = from_signal(port->direction), .name = port->name});
+                const Index index = static_cast<Index>(pins_.size());
+                pins_.push_back(FlatPin{.port = id, .direction = from_signal(port->direction), .name = port->name});
                 pin_slots_.push_back(slot(0, port->net));
-                out_.ports_.push_back(index);
-                out_.port_pins_.emplace(id.index, index);
+                linked_.ports.push_back(index);
+                linked_.port_pins.emplace(id.index, index);
             }
         }
 
         void make_nets()
         {
-            // One flat net per union-find root, in slot order.
+            // One flat net per union-find root. The top's own come last, in slot
+            // order, so that a net added there is the last one.
             const Index slots = static_cast<Index>(uf_.parent.size());
             std::vector<Index> net_of_root(slots, none);
             std::vector<Index> net_of_slot(slots);
+            Index count = 0;
+            for (Index h = static_cast<Index>(base_.size()); h-- > 0;)
+                for (Index s = base_[h], end = h + 1 < base_.size() ? base_[h + 1] : slots; s < end; ++s)
+                    if (Index &net = net_of_root[uf_.find(s)]; net == none)
+                        net = count++;
+            nets_.resize(count);
             for (Index s = 0; s < slots; ++s)
             {
-                const Index root = uf_.find(s);
-                if (net_of_root[root] == none)
-                {
-                    net_of_root[root] = static_cast<Index>(out_.nets_.size());
-                    out_.nets_.emplace_back();
-                }
-                net_of_slot[s] = net_of_root[root];
-                FlatNet &net = out_.nets_[net_of_slot[s]];
+                net_of_slot[s] = net_of_root[uf_.find(s)];
+                FlatNet &net = nets_[net_of_slot[s]];
                 const Index hier = slot_hier_[s];
-                const le::NetId id = nets_of(out_.hier_[hier].schematic).nets[s - base_[hier]];
+                const le::NetId id = nets_of(linked_.hier[hier].schematic).nets[s - base_[hier]];
                 net.segments.emplace_back(hier, id);
-                out_.net_segments_.emplace(FlatNetlist::Key{hier, id.index}, net_of_slot[s]);
+                linked_.net_segments.emplace(FlatNetlist::Key{hier, id.index}, net_of_slot[s]);
             }
-            for (FlatNet &net : out_.nets_)
+            for (FlatNet &net : nets_)
             {
                 // The highest-level segment names it, a port's net before
                 // another (then the first such in slot order).
                 const auto rank = [&](const std::pair<Index, le::NetId> &segment)
-                { return std::pair(out_.hier_[segment.first].depth, root_.get_net_ports(segment.second).empty()); };
+                { return std::pair(linked_.hier[segment.first].depth, root_.get_net_ports(segment.second).empty()); };
                 std::size_t named = 0;
                 for (std::size_t i = 1; i < net.segments.size(); ++i)
                     if (rank(net.segments[i]) < rank(net.segments[named]))
@@ -438,20 +507,20 @@ namespace sta::netlist
                 for (std::size_t i = 0; i < net.segments.size(); ++i)
                 {
                     const le::NetData *data = root_.get_net(net.segments[i].second);
-                    std::string full = join_name(out_.hier_[net.segments[i].first].name, data ? data->name : "");
+                    std::string full = join_name(linked_.hier[net.segments[i].first].name, data ? data->name : "");
                     if (i == named)
                         net.name = std::move(full);
                     else
                         net.aliases.push_back(std::move(full));
                 }
             }
-            for (Index p = 0; p < out_.pins_.size(); ++p)
+            for (Index p = 0; p < pins_.size(); ++p)
                 if (pin_slots_[p] != none)
                 {
-                    out_.pins_[p].net = net_of_slot[pin_slots_[p]];
-                    out_.nets_[out_.pins_[p].net].pins.push_back(p);
+                    pins_[p].net = net_of_slot[pin_slots_[p]];
+                    nets_[pins_[p].net].pins.push_back(p);
                 }
-            for (HierPin &pin : out_.hier_pins_)
+            for (HierPin &pin : linked_.hier_pins)
                 if (pin.net != none)
                     pin.net = net_of_slot[pin.net];
             for (std::size_t i = 0; i < out_.pg_.size(); ++i)
@@ -469,57 +538,21 @@ namespace sta::netlist
                 const Index leaf = placement ? out_.placed_leaf(*placement) : none;
                 if (leaf == none)
                     continue;
-                out_.instances_[leaf].placement = id;
-                out_.placements_.emplace(id.index, leaf);
+                linked_.instances.edit(leaf).placement = id;
+                linked_.placements.emplace(id.index, leaf);
             }
         }
 
-        // The connectivity checks, reported once per link.
-        void check()
-        {
-            for (const FlatPin &pin : out_.pins_)
-                if (!pin.is_port() && pin.net == none && pin.direction == PinDirection::input &&
-                    !out_.instances_[pin.instance].black_box())
-                    warn("STA-LNK-004", std::format("input pin {} is unconnected", out_.pin_name(&pin - out_.pins_.data())));
-            for (const FlatNet &net : out_.nets_)
-            {
-                std::size_t drivers = 0, three_state = 0, loads = 0;
-                for (Index p : net.pins)
-                {
-                    const FlatPin &pin = out_.pins_[p];
-                    if (pin.drives() && pin.direction != PinDirection::inout)
-                    {
-                        ++drivers;
-                        three_state += pin.three_state;
-                    }
-                    loads += pin.loads() || pin.direction == PinDirection::inout;
-                }
-                if (drivers > 1 && three_state < drivers)
-                {
-                    std::string names;
-                    for (Index p : net.pins)
-                        if (out_.pins_[p].drives() && out_.pins_[p].direction != PinDirection::inout)
-                            names += " " + out_.pin_name(p);
-                    report("STA-LNK-005", util::Severity::error,
-                           std::format("net {} has {} drivers and they aren't all three-state:{}", net.name, drivers, names));
-                }
-                else if (drivers == 0 && loads > 0 &&
-                         std::ranges::none_of(net.pins, [&](Index p) { return out_.pins_[p].direction == PinDirection::inout ||
-                                                                              out_.pins_[p].direction == PinDirection::unknown; }))
-                    warn("STA-LNK-006", std::format("net {} has loads and no driver", net.name));
-            }
-        }
-
-        void warn(std::string_view id, std::string text) { report(id, util::Severity::warning, std::move(text)); }
-        void report(std::string_view id, util::Severity severity, std::string text)
-        {
-            pending_.emplace_back(std::string(id), severity, std::move(text));
-        }
+        void warn(std::string_view id, std::string text) { pending_.report(id, util::Severity::warning, std::move(text)); }
 
         const le::Root &root_;
         const LinkOptions &options_;
         util::MessageLog *messages_;
         FlatNetlist &out_;
+        FlatNetlist::Linked &linked_;
+        std::vector<FlatInstance> instances_;
+        std::vector<FlatPin> pins_;
+        std::vector<FlatNet> nets_;
         std::unordered_map<std::string_view, std::pair<const liberty::CompiledLibrary *, const liberty::CompiledCell *>> cells_;
         LeafCells leaf_cells_;
         std::unordered_map<std::uint32_t, SchematicNets> schematic_nets_;
@@ -530,7 +563,7 @@ namespace sta::netlist
         std::vector<Index> pg_slots_;
         std::vector<le::DesignId> ancestors_;
         std::vector<std::string> placeholders_;
-        std::vector<std::tuple<std::string, util::Severity, std::string>> pending_;
+        util::HeldMessages pending_;
     };
 
     Result<std::shared_ptr<const FlatNetlist>> FlatNetlist::link(const le::Root &root,
@@ -538,7 +571,8 @@ namespace sta::netlist
                                                                   const LinkOptions &options, util::MessageLog *messages)
     {
         auto netlist = std::make_shared<FlatNetlist>();
-        netlist->libraries_ = std::move(libraries);
+        netlist->linked_ = std::make_shared<Linked>();
+        netlist->linked_->libraries = std::move(libraries);
         Linker linker(root, options, messages, *netlist);
         if (auto linked = linker.run(); !linked)
             return std::unexpected(linked.error());
@@ -551,78 +585,444 @@ namespace sta::netlist
             return none;
         if (const Index leaf = find_instance(placement.name); leaf != none || !placement.instance.valid())
             return leaf;
-        const auto it = leaves_.find(Key{0, placement.instance.index});
-        return it == leaves_.end() ? none : it->second;
+        return leaf_of(0, placement.instance);
     }
 
-    std::shared_ptr<const LeafCells> FlatNetlist::follow(const le::Root &root, std::span<const le::ChangeLogEntry> changes,
-                                                         std::shared_ptr<const LeafCells> cells) const
+    // Makes the next netlist from the last one (FlatNetlist::follow()). It reads
+    // the database as it is now, for the objects that changed; what happened to
+    // them in between doesn't matter.
+    class Follower
     {
-        std::shared_ptr<LeafCells> out;
-        for (const le::ChangeLogEntry &change : changes)
+    public:
+        Follower(const FlatNetlist::Followed &last, const le::Root &root, util::HeldMessages &messages)
+            : last_(*last.netlist), cells_(last.cells), root_(root), messages_(messages)
         {
-            // Nothing linked is of a design made since, unless its own change says so.
-            if (change.klass == le::ChangeKlass::Design && change.op == le::ChangeOp::CREATE)
-                continue;
-            if (change.op != le::ChangeOp::UPDATE)
-                return nullptr;
-            if (change.klass == le::ChangeKlass::Placement)
+        }
+
+        // False when it takes a new link.
+        bool run(std::span<const le::ChangeLogEntry> changes)
+        {
+            using K = le::ChangeKlass;
+            const auto parent_of = [&](const le::ChangeLogEntry &change, K klass)
+            { return change.parent.klass == klass ? std::optional(ObjectKey{change.parent.index, change.parent.generation}) : std::nullopt; };
+            for (const le::ChangeLogEntry &change : changes)
             {
-                const le::PlacementId id{change.index, change.generation};
-                const le::PlacementData *placement = root.get_placement(id);
-                if (!placement)
-                    return nullptr;
-                // Another Layout's places nothing here.
-                const Index leaf = placement->layout == options_.layout ? placed_leaf(*placement) : none;
-                // (One of two that place the same leaf isn't the one it has.)
-                if (placement_instance(id) != leaf)
-                    return nullptr;
-                continue;
-            }
-            if (change.klass != le::ChangeKlass::Instance)
-                return nullptr;
-            const le::InstanceId id{change.index, change.generation};
-            const le::InstanceData *instance = root.get_instance(id);
-            const std::vector<Index> leaves = instances_of(id);
-            // One that is no leaf may be a block, or of a design that isn't used.
-            if (!instance || leaves.empty())
-                return nullptr;
-            const le::DesignData *design = root.get_design(instance->reference_design);
-            LeafCells::Leaf now{.design = instance->reference_design};
-            for (const auto &library : libraries_->libraries())
-                if (design && (now.cell = library->cell(design->name)))
+                const ObjectKey key{change.index, change.generation};
+                switch (change.klass)
                 {
-                    now.library = library.get();
+                case K::Design:
+                    // Nothing linked is of a design made since, unless its own change says so.
+                    if (change.op != le::ChangeOp::CREATE)
+                        return false;
+                    break;
+                case K::Instance:
+                    instances_.insert(key);
+                    break;
+                case K::Net:
+                    if (const auto parent = parent_of(change, K::Schematic); parent != ObjectKey{top().index, top().generation})
+                        return false;
+                    nets_.insert(key);
+                    break;
+                case K::Pin:
+                {
+                    const le::PinData *pin = root_.get_pin(le::PinId{change.index, change.generation});
+                    const auto parent = parent_of(change, K::Instance);
+                    if (!pin && !parent)
+                        return false;
+                    if (parent)
+                        pins_of_.insert(*parent);
+                    if (pin)
+                        pins_of_.insert(ObjectKey{pin->instance.index, pin->instance.generation});
                     break;
                 }
-            for (const Index leaf : leaves)
-            {
-                const FlatInstance &flat = instances_[leaf];
-                const HierInstance &hier = hier_[flat.hier_parent];
-                if (instance->schematic != hier.schematic || flat.name != join_name(hier.name, instance->name))
-                    return nullptr;
-                const LeafCells::Leaf &old = (out ? *out : *cells).leaves[leaf];
-                if (old.cell == now.cell && old.design == now.design)
-                    continue;
-                if (!flat.shape || !now.cell || !alike(*flat.shape, *now.cell))
-                    return nullptr;
-                if (!out)
-                    out = std::make_shared<LeafCells>(*cells);
-                out->leaves[leaf] = now;
+                case K::Placement:
+                    placements_.insert(key);
+                    break;
+                default:
+                    return false;
+                }
             }
+            return read_instances() && read_nets() && read_pins() && (same_netlist() || patch()) && place();
         }
-        return out ? out : cells;
+
+        // Null when the netlist is the same.
+        std::shared_ptr<const FlatNetlist> netlist()
+        {
+            if (next_)
+                next_->linked_cells_ = cells_;
+            return next_;
+        }
+        const std::shared_ptr<const LeafCells> &cells() const { return cells_; }
+
+    private:
+        using ObjectKey = std::pair<std::uint32_t, std::uint32_t>; // index, generation
+
+        const FlatNetlist &last_;
+        std::shared_ptr<const LeafCells> cells_;
+        const le::Root &root_;
+        util::HeldMessages &messages_;
+        std::set<ObjectKey> instances_, nets_, pins_of_, placements_;
+        std::set<ObjectKey> blocks_;
+        // Leaves and nets deleted, by descending index; and added, in order.
+        std::vector<Index> gone_instances_, gone_nets_;
+        std::vector<std::pair<le::InstanceId, LeafCells::Leaf>> new_instances_;
+        std::vector<le::NetId> new_nets_;
+        // A leaf's pin on another net or of another Pin.
+        struct Move
+        {
+            Index pin;
+            Index hier;
+            le::NetId net;
+            le::PinId id;
+        };
+        std::vector<Move> moves_;
+        std::shared_ptr<LeafCells> own_cells_;
+        std::shared_ptr<FlatNetlist> next_;
+
+        le::SchematicId top() const { return last_.linked_->hier.front().schematic; }
+
+        LeafCells &own_cells()
+        {
+            if (!own_cells_)
+                cells_ = own_cells_ = std::make_shared<LeafCells>(*cells_);
+            return *own_cells_;
+        }
+        FlatNetlist &next()
+        {
+            if (!next_)
+                next_ = std::make_shared<FlatNetlist>(last_);
+            return *next_;
+        }
+
+        bool is_block(ObjectKey key)
+        {
+            if (blocks_.empty())
+                for (const HierInstance &hier : last_.linked_->hier) // (the top's has no Instance)
+                    blocks_.emplace(hier.instance.index, hier.instance.generation);
+            return blocks_.contains(key);
+        }
+
+        // The cell an Instance's design is, as linking finds it.
+        LeafCells::Leaf cell_of(const le::InstanceData &instance) const
+        {
+            LeafCells::Leaf out{.design = instance.reference_design};
+            if (const le::DesignData *design = root_.get_design(instance.reference_design))
+                for (const auto &library : last_.libraries().libraries())
+                    if ((out.cell = library->cell(design->name)))
+                    {
+                        out.library = library.get();
+                        break;
+                    }
+            return out;
+        }
+
+        // Whether `gone` are the last of `size`, which it sorts by descending index.
+        static bool last_of(std::vector<Index> &gone, std::size_t size)
+        {
+            std::ranges::sort(gone, std::greater());
+            for (std::size_t i = 0; i < gone.size(); ++i)
+                if (gone[i] + 1 + i != size)
+                    return false;
+            return true;
+        }
+        // Whether a list of the top Schematic is what it was but for `gone` fewer
+        // and `added` at its end; gives those to `each`, in order.
+        template <typename Id>
+        static bool added_last(const std::vector<Id> &list, std::size_t before, std::size_t gone, const std::set<ObjectKey> &added, auto each)
+        {
+            if (list.size() != before - gone + added.size())
+                return false;
+            for (std::size_t i = list.size() - added.size(); i < list.size(); ++i)
+                if (!added.contains(ObjectKey{list[i].index, list[i].generation}) || !each(list[i]))
+                    return false;
+            return true;
+        }
+
+        bool read_instances()
+        {
+            std::set<ObjectKey> added;
+            for (const ObjectKey &key : instances_)
+            {
+                const le::InstanceId id{key.first, key.second};
+                const le::InstanceData *instance = root_.get_instance(id);
+                const std::vector<Index> leaves = last_.instances_of(id);
+                if (leaves.empty())
+                {
+                    // A block, or one of a Schematic that isn't used, or isn't yet.
+                    if (is_block(key) || (instance && instance->schematic != top()))
+                        return false;
+                    if (instance)
+                        added.insert(key);
+                    continue;
+                }
+                if (!instance)
+                {
+                    if (last_.instances()[leaves.front()].hier_parent != 0)
+                        return false;
+                    gone_instances_.push_back(leaves.front());
+                    continue;
+                }
+                const LeafCells::Leaf now = cell_of(*instance);
+                for (const Index leaf : leaves)
+                {
+                    const FlatInstance &flat = last_.instances()[leaf];
+                    const HierInstance &hier = last_.hier_instances()[flat.hier_parent];
+                    if (instance->schematic != hier.schematic || flat.name != join_name(hier.name, instance->name))
+                        return false;
+                    const LeafCells::Leaf &old = cells_->leaves[leaf];
+                    if (old.cell == now.cell && old.design == now.design)
+                        continue;
+                    if (!flat.shape || !now.cell || !alike(*flat.shape, *now.cell))
+                        return false;
+                    own_cells().leaves[leaf] = now;
+                }
+            }
+            return last_of(gone_instances_, last_.instances().size()) &&
+                   added_last(root_.get_schematic_instances(top()), last_.top_instances_, gone_instances_.size(), added,
+                              [&](le::InstanceId id)
+                              {
+                                  new_instances_.emplace_back(id, cell_of(*root_.get_instance(id)));
+                                  return new_instances_.back().second.cell != nullptr;
+                              });
+        }
+
+        bool read_nets()
+        {
+            std::set<ObjectKey> added;
+            for (const ObjectKey &key : nets_)
+            {
+                const le::NetId id{key.first, key.second};
+                const le::NetData *net = root_.get_net(id);
+                const Index linked = last_.net_of(0, id);
+                if (net && net->joined_to.valid())
+                    return false;
+                if (linked == none)
+                {
+                    if (net)
+                        added.insert(key);
+                    continue;
+                }
+                // One of several segments may have been joined to them by its own Net.
+                const FlatNet &flat = last_.nets()[linked];
+                if (flat.segments.size() != 1 || (net && (net->name != flat.name || net->schematic != top())))
+                    return false;
+                if (!net)
+                    gone_nets_.push_back(linked);
+            }
+            return last_of(gone_nets_, last_.nets().size()) &&
+                   added_last(root_.get_schematic_nets(top()), last_.top_nets_, gone_nets_.size(), added,
+                              [&](le::NetId id)
+                              {
+                                  new_nets_.push_back(id);
+                                  return root_.get_net_ports(id).empty();
+                              });
+        }
+
+        bool read_pins()
+        {
+            for (const ObjectKey &key : pins_of_)
+            {
+                const le::InstanceId id{key.first, key.second};
+                const std::vector<Index> leaves = last_.instances_of(id);
+                if (leaves.empty() && is_block(key))
+                    return false;
+                if (!root_.get_instance(id))
+                    continue; // gone, or never linked
+                if (leaves.empty() && !instances_.contains(key))
+                    return false; // of a Schematic that isn't used
+                for (const Index leaf : leaves)
+                {
+                    const FlatInstance &flat = last_.instances()[leaf];
+                    if (flat.black_box())
+                        return false; // its pins are the database's
+                    Index p = flat.first_pin;
+                    each_signal_pin(root_, id, *flat.shape, leaf,
+                                    [&](const FlatPin &pin, le::NetId net)
+                                    {
+                                        const FlatPin &old = last_.pins()[p];
+                                        if (old.pin != pin.pin || !is_on(old.net, flat.hier_parent, net))
+                                            moves_.push_back({p, flat.hier_parent, net, pin.pin});
+                                        ++p;
+                                    });
+                    if (!same_supplies(leaf, flat, id))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        // Whether flat net `flat` is, or none is, Net `net` of an occurrence.
+        bool is_on(Index flat, Index hier, le::NetId net) const
+        {
+            if (flat == none)
+                return !net.valid();
+            return std::ranges::find(last_.nets()[flat].segments, std::pair(hier, net)) != last_.nets()[flat].segments.end();
+        }
+
+        // Supplies that connect elsewhere are rare, and few read them.
+        bool same_supplies(Index leaf, const FlatInstance &flat, le::InstanceId id) const
+        {
+            auto at = std::ranges::lower_bound(last_.pg_connections(), leaf, {}, &PgConnection::instance);
+            bool same = true;
+            util::HeldMessages known;
+            each_other_pin(root_, id, flat.name, *flat.shape, leaf, known,
+                           [&](const PgConnection &pg, le::NetId net)
+                           {
+                               same = same && at != last_.pg_connections().end() && at->instance == leaf && at->pin == pg.pin && at->pg_pin == pg.pg_pin &&
+                                      is_on(at->net, flat.hier_parent, net);
+                               if (same)
+                                   ++at;
+                           });
+            return same && (at == last_.pg_connections().end() || at->instance != leaf);
+        }
+
+        bool same_netlist() const
+        {
+            return moves_.empty() && gone_instances_.empty() && gone_nets_.empty() && new_instances_.empty() && new_nets_.empty();
+        }
+
+        static void disconnect(FlatNetlist &n, Index p)
+        {
+            const Index net = n.pins_[p].net;
+            if (net == none)
+                return;
+            std::vector<Index> &pins = n.nets_.edit(net).pins;
+            pins.erase(std::ranges::lower_bound(pins, p));
+            n.pins_.edit(p).net = none;
+        }
+
+        bool patch()
+        {
+            FlatNetlist &n = next();
+            std::set<Index> touched; // nets, where they still exist
+            const auto leave = [&](Index p)
+            {
+                if (n.pins_[p].net != none)
+                    touched.insert(n.pins_[p].net);
+                disconnect(n, p);
+            };
+            for (const Move &move : moves_)
+                leave(move.pin);
+            for (const Index leaf : gone_instances_)
+            {
+                const FlatInstance flat = n.instances_[leaf];
+                for (Index p = flat.first_pin + flat.pin_count; p-- > flat.first_pin;)
+                {
+                    leave(p);
+                    n.pins_.pop_back();
+                }
+                while (!n.pg_.empty() && n.pg_.back().instance == leaf)
+                    n.pg_.pop_back();
+                n.instances_.pop_back();
+                own_cells().leaves.pop_back();
+            }
+            for (const Index net : gone_nets_)
+            {
+                if (!n.nets_[net].pins.empty())
+                    return false;
+                n.nets_.pop_back();
+            }
+            n.kept_ = {std::min(n.kept_.instances, static_cast<Index>(n.instances_.size())), std::min(n.kept_.pins, static_cast<Index>(n.pins_.size())),
+                       std::min(n.kept_.nets, static_cast<Index>(n.nets_.size()))};
+            // Those added aren't in the indexes: too many would make them slow to find.
+            constexpr std::size_t most_added = 2000;
+            if (n.instances_.size() - n.kept_.instances + new_instances_.size() > most_added || n.nets_.size() - n.kept_.nets + new_nets_.size() > most_added)
+                return false;
+            n.top_instances_ += new_instances_.size() - gone_instances_.size();
+            n.top_nets_ += new_nets_.size() - gone_nets_.size();
+            std::erase_if(n.repinned_, [&](Index p) { return p >= n.kept_.pins; });
+            std::erase_if(n.placed_, [&](const auto &placed) { return placed.second >= n.instances_.size(); });
+
+            for (const le::NetId id : new_nets_)
+                n.nets_.push_back(FlatNet{.name = root_.get_net(id)->name, .net = id, .segments = {{0, id}}});
+            for (const auto &[id, leaf] : new_instances_)
+            {
+                const Index index = static_cast<Index>(n.instances_.size());
+                FlatInstance flat{.instance = id, .name = root_.get_instance(id)->name, .shape = leaf.cell, .first_pin = static_cast<Index>(n.pins_.size())};
+                each_signal_pin(root_, id, *leaf.cell, index,
+                                [&](FlatPin pin, le::NetId net)
+                                {
+                                    moves_.push_back({static_cast<Index>(n.pins_.size()), 0, net, pin.pin});
+                                    n.pins_.push_back(std::move(pin));
+                                });
+                flat.pin_count = static_cast<Index>(n.pins_.size()) - flat.first_pin;
+                each_other_pin(root_, id, flat.name, *leaf.cell, index, messages_,
+                               [&](PgConnection pg, le::NetId net)
+                               {
+                                   pg.net = n.net_of(0, net);
+                                   n.pg_.push_back(pg);
+                               });
+                n.instances_.push_back(std::move(flat));
+                own_cells().leaves.push_back(leaf);
+            }
+            for (const Move &move : moves_)
+            {
+                FlatPin &pin = n.pins_.edit(move.pin);
+                if (pin.pin != move.id)
+                {
+                    pin.pin = move.id;
+                    if (move.pin < n.kept_.pins && std::ranges::find(n.repinned_, move.pin) == n.repinned_.end())
+                        n.repinned_.push_back(move.pin);
+                }
+                pin.net = n.net_of(move.hier, move.net);
+                if (pin.net != none)
+                {
+                    std::vector<Index> &pins = n.nets_.edit(pin.net).pins;
+                    pins.insert(std::ranges::lower_bound(pins, move.pin), move.pin);
+                    touched.insert(pin.net);
+                }
+                check_pin(n, move.pin, messages_);
+            }
+            for (const Index net : touched)
+                if (net < n.nets_.size())
+                    check_net(n, n.nets_[net], messages_);
+            return true;
+        }
+
+        bool place()
+        {
+            const FlatNetlist &n = next_ ? *next_ : last_;
+            for (const ObjectKey &key : placements_)
+            {
+                const le::PlacementId id{key.first, key.second};
+                const le::PlacementData *placement = root_.get_placement(id);
+                // Another Layout's places nothing here.
+                const Index now = placement && placement->layout == last_.options().layout ? n.placed_leaf(*placement) : none;
+                const Index before = n.placement_instance(id);
+                // (One of two that place the same leaf isn't the one it has.)
+                if (now == before)
+                    continue;
+                if (before != none || n.instances()[now].placement.valid())
+                    return false;
+                next().instances_.edit(now).placement = id;
+                next().placed_.emplace_back(id, now);
+                return place(); // `n` may be another now
+            }
+            return true;
+        }
+    };
+
+    std::optional<FlatNetlist::Followed> FlatNetlist::follow(const Followed &last, const le::Root &root, std::span<const le::ChangeLogEntry> changes,
+                                                             util::MessageLog *messages)
+    {
+        util::HeldMessages held;
+        Follower follower(last, root, held);
+        if (!follower.run(changes))
+            return std::nullopt;
+        held.send(messages);
+        auto netlist = follower.netlist();
+        return Followed{netlist ? std::move(netlist) : last.netlist, follower.cells()};
     }
 
     NetlistStats FlatNetlist::stats() const
     {
-        NetlistStats stats{.hier_instances = hier_.size() - 1, .instances = instances_.size(), .ports = ports_.size(), .nets = nets_.size()};
+        NetlistStats stats{.hier_instances = hier_instances().size() - 1, .instances = instances_.size(), .ports = ports().size(), .nets = nets_.size()};
         for (const FlatInstance &instance : instances_)
         {
             stats.black_boxes += instance.black_box();
             stats.placed += instance.placement.valid();
         }
-        stats.pins = pins_.size() - ports_.size();
+        stats.pins = pins_.size() - ports().size();
         return stats;
     }
 
@@ -634,33 +1034,40 @@ namespace sta::netlist
 
     const FlatNetlist::Names &FlatNetlist::names() const
     {
-        std::call_once(names_once_,
-                       [this]
+        std::call_once(linked_->names_once,
+                       [&l = *linked_]
                        {
                            auto names = std::make_unique<Names>();
-                           for (Index i = 0; i < instances_.size(); ++i)
-                               names->instances.sorted.emplace_back(instances_[i].name, i);
-                           for (Index i = 1; i < hier_.size(); ++i)
-                               names->hier.sorted.emplace_back(hier_[i].name, i);
-                           for (Index i = 0; i < pins_.size(); ++i)
+                           for (Index i = 0; i < l.instances.size(); ++i)
+                               names->instances.sorted.emplace_back(l.instances[i].name, i);
+                           for (Index i = 1; i < l.hier.size(); ++i)
+                               names->hier.sorted.emplace_back(l.hier[i].name, i);
+                           for (Index i = 0; i < l.pins.size(); ++i)
                            {
-                               (pins_[i].is_port() ? names->ports : names->pins).sorted.emplace_back(pin_name(i), i);
-                               if (!pins_[i].is_port() && pins_[i].pin.valid())
-                                   names->pins_by_id.emplace(Key{instances_[pins_[i].instance].hier_parent, pins_[i].pin.index}, i);
+                               const FlatPin &pin = l.pins[i];
+                               if (pin.is_port())
+                               {
+                                   names->ports.sorted.emplace_back(pin.name, i);
+                                   continue;
+                               }
+                               const FlatInstance &instance = l.instances[pin.instance];
+                               names->pins.sorted.emplace_back(join_name(instance.name, pin.name), i);
+                               if (pin.pin.valid())
+                                   names->pins_by_id.emplace(Key{instance.hier_parent, pin.pin.index}, i);
                            }
-                           for (Index i = 0; i < hier_pins_.size(); ++i)
-                               names->hier_pins.sorted.emplace_back(hier_pins_[i].name, i);
-                           for (Index i = 0; i < nets_.size(); ++i)
+                           for (Index i = 0; i < l.hier_pins.size(); ++i)
+                               names->hier_pins.sorted.emplace_back(l.hier_pins[i].name, i);
+                           for (Index i = 0; i < l.nets.size(); ++i)
                            {
-                               names->nets.sorted.emplace_back(nets_[i].name, i);
-                               for (const std::string &alias : nets_[i].aliases)
+                               names->nets.sorted.emplace_back(l.nets[i].name, i);
+                               for (const std::string &alias : l.nets[i].aliases)
                                    names->nets.sorted.emplace_back(alias, i);
                            }
                            for (Names::Table *table : {&names->instances, &names->hier, &names->pins, &names->ports, &names->hier_pins, &names->nets})
                                table->finish();
-                           names_ = std::move(names);
+                           l.names = std::move(names);
                        });
-        return *names_;
+        return *linked_->names;
     }
 
     namespace
@@ -721,29 +1128,106 @@ namespace sta::netlist
         }
     }
 
-    Index FlatNetlist::find_instance(std::string_view name) const { return exact(names().instances, name); }
+    namespace
+    {
+        // The one of a table of the linked names, if it is among the `kept`
+        // first ones, else of those up to `size` added since, named by `name_of`.
+        Index exact(const FlatNetlist::Names::Table &table, std::string_view name, Index kept, std::size_t size, auto name_of)
+        {
+            if (const Index i = exact(table, name); i < kept)
+                return i;
+            for (Index i = kept; i < size; ++i)
+                if (name_of(i) == name)
+                    return i;
+            return none;
+        }
+
+        std::vector<Index> match(const FlatNetlist::Names::Table &table, const util::Pattern &pattern, bool dedupe, Index kept, std::size_t size, auto name_of)
+        {
+            std::vector<Index> out = match(table, pattern, dedupe);
+            std::erase_if(out, [&](Index i) { return i >= kept; });
+            std::vector<std::pair<std::string, Index>> added;
+            for (Index i = kept; i < size; ++i)
+                if (std::string name = name_of(i); pattern.matches(name))
+                    added.emplace_back(std::move(name), i);
+            // Each before the first linked one with a later name.
+            std::ranges::sort(added);
+            std::size_t at = 0;
+            for (auto &[name, i] : added)
+            {
+                while (at < out.size() && std::string_view(name_of(out[at])) <= name)
+                    ++at;
+                out.insert(out.begin() + static_cast<std::ptrdiff_t>(at++), i);
+            }
+            return out;
+        }
+    }
+
+    Index FlatNetlist::find_instance(std::string_view name) const
+    {
+        return exact(names().instances, name, kept_.instances, instances_.size(), [&](Index i) -> const std::string & { return instances_[i].name; });
+    }
     Index FlatNetlist::find_hier_instance(std::string_view name) const { return exact(names().hier, name); }
     Index FlatNetlist::find_pin(std::string_view name) const
     {
-        return name.find('/') == std::string_view::npos ? find_port(name) : exact(names().pins, name);
+        return name.find('/') == std::string_view::npos ? find_port(name)
+                                                        : exact(names().pins, name, kept_.pins, pins_.size(), [&](Index i) { return pin_name(i); });
     }
     Index FlatNetlist::find_port(std::string_view name) const { return exact(names().ports, name); }
     Index FlatNetlist::find_hier_pin(std::string_view name) const { return exact(names().hier_pins, name); }
-    Index FlatNetlist::find_net(std::string_view name) const { return exact(names().nets, name); }
+    Index FlatNetlist::find_net(std::string_view name) const
+    {
+        return exact(names().nets, name, kept_.nets, nets_.size(), [&](Index i) -> const std::string & { return nets_[i].name; });
+    }
 
-    std::vector<Index> FlatNetlist::match_instances(const util::Pattern &pattern) const { return match(names().instances, pattern); }
+    std::vector<Index> FlatNetlist::match_instances(const util::Pattern &pattern) const
+    {
+        return match(names().instances, pattern, false, kept_.instances, instances_.size(), [&](Index i) { return instances_[i].name; });
+    }
     std::vector<Index> FlatNetlist::match_hier_instances(const util::Pattern &pattern) const { return match(names().hier, pattern); }
-    std::vector<Index> FlatNetlist::match_pins(const util::Pattern &pattern) const { return match(names().pins, pattern); }
+    std::vector<Index> FlatNetlist::match_pins(const util::Pattern &pattern) const
+    {
+        return match(names().pins, pattern, false, kept_.pins, pins_.size(), [&](Index i) { return pin_name(i); });
+    }
     std::vector<Index> FlatNetlist::match_ports(const util::Pattern &pattern) const { return match(names().ports, pattern); }
-    std::vector<Index> FlatNetlist::match_nets(const util::Pattern &pattern) const { return match(names().nets, pattern, true); }
+    std::vector<Index> FlatNetlist::match_nets(const util::Pattern &pattern) const
+    {
+        return match(names().nets, pattern, true, kept_.nets, nets_.size(), [&](Index i) { return nets_[i].name; });
+    }
+
+    Index FlatNetlist::leaf_of(Index hier, le::InstanceId id) const
+    {
+        if (const auto it = linked_->leaves.find(Key{hier, id.index}); it != linked_->leaves.end() && it->second < kept_.instances)
+            if (linked_->instances[it->second].instance == id)
+                return it->second;
+        if (hier == 0)
+            for (Index i = kept_.instances; i < instances_.size(); ++i)
+                if (instances_[i].instance == id)
+                    return i;
+        return none;
+    }
+
+    Index FlatNetlist::net_of(Index hier, le::NetId id) const
+    {
+        if (!id.valid())
+            return none;
+        if (const auto it = linked_->net_segments.find(Key{hier, id.index}); it != linked_->net_segments.end() && it->second < kept_.nets)
+            if (const auto &segments = nets_[it->second].segments; std::ranges::find(segments, std::pair(hier, id)) != segments.end())
+                return it->second;
+        if (hier == 0)
+            for (Index i = kept_.nets; i < nets_.size(); ++i)
+                if (nets_[i].net == id)
+                    return i;
+        return none;
+    }
 
     Index FlatNetlist::hier_instance(const le::Occurrence &path) const
     {
         Index hier = 0;
         for (le::InstanceId id : path.path)
         {
-            auto it = hier_children_.find(Key{hier, id.index});
-            if (it == hier_children_.end() || hier_[it->second].instance != id)
+            auto it = linked_->hier_children.find(Key{hier, id.index});
+            if (it == linked_->hier_children.end() || linked_->hier[it->second].instance != id)
                 return none;
             hier = it->second;
         }
@@ -753,10 +1237,7 @@ namespace sta::netlist
     Index FlatNetlist::instance(const le::OccurrenceOf<le::InstanceId> &occurrence) const
     {
         const Index hier = hier_instance(occurrence.occurrence);
-        if (hier == none)
-            return none;
-        auto it = leaves_.find(Key{hier, occurrence.id.index});
-        return it == leaves_.end() || instances_[it->second].instance != occurrence.id ? none : it->second;
+        return hier == none ? none : leaf_of(hier, occurrence.id);
     }
 
     Index FlatNetlist::pin(const le::OccurrenceOf<le::PinId> &occurrence) const
@@ -766,31 +1247,36 @@ namespace sta::netlist
         const Index hier = hier_instance(occurrence.occurrence);
         if (hier == none)
             return none;
+        const auto is = [&](Index p) { return pins_[p].pin == occurrence.id && instances_[pins_[p].instance].hier_parent == hier; };
         const Names &n = names();
-        auto it = n.pins_by_id.find(Key{hier, occurrence.id.index});
-        return it == n.pins_by_id.end() || pins_[it->second].pin != occurrence.id ? none : it->second;
+        if (const auto it = n.pins_by_id.find(Key{hier, occurrence.id.index}); it != n.pins_by_id.end() && it->second < kept_.pins && is(it->second))
+            return it->second;
+        for (const Index p : repinned_)
+            if (is(p))
+                return p;
+        for (Index p = kept_.pins; p < pins_.size(); ++p)
+            if (is(p))
+                return p;
+        return none;
     }
 
     Index FlatNetlist::net(const le::OccurrenceOf<le::NetId> &occurrence) const
     {
         const Index hier = hier_instance(occurrence.occurrence);
-        if (hier == none)
-            return none;
-        auto it = net_segments_.find(Key{hier, occurrence.id.index});
-        return it == net_segments_.end() ? none : it->second;
+        return hier == none ? none : net_of(hier, occurrence.id);
     }
 
     Index FlatNetlist::port(le::PortId port) const
     {
-        auto it = port_pins_.find(port.index);
-        return it == port_pins_.end() || pins_[it->second].port != port ? none : it->second;
+        auto it = linked_->port_pins.find(port.index);
+        return it == linked_->port_pins.end() || pins_[it->second].port != port ? none : it->second;
     }
 
     le::Occurrence FlatNetlist::path(Index hier) const
     {
         le::Occurrence out;
-        for (; hier != none && hier != 0; hier = hier_[hier].parent)
-            out.path.push_back(hier_[hier].instance);
+        for (; hier != none && hier != 0; hier = linked_->hier[hier].parent)
+            out.path.push_back(linked_->hier[hier].instance);
         std::ranges::reverse(out.path);
         return out;
     }
@@ -812,16 +1298,84 @@ namespace sta::netlist
 
     std::vector<Index> FlatNetlist::instances_of(le::InstanceId instance) const
     {
-        auto it = instance_occurrences_.find(instance.index);
-        if (it == instance_occurrences_.end() || instances_[it->second.front()].instance != instance)
-            return {};
-        return it->second;
+        // (All of a block's leaves are linked ones, and kept.)
+        if (const auto it = linked_->instance_occurrences.find(instance.index); it != linked_->instance_occurrences.end())
+            if (it->second.back() < kept_.instances && linked_->instances[it->second.front()].instance == instance)
+                return it->second;
+        const Index added = leaf_of(0, instance);
+        return added == none ? std::vector<Index>() : std::vector{added};
     }
 
     Index FlatNetlist::placement_instance(le::PlacementId placement) const
     {
-        auto it = placements_.find(placement.index);
-        return it == placements_.end() || instances_[it->second].placement != placement ? none : it->second;
+        if (const auto it = linked_->placements.find(placement.index); it != linked_->placements.end() && it->second < kept_.instances)
+            if (instances_[it->second].placement == placement)
+                return it->second;
+        const auto it = std::ranges::find(placed_, placement, &std::pair<le::PlacementId, Index>::first);
+        return it == placed_.end() ? none : it->second;
+    }
+
+    std::optional<NetlistChanges> difference(const FlatNetlist &a, const FlatNetlist &b)
+    {
+        if (!a.same_link(b))
+            return std::nullopt;
+        NetlistChanges out;
+        // The first place two arrays have different things in.
+        const auto common = [](const auto &x, const auto &y, auto same)
+        {
+            std::size_t first = std::min(x.size(), y.size());
+            x.each_unshared(y,
+                            [&](std::size_t begin, std::size_t end)
+                            {
+                                for (std::size_t i = begin; i < std::min(end, first); ++i)
+                                    if (!same(x[i], y[i]))
+                                        first = i;
+                            });
+            return static_cast<Index>(first);
+        };
+        out.instances = common(a.instances(), b.instances(),
+                               [](const FlatInstance &x, const FlatInstance &y)
+                               {
+                                   return x.instance == y.instance && x.hier_parent == y.hier_parent && x.shape == y.shape && x.first_pin == y.first_pin &&
+                                          x.pin_count == y.pin_count && x.name == y.name;
+                               });
+        out.nets = common(a.nets(), b.nets(), [](const FlatNet &x, const FlatNet &y) { return x.net == y.net && x.hier == y.hier && x.name == y.name; });
+        // The ports come first, then each instance's.
+        const auto pins_of = [&](const FlatNetlist &n) { return out.instances < n.instances().size() ? n.instances()[out.instances].first_pin : static_cast<Index>(n.pins().size()); };
+        out.pins = std::min(pins_of(a), pins_of(b));
+        const auto other = [&](Index net)
+        {
+            if (net < out.nets)
+                out.other_nets.push_back(net);
+        };
+        a.pins().each_unshared(b.pins(),
+                               [&](std::size_t begin, std::size_t end)
+                               {
+                                   for (std::size_t p = begin; p < std::min<std::size_t>(end, out.pins); ++p)
+                                       if (const FlatPin &x = a.pins()[p], &y = b.pins()[p]; x.net != y.net || x.pin != y.pin)
+                                       {
+                                           out.moved_pins.push_back(static_cast<Index>(p));
+                                           other(x.net);
+                                           other(y.net);
+                                       }
+                               });
+        for (const FlatNetlist *n : {&a, &b})
+        {
+            for (Index p = out.pins; p < n->pins().size(); ++p)
+                other(n->pins()[p].net);
+            // A net with the same number may be another one.
+            for (Index net = out.nets; net < n->nets().size(); ++net)
+                for (const Index p : n->nets()[net].pins)
+                    if (p < out.pins)
+                        out.moved_pins.push_back(p);
+        }
+        for (std::vector<Index> *list : {&out.moved_pins, &out.other_nets})
+        {
+            std::ranges::sort(*list);
+            const auto again = std::ranges::unique(*list);
+            list->erase(again.begin(), again.end());
+        }
+        return out;
     }
 
     le::DesignId default_top(const le::Root &root, le::LayoutId current_layout, le::SchematicId current_schematic)

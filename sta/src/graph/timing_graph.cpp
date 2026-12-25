@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <format>
 #include <map>
+#include <queue>
 #include <tuple>
+#include <utility>
 
 namespace sta::graph
 {
@@ -79,36 +81,62 @@ namespace sta::graph
         }
     }
 
-    std::shared_ptr<TimingGraph> TimingGraph::build(std::shared_ptr<const netlist::FlatNetlist> netlist)
+    // One per pin, two for a bidirectional one (load side first).
+    void TimingGraph::add_vertices(netlist::Index pin)
     {
-        auto graph = std::make_shared<TimingGraph>();
-        graph->netlist_ = std::move(netlist);
-        const netlist::FlatNetlist &n = *graph->netlist_;
-        using netlist::PinDirection;
-
-        // Vertices: one per pin, two for a bidirectional one (load side first).
-        graph->pin_vertex_.resize(n.pins().size());
-        for (netlist::Index p = 0; p < n.pins().size(); ++p)
+        const auto &pins = netlist_->pins();
+        pin_vertex_.resize(pins.size());
+        for (netlist::Index p = pin; p < pins.size(); ++p)
         {
-            const netlist::FlatPin &pin = n.pins()[p];
-            graph->pin_vertex_[p] = static_cast<VertexId>(graph->vertices_.size());
-            if (pin.direction == PinDirection::inout)
+            const netlist::FlatPin &pin = pins[p];
+            pin_vertex_[p] = static_cast<VertexId>(vertices_.size());
+            if (pin.direction == netlist::PinDirection::inout)
             {
-                graph->vertices_.push_back(Vertex{.pin = p, .driver_side = false, .drives = false, .loads = true});
-                graph->vertices_.push_back(Vertex{.pin = p, .driver_side = true, .drives = true, .loads = false});
+                vertices_.push_back(Vertex{.pin = p, .driver_side = false, .drives = false, .loads = true});
+                vertices_.push_back(Vertex{.pin = p, .driver_side = true, .drives = true, .loads = false});
                 continue;
             }
             const bool drives = pin.drives();
-            graph->vertices_.push_back(Vertex{.pin = p, .drives = drives, .loads = !drives});
+            vertices_.push_back(Vertex{.pin = p, .drives = drives, .loads = !drives});
         }
+    }
 
-        // Cell arcs, and checks apart.
+    // Net arcs into a load: from each driver of its net but itself.
+    template <typename EachDriver>
+    void TimingGraph::add_load(netlist::Index pin, EachDriver &each_driver)
+    {
+        const VertexId v = vertex(pin, false);
+        const netlist::Index net = netlist_->pins()[pin].net;
+        if (vertices_[v].loads && net != netlist::none)
+            each_driver(net,
+                        [&](VertexId driver)
+                        {
+                            if (vertices_[driver].pin != pin)
+                                edges_.push_back(Edge{.from = driver, .to = v, .kind = EdgeKind::net});
+                        });
+    }
+
+    // The edges are numbered by the port or instance they lead into, so that
+    // connecting a load to another net's driver renumbers none, and an
+    // instance added last has the last ones. Checks are kept apart.
+    template <typename EachDriver>
+    void TimingGraph::add_instances(netlist::Index first, EachDriver &each_driver)
+    {
+        const netlist::FlatNetlist &n = *netlist_;
         std::vector<netlist::Index> lib_to_flat;
-        for (netlist::Index i = 0; i < n.instances().size(); ++i)
+        for (netlist::Index i = first; i < n.instances().size(); ++i)
         {
             const netlist::FlatInstance &instance = n.instances()[i];
+            const auto loads = [&]
+            {
+                for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
+                    add_load(p, each_driver);
+            };
             if (instance.black_box())
+            {
+                loads();
                 continue;
+            }
             const liberty::CompiledCell &cell = *instance.shape;
             // A clock-gating cell holds a latch too, but its clock goes
             // straight through to the gated clock.
@@ -127,52 +155,144 @@ namespace sta::graph
                     continue;
                 if (is_check(arc.timing_type))
                 {
-                    graph->checks_.push_back(CheckArc{.constrained = graph->vertex(to, false),
-                                                      .related = from == netlist::none ? none : graph->vertex(from, false),
-                                                      .instance = i,
-                                                      .arc = static_cast<int>(a)});
+                    checks_.push_back(CheckArc{.constrained = vertex(to, false),
+                                               .related = from == netlist::none ? none : vertex(from, false),
+                                               .instance = i,
+                                               .arc = static_cast<int>(a)});
                     continue;
                 }
                 if (from == netlist::none)
                     continue;
-                graph->edges_.push_back(Edge{.from = graph->arc_from_vertex(from),
-                                             .to = graph->arc_to_vertex(to),
-                                             .kind = EdgeKind::cell,
-                                             .arc = static_cast<int>(a),
-                                             .latch_d_q = data_latch && is_combinational(arc.timing_type) &&
-                                                          !cell.pins[static_cast<std::size_t>(arc.from_pin)].is_clock});
+                edges_.push_back(Edge{.from = arc_from_vertex(from),
+                                      .to = arc_to_vertex(to),
+                                      .kind = EdgeKind::cell,
+                                      .arc = static_cast<int>(a),
+                                      .latch_d_q = data_latch && is_combinational(arc.timing_type) &&
+                                                   !cell.pins[static_cast<std::size_t>(arc.from_pin)].is_clock});
             }
+            loads();
         }
+    }
 
-        // Net arcs: each driver to each load of the net (not to itself).
-        std::vector<VertexId> drivers, loads;
+    void TimingGraph::index_checks()
+    {
+        make_csr(
+            vertices_.size(), checks_.size(), [&](std::uint32_t c) { return checks_[c].constrained; }, check_offsets_, check_index_,
+            [](std::uint32_t) { return true; });
+    }
+
+    std::shared_ptr<TimingGraph> TimingGraph::build(std::shared_ptr<const netlist::FlatNetlist> netlist)
+    {
+        auto graph = std::make_shared<TimingGraph>();
+        graph->netlist_ = std::move(netlist);
+        const netlist::FlatNetlist &n = *graph->netlist_;
+        graph->add_vertices(0);
+
+        // Each net's drivers, in pin order.
+        std::vector<std::uint32_t> first_driver{0};
+        std::vector<VertexId> drivers;
         for (const netlist::FlatNet &net : n.nets())
         {
-            drivers.clear();
-            loads.clear();
             for (netlist::Index p : net.pins)
-            {
-                const VertexId first = graph->pin_vertex_[p];
-                const bool bidi = n.pins()[p].direction == PinDirection::inout;
-                for (VertexId v = first; v < first + (bidi ? 2 : 1); ++v)
-                {
-                    if (graph->vertices_[v].drives)
-                        drivers.push_back(v);
-                    if (graph->vertices_[v].loads)
-                        loads.push_back(v);
-                }
-            }
-            for (VertexId d : drivers)
-                for (VertexId l : loads)
-                    if (graph->vertices_[d].pin != graph->vertices_[l].pin)
-                        graph->edges_.push_back(Edge{.from = d, .to = l, .kind = EdgeKind::net});
+                if (const VertexId v = graph->vertex(p, true); graph->vertices_[v].drives)
+                    drivers.push_back(v);
+            first_driver.push_back(static_cast<std::uint32_t>(drivers.size()));
         }
-
+        const auto each_driver = [&](netlist::Index net, auto fn)
+        {
+            for (std::uint32_t d = first_driver[net]; d < first_driver[net + 1]; ++d)
+                fn(drivers[d]);
+        };
+        for (const netlist::Index p : n.ports())
+            graph->add_load(p, each_driver);
+        graph->add_instances(0, each_driver);
         graph->compact();
-        make_csr(
-            graph->vertices_.size(), graph->checks_.size(), [&](std::uint32_t c) { return graph->checks_[c].constrained; }, graph->check_offsets_,
-            graph->check_index_, [](std::uint32_t) { return true; });
+        graph->index_checks();
         return graph;
+    }
+
+    std::shared_ptr<TimingGraph> TimingGraph::follow(const TimingGraph &last, std::shared_ptr<const netlist::FlatNetlist> netlist)
+    {
+        const auto changes = netlist::difference(last.netlist(), *netlist);
+        if (!changes || !last.loop_breaks_.empty() || last.overflow_count_ + last.tombstones_ != 0 || !last.levelized())
+            return nullptr;
+        auto graph = std::make_shared<TimingGraph>(last);
+        graph->netlist_ = std::move(netlist);
+        const netlist::FlatNetlist &n = *graph->netlist_;
+        std::vector<Edge> &edges = graph->edges_;
+        const auto vertices = static_cast<VertexId>(changes->pins < last.pin_vertex_.size() ? last.pin_vertex_[changes->pins] : last.vertices_.size());
+        graph->vertices_.resize(vertices);
+        graph->pin_vertex_.resize(changes->pins);
+        const auto first_edge = std::ranges::partition_point(edges, [&](const Edge &e) { return e.to < vertices; });
+        const auto kept_edges = static_cast<EdgeId>(first_edge - edges.begin());
+        edges.erase(first_edge, edges.end());
+        auto &checks = graph->checks_;
+        const std::size_t old_checks = checks.size();
+        checks.erase(std::ranges::partition_point(checks, [&](const CheckArc &c) { return c.instance < changes->instances; }), checks.end());
+        const std::size_t kept_checks = checks.size();
+        graph->add_vertices(changes->pins);
+
+        std::unordered_map<netlist::Index, std::vector<VertexId>> drivers;
+        const auto each_driver = [&](netlist::Index net, auto fn)
+        {
+            const auto [it, added] = drivers.try_emplace(net);
+            if (added)
+                for (const netlist::Index p : n.nets()[net].pins)
+                    if (const VertexId v = graph->vertex(p, true); graph->vertices_[v].drives)
+                        it->second.push_back(v);
+            for (const VertexId v : it->second)
+                fn(v);
+        };
+        // The edges into a load that was there before, which keep their numbers.
+        std::vector<VertexId> changed;
+        std::vector<EdgeId> into;
+        std::vector<VertexId> from;
+        const auto reload = [&](netlist::Index pin)
+        {
+            const VertexId v = graph->vertex(pin, false);
+            if (pin >= changes->pins || !graph->vertices_[v].loads)
+                return true;
+            into.clear();
+            last.for_each_in(v,
+                             [&](EdgeId e)
+                             {
+                                 if (last.edges_[e].kind == EdgeKind::net)
+                                     into.push_back(e);
+                             });
+            from.clear();
+            if (const netlist::Index net = n.pins()[pin].net; net != netlist::none)
+                each_driver(net,
+                            [&](VertexId driver)
+                            {
+                                if (graph->vertices_[driver].pin != pin)
+                                    from.push_back(driver);
+                            });
+            if (into.size() != from.size())
+                return false;
+            for (std::size_t i = 0; i < into.size(); ++i)
+                edges[into[i]].from = from[i];
+            changed.push_back(v);
+            return true;
+        };
+        // (A pin moved off every net isn't in one with other pins now.)
+        for (const netlist::Index pin : changes->moved_pins)
+            if (!reload(pin))
+                return nullptr;
+        for (const netlist::Index net : changes->other_nets)
+            for (const netlist::Index pin : n.nets()[net].pins)
+                if (!reload(pin))
+                    return nullptr;
+        graph->add_instances(changes->instances, each_driver);
+
+        const bool moved = !changed.empty() || edges.size() != last.edges_.size() || kept_edges != last.edges_.size() || graph->vertices_.size() != last.vertices_.size();
+        if (moved)
+            graph->compact();
+        if (moved || kept_checks != old_checks || checks.size() != old_checks)
+            graph->index_checks();
+        refit(graph->level_, vertices, graph->vertices_.size());
+        for (VertexId v = vertices; v < graph->vertices_.size(); ++v)
+            changed.push_back(v);
+        return graph->relevelize(changed) ? graph : nullptr;
     }
 
     GraphStats TimingGraph::stats() const
@@ -383,11 +503,130 @@ namespace sta::graph
                     ready.push_back(to);
             });
         }
+        index_levels();
+    }
+
+    void TimingGraph::index_levels()
+    {
         std::uint32_t levels = 0;
         for (std::uint32_t l : level_)
             levels = std::max(levels, l + 1);
         make_csr(levels, vertices_.size(), [&](std::uint32_t v) { return level_[v]; }, level_offsets_, level_vertices_,
                  [](std::uint32_t) { return true; });
+    }
+
+    bool TimingGraph::relevelize(std::span<const VertexId> changed)
+    {
+        // The lowest level first, so that few are worked out twice. Around a loop they
+        // would go up for ever.
+        using Entry = std::pair<std::uint32_t, VertexId>;
+        std::priority_queue<Entry, std::vector<Entry>, std::greater<>> next;
+        for (const VertexId v : changed)
+            next.push({level_[v], v});
+        const std::size_t most = changed.size() + 2 * vertices_.size();
+        for (std::size_t done = 0; !next.empty(); ++done)
+        {
+            if (done > most)
+                return false;
+            const VertexId v = next.top().second;
+            next.pop();
+            std::uint32_t level = 0;
+            for_each_in(v,
+                        [&](EdgeId e)
+                        {
+                            if (is_delay_edge(e))
+                                level = std::max(level, level_[edges_[e].from] + 1);
+                        });
+            if (std::exchange(level_[v], level) == level)
+                continue;
+            for_each_out(v,
+                         [&](EdgeId e)
+                         {
+                             if (is_delay_edge(e))
+                                 next.push({level_[edges_[e].to], edges_[e].to});
+                         });
+        }
+        index_levels();
+        return true;
+    }
+
+    void GraphChanges::add(const GraphChanges &more)
+    {
+        if (!more.any())
+            return;
+        const auto join = [](auto &to, const auto &from, std::uint32_t kept)
+        {
+            to.insert(to.end(), from.begin(), from.end());
+            std::erase_if(to, [&](std::uint32_t i) { return i >= kept; });
+        };
+        instances = std::min(instances, more.instances);
+        pins = std::min(pins, more.pins);
+        nets = std::min(nets, more.nets);
+        vertices = std::min(vertices, more.vertices);
+        edges = std::min(edges, more.edges);
+        checks = std::min(checks, more.checks);
+        join(other_edges, more.other_edges, edges);
+        join(drivers, more.drivers, vertices);
+        join(moved_pins, more.moved_pins, pins);
+        join(other_nets, more.other_nets, nets);
+    }
+
+    std::optional<GraphChanges> difference(const TimingGraph &a, const TimingGraph &b)
+    {
+        GraphChanges out;
+        if (&a == &b)
+            return out;
+        auto pins = netlist::difference(a.netlist(), b.netlist());
+        if (!pins)
+            return std::nullopt;
+        out.instances = pins->instances;
+        out.pins = pins->pins;
+        out.nets = pins->nets;
+        out.moved_pins = std::move(pins->moved_pins);
+        out.other_nets = std::move(pins->other_nets);
+        const auto vertices_of = [&](const TimingGraph &g)
+        { return out.pins < g.netlist().pins().size() ? g.vertex(out.pins) : static_cast<VertexId>(g.vertices().size()); };
+        out.vertices = std::min(vertices_of(a), vertices_of(b));
+
+        const auto &x = a.edges(), &y = b.edges();
+        const auto driver = [&](VertexId v)
+        {
+            if (v < out.vertices)
+                out.drivers.push_back(v);
+        };
+        EdgeId e = 0;
+        for (; e < std::min(x.size(), y.size()); ++e)
+        {
+            const Edge &s = x[e], &t = y[e];
+            if (s.to != t.to || s.to >= out.vertices || s.kind != t.kind || s.arc != t.arc)
+                break;
+            if (s.latch_d_q != t.latch_d_q || s.loop_break != t.loop_break || s.removed != t.removed)
+                return std::nullopt;
+            // (A driver with the same number may be another one.)
+            if (s.from == t.from && s.from < out.vertices)
+                continue;
+            out.other_edges.push_back(e);
+            driver(s.from);
+            driver(t.from);
+        }
+        out.edges = e;
+        // (A pin with more or fewer drivers renumbers the edges after its own.)
+        for (const auto *edges : {&x, &y})
+            if (e < edges->size() && (*edges)[e].to < out.vertices)
+                return std::nullopt;
+        for (const auto *edges : {&x, &y})
+            for (EdgeId i = e; i < edges->size(); ++i)
+                driver((*edges)[i].from);
+        const auto same = [&](const CheckArc &s, const CheckArc &t)
+        { return s.instance == t.instance && s.instance < out.instances && s.constrained == t.constrained && s.related == t.related && s.arc == t.arc; };
+        std::uint32_t c = 0;
+        while (c < std::min(a.checks().size(), b.checks().size()) && same(a.checks()[c], b.checks()[c]))
+            ++c;
+        for (const TimingGraph *g : {&a, &b})
+            if (c < g->checks().size() && g->checks()[c].instance < out.instances)
+                return std::nullopt;
+        out.checks = c;
+        return out;
     }
 
     void TimingGraph::report_loops(util::MessageLog &messages) const
@@ -550,13 +789,25 @@ namespace sta::graph
     }
 
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
-                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages)
+                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages, const GraphChanges &changes)
     {
         const netlist::FlatNetlist &n = graph.netlist();
         CornerBinding out = previous;
         Binder binder(libraries);
-        // Copied when an arc's place in its cell differs.
+        // Copied when an arc's place in its cell differs, or for another graph.
         std::shared_ptr<std::vector<int>> edges, checks;
+        const auto resize = [](std::shared_ptr<std::vector<int>> &own, std::shared_ptr<const std::vector<int>> &shared, std::uint32_t kept, std::size_t size)
+        {
+            if (kept >= size && shared->size() == size)
+                return;
+            shared = own = std::make_shared<std::vector<int>>(*shared);
+            refit(*own, kept, size, -1);
+        };
+        resize(edges, out.edge_arcs, changes.edges, graph.edges().size());
+        resize(checks, out.check_arcs, changes.checks, graph.checks().size());
+        const std::size_t size = leaves->leaves.size();
+        refit(out.cells, changes.instances, size);
+        refit(out.libraries, changes.instances, size);
         const auto put = [](std::shared_ptr<std::vector<int>> &own, std::shared_ptr<const std::vector<int>> &shared, std::uint32_t at, int arc)
         {
             if ((*shared)[at] == arc)
@@ -565,10 +816,10 @@ namespace sta::graph
                 shared = own = std::make_shared<std::vector<int>>(*shared);
             (*own)[at] = arc;
         };
-        for (netlist::Index i = 0; i < leaves->leaves.size(); ++i)
+        for (netlist::Index i = 0; i < size; ++i)
         {
             const netlist::LeafCells::Leaf &leaf = leaves->leaves[i];
-            if (leaf.cell == previous.leaves->leaves[i].cell)
+            if (i < changes.instances && leaf.cell == previous.leaves->leaves[i].cell)
                 continue;
             std::tie(out.cells[i], out.libraries[i]) = binder.cell(leaf);
             const netlist::FlatInstance &instance = n.instances()[i];
@@ -594,14 +845,19 @@ namespace sta::graph
         return out;
     }
 
-    std::optional<std::vector<netlist::Index>> rebound_leaves(const CornerBinding &a, const CornerBinding &b)
+    std::optional<std::vector<netlist::Index>> rebound_leaves(const CornerBinding &a, const CornerBinding &b, const GraphChanges &changes)
     {
-        const auto same_enabled = [](const auto &x, const auto &y)
-        { return x == y || std::ranges::equal(*x, *y, [](int m, int n) { return (m < 0) == (n < 0); }); };
-        if (a.cells.size() != b.cells.size() || !same_enabled(a.edge_arcs, b.edge_arcs) || !same_enabled(a.check_arcs, b.check_arcs))
+        const auto same_enabled = [](const auto &x, const auto &y, std::uint32_t kept)
+        {
+            const std::size_t m = std::min<std::size_t>(x->size(), kept), n = std::min<std::size_t>(y->size(), kept);
+            return x == y || std::ranges::equal(std::span(*x).first(m), std::span(*y).first(n), [](int s, int t) { return (s < 0) == (t < 0); });
+        };
+        const std::size_t kept = std::min<std::size_t>(a.cells.size(), changes.instances);
+        if (kept != std::min<std::size_t>(b.cells.size(), changes.instances) || !same_enabled(a.edge_arcs, b.edge_arcs, changes.edges) ||
+            !same_enabled(a.check_arcs, b.check_arcs, changes.checks))
             return std::nullopt;
         std::vector<netlist::Index> out;
-        for (netlist::Index i = 0; i < a.cells.size(); ++i)
+        for (netlist::Index i = 0; i < kept; ++i)
             if (a.cells[i] != b.cells[i] || a.libraries[i] != b.libraries[i])
                 out.push_back(i);
         return out;

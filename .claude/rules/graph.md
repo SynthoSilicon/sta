@@ -33,6 +33,21 @@ libraries from those. What is worked out from the leaves' cells must keep the
 `LeafCells` or binding it used and compare it. New code that reads something else of
 `shape` has to add it to `alike()`.
 
+After pins of the top were connected elsewhere, or cells and nets added at or deleted
+from its end, `FlatNetlist::follow()` gives the netlist a new link would give, without
+linking; `TimingGraph::follow()` does the same for the graph. Null from either: link or
+build again. Both rely on the numbering (the top's ports, then leaves in walk order,
+blocks' nets before the top's own, edges by the pin they lead to): a change to it changes
+both, and `Netlist.FollowsRandomEdits` compares them with new ones. Their arrays are
+`util::Chunks`, shared between the netlists that follow each other: an element changes
+only through `edit()` on the new one.
+
+What keeps values per vertex, edge, net or instance goes from one graph to the next with
+`graph::difference()` (the counts both share, and the edges, drivers, pins and nets that
+differ), `GraphChanges::same()` and `graph::refit()`. Vertices past the shared count are
+new even if the last graph had some there too. Compare a kept value's inputs over the
+shared part, and work out the rest.
+
 Timing graph (STA-021, plan §5.3): `graph::TimingGraph::build(netlist)`
 (`src/graph/timing_graph.hpp`) makes one `Vertex` per flat pin (a
 bidirectional pin's load side, then its driver side: `vertex(pin,
@@ -44,8 +59,8 @@ Clock-tree-path and retaining arcs make nothing. Walk edges with
 use overflow lists and tombstones, and `compact()` runs past 5 % of the edges.
 `bind_corners(graph, leaves, corners)` binds each corner's cells by name and maps arcs
 by (from, to, timing_type, when, and timing_sense for delay arcs) (`CornerBinding::enabled`); an
-empty corner list is the netlist's own binding. `engine->graph(view)` rebuilds
-the graph when the netlist was relinked, and levelizes it. `rebind()` binds again
+empty corner list is the netlist's own binding. `engine->graph(view)` patches
+or rebuilds the graph when the netlist is another, and levelizes it. `rebind()` binds again
 only the leaves whose cell differs, and `rebound_leaves()` lists them.
 
 Levelization (STA-022): `graph.levelize(disabled, messages)` walks delay edges

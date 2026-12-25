@@ -310,17 +310,17 @@ namespace sta::si
     Result<std::shared_ptr<const Crosstalk>> Crosstalk::run(const CrosstalkCalculator &calculator, std::size_t nets, util::Executor *executor)
     {
         auto empty = std::make_shared<Crosstalk>();
-        empty->nets_.resize(nets);
         std::vector<Index> all(nets);
         for (std::size_t i = 0; i < nets; ++i)
             all[i] = static_cast<Index>(i);
-        return update(std::move(empty), calculator, all, executor);
+        return update(std::move(empty), calculator, graph::none, nets, all, executor);
     }
 
-    Result<std::shared_ptr<const Crosstalk>> Crosstalk::update(std::shared_ptr<const Crosstalk> previous, const CrosstalkCalculator &calculator,
-                                                               std::span<const Index> changed, util::Executor *executor)
+    Result<std::shared_ptr<const Crosstalk>> Crosstalk::update(std::shared_ptr<const Crosstalk> previous, const CrosstalkCalculator &calculator, std::uint32_t kept,
+                                                               std::size_t nets, std::span<const Index> changed, util::Executor *executor)
     {
         std::shared_ptr<Crosstalk> out = util::reuse(std::move(previous));
+        graph::refit(out->nets_, kept, nets);
         std::vector<std::optional<Error>> errors(changed.size());
         const auto body = [&](std::size_t begin, std::size_t end)
         {

@@ -1168,7 +1168,15 @@ How STA-020 builds it:
   StaAnalysis's `top` and the option `link_allow_black_boxes`. The engine relinks
   lazily (`Engine::netlist(view)`) when a netlist class, Placement, library or
   link option changed, or the default top (the current Layout's or Schematic's
-  design) changed. Relinking is full.
+  design) changed. Relinking is full, but for changes at the top (next).
+- Pins connected elsewhere, and cells, nets and Pins added at or deleted from the end of
+  the top Schematic, are followed: `FlatNetlist::follow()` gives a netlist equal to a new
+  link that shares what didn't change with the last one. It gives none for anything else
+  (another block's inside, a port, a name taken twice, a deletion in the middle), which
+  links again.
+- Numbers are in one order: the top's ports, then leaves as the walk meets them; blocks'
+  nets first and the top's own last. So what is added at the end of the top gets the last
+  numbers and nothing else gets another one.
 - An instance that gets another cell `alike()` (the same pins, functions and arcs,
   other numbers) doesn't link again: the netlist keeps the cell it was linked with
   as the leaf's `shape`, and `netlist::LeafCells` beside it has each leaf's cell now
@@ -1208,7 +1216,7 @@ How STA-020 builds it:
   overflow exceeds 5 % of edges.
 How STA-021 builds it:
 - `graph::TimingGraph` (`src/graph/`), built from a linked netlist; the engine
-  rebuilds it when the netlist is relinked (patching it is §5.12's).
+  patches it for a netlist that follows the last one, and else builds it again (§5.12.2).
 - A bidirectional pin's two vertices are its load side (net edges in, arcs out)
   and its driver side (arcs in, net edges out); an inout top port the same.
 - Every Liberty timing group with a related pin is one edge (`TBUF`'s
@@ -1502,7 +1510,7 @@ How STA-036 builds it:
   too) and the clock table. `Engine::compiled_sdc(view, mode)` patches it from the
   constraint changes the listener saw since (re-compiling only the objects named, a
   point's exception, or everything for a change to the mode) and compiles again when
-  the netlist is relinked. STA-060 onwards read it.
+  the netlist is another. STA-060 onwards read it.
 - **Invalidation** (`src/incremental/invalidation.{hpp,cpp}`): `invalidation(klass)`
   gives every STA class's scope (clock network, port fanout, edge enables, exception
   cones, checks, delays, rebind, everything, none); a test walks every STA ChangeKlass.
@@ -2583,11 +2591,11 @@ shows each model's `source` and `made_by`, so its origin is visible.
 
 | Source | Detected by | Effect |
 |---|---|---|
-| Instance create/delete | listener (Instance) | add/remove flat instance, pins, arcs; nets touched dirty |
+| Instance create/delete | listener (Instance) | at the end of the top: add/remove flat instance, pins, arcs; nets touched dirty; else a full re-link |
 | Instance reference change (resize) | listener UPDATE + compare the leaf's cell | a cell alike: that leaf bound again, its delays, checks and its nets' loads dirty; else a full re-link |
 | Instance rename | UPDATE, same reference | names only (index update) |
-| Pin create/delete/net change | listener (Pin) + compare cached net | reconnect: nets on both sides dirty, edges added/removed |
-| Net/Port create/delete/update | listener | connectivity rebuild for those nets |
+| Pin create/delete/net change | listener (Pin) + compare cached net | in the top: nets on both sides dirty, the load's edges come from other drivers; else a full re-link |
+| Net/Port create/delete/update | listener | a net at the end of the top: followed; else a full re-link |
 | Placement move | listener (Placement) | none, unless it places another leaf (RC is the extractor's or the RC estimation extension's job; STA sees their `NetParasitics` changes) |
 | Hierarchical Schematic edit | listener (parent chain) | every occurrence of that Schematic |
 | `everything` (read_db, read_verilog, …) | listener | full re-link at the next update |
@@ -2614,11 +2622,16 @@ test checks every input class has one):
 
 #### 5.12.2 Algorithm (STA-091)
 
-- **Graph patch:** add/remove vertices and edges (CSR overflow and tombstones, §5.3).
-  Adding u → v with `level(v) ≤ level(u)` raises `level(v)` and pushes the increase
-  forward (bounded BFS). Deletions leave levels as valid upper bounds. A new loop
-  triggers SCC re-detection on the affected component only.
-  (Not done yet: an edit that adds, removes or reconnects links again and times in full.)
+- **Graph patch:** `TimingGraph::follow()` gives the graph of a netlist that follows
+  the last one, equal to a new one, levels included. Edges are numbered by the pin they
+  lead to, so a reconnected load keeps its edge's number and only where that comes from
+  changes. Levels are worked out again from the vertices whose edges changed. The graph
+  is built anew when a load gets another number of drivers, and when there is a loop.
+- **Values over a patch:** `graph::difference()` gives how many vertices, edges, nets and
+  instances two graphs of one link share, and which edges and nets differ among those.
+  Values of the shared part are kept, the rest is worked out, and so is what the edges
+  that differ lead to and what drives their nets. With none (`nullopt`), all is worked
+  out. Clocks are worked out in full when a cell with a clock is added or deleted.
 - **Resize:** another cell alike changes neither the netlist nor the graph, only the
   leaf's cell (`LeafCells`) and its corner bindings (`graph::rebind()`). Delays and
   slacks compare the bindings they last used with the new ones (`rebound_leaves()`), and
@@ -2639,9 +2652,9 @@ test checks every input class has one):
   parallel.
 - **Backward:** required times from changed checks, arrivals and delays, in reverse
   level order, with the same early termination.
-- **In full:** a step runs in full when what it compares isn't local: another graph,
-  binding, option or derate; other clocks; arrivals with other tags somewhere (an
-  exception, a clock group, an input delay's clock); a change that gets to a latch that
+- **In full:** a step runs in full when what it compares isn't local: a graph that
+  doesn't follow the last one; another option or derate; other clocks; other exceptions or
+  input delays, or a way to match exceptions that no path had; a change that gets to a latch that
   passes data on, whose loops are solved together; another check or clock pair. So does
   one that would work out more than `inc_full_threshold` (default 30 %) of the vertices.
 - **CRPR:** an endpoint's slack without pessimism is kept beside the one with it, and

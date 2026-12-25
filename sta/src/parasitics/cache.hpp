@@ -20,6 +20,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sta::parasitics
@@ -111,8 +112,11 @@ namespace sta::parasitics
         /// ignored): only nets whose network changed become dirty, which
         /// includes a net another net's coupling towards it changed, and one with a
         /// coupling to an object that came, went or is another net's now. A bulk
-        /// change or an RcCorner change rebuilds.
-        void update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages = nullptr);
+        /// change or an RcCorner change rebuilds. `netlist`: the one to go on with, when it
+        /// followed from the last one or the other way round (FlatNetlist::same_link());
+        /// objects on nets that differ, or that name something that wasn't there, are read again.
+        void update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages = nullptr,
+                    std::shared_ptr<const netlist::FlatNetlist> netlist = nullptr);
         /// @brief How far a reader has read which nets changed: at first, not at all.
         struct Position
         {
@@ -135,7 +139,11 @@ namespace sta::parasitics
         std::vector<netlist::Index> neighbours(netlist::Index net, le::RcCornerId corner) const;
         /// @brief Objects skipped: malformed or naming no net of the netlist.
         std::size_t skipped() const;
-        const std::shared_ptr<const netlist::FlatNetlist> &netlist_ptr() const { return netlist_; }
+        std::shared_ptr<const netlist::FlatNetlist> netlist_ptr() const
+        {
+            std::shared_lock lock(mutex_);
+            return netlist_;
+        }
 
     private:
         struct Corner
@@ -159,7 +167,7 @@ namespace sta::parasitics
         void forget_object(std::uint32_t index);
         // Makes the nets with a coupling to an object dirty when that isn't the net it was `before`.
         void note_neighbours(const std::unordered_map<std::uint32_t, Object> &before, std::uint32_t index);
-        std::shared_ptr<const NetRc> make(const le::Root &root, const Corner &corner, const Object &object) const;
+        std::shared_ptr<const NetRc> make(const le::Root &root, const Corner &corner, const Object &object);
         // Each object's place among its corner's, by index; empty until needed.
         using Places = std::unordered_map<std::uint32_t, std::size_t>;
         // The one made last of a net's `objects` at a corner.
@@ -177,7 +185,11 @@ namespace sta::parasitics
         std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> incoming_;
         // (corner, net) -> its objects (normally one).
         std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> by_net_;
-        std::size_t skipped_ = 0;
+        // Objects left out, by index.
+        std::unordered_set<std::uint32_t> skipped_;
+        // Those that name a net, pin or port the netlist doesn't have, or a pin on
+        // another net: an edit of the netlist elsewhere may change what they are.
+        std::unordered_map<std::uint32_t, le::NetParasiticsId> loose_;
         // The nets that became dirty, in order, for each reader to go on from where
         // it was; another epoch means they were dropped.
         std::vector<netlist::Index> dirty_;

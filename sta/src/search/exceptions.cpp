@@ -297,6 +297,27 @@ namespace sta::search
         }
     };
 
+    bool Exceptions::same_as(const Exceptions &other, const graph::GraphChanges &changes) const
+    {
+        const auto same = [&](const Hits &a, const Hits &b)
+        {
+            const auto all_in = [&](const Hits &x, const Hits &y)
+            {
+                return std::ranges::all_of(x,
+                                           [&](const auto &hits)
+                                           {
+                                               const auto it = hits.first < changes.vertices ? y.find(hits.first) : y.end();
+                                               return hits.first >= changes.vertices || (it != y.end() && it->second == hits.second);
+                                           });
+            };
+            return all_in(a, b) && all_in(b, a);
+        };
+        return all_ == other.all_ && groups_ == other.groups_ && unsupported_ == other.unsupported_ && ignored_ == other.ignored_ && unresolved_ == other.unresolved_ &&
+               std::ranges::equal(has_delays_, other.has_delays_) && graph::GraphChanges::same(flags_, other.flags_, flags_.empty() || other.flags_.empty() ? graph::none : changes.vertices) &&
+               same(from_, other.from_) && same(outputs_, other.outputs_) && same(through_, other.through_) && same(to_, other.to_) && mixed_from_ == other.mixed_from_ &&
+               ignore_latency_ == other.ignore_latency_ && same_false_ == other.same_false_;
+    }
+
     std::shared_ptr<const Exceptions> Exceptions::build(const le::Root &root, const ClockNetwork &network, const std::function<bool(VertexId)> &starts)
     {
         auto out = std::make_shared<Exceptions>();
