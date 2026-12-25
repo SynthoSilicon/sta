@@ -631,7 +631,7 @@ TEST(ReportPaths, Fanout)
         EXPECT_EQ(fanouts(args, "Data path"), (Fanouts{{"q1", "2"}, {"n1", "1"}, {"n2", "1"}}));
         EXPECT_EQ(fanouts(args, "Start clock path"), (Fanouts{{"clk", "1"}, {"ck1", "3"}}));
         // The net's row, not that of the port of the same name.
-        const auto &rows = parse(f.setup([&] { auto a = args; a.insert(a.end(), {"-with_clocks", "-to", "r3/D"}); return a; }())).at(0).tables.at("End clock path");
+        const auto rows = parse(f.setup([&] { auto a = args; a.insert(a.end(), {"-with_clocks", "-to", "r3/D"}); return a; }())).at(0).tables.at("End clock path");
         EXPECT_EQ(rows.at(0).cells.at("Fanout"), "");
         EXPECT_EQ(rows.at(1).cells.at("Fanout"), "1");
     }
