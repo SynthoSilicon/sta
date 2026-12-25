@@ -617,16 +617,16 @@ register_command_help sta_limits \
 
 proc sta_clock_pulses {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_clock_pulses \[-help\] \[options\] - Prints the pins where a clock's pulse or period is shorter than its minimum"
+        return "sta_clock_pulses \[-help\] \[options\] - Prints the pins where a clock's pulse or period is shorter than its minimum, or its skew too large"
     }
     sta::_text_report sta_clock_pulses sta_clock_pulses_cmd $args
     return
 }
 register_command_help sta_clock_pulses \
     "sta_clock_pulses \[-help\] \[-kinds list\] \[-scenarios list\] \[-count n\] \[-with_passing\] \[-digits n\] \[-file value\] \[-append\]" \
-    "Checks how long the clocks stay high and low at each pin, and their periods, against the longest minimum that the pin's library and set_min_pulse_width give it, after bringing timing up to date, and prints those that fail, worst first. A pin is listed once for each kind, with its worst clock and scenario. Docs: COMMANDS.md." \
+    "Checks how long the clocks stay high and low at each pin, and their periods, against the longest minimum that the pin's library and set_min_pulse_width give it, and the skew between two clock pins of a cell against the library's maximum, after bringing timing up to date, and prints those that fail, worst first. A pin is listed once for each kind, with its worst clock and scenario. Docs: COMMANDS.md." \
     {
-        {-kinds {type str required 0 description {Only these: any of high, low and period}}}
+        {-kinds {type str required 0 description {Only these: any of high, low, period and skew}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list pins that meet their minimum}}}

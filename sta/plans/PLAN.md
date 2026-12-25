@@ -2030,8 +2030,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- Liberty checks with a clock pin, output delays and data checks (§5.8.7) only; gating, skew and
-  no-change checks (STA-065) are listed in a warning.
+- Liberty checks with a clock pin, output delays, and the data, clock gating and no-change checks of §5.8.7.
 
 #### 5.8.5 Exceptions engine (STA-063)
 
@@ -2118,7 +2117,9 @@ How STA-064 builds it:
   not uncertainty. The credit is the smaller of the two edges' spreads at the pin, whatever
   `crpr_mode` is, since they are never the same transition.
 - **Min period:** Liberty `min_period` and `minimum_period` arcs, against the clock's period less
-  its cycle jitter. **No-change** and **skew** checks from Liberty.
+  its cycle jitter. **No-change** checks from Liberty are captures in
+  `Slacks`, each for one transition of the data; the hold one has the relation of a clock gate's. **Skew** checks from
+  Liberty are a kind of `sta_clock_pulses`: a maximum, between pins with the same clock.
   **Recovery/removal** on async pins, as setup/hold.
 
 #### 5.8.8 CRPR (STA-066)

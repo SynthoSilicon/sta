@@ -107,6 +107,7 @@ le_add_extension(sta
         tests/unit/slacks_test.cpp
         tests/unit/data_checks_test.cpp
         tests/unit/gating_test.cpp
+        tests/unit/nochange_test.cpp
         tests/unit/derates_test.cpp
         tests/unit/crpr_test.cpp
         tests/unit/latches_test.cpp

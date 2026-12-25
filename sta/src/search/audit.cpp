@@ -111,6 +111,11 @@ namespace sta::search
                 case T::SETUP_FALLING:
                 case T::RECOVERY_RISING:
                 case T::RECOVERY_FALLING:
+                // (A no-change check is of both analyses.)
+                case T::NOCHANGE_HIGH_HIGH:
+                case T::NOCHANGE_HIGH_LOW:
+                case T::NOCHANGE_LOW_HIGH:
+                case T::NOCHANGE_LOW_LOW:
                     return true;
                 case T::HOLD_RISING:
                 case T::HOLD_FALLING:

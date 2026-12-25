@@ -144,9 +144,9 @@ apply something yet:
   `set_max_delay` or `set_min_delay` STA can't honour: one with `-probe`, or whose `-from` or
   `-to` names a pin where paths don't start or end.
 
-Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): the libraries' skew and
-no-change checks (STA-065).
-Minimum pulse widths and periods have no part in the slack: `sta_clock_pulses` checks them.
+What the slack leaves out is listed in a warning (`STA-SRC-022`).
+Minimum pulse widths and periods and largest skews have no part in the slack: `sta_clock_pulses`
+checks them.
 
 ## Netlist
 
@@ -453,6 +453,10 @@ SDC leaves some of this to the tool; these are STA's choices.
   count before the function; on a clock or the design only where the function doesn't say
   (a mux, an XOR). A gate that needs one of them and has none isn't checked (`STA-SRC-022`).
   Integrated clock-gating cells have their library's checks and take no margins.
+- **No-change checks.** Liberty's `nochange_high_low` and its like say that data has a pulse (the
+  first word) around each pulse of the clock (the second). The transition that starts the data's
+  pulse has a setup check against the edge that starts the clock's, and the one that ends it a hold
+  check against the edge that ends that, as at a clock gate.
 - **`set_clock_uncertainty`** makes both checks tighter. Between two clocks (`-from`, `-to`)
   it wins over one on a pin, and that over one on the capturing clock; among equals the later
   command counts. One on a pin holds for the clock pins after it (the largest where
@@ -1069,7 +1073,8 @@ sta_clock_pulses [-help] [-kinds list] [-scenarios list] [-count n] [-with_passi
 ```
 
 Brings timing up to date and checks how long the clocks stay high and low where they arrive, and how
-often they come, against the minimum there. It prints how many pins fail and lists them, worst
+often they come, against the minimum there, and how far apart two clock pins of a cell switch, against the
+library's maximum. It prints how many pins fail and lists them, worst
 first.
 
 | Kind | Compared | Minimum set by |
@@ -1077,6 +1082,7 @@ first.
 | `high` | From a rising edge to the falling one after it | `set_min_pulse_width`, Liberty `min_pulse_width_high`, `min_pulse_width` timing groups (`rise_constraint`) |
 | `low` | From a falling edge to the rising one after it | `set_min_pulse_width`, Liberty `min_pulse_width_low`, `min_pulse_width` timing groups (`fall_constraint`) |
 | `period` | From an edge to the next one like it | Liberty `min_period`, `minimum_period` timing groups (the larger constraint) |
+| `skew` | From an edge at another pin of the cell (`From pin`) to the same clock's edge here | A maximum: Liberty `skew_rising` and `skew_falling` timing groups |
 
 **Which minimum counts:** the longest of all that apply. `Minimum from` says where it is from:
 
@@ -1101,6 +1107,12 @@ A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`
 
 `set_clock_uncertainty` doesn't count: it is between two registers. A period is that of the clock,
 the same at every pin, less its jitter.
+
+**A skew** is `Ideal` plus `Ends` less `Starts`, less `Credit`, plus `Jitter`. `Ideal` is 0 where one clock
+edge gets to both pins, else the time from its edge there to the next one here, the longest where its waveform has
+several pulses. `Starts` is the early
+arrival at the other pin and `Ends` the late one here. `Credit` is what `crpr_mode` gives back. Pins
+that share no clock aren't checked.
 
 **Not checked:** pins with a minimum that no clock gets to, such as an asynchronous reset driven by
 data, and a pulse generator's output in an ideal clock's network, where its width isn't known. The report says how
