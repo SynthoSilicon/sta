@@ -146,8 +146,8 @@ slack. "How slack is worked out" below says what is compared with what.
 
 **What it stores.** The result is a snapshot, which the command returns: a `StaSnapshot` object
 such as `sta_snapshot:update_3`, with a `StaSummary` for each scenario, check and path group,
-and the worst paths as `StaTimingPath` and `StaTimingPoint` objects. `get_sta_snapshots`,
-`get_sta_summaries` and `get_sta_timing_paths` find them, `get_properties` reads them
+and the worst paths as `StaPath` and `StaPathStep` objects. `get_sta_snapshots`,
+`get_sta_summaries` and `get_sta_paths` find them, `get_properties` reads them
 (`OBJECTS.md`, Results), and `sta_paths -stored` prints them.
 
 | Option | |
@@ -170,8 +170,8 @@ its `.stale` and that of its paths read 1.
 
 ```tcl
 sta_update_timing -count 100 -per_endpoint 3
-foreach path [get_sta_timing_paths -filter {.slack < 0}] {
-    puts "[get_properties $path .endpoint] [get_properties $path .slack]"
+foreach path [get_sta_paths -filter {.slack < 0}] {
+    puts "[get_properties $path .end] [get_properties $path .slack]"
 }
 set before [sta_update_timing -keep]
 ```
@@ -945,7 +945,7 @@ net's factor there is the one for its delay without crosstalk.
 that file; when the command fails, the file is left as it was.
 
 **Stored paths:** `-stored` prints paths that `sta_update_timing` stored, given as a list of
-`StaTimingPath` objects, instead of looking for paths. They are printed as they were then, setup
+`StaPath` objects, instead of looking for paths. They are printed as they were then, setup
 before hold and otherwise in the list's order, and timing isn't brought up to date. The report says
 which update they are from, and when the design or its constraints changed since. It goes with the
 layout options, not with those that choose paths, nor with `-split_by`.
@@ -963,7 +963,7 @@ sta_paths -check hold -count 10 -slack_below 0
 sta_paths -from [get_ports in*] -to u_core/r1 -with_clocks -split_nets -columns load
 sta_paths -list -count 100 -file worst.rpt
 sta_paths -list -count 10 -split_by {group scenario}
-sta_paths -stored [get_sta_timing_paths -filter {.check == HOLD}] -with_clocks
+sta_paths -stored [get_sta_paths -filter {.check == HOLD}] -with_clocks
 ```
 
 ### sta_crosstalk_nets

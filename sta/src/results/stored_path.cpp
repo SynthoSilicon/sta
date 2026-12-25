@@ -22,9 +22,9 @@ namespace sta::results
         std::optional<double> some(double x) { return std::isnan(x) ? std::nullopt : std::optional(x); }
 
         // `gate`: a clock gate's setup or hold.
-        le::StaCheckType check_type(const Check &c, bool gate)
+        le::StaCheckKind check_type(const Check &c, bool gate)
         {
-            using T = le::StaCheckType;
+            using T = le::StaCheckKind;
             switch (c.kind)
             {
             case CheckKind::setup:
@@ -48,9 +48,9 @@ namespace sta::results
             }
             return c.mm == delaycalc::late ? T::OUTPUT_SETUP : T::OUTPUT_HOLD;
         }
-        CheckKind check_kind(le::StaCheckType type)
+        CheckKind check_kind(le::StaCheckKind type)
         {
-            using T = le::StaCheckType;
+            using T = le::StaCheckKind;
             switch (type)
             {
             case T::SETUP:
@@ -116,9 +116,9 @@ namespace sta::results
         public:
             Writer(const report::LiveNames &names, double slew) : names_(names), n_(names.netlist()), slew_(slew) {}
 
-            std::vector<le::StaTimingPointData> points(const std::vector<PathPoint> &points) const
+            std::vector<le::StaPathStepData> points(const std::vector<PathPoint> &points) const
             {
-                std::vector<le::StaTimingPointData> out;
+                std::vector<le::StaPathStepData> out;
                 out.reserve(points.size());
                 for (const PathPoint &p : points)
                     out.push_back(point(p));
@@ -143,7 +143,7 @@ namespace sta::results
             const netlist::FlatNetlist &n_;
             double slew_;
 
-            le::StaTimingPointData point(const PathPoint &p) const
+            le::StaPathStepData point(const PathPoint &p) const
             {
                 const netlist::Index net = names_.flat(p.vertex).net;
                 const bool drives = names_.drives(p.vertex);
@@ -155,7 +155,7 @@ namespace sta::results
                         .cell = names_.reference(p.vertex),
                         .rf = edge(p.rf),
                         .arrival = p.arrival,
-                        .incr = p.incr,
+                        .delay = p.incr,
                         .through_cell = names_.through_cell(p),
                         .derate = p.derate,
                         .crosstalk = p.crosstalk,
@@ -211,18 +211,18 @@ namespace sta::results
         public:
             Reader(const le::Root &root, StoredNames &names) : root_(root), names_(names) {}
 
-            std::vector<PathPoint> points(const std::vector<le::StaTimingPointId> &ids)
+            std::vector<PathPoint> points(const std::vector<le::StaPathStepId> &ids)
             {
                 std::vector<PathPoint> out;
                 out.reserve(ids.size());
-                for (const le::StaTimingPointId id : ids)
+                for (const le::StaPathStepId id : ids)
                 {
-                    const le::StaTimingPointData &d = *root_.get_sta_timing_point(id);
+                    const le::StaPathStepData &d = *root_.get_sta_path_step(id);
                     out.push_back({.vertex = vertex(d.name, d.cell, d.net_name, d.capacitance.has_value()),
                                    .rf = edge(d.rf),
                                    .edge = d.through_cell ? StoredNames::cell_edge : StoredNames::net_edge,
                                    .arrival = d.arrival,
-                                   .incr = d.incr,
+                                   .incr = d.delay,
                                    .network_latency = d.ideal_latency,
                                    .derate = d.derate,
                                    .crosstalk = d.crosstalk,
@@ -272,36 +272,36 @@ namespace sta::results
                         .capture_master = w.points(path.capture_origin.master)};
         const bool gate = (c.kind == CheckKind::setup || c.kind == CheckKind::hold) && names.gates_clock(c);
         const bool input = path.start == Fanin::Kind::start;
-        out.path = {.path_group = names.group(c.group),
+        out.path = {.group = names.group(c.group),
                     .check = c.mm == delaycalc::late ? le::StaPathCheck::SETUP : le::StaPathCheck::HOLD,
-                    .check_type = check_type(c, gate),
+                    .check_kind = check_type(c, gate),
                     .slack = path.slack(),
                     .arrival = c.arrival,
                     .required = c.required,
-                    .startpoint = names.name(start.vertex),
+                    .start = names.name(start.vertex),
                     .start_pin = w.pin(start.vertex),
                     .start_port = w.port(start.vertex),
                     .start_rf = edge(start.rf),
                     .start_type = start_type(path.start),
-                    .endpoint = names.name(c.endpoint),
+                    .end = names.name(c.endpoint),
                     .end_pin = w.pin(c.endpoint),
                     .end_port = w.port(c.endpoint),
                     .end_rf = edge(c.rf),
-                    .launch_clock = launch.clock < 0 ? "" : names.clock(launch.clock),
-                    .launch_clock_rf = edge(launch.edge),
-                    .launch_time = c.launch_edge,
-                    .launch_latency = input ? path.input_reference : path.launch_clock.empty() ? 0.0 : path.launch_clock.back().arrival,
-                    .capture_clock = c.clock < 0 ? "" : names.clock(c.clock),
-                    .capture_clock_rf = edge(c.clock_edge),
-                    .capture_period = c.clock < 0 ? 0.0 : names.period(c.clock),
-                    .capture_latency = c.clock_arrival,
+                    .start_clock = launch.clock < 0 ? "" : names.clock(launch.clock),
+                    .start_clock_rf = edge(launch.edge),
+                    .start_clock_time = c.launch_edge,
+                    .start_clock_arrival = input ? path.input_reference : path.launch_clock.empty() ? 0.0 : path.launch_clock.back().arrival,
+                    .end_clock = c.clock < 0 ? "" : names.clock(c.clock),
+                    .end_clock_rf = edge(c.clock_edge),
+                    .end_clock_period = c.clock < 0 ? 0.0 : names.period(c.clock),
+                    .end_clock_arrival = c.clock_arrival,
                     .available = c.relation,
                     .by_delay_exception = c.delay.has_value(),
                     .delay_exception = c.delay.value_or(le::StaExceptionId{}),
                     .ignores_clock_latency = c.no_latency,
                     .input_delay = input ? path.input_external : 0.0,
                     .uncertainty = c.uncertainty,
-                    .crpr = c.credit,
+                    .shared_clock_credit = c.credit,
                     .check_value = c.value,
                     .check_derate = c.derate,
                     .library_check = c.check != graph::none,
@@ -312,62 +312,62 @@ namespace sta::results
                     .borrowed_before = path.borrowed,
                     .against = c.against == graph::none ? "" : names.name(c.against),
                     .against_rf = edge(c.against_rf),
-                    .launch_source_latency = path.launch_origin.latency,
-                    .launch_propagated = path.launch_origin.propagated,
-                    .launch_master_latency = path.launch_origin.master_latency,
-                    .capture_source_latency = path.capture_origin.latency,
-                    .capture_propagated = path.capture_origin.propagated,
-                    .capture_master_latency = path.capture_origin.master_latency};
+                    .start_clock_source_latency = path.launch_origin.latency,
+                    .start_clock_propagated = path.launch_origin.propagated,
+                    .start_clock_master_latency = path.launch_origin.master_latency,
+                    .end_clock_source_latency = path.capture_origin.latency,
+                    .end_clock_propagated = path.capture_origin.propagated,
+                    .end_clock_master_latency = path.capture_origin.master_latency};
         return out;
     }
 
-    StoredPath from_objects(const le::Root &root, le::StaTimingPathId id)
+    StoredPath from_objects(const le::Root &root, le::StaPathId id)
     {
-        const le::StaTimingPathData &d = *root.get_sta_timing_path(id);
+        const le::StaPathData &d = *root.get_sta_path(id);
         constexpr double none = std::numeric_limits<double>::quiet_NaN();
         auto names = std::make_shared<StoredNames>();
-        names->path_group = d.path_group;
-        names->gate = d.check_type == le::StaCheckType::CLOCK_GATING_SETUP || d.check_type == le::StaCheckType::CLOCK_GATING_HOLD;
+        names->path_group = d.group;
+        names->gate = d.check_kind == le::StaCheckKind::CLOCK_GATING_SETUP || d.check_kind == le::StaCheckKind::CLOCK_GATING_HOLD;
         Reader r(root, *names);
         StoredPath out;
         TimingPath &p = out.path;
-        p.points = r.points(root.get_sta_timing_path_points(id));
-        p.launch_clock = r.points(root.get_sta_timing_path_launch_clock_points(id));
-        p.capture_clock = r.points(root.get_sta_timing_path_capture_clock_points(id));
-        p.launch_origin = {.latency = d.launch_source_latency,
-                           .propagated = d.launch_propagated,
-                           .master = r.points(root.get_sta_timing_path_launch_master_points(id)),
-                           .master_latency = d.launch_master_latency};
-        p.capture_origin = {.latency = d.capture_source_latency,
-                            .propagated = d.capture_propagated,
-                            .master = r.points(root.get_sta_timing_path_capture_master_points(id)),
-                            .master_latency = d.capture_master_latency};
+        p.points = r.points(root.get_sta_path_steps(id));
+        p.launch_clock = r.points(root.get_sta_path_start_clock_steps(id));
+        p.capture_clock = r.points(root.get_sta_path_end_clock_steps(id));
+        p.launch_origin = {.latency = d.start_clock_source_latency,
+                           .propagated = d.start_clock_propagated,
+                           .master = r.points(root.get_sta_path_start_master_steps(id)),
+                           .master_latency = d.start_clock_master_latency};
+        p.capture_origin = {.latency = d.end_clock_source_latency,
+                            .propagated = d.end_clock_propagated,
+                            .master = r.points(root.get_sta_path_end_master_steps(id)),
+                            .master_latency = d.end_clock_master_latency};
         p.start = start_kind(d.start_type);
-        p.input_reference = d.start_type == le::StaPathStart::INPUT ? d.launch_latency : 0;
+        p.input_reference = d.start_type == le::StaPathStart::INPUT ? d.start_clock_arrival : 0;
         p.input_external = d.input_delay;
         p.borrowed = d.borrowed_before;
         // The capturing clock first: only its period is stored.
-        const int capture = r.clock(d.capture_clock, d.capture_period);
-        const int launch = r.clock(d.launch_clock, 0);
-        p.check = {.kind = check_kind(d.check_type),
+        const int capture = r.clock(d.end_clock, d.end_clock_period);
+        const int launch = r.clock(d.start_clock, 0);
+        p.check = {.kind = check_kind(d.check_kind),
                    .mm = d.check == le::StaPathCheck::HOLD ? delaycalc::early : delaycalc::late,
-                   .endpoint = p.points.empty() ? r.vertex(d.endpoint) : p.points.back().vertex,
-                   .launch = search::Arrivals::id({.clock = launch, .edge = edge(d.launch_clock_rf)}),
+                   .endpoint = p.points.empty() ? r.vertex(d.end) : p.points.back().vertex,
+                   .launch = search::Arrivals::id({.clock = launch, .edge = edge(d.start_clock_rf)}),
                    .rf = edge(d.end_rf),
                    .clock = capture,
-                   .clock_edge = edge(d.capture_clock_rf),
+                   .clock_edge = edge(d.end_clock_rf),
                    .against = d.against.empty() ? graph::none : r.vertex(d.against),
                    .against_rf = edge(d.against_rf),
                    .check = d.library_check ? 0 : graph::none,
-                   .launch_edge = d.launch_time,
+                   .launch_edge = d.start_clock_time,
                    .relation = d.available,
-                   .clock_arrival = d.capture_latency,
+                   .clock_arrival = d.end_clock_arrival,
                    .uncertainty = d.uncertainty,
                    .value = d.check_value,
                    .derate = d.check_derate,
                    .arrival = d.arrival,
                    .required = d.required,
-                   .credit = d.crpr,
+                   .credit = d.shared_clock_credit,
                    .delay = d.by_delay_exception ? std::optional(d.delay_exception) : std::nullopt,
                    .no_latency = d.ignores_clock_latency,
                    .opens = d.latch_opens.value_or(none),

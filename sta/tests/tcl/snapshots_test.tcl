@@ -39,36 +39,36 @@ sta_sdc_eval {
 set snapshot [sta_update_timing -check setup -count 10]
 expect "its token" $snapshot sta_snapshot:update_1
 expect "the only one" [get_sta_snapshots] $snapshot
-expect "its paths" [get_sta_timing_paths -of $snapshot] [get_sta_timing_paths]
-set worst [lindex [get_sta_timing_paths] 0]
+expect "its paths" [get_sta_paths -of $snapshot] [get_sta_paths]
+set worst [lindex [get_sta_paths] 0]
 set rows {}
-foreach path [get_sta_timing_paths] {
+foreach path [get_sta_paths] {
     if {[get_properties $path .slack] < [get_properties $worst .slack]} { set worst $path }
     set last {}
-    foreach point [get_properties $path .points] {
-        lassign [get_properties $point {.name .rf .incr .arrival}] name rf incr arrival
+    foreach point [get_properties $path .steps] {
+        lassign [get_properties $point {.name .rf .delay .arrival}] name rf incr arrival
         if {$last ne "" && abs($last + $incr - $arrival) > 1e-6} { error "$name: $last + $incr isn't $arrival" }
         set last $arrival
         lappend rows [format "  %-40s %s %8.3f %8.3f" $name $rf $incr $arrival]
     }
-    expect "it ends there" $name [get_properties $path .endpoint]
+    expect "it ends there" $name [get_properties $path .end]
     expect "then" $last [get_properties $path .arrival]
 }
 if {[llength $rows] < 10} { error "too few points: $rows" }
 expect "the same path" [report sta_paths -with_clocks] [report sta_paths -stored $worst -with_clocks]
 
-set failing [get_sta_timing_paths -filter {.slack < 0}]
-set passing [get_sta_timing_paths -filter {.slack >= 0}]
+set failing [get_sta_paths -filter {.slack < 0}]
+set passing [get_sta_paths -filter {.slack >= 0}]
 if {![llength $failing] || ![llength $passing]} { error "the filter doesn't tell paths apart: $failing and $passing" }
-expect "all of them" [llength [get_sta_timing_paths]] [expr {[llength $failing] + [llength $passing]}]
-expect "by check" [get_sta_timing_paths -filter {.check_type == HOLD}] {}
-if {![llength [get_sta_timing_paths -filter {.check_type == SETUP}]]} { error "no setup paths" }
-foreach s [get_sta_summaries -filter {.wns < 0}] {
-    lassign [get_properties $s {.scenario .path_group .wns .tns}] scenario group wns tns
+expect "all of them" [llength [get_sta_paths]] [expr {[llength $failing] + [llength $passing]}]
+expect "by check" [get_sta_paths -filter {.check_kind == HOLD}] {}
+if {![llength [get_sta_paths -filter {.check_kind == SETUP}]]} { error "no setup paths" }
+foreach s [get_sta_summaries -filter {.worst_slack < 0}] {
+    lassign [get_properties $s {.scenario .group .worst_slack .total_negative_slack}] scenario group wns tns
     expect "its scenario" $scenario sta_scenario:default
     if {$tns > $wns} { error "$group: $tns is above $wns" }
 }
-expect "a pin's paths" [lsort [get_properties [get_sta_timing_paths -filter {.endpoint == r3/D}] .end_pin]] pin:r3/D
+expect "a pin's paths" [lsort [get_properties [get_sta_paths -filter {.end == r3/D}] .end_pin]] pin:r3/D
 
 # Edits, undo, and a report in between.
 expect "fresh" [get_properties $snapshot .stale] 0
@@ -93,19 +93,19 @@ expect "the newest" [get_sta_snapshots] $second
 update_sta_snapshot $second -keep true
 set third [sta_update_timing -no_paths]
 expect "and the one kept" [lsort [get_sta_snapshots]] [lsort [list $second $third]]
-expect "no paths" [get_sta_timing_paths -of $third] {}
+expect "no paths" [get_sta_paths -of $third] {}
 expect_error "read only" {*} { update_sta_snapshot $second -count 3 }
 expect_error "not made by hand" {*} { create_sta_snapshot -name x }
 delete_sta_snapshot $second
 expect "deleted" [get_sta_snapshots] $third
-expect "with its paths" [get_sta_timing_paths] {}
+expect "with its paths" [get_sta_paths] {}
 sta_set_option result_retention 0
 expect "none kept" [sta_update_timing] {}
 expect "none" [get_sta_snapshots] {}
 sta_set_option result_retention 1
 
 # Stored paths need no scenario, and make none.
-set path [lindex [get_sta_timing_paths -of [sta_update_timing]] 0]
+set path [lindex [get_sta_paths -of [sta_update_timing]] 0]
 delete_sta_scenario sta_scenario:default
 sta_paths -stored $path
 expect "none made" [get_sta_scenarios] {}
