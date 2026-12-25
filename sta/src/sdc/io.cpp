@@ -2,7 +2,7 @@
 // or replaces constraint objects (schema_ext.py _io_classes). A setting on the
 // same objects replaces only the rise/fall and min/max cases it covers
 // (STA_PUT_SPLIT), so `-max` then `-min` keeps both, and a plain value
-// replaces all four. I/O delays and derates are replaced object by object
+// replaces all four. I/O delays are replaced object by object
 // (STA_PUT_EACH). What they mean for timing is §5.7's and STA-110's.
 
 #include "liberty/compiled.hpp"
@@ -470,15 +470,16 @@ namespace sta::sdc
                                "set_timing_derate -pocvm_subtract_sigma_factor_from_nominal is recorded but not applied");
             if (auto s = stamp(context, d); !s)
                 return std::unexpected(s.error());
+            // Increments add up, on the same objects too, so none replaces another.
             auto same = [](const le::StaDerateData &a, const le::StaDerateData &b) {
-                return a.early_late == b.early_late && a.rf == b.rf && a.cell_delay == b.cell_delay && a.net_delay == b.net_delay &&
-                       a.cell_check == b.cell_check && a.clock == b.clock && a.data == b.data && a.static_delay == b.static_delay &&
-                       a.dynamic_delay == b.dynamic_delay && a.increment == b.increment && a.min_period == b.min_period &&
+                return !a.increment && !b.increment && same_targets(a, b) && a.early_late == b.early_late && a.rf == b.rf &&
+                       a.cell_delay == b.cell_delay && a.net_delay == b.net_delay && a.cell_check == b.cell_check && a.clock == b.clock &&
+                       a.data == b.data && a.static_delay == b.static_delay && a.dynamic_delay == b.dynamic_delay && a.min_period == b.min_period &&
                        a.min_pulse_width == b.min_pulse_width && a.aocvm_guardband == b.aocvm_guardband && a.pocvm_guardband == b.pocvm_guardband &&
                        a.pocvm_coefficient_scale_factor == b.pocvm_coefficient_scale_factor &&
                        a.pocvm_subtract_sigma_factor_from_nominal == b.pocvm_subtract_sigma_factor_from_nominal;
             };
-            return STA_PUT_EACH(derate, derates, d, same);
+            return STA_PUT(derate, derates, d, same);
         }
 
         std::vector<FlagSpec> flags(std::initializer_list<std::string_view> names)
