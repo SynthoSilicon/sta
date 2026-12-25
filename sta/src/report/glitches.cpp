@@ -87,6 +87,13 @@ namespace sta::report
         const char *source(si::HoldingSource from) { return from == si::HoldingSource::transition ? "its transition times" : si::holding_source_name(from).data(); }
     }
 
+    void warn_uncoupled(Engine &engine, const std::string &scenario, const si::CoupledNets &nets)
+    {
+        engine.messages().report("STA-SI-003", util::Severity::warning,
+                                 std::format("scenario {}: no net of {} has a coupling capacitance to another net{}: no glitch is worked out", scenario, nets.nets,
+                                             nets.estimated ? std::format(" ({} only an estimate's, to unknown neighbours)", nets.estimated) : ""));
+    }
+
     Result<std::string> glitches(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)
     {
         const le::Root &root = view.root();
@@ -125,9 +132,7 @@ namespace sta::report
                 return fail(nets.error().id, std::format("scenario {}: {}", data.name, nets.error().text));
             if (!nets->coupled)
             {
-                engine.messages().report("STA-SI-003", util::Severity::warning,
-                                         std::format("scenario {}: no net of {} has a coupling capacitance to another net{}: no glitch is worked out", data.name, nets->nets,
-                                                     nets->estimated ? std::format(" ({} only an estimate's, to unknown neighbours)", nets->estimated) : ""));
+                warn_uncoupled(engine, data.name, *nets);
                 continue;
             }
             coupled.push_back(*nets);

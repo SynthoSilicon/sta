@@ -22,6 +22,7 @@ prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
 - `sta_paths -stored` prints database objects (`src/results/stored_path.hpp`) with the same printer. A
   new value in a path's report needs a field in `StaTimingPath` or `StaTimingPoint`, both ways in
   `stored_path.cpp`, and a row in `OBJECTS.md`; a printer takes names from `PathNames`, never the netlist.
+- Failing glitches are stored by `src/results/stored_glitch.cpp`, from the same `Engine::glitches()` as `sta_glitches`.
 - Reference reports are `tests/data/paths/*.rpt`, from the list in `report_paths_test.cpp`. After a
   change, write them with the disabled test `WriteReferenceReports` and read the diff.
 - `src/report/version.hpp` has STA's version for a report's first lines; a test compares it with

@@ -144,11 +144,16 @@ times everything again. With no scenario defined it makes the default one first
 how many endpoints are violated (`STA-SRC-025`). An endpoint counts once, with its worst
 slack. "How slack is worked out" below says what is compared with what.
 
+In a scenario with glitch analysis (the option `glitches`, or the scenario's `noise`) it also works out
+the glitches, as `sta_glitches` does. A third line says how many receivers fail and how many nets have
+coupling capacitances (`STA-SRC-032`), or a warning that none has (`STA-SI-003`).
+
 **What it stores.** The result is a snapshot, which the command returns: a `StaSnapshot` object
 such as `sta_snapshot:update_3`, with a `StaSummary` for each scenario, check and path group,
 and the worst paths as `StaTimingPath` and `StaTimingPoint` objects. `get_sta_snapshots`,
 `get_sta_summaries` and `get_sta_timing_paths` find them, `get_properties` reads them
-(`OBJECTS.md`, Results), and `sta_paths -stored` prints them.
+(`OBJECTS.md`, Results), and `sta_paths -stored` prints them. The glitches that are higher than their
+receivers bear are `StaGlitch` objects (`get_sta_glitches`), whatever paths were asked for.
 
 | Option | |
 |---|---|
@@ -156,7 +161,7 @@ and the worst paths as `StaTimingPath` and `StaTimingPoint` objects. `get_sta_sn
 | `-check` | Paths for `setup`, `hold` or `both`; by default what the option `path_delay_type` says. |
 | `-count` | The most paths for each scenario, check and path group. By default the option `path_max_paths`, or `-per_endpoint` where that is more. |
 | `-per_endpoint` | The most of those to one endpoint; by default the option `path_nworst`. |
-| `-no_paths` | Store only the summaries. Not with the options above. |
+| `-no_paths` | Store no paths, only the summaries and glitches. Not with the options above. |
 | `-keep` | Later updates don't delete this snapshot. |
 
 An update deletes the older snapshots, except as many as the option `result_retention` says to
@@ -174,6 +179,12 @@ foreach path [get_sta_timing_paths -filter {.slack < 0}] {
     puts "[get_properties $path .endpoint] [get_properties $path .slack]"
 }
 set before [sta_update_timing -keep]
+
+sta_set_option glitches true
+sta_update_timing
+foreach glitch [get_sta_glitches -filter {.type == LOW_UP}] {
+    puts "[get_properties $glitch .receiver] [get_properties $glitch .slack] [get_properties $glitch .neighbours.net_name]"
+}
 ```
 
 It gives no slack, but an error, when the number would be wrong because STA doesn't
@@ -1050,7 +1061,8 @@ are shown (default 10; 0 gives only the summary). The report says how many nets 
 because nothing says how strongly their driver holds them. Ideal nets, nets whose wire a `set_load`
 replaces and nets without coupling have no glitches; a constant net has only those of its level.
 
-Every call works the glitches out anew, whatever the option `glitches` and a scenario's `noise` say. It
+Every call works the glitches out anew, whatever the option `glitches` and a scenario's `noise` say. With
+one of those on, `sta_update_timing` stores the failing ones as objects for scripts to read. It
 doesn't need crosstalk to be on; where that is on, the transitions and windows are those with crosstalk.
 Voltages are in volts. `-scenarios`, `-digits`, `-file`, `-append` and the other units are as in `sta_paths`.
 
@@ -1296,7 +1308,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
 | `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
 | `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
-| `glitches` | `false` | switch | Glitch analysis. Nothing uses it yet: `sta_glitches` doesn't need it |
+| `glitches` | `false` | switch | Glitch analysis in `sta_update_timing`, in every scenario; a scenario's `noise` turns it on for that one. `sta_glitches` doesn't need it |
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |

@@ -55,6 +55,22 @@ expect_match "summary" [report sta_glitches] {Summary: receivers with a glitch.*
 sta_set_option glitch_min_height 0.001
 expect_match "fails" [report sta_glitches] {Glitches: 2 receivers fail.*-[0-9.]+ +[0-9.]+ +0.001 .*glitch_min_height +1 +n1 +u2/A +n2}
 expect_match "neighbours" [report sta_glitches -neighbours -types {low_up high_down}] {u2/A: held through [0-9]+ ohm, from its transition times}
+
+# Stored, for scripts to read.
+if {[get_sta_glitches] ne ""} { error "glitches before an update" }
+sta_update_timing
+if {[get_sta_glitches] ne ""} { error "glitches without glitch analysis" }
+sta_set_option glitches true
+set snapshot [sta_update_timing -no_paths]
+set found [get_sta_glitches -of $snapshot -filter {.type == LOW_UP && .slack < 0}]
+if {[llength $found] != 2 || [llength [get_sta_glitches]] <= 2} { error "low_up: $found of [get_sta_glitches]" }
+set at [get_sta_glitches -filter {.type == LOW_UP && .receiver == u2/A}]
+expect_match "what is stored" [get_properties $at {.net .receiver_pin .limit_from .neighbours.net_name .stale}] {net:n1 pin:u2/A GLITCH_MIN_HEIGHT n2 0}
+lassign [get_properties $at {.slack .height .limit}] slack height limit
+if {abs($limit - $height - $slack) > 1e-9 || $slack >= 0} { error "$limit - $height isn't $slack" }
+undo
+expect_match "stale" [get_properties $at .stale] {^1$}
+if {[catch {create_sta_glitch}] == 0} { error "a glitch made by hand" }
 undo
 expect_match "undone" [report sta_glitches] {\n *0 +2 +[0-9.]+ +low_up *\n}
 expect_match "passing" [report sta_glitches -with_passing] {Glitches: 0 receivers fail.*u2/A}

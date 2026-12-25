@@ -5,8 +5,10 @@
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
 #include "report/common.hpp"
+#include "report/glitches.hpp"
 #include "report/path_names.hpp"
 #include "report/path_selection.hpp"
+#include "results/stored_glitch.hpp"
 #include "results/stored_path.hpp"
 #include "search/paths.hpp"
 #include "util/tcl_list.hpp"
@@ -66,6 +68,7 @@ namespace sta::results
             le::StaSnapshotData snapshot;
             std::vector<le::StaSummaryData> summaries;
             std::vector<PathObjects> paths;
+            std::vector<GlitchObjects> glitches;
         };
 
         // Of each check and path group with endpoints: setup first.
@@ -95,6 +98,36 @@ namespace sta::results
                                        .tns = s.total_negative,
                                        .violating_endpoints = static_cast<int>(s.violations),
                                        .endpoints = static_cast<int>(s.endpoints)});
+        }
+
+        // A scenario's failing glitches, and a line about them.
+        Result<void> add_glitches(Engine &engine, const le::ext::ReadView &view, le::StaScenarioId scenario, Objects &out)
+        {
+            const std::string &name = view.root().get_sta_scenario(scenario)->name;
+            const auto failed = [&](const Error &e) { return fail(e.id, std::format("scenario {}: {}", name, e.text)); };
+            const auto nets = engine.coupled_nets(view, scenario);
+            if (!nets)
+                return failed(nets.error());
+            if (!nets->coupled)
+            {
+                report::warn_uncoupled(engine, name, *nets);
+                return {};
+            }
+            const auto all = engine.glitches(view, scenario);
+            if (!all)
+                return failed(all.error());
+            auto found = failing_glitches(**all, engine.executor());
+            if (!found)
+                return failed(found.error());
+            engine.messages().report("STA-SRC-032", util::Severity::info,
+                                     std::format("scenario {}: glitches: {} of {} receiver(s) fail{}; {} of {} nets have coupling capacitances{}", name, found->failing, found->receivers,
+                                                 found->glitches.empty() ? "" : std::format(", worst slack {:.4f} V", found->glitches.front().glitch.slack), nets->coupled, nets->nets,
+                                                 found->unheld ? std::format("; {} not checked, their drivers don't say how strongly they hold them", found->unheld) : ""));
+            for (GlitchObjects &g : found->glitches)
+                g.glitch.scenario = scenario;
+            out.glitches.insert(out.glitches.end(), std::make_move_iterator(found->glitches.begin()), std::make_move_iterator(found->glitches.end()));
+            out.snapshot.glitch_scenarios.push_back(scenario);
+            return {};
         }
 
         Result<Objects> find(Engine &engine, const le::ext::ReadView &view, const sdc::ParsedArgs &args)
@@ -162,6 +195,9 @@ namespace sta::results
                 const le::StaScenarioData &data = *root.get_sta_scenario((*ids)[i]);
                 const search::Slacks &slacks = *timing[i];
                 add_summaries(slacks, (*ids)[i], out.summaries);
+                if (options.glitches || data.noise)
+                    if (const auto made = add_glitches(engine, view, (*ids)[i], out); !made)
+                        return std::unexpected(made.error());
                 search::PathQuery q{.setup = check->setup && data.setup,
                                     .hold = check->hold && data.hold,
                                     .max_paths = *count,
@@ -249,6 +285,26 @@ namespace sta::results
             }
             if (const auto made = view.create_sta_timing_point_batch(std::move(points)); !made)
                 return failed(made.error());
+
+            std::vector<le::StaGlitchData> glitches;
+            glitches.reserve(objects.glitches.size());
+            for (GlitchObjects &g : objects.glitches)
+            {
+                g.glitch.snapshot = *snapshot;
+                glitches.push_back(std::move(g.glitch));
+            }
+            const auto glitch_ids = view.create_sta_glitch_batch(std::move(glitches));
+            if (!glitch_ids)
+                return failed(glitch_ids.error());
+            std::vector<le::StaNeighbourData> neighbours;
+            for (std::size_t i = 0; i < glitch_ids->size(); ++i)
+                for (le::StaNeighbourData &n : objects.glitches[i].neighbours)
+                {
+                    n.glitch = (*glitch_ids)[i];
+                    neighbours.push_back(std::move(n));
+                }
+            if (const auto made = view.create_sta_neighbour_batch(std::move(neighbours)); !made)
+                return failed(made.error());
             return *snapshot;
         }
 
@@ -322,5 +378,12 @@ namespace sta::results
                                                        const le::StaSnapshotId snapshot = view.root().get_sta_timing_path(id)->snapshot;
                                                        return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
                                                    });
+        registry.add_property<le::StaGlitchId>({.name = "stale", .description = description},
+                                               [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaGlitchId id) -> le::ext::ComputedValue
+                                               {
+                                                   const auto engine = existing_engine(ctx);
+                                                   const le::StaSnapshotId snapshot = view.root().get_sta_glitch(id)->snapshot;
+                                                   return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                               });
     }
 }
