@@ -8,8 +8,7 @@ paths:
 # SPICE correlation
 
 Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but for
-`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4); decks, bisection and
-commands are later issues:
+`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), and the decks (STA-082, §5.16.2-3); bisection and commands are later issues:
 
 - `setup.hpp`: `setup_at(root, setup, corner)` is what a `StaSpiceSetup` means at a
   corner, with absolute file names (a simulator runs in another directory). Use it
@@ -42,6 +41,21 @@ commands are later issues:
   an arc's transition, or in a check's pair of edges. The tests go through the vectors
   again with a small model of each cell written by hand; with `STA_PDK_DIR` they cover
   every arc of the PDKs, and with `STA_SPICE=1` too ngspice runs them on the transistors.
+- `chain.hpp`: `chain` joins the `sensitize` ways of a row of cells into changes of one
+  source and of the cells' other inputs, and checks them with `CellLogic`.
+- `circuit.hpp`: `Circuit` writes a deck's text. Every node and instance name goes through
+  `name()`, which makes it one SPICE takes and that no other has in any case.
+- `decks.hpp`: `DeckWriter` makes the decks of a path under one scenario, `arc_deck` one of
+  a library cell. The STA values are nominal and worked out along the deck, so nothing in
+  them comes from another path. A deck has the net's RC as `parasitics::Topology` gives
+  it, which joins nodes across zero resistance: use its node for a pin.
+- `deck_set.hpp`: `path_decks` for many paths, `manifest`, `write_decks`. Nothing here is
+  cached. The golden decks are rewritten by a disabled test (`WriteGoldenDecks`); read the
+  difference before committing it.
+
+`tests/data/spice` has transistor netlists and models of our own for the synthetic
+library. They have nothing to do with its delays: a test with them says that a deck runs
+and measures everything, not that the delays agree.
 
 A new simulator is an enum value in `schema_ext.py`, a case in `default_command`,
 `results_file` and `parse_results`, and a sample written by hand in the tests: never a

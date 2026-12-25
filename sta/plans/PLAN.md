@@ -2992,6 +2992,10 @@ reported beside them. Stage decks drive the stage input with a PWL ramp of STA's
 canonical slew (or the library's `normalized_driver_waveform` when present), so
 delay-calc error is separated from upstream slew error.
 
+Each deck's STA values are worked out again along its own cells from its first slew, so
+in a path deck, too, a slew comes from the cell before and not from the worst of all
+inputs. A deck has no receiver model but the cells themselves.
+
 #### 5.16.3 Deck contents (STA-082)
 
 - Header comments: path id, scenario, STA values expected (also in `manifest.tcl`).
@@ -3004,13 +3008,28 @@ delay-calc error is separated from upstream slew error.
   real cells with their outputs loaded by their pin caps (`-side_loads cells`, the
   default) or as their pin caps (`-side_loads caps`).
 - Stimulus:
-  - Launch register: initialized by a preliminary clock edge that captures the opposite
-    value, then the measured launch edge. The CK source is a PWL ramp with STA's clock
-    slew at the CK pin and the launch clock arrival as its time offset, or the actual
-    clock tree with `-clock_tree simulate` (its cells and nets added the same way).
-  - Input-port startpoints: a PWL ramp at the port with the input delay's arrival and slew.
-- `.tran` step and stop from the path length; one `.meas` per measured quantity, named
-  `d_<point>`, `s_<point>`, `a_<point>`.
+  - One source drives the deck's first pin: a port, a register's clock pin, or with
+    `-clock_tree simulate` the clock's source. Its measured edge starts with STA's slew
+    there, as the library's driver waveform for that pin, stretched to the slew, or a
+    ramp. Times count from this pin, not from the clock's edge.
+  - What a cell needs first (§5.16.4) is done before it, one change at a time: a pulse of
+    the source to store the opposite value, and the cells' other inputs by sources of
+    their own. All of a path's cells must be made ready by the one source; going through
+    the changes with the cells' logic shows whether they are (`STA-SPC-011` if not, as
+    for a register clocked by a divider).
+  - The capturing clock's way is a deck of its own (type `clock`).
+- Changes are far enough apart for everything to settle: twice the deck's delay and four
+  times its slowest slew.
+- Supplies: the corner's `StaSupplyVoltage` by the pg_pin's `voltage_name` or name; else
+  the corner's voltage, for what has the library's nominal voltage; else the library's
+  (`STA-SPC-013` when none has it). A three-state output starts at the opposite level
+  through 1 MΩ; one that is switched off has nothing to measure.
+- `.tran` step from the setup and stop from the path length; one `.meas` per measured quantity, named
+  `d_<point>`, `s_<point>`, `a_<point>`: the delay from the point before (in a stage from
+  its input), the slew between the library's thresholds, and the arrival from the first
+  pin. A stage's point 0 is the cell's output and its others are the net's loads.
+- A path that has a cell that can't switch, or without a netlist, has the reason in the
+  manifest (`-error`) in place of the deck; the others are made.
 
 #### 5.16.4 Arc sensitization (STA-081)
 
@@ -3022,6 +3041,10 @@ delay-calc error is separated from upstream slew error.
   stored, one pin changing at a time, so nothing races and the way found is the
   shortest. Up to 20 inputs that matter (2²⁰ values). A cell without storage needs
   no way there, so there it is the truth table.
+- Of equally short ways to a delay, the one that leaves the fewest transistors in
+  parallel: as many other inputs as possible that would each switch the output back.
+  Libraries give the slowest delay for an arc that doesn't say, so any other choice
+  compares it with a faster one.
 - An arc without a `when` prefers values for which every `when` of the same pins' other
   arcs is false: it stands for what they leave.
 - Pins that don't matter are 0, or their constant; retention pins are as in normal use
@@ -3290,7 +3313,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries |
+| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so the 5 % of STA-085 needs netlists with parasitics |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
