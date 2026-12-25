@@ -1,0 +1,73 @@
+#pragma once
+// Which paths a command is asked for: the options that sta_paths and
+// sta_update_timing share.
+
+#include "netlist/flat_netlist.hpp"
+#include "sdc/args.hpp"
+#include "sdc/compiled.hpp"
+#include "search/paths.hpp"
+#include "search/point_set.hpp"
+#include "search/slacks.hpp"
+#include "util/error.hpp"
+
+#include <le/extension.hpp>
+
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace sta::report
+{
+    /// @brief -from, -through, -to and their -rise_ and -fall_ forms, -in_group,
+    /// -scenarios, -check, -count, -per_endpoint, -slack_below and -distinct_routes.
+    void add_selection_flags(sdc::ArgSpec &spec);
+
+    struct Checks
+    {
+        bool setup = true, hold = false;
+    };
+    /// @brief -check, or `fallback` without it.
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback);
+
+    /// @brief What a -from, -through or -to names, in any mode.
+    struct Named
+    {
+        sdc::CompiledTargets targets;
+        // Clocks of one mode only, from tokens.
+        std::vector<std::pair<le::StaModeId, std::string>> mode_clocks;
+        le::StaRiseFall rf = le::StaRiseFall::BOTH;
+
+        search::PointSet in(const search::ClockNetwork &network, le::StaModeId mode) const
+        {
+            sdc::CompiledTargets t = targets;
+            for (const auto &[m, name] : mode_clocks)
+                if (m == mode)
+                    t.clocks.push_back(name);
+            return search::PointSet::of(network, t, rf);
+        }
+    };
+
+    /// @brief What -from, -through, -to and -in_group choose.
+    class PathSelection
+    {
+    public:
+        /// @brief Errors: an object that isn't one to start, pass or end at (STA-RPT-003),
+        /// and an empty -in_group (STA-RPT-001).
+        static Result<PathSelection> of(const le::ext::ReadView &view, const netlist::FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios,
+                                         const sdc::ParsedArgs &args);
+        /// @brief An error for a path group that none of the scenarios has (STA-RPT-004).
+        Result<void> check_groups(std::span<const std::shared_ptr<const search::Slacks>> scenarios) const;
+        /// @brief Puts it into the query of a scenario. False when none of the groups is
+        /// in that scenario, so that it has no path.
+        bool narrow(search::PathQuery &query, const search::Slacks &slacks, le::StaModeId mode) const;
+
+    private:
+        std::optional<Named> from_, to_;
+        std::vector<Named> through_;
+        std::set<std::string> groups_;
+    };
+}

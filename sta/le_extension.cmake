@@ -54,9 +54,13 @@ le_add_extension(sta
         src/report/audit.cpp
         src/report/common.cpp
         src/report/limits.cpp
+        src/report/path_names.cpp
+        src/report/path_selection.cpp
         src/report/paths.cpp
         src/report/pulses.cpp
         src/report/table.cpp
+        src/results/snapshot.cpp
+        src/results/stored_path.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -115,6 +119,7 @@ le_add_extension(sta
         tests/unit/pulses_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp
+        tests/unit/snapshot_test.cpp
         tests/unit/parasitics_test.cpp
         tests/unit/rc_corner_test.cpp
         tests/unit/graph_test.cpp
