@@ -20,7 +20,7 @@ namespace sta::sdc
         if (!graph)
             return nullptr;
         auto compiled = std::make_shared<const CompiledSdc>(CompiledSdc::compile(context.root(), context.mode(), graph->netlist_ptr()));
-        auto arcs = search::ModeArcs::build(context.root(), compiled.get(), *graph);
+        auto arcs = search::ModeArcs::build(context.root(), compiled.get(), *graph, context.leaf_cells());
         return search::ClockNetwork::build(context.root(), std::move(compiled), search::mode_graph(std::move(graph), std::move(arcs)));
     }
 
@@ -1058,7 +1058,7 @@ namespace sta::sdc
                     if (flag == "-clock")
                         out[pin.instance] = true;
                     else
-                        for (const liberty::CompiledArc &arc : n.instances()[pin.instance].cell->arcs)
+                        for (const liberty::CompiledArc &arc : n.instances()[pin.instance].shape->arcs)
                             if (arc.from_pin == pin.lib_pin && (arc.timing_type == T::RISING_EDGE || arc.timing_type == T::FALLING_EDGE) &&
                                 p.reaches(flag == "-rise_clock" ? delaycalc::rise : delaycalc::fall,
                                           arc.timing_type == T::RISING_EDGE ? delaycalc::rise : delaycalc::fall))
@@ -1125,7 +1125,7 @@ namespace sta::sdc
             std::map<const liberty::CompiledCell *, PinRoles> roles;
             for (std::size_t i = 0; i < n.instances().size(); ++i)
             {
-                const liberty::CompiledCell *cell = n.instances()[i].cell;
+                const liberty::CompiledCell *cell = n.instances()[i].shape;
                 if (!cell || !is_register(*cell) || (by_clock && !clocked[i]))
                     continue;
                 if (args.has("-level_sensitive") && !is_latch(*cell))

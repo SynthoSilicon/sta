@@ -36,7 +36,7 @@ namespace
         le::RcCornerId corner;
         le::NetParasiticsId neighbour;
 
-        explicit Rows(bool known = true) : Clocks("rows", two_rows)
+        explicit Rows(bool known = true, const std::vector<std::string> &liberty_texts = {}) : Clocks("rows", two_rows, liberty_texts)
         {
             corner = *session.write("corner").create_rc_corner({.name = "typ"});
             neighbour = known ? wire("g", "w1/Z", "w2/A", {}, 0) : le::NetParasiticsId{};
@@ -199,7 +199,12 @@ TEST(Crosstalk, ScenarioAndExclusions)
 // redo gives what a new engine gives, and not what was there before.
 TEST(Crosstalk, FollowsEachDependency)
 {
-    Rows f;
+    // The same cells at a higher voltage.
+    std::string high = sized_library("high", "X5", 1);
+    const std::string supply = "voltage_map (VDD, 0.9)";
+    ASSERT_TRUE(high.contains(supply));
+    high.replace(high.find(supply), supply.size(), "voltage_map (VDD, 1.2)");
+    Rows f(true, {sized_library("strong", "X4", 0.6), sized_library("other", "X3", 1, 30), high});
     f.option("inc_full_threshold", "1");
     f.option("crosstalk", "1");
     f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 400, 2);
@@ -259,6 +264,13 @@ TEST(Crosstalk, FollowsEachDependency)
     follows("when the net switches", sdc("set_input_delay 3 -clock c [get_ports a]"));
     follows("when the neighbour switches", sdc("set_input_delay 13 -clock c [get_ports b]"));
     follows("the period", sdc("create_clock -name c -period 12"));
+    follows("the net's driver's size", [&] { f.swap("u1", "INV_X4"); });
+    follows("its receiver's size", [&] { f.swap("u2", "INV_X4"); });
+    follows("its receiver's thresholds", [&] { f.swap("u2", "INV_X3"); });
+    follows("the net's supply", [&] { f.swap("u1", "INV_X5"); });
+    follows("the neighbour's driver's size", [&] { f.swap("w1", "INV_X4"); });
+    follows("the neighbour's receiver's size", [&] { f.swap("w2", "INV_X4"); });
+    follows("the neighbour's supply", [&] { f.swap("w1", "INV_X5"); });
     follows("a constant neighbour", sdc("set_case_analysis 0 [get_ports b]"));
     follows("an exclusion",
             [&]

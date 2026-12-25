@@ -5,6 +5,7 @@
 #include "path_listing.hpp"
 
 #include "model/analysis.hpp"
+#include "report/paths.hpp"
 #include "si/crosstalk.hpp"
 #include "util/same_bits.hpp"
 
@@ -238,6 +239,10 @@ namespace
         }
     };
 
+    // Another two sizes of the synthetic library's cells: a stronger one, and one
+    // whose library measures slews between other thresholds.
+    std::vector<std::string> sizes() { return {sized_library("strong", "X4", 0.6), sized_library("other", "X3", 1.3, 30)}; }
+
     // Random logic between flops (and latches), with a buffered clock tree, a
     // divided clock and ports.
     std::string random_design(const std::string &name, std::mt19937 &random, int gates, int flops, bool latches)
@@ -345,7 +350,7 @@ namespace
             }
             return;
         }
-        switch (pick(28))
+        switch (pick(37))
         {
         case 0:
         case 1:
@@ -432,13 +437,35 @@ namespace
         }
         case 26:
         {
-            // Another cell: linked again.
-            le::ext::WriteView view = f.session.write("resize");
+            // Linked again.
+            le::ext::WriteView view = f.session.write("cut");
             const auto id = view.root().get_instance_by_name(f.schematic, gate());
             ASSERT_TRUE(view.delete_instance(id));
             view.fail(); // taken back, so nothing changed after all
             break;
         }
+        case 31:
+        case 32:
+        case 33:
+        case 34:
+        case 35:
+        {
+            // Another size of one to three cells, or of the clock's.
+            le::ext::WriteView view = f.session.write("resize");
+            for (std::size_t i = 0, n = 1 + pick(3); i < n; ++i)
+            {
+                const std::string name = pick(4) ? gate() : pick(3) ? flop() : std::format("c{}", pick(6));
+                const le::Root &root = view.root();
+                const std::string cell = root.get_design(root.get_instance(root.get_instance_by_name(f.schematic, name))->reference_design)->name;
+                f.swap(view, name, cell.substr(0, cell.find('_')) + std::vector{"_X1", "_X3", "_X4"}[pick(3)]);
+            }
+            break;
+        }
+        case 36:
+            // By library cell: which cells it counts for changes with their sizes.
+            sdc(pick(3) ? std::format("set_timing_derate -late {} [get_lib_cells */{}_X{}]", 1 + x, pick(2) ? "NAND2" : "DFF", pick(2) ? 1 : 4)
+                        : std::format("set_disable_timing -from A [get_lib_cells */{}_X{}]", pick(2) ? "NAND2" : "NOR2", pick(2) ? 3 : 4));
+            break;
         case 27:
             sdc(pick(2) ? "set_clock_groups -asynchronous -group clk -group half" : "set_false_path -from [get_clocks half] -to [get_clocks clk]");
             break;
@@ -472,7 +499,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         std::mt19937 random(seed);
         constexpr int gates = 60, flops = 12;
         const std::string name = std::format("edits{}", seed);
-        Edited f(name, random_design(name, random, gates, flops, seed % 3 == 0));
+        Edited f(name, random_design(name, random, gates, flops, seed % 3 == 0), sizes());
         constrain(f);
         f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
         if ((f.crosstalk = GetParam()))
@@ -577,7 +604,7 @@ namespace
 // its redo gives what a new engine gives, and not what was there before.
 TEST(Incremental, FollowsEachDependency)
 {
-    Edited f("deps", rows("deps", 4));
+    Edited f("deps", rows("deps", 4), sizes());
     constrain_rows(f);
     f.option("inc_full_threshold", "1");
     // Every endpoint's slack without pessimism, not only the worst one's.
@@ -650,6 +677,12 @@ TEST(Incremental, FollowsEachDependency)
     follows("crpr_enabled", option("crpr_enabled", "false"));
     follows("crpr_refine_threshold", option("crpr_refine_threshold", "0"));
     follows("the wire model", option("wire_delay_model", "elmore"));
+    follows("a gate's size", [&] { f.swap("g1_2", "NAND2_X4"); });
+    follows("a gate's size, measured another way", [&] { f.swap("g0_1", "NAND2_X3"); });
+    follows("a launching register's size", [&] { f.swap("s1", "DFF_X4"); });
+    follows("a capturing register's size", [&] { f.swap("e2", "DFF_X3"); });
+    follows("a clock buffer's size", [&] { f.swap("c1", "CKBUF_X4"); });
+    follows("a port's buffer's size", [&] { f.swap("o0", "BUF_X2"); });
     follows("the netlist",
             [&]
             {
@@ -710,6 +743,27 @@ TEST(Incremental, FollowsWhatOtherConstraintsMakeCount)
     }
 }
 
+// Which lookups are said to be extrapolated follows its option.
+TEST(Incremental, FollowsTheExtrapolationWarning)
+{
+    Edited f("beyond", rows("beyond", 3));
+    constrain_rows(f);
+    f.sdc({"set_load 0.3 [get_ports y0]"});
+    const auto beyond = [&]
+    {
+        const std::size_t out = f.slacks().arrivals().clocks().delays_ptr()->stats().extrapolated_edges;
+        f.timed = nullptr;
+        f.same_as_new();
+        return out;
+    };
+    const std::size_t some = beyond();
+    EXPECT_GT(some, 0u);
+    f.option("table_extrapolation_warn", "50");
+    EXPECT_EQ(beyond(), 0u);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(beyond(), some);
+}
+
 // One net's RC works out the few vertices after it, an endpoint's constraint
 // no delay, and a change that alters nothing no arrival.
 TEST(Incremental, ALocalEditWorksOutItsConeOnly)
@@ -734,6 +788,171 @@ TEST(Incremental, ALocalEditWorksOutItsConeOnly)
     EXPECT_EQ(w.delays, 0u);
     EXPECT_EQ(w.arrivals, 0u);
     EXPECT_LT(w.required, 40u);
+}
+
+// Another size of a cell: the netlist and its graph stay, and only what comes
+// after its inputs' drivers is worked out.
+TEST(Incremental, AResizeWorksOutItsConeOnly)
+{
+    Edited f("resize", rows("resize", 40), sizes());
+    constrain_rows(f);
+    f.same_as_new();
+    const auto graph = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        return f.engine->graph(view)->get();
+    };
+    const auto *before = graph();
+    const auto resize = [&](const char *name, const char *cell, std::size_t most)
+    {
+        SCOPED_TRACE(name);
+        f.swap(name, cell);
+        f.same_as_new();
+        const auto w = f.worked();
+        EXPECT_FALSE(w.delays_full || w.clocks_full || w.arrivals_full || w.slacks_full);
+        EXPECT_GT(w.delays, 0u);
+        EXPECT_LT(w.delays, most);
+        EXPECT_LT(w.arrivals, most);
+        EXPECT_EQ(graph(), before);
+    };
+    resize("g7_3", "NAND2_X4", 60);
+    resize("g7_3", "NAND2_X3", 60);
+    resize("o1", "BUF_X2", 20);
+    // A register loads the clock's net, which every other one is on too.
+    f.option("inc_full_threshold", "1");
+    f.swap("e9", "DFF_X4");
+    f.same_as_new();
+    EXPECT_FALSE(f.worked().delays_full || f.worked().arrivals_full || f.worked().slacks_full);
+    EXPECT_EQ(graph(), before);
+    // Together with another edit, and taken back before anyone looks.
+    f.swap("g8_3", "NAND2_X4");
+    f.wire("a8_2", 300, 7 * ff);
+    f.same_as_new();
+    EXPECT_FALSE(f.worked().delays_full);
+    f.swap("g9_3", "NAND2_X4");
+    ASSERT_TRUE(f.session.write().undo());
+    f.same_as_new();
+    EXPECT_EQ(f.worked().delays, 0u);
+    // One with another function is linked again.
+    f.swap("g8_3", "NOR2_X4");
+    f.same_as_new();
+    EXPECT_NE(graph(), before);
+}
+
+// What is set by library cell goes by the cells the instances have now.
+TEST(Incremental, LibraryCellSettingsFollowAResize)
+{
+    Edited f("by_cell", rows("by_cell", 4), sizes());
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.same_as_new();
+    const auto worst = [&]
+    {
+        std::vector<double> out;
+        for (const EndpointSlack &e : f.slacks().endpoints())
+            out.push_back(e.slack);
+        return out;
+    };
+    for (const char *command : {"set_timing_derate -late 1.5 [get_lib_cells strong/NAND2_X4]", "set_disable_timing [get_lib_cells strong/NAND2_X4]",
+                                "set_disable_timing [get_lib_pins strong/NAND2_X4/A]", "set_timing_derate -late -cell_check 1.5 [get_lib_cells strong/DFF_X4]"})
+    {
+        SCOPED_TRACE(command);
+        const char *const name = std::string_view(command).contains("DFF") ? "e1" : "g1_2";
+        const char *const cell = std::string_view(command).contains("DFF") ? "DFF_X4" : "NAND2_X4";
+        f.swap(name, cell);
+        const auto plain = worst();
+        ASSERT_TRUE(f.session.write().undo());
+        f.sdc({command});
+        f.same_as_new();
+        f.swap(name, cell);
+        f.same_as_new();
+        EXPECT_FALSE(worst() == plain) << "the setting counts for the new cell";
+        ASSERT_TRUE(f.session.write().undo());
+        f.same_as_new();
+        ASSERT_TRUE(f.session.write().undo());
+        f.same_as_new();
+    }
+}
+
+// Corners with libraries of their own: cells and arcs by name in each, and one
+// that lacks the new cell or some of its arcs.
+TEST(Incremental, AResizeInCornersWithOtherLibraries)
+{
+    // In `slow`, the same names; NAND2_X4 has no arc from B and its pins and arcs
+    // come in another order, and there is no DFF_X4.
+    std::string slow = sized_library("slow", "X4", 1.4, 30);
+    slow.erase(slow.rfind('}'));
+    const auto cut = [&](const std::string &cell)
+    {
+        const std::size_t at = slow.find("  cell (" + cell + ")"), end = std::min(slow.find("  cell (", at + 8), slow.size());
+        std::string out = slow.substr(at, end - at);
+        slow.erase(at, end - at);
+        return out;
+    };
+    cut("DFF_X4");
+    std::string nand = cut("NAND2_X4");
+    const std::size_t from_b = nand.find("timing () {\n        related_pin : \"B\"");
+    ASSERT_NE(from_b, std::string::npos);
+    nand.replace(nand.find("\"B\"", from_b), 3, "\"A\"");
+    slow += nand;
+    std::string base = sized_library("slow_x1", "X1", 1.4, 30);
+    Edited f("corners", rows("corners", 6), {sized_library("strong", "X4", 0.6), slow + "}\n", base});
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    const le::StaScenarioId first = f.scenario;
+    le::StaScenarioId second;
+    {
+        le::ext::WriteView view = f.session.write("scenario");
+        auto data = sta::model::default_corner("slow");
+        data.library_names = {"slow", "slow_x1"};
+        const auto corner = view.create_sta_corner(data);
+        ASSERT_TRUE(corner);
+        second = view.create_sta_scenario(sta::model::default_scenario("second", f.mode, *corner)).value();
+        data = sta::model::default_corner("fast");
+        data.library_names = {"sta_tt_0p9v", "strong"};
+        ASSERT_TRUE(view.update_sta_scenario(first, {.corner = view.create_sta_corner(data).value()}));
+    }
+    const std::pair<const char *, const char *> swaps[] = {{"g1_2", "NAND2_X4"}, {"c1", "CKBUF_X4"}, {"g2_2", "NAND2_X4"}, {"g1_2", "NAND2_X1"}, {"s3", "DFF_X4"}, {"o0", "BUF_X4"},
+                                                          {"s3", "DFF_X1"},  {"e4", "DFF_X4"},   {"g3_3", "NAND2_X4"}, {"c1", "CKBUF_X1"}, {"g2_2", "NAND2_X1"}, {"e4", "DFF_X1"}};
+    for (int round = 0; round < 2; ++round)
+        for (const auto &[name, cell] : swaps)
+        {
+            SCOPED_TRACE(std::format("{} {}", name, cell));
+            f.swap(name, cell);
+            // One scenario at a time in the second round, so that the other falls behind.
+            for (const le::StaScenarioId s : {first, second})
+            {
+                f.scenario = s;
+                if (round == 0 || (std::string_view(name) == "g1_2") == (s == second))
+                    f.same_as_new();
+            }
+            if (HasFailure())
+                return;
+        }
+    EXPECT_GT(f.reported("STA-GRF-003"), 0u) << "DFF_X4 isn't in slow";
+}
+
+// A result read before a resize says what it said then, and a report names the
+// cells of its own time.
+TEST(Incremental, ReportsNameTheCellsOfTheirTime)
+{
+    Edited f("names", rows("names", 3), sizes());
+    constrain_rows(f);
+    f.slacks();
+    const auto old = f.timed;
+    f.swap("g0_2", "NAND2_X4");
+    f.slacks();
+    const Index g = f.netlist->find_instance("g0_2");
+    EXPECT_EQ(old->inputs().binding[late]->leaves->leaves[g].cell->name, "NAND2_X1");
+    EXPECT_EQ(f.timed->inputs().binding[late]->leaves->leaves[g].cell->name, "NAND2_X4");
+    EXPECT_FALSE(f.worked().slacks_full);
+    le::ext::ReadView view = f.session.read();
+    sta::Engine fresh(f.ctx.other("liberty").value());
+    const std::vector<std::string> args{"-to", "e0/D"};
+    const auto report = sta::report::report_paths(*f.engine, view, args, "today"), again = sta::report::report_paths(fresh, view, args, "today");
+    ASSERT_TRUE(report && again);
+    EXPECT_EQ(*report, *again);
+    EXPECT_TRUE(report->contains("NAND2_X4")) << *report;
 }
 
 // inc_full_threshold is the part of the graph above which a step is run in full.
@@ -1021,7 +1240,7 @@ TEST(Incremental, BenchEditToSlack)
         GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
     const char *size = std::getenv("STA_BENCH_ROWS");
     const int n = size ? std::atoi(size) : 10000;
-    Edited f("bench_rows", rows("bench_rows", n));
+    Edited f("bench_rows", rows("bench_rows", n), sizes());
     constrain_rows(f, 2);
     const auto time = [&](sta::Engine &engine)
     {
@@ -1057,6 +1276,8 @@ TEST(Incremental, BenchEditToSlack)
     bench("one data net's RC", [&](int i) { f.wire(std::format("a{}_2", 37 * (i % 100)), 100 + i, (5 + 0.1 * i) * ff); });
     bench("an output delay", [&](int i) { f.sdc({std::format("set_output_delay {} -clock clk [get_ports y0]", 0.1 + 0.001 * i).c_str()}); });
     bench("one cell's derate", [&](int i) { f.sdc({std::format("set_timing_derate -late {} [get_cells g5_2]", 1.1 + 0.001 * i).c_str()}); });
+    bench("one gate resized", [&, big = false](int) mutable { f.swap("g9_2", (big = !big) ? "NAND2_X4" : "NAND2_X1"); });
+    bench("one register resized", [&, big = false](int) mutable { f.swap("e9", (big = !big) ? "DFF_X4" : "DFF_X1"); });
     bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
 }
 

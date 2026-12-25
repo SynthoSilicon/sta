@@ -22,6 +22,34 @@ namespace sta::netlist
         return direction == PinDirection::input || direction == PinDirection::inout;
     }
 
+    bool alike(const liberty::CompiledCell &a, const liberty::CompiledCell &b)
+    {
+        if (&a == &b)
+            return true;
+        const auto same_function = [](const std::shared_ptr<const liberty::Function> &f, const std::shared_ptr<const liberty::Function> &g)
+        {
+            if (!f || !g)
+                return !f && !g;
+            return f->root() == g->root() && f->variables() == g->variables() &&
+                   std::ranges::equal(f->nodes(), g->nodes(), [](const auto &m, const auto &n) { return m.op == n.op && m.a == n.a && m.b == n.b; });
+        };
+        const auto same_pin = [&](const liberty::CompiledPin &p, const liberty::CompiledPin &q)
+        {
+            return p.name == q.name && p.direction == q.direction && p.is_clock == q.is_clock && same_function(p.function, q.function) &&
+                   same_function(p.three_state, q.three_state);
+        };
+        const auto same_arc = [](const liberty::CompiledArc &x, const liberty::CompiledArc &y)
+        {
+            // Which transitions an arc passes depends on the tables it has.
+            const auto same_kind = [&](le::LibertyTableKind kind) { return !x.table(kind) == !y.table(kind); };
+            return x.from_pin == y.from_pin && x.to_pin == y.to_pin && x.timing_type == y.timing_type && x.timing_sense == y.timing_sense && x.when == y.when &&
+                   same_kind(le::LibertyTableKind::CELL_RISE) && same_kind(le::LibertyTableKind::CELL_FALL);
+        };
+        return a.register_class == b.register_class && a.is_clock_gate == b.is_clock_gate && std::ranges::equal(a.pins, b.pins, same_pin) &&
+               std::ranges::equal(a.arcs, b.arcs, same_arc) &&
+               std::ranges::equal(a.pg_pins, b.pg_pins, {}, &liberty::CompiledPgPin::name, &liberty::CompiledPgPin::name);
+    }
+
     namespace
     {
         PinDirection from_liberty(le::LibertyPinDirection direction)
@@ -125,9 +153,9 @@ namespace sta::netlist
 
             // Liberty cells by name, the first library loaded winning.
             const auto &libraries = out_.libraries_->libraries();
-            for (std::size_t l = 0; l < libraries.size(); ++l)
-                for (const liberty::CompiledCell &cell : libraries[l]->cells())
-                    cells_.try_emplace(cell.name, static_cast<int>(l), &cell);
+            for (const auto &library : libraries)
+                for (const liberty::CompiledCell &cell : library->cells())
+                    cells_.try_emplace(cell.name, library.get(), &cell);
 
             out_.hier_.push_back(HierInstance{.parent = none, .design = options_.top, .schematic = schematic});
             add_segments(0);
@@ -148,6 +176,9 @@ namespace sta::netlist
             add_ports(schematic);
             make_nets();
             place();
+            out_.options_ = options_;
+            leaf_cells_.libraries = out_.libraries_;
+            out_.linked_cells_ = std::make_shared<const LeafCells>(std::move(leaf_cells_));
             check();
             // Reported only for a netlist that was made.
             if (messages_)
@@ -279,16 +310,14 @@ namespace sta::netlist
             }
         }
 
-        void add_leaf(Index hier, le::InstanceId id, const le::InstanceData &instance, const std::string &name, int library,
-                      const liberty::CompiledCell *cell)
+        void add_leaf(Index hier, le::InstanceId id, const le::InstanceData &instance, const std::string &name,
+                      const liberty::CompiledLibrary *library, const liberty::CompiledCell *cell)
         {
             const Index index = static_cast<Index>(out_.instances_.size());
             FlatInstance flat{.hier_parent = hier,
                               .instance = id,
-                              .design = instance.reference_design,
                               .name = name,
-                              .library = library,
-                              .cell = cell,
+                              .shape = cell,
                               .first_pin = static_cast<Index>(out_.pins_.size())};
             for (std::size_t i = 0; i < cell->pins.size(); ++i)
             {
@@ -325,6 +354,7 @@ namespace sta::netlist
             out_.leaves_.emplace(FlatNetlist::Key{hier, id.index}, index);
             out_.instance_occurrences_[id.index].push_back(index);
             out_.instances_.push_back(std::move(flat));
+            leaf_cells_.leaves.push_back({.cell = cell, .library = library, .design = instance.reference_design});
         }
 
         void add_black_box(Index hier, le::InstanceId id, const le::InstanceData &instance, const std::string &name,
@@ -335,7 +365,6 @@ namespace sta::netlist
             const Index index = static_cast<Index>(out_.instances_.size());
             FlatInstance flat{.hier_parent = hier,
                               .instance = id,
-                              .design = instance.reference_design,
                               .name = name,
                               .first_pin = static_cast<Index>(out_.pins_.size())};
             const le::SchematicId schematic = root_.get_design_schematic(instance.reference_design);
@@ -355,6 +384,7 @@ namespace sta::netlist
             out_.leaves_.emplace(FlatNetlist::Key{hier, id.index}, index);
             out_.instance_occurrences_[id.index].push_back(index);
             out_.instances_.push_back(std::move(flat));
+            leaf_cells_.leaves.push_back({.design = instance.reference_design});
         }
 
         void add_ports(le::SchematicId schematic)
@@ -436,16 +466,10 @@ namespace sta::netlist
             for (le::PlacementId id : root_.get_layout_placements(options_.layout))
             {
                 const le::PlacementData *placement = root_.get_placement(id);
-                if (!placement || placement->physical_only)
-                    continue;
-                Index leaf = out_.find_instance(placement->name);
-                if (leaf == none && placement->instance.valid())
-                    if (auto it = out_.leaves_.find(FlatNetlist::Key{0, placement->instance.index}); it != out_.leaves_.end())
-                        leaf = it->second;
+                const Index leaf = placement ? out_.placed_leaf(*placement) : none;
                 if (leaf == none)
                     continue;
                 out_.instances_[leaf].placement = id;
-                out_.instances_[leaf].location = placement->location;
                 out_.placements_.emplace(id.index, leaf);
             }
         }
@@ -496,7 +520,8 @@ namespace sta::netlist
         const LinkOptions &options_;
         util::MessageLog *messages_;
         FlatNetlist &out_;
-        std::unordered_map<std::string_view, std::pair<int, const liberty::CompiledCell *>> cells_;
+        std::unordered_map<std::string_view, std::pair<const liberty::CompiledLibrary *, const liberty::CompiledCell *>> cells_;
+        LeafCells leaf_cells_;
         std::unordered_map<std::uint32_t, SchematicNets> schematic_nets_;
         std::vector<Index> base_;       // first slot of each hierarchical occurrence
         std::vector<Index> slot_hier_;  // the occurrence of each slot
@@ -518,6 +543,75 @@ namespace sta::netlist
         if (auto linked = linker.run(); !linked)
             return std::unexpected(linked.error());
         return std::shared_ptr<const FlatNetlist>(std::move(netlist));
+    }
+
+    Index FlatNetlist::placed_leaf(const le::PlacementData &placement) const
+    {
+        if (placement.physical_only)
+            return none;
+        if (const Index leaf = find_instance(placement.name); leaf != none || !placement.instance.valid())
+            return leaf;
+        const auto it = leaves_.find(Key{0, placement.instance.index});
+        return it == leaves_.end() ? none : it->second;
+    }
+
+    std::shared_ptr<const LeafCells> FlatNetlist::follow(const le::Root &root, std::span<const le::ChangeLogEntry> changes,
+                                                         std::shared_ptr<const LeafCells> cells) const
+    {
+        std::shared_ptr<LeafCells> out;
+        for (const le::ChangeLogEntry &change : changes)
+        {
+            // Nothing linked is of a design made since, unless its own change says so.
+            if (change.klass == le::ChangeKlass::Design && change.op == le::ChangeOp::CREATE)
+                continue;
+            if (change.op != le::ChangeOp::UPDATE)
+                return nullptr;
+            if (change.klass == le::ChangeKlass::Placement)
+            {
+                const le::PlacementId id{change.index, change.generation};
+                const le::PlacementData *placement = root.get_placement(id);
+                if (!placement)
+                    return nullptr;
+                // Another Layout's places nothing here.
+                const Index leaf = placement->layout == options_.layout ? placed_leaf(*placement) : none;
+                // (One of two that place the same leaf isn't the one it has.)
+                if (placement_instance(id) != leaf)
+                    return nullptr;
+                continue;
+            }
+            if (change.klass != le::ChangeKlass::Instance)
+                return nullptr;
+            const le::InstanceId id{change.index, change.generation};
+            const le::InstanceData *instance = root.get_instance(id);
+            const std::vector<Index> leaves = instances_of(id);
+            // One that is no leaf may be a block, or of a design that isn't used.
+            if (!instance || leaves.empty())
+                return nullptr;
+            const le::DesignData *design = root.get_design(instance->reference_design);
+            LeafCells::Leaf now{.design = instance->reference_design};
+            for (const auto &library : libraries_->libraries())
+                if (design && (now.cell = library->cell(design->name)))
+                {
+                    now.library = library.get();
+                    break;
+                }
+            for (const Index leaf : leaves)
+            {
+                const FlatInstance &flat = instances_[leaf];
+                const HierInstance &hier = hier_[flat.hier_parent];
+                if (instance->schematic != hier.schematic || flat.name != join_name(hier.name, instance->name))
+                    return nullptr;
+                const LeafCells::Leaf &old = (out ? *out : *cells).leaves[leaf];
+                if (old.cell == now.cell && old.design == now.design)
+                    continue;
+                if (!flat.shape || !now.cell || !alike(*flat.shape, *now.cell))
+                    return nullptr;
+                if (!out)
+                    out = std::make_shared<LeafCells>(*cells);
+                out->leaves[leaf] = now;
+            }
+        }
+        return out ? out : cells;
     }
 
     NetlistStats FlatNetlist::stats() const

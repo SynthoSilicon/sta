@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -197,23 +198,37 @@ namespace sta::graph
     /// (-1: disabled in this corner).
     struct CornerBinding
     {
+        /// @brief The cells the leaves have, whatever the corner's libraries.
+        std::shared_ptr<const netlist::LeafCells> leaves;
         std::vector<const liberty::CompiledCell *> cells;
         /// @brief The library each leaf's cell came from (null for none).
         std::vector<const liberty::CompiledLibrary *> libraries;
-        std::vector<int> edge_arcs;
-        std::vector<int> check_arcs;
+        // Shared by the bindings rebind() makes, which seldom differ in them.
+        std::shared_ptr<const std::vector<int>> edge_arcs;
+        std::shared_ptr<const std::vector<int>> check_arcs;
 
-        bool enabled(EdgeId edge) const { return edge_arcs[edge] >= 0; }
+        int edge_arc(EdgeId edge) const { return (*edge_arcs)[edge]; }
+        int check_arc(std::uint32_t check) const { return (*check_arcs)[check]; }
+        bool enabled(EdgeId edge) const { return edge_arc(edge) >= 0; }
     };
 
-    /// @brief Binds every corner. `corners[c]` is corner c's link libraries in
-    /// order; an empty list means the netlist's own binding. Arcs match
-    /// corner 0's by (from pin, to pin, timing_type, when, and for delay arcs
+    /// @brief Binds the leaves' cells in every corner. `corners[c]` is corner c's
+    /// link libraries in order; an empty list means the cells themselves. Arcs match
+    /// the cells' own by (from pin, to pin, timing_type, when, and for delay arcs
     /// timing_sense); a cell missing from a corner (STA-GRF-003) or an arc
     /// missing from its cell (STA-GRF-004) disables the edges there, reported once per cell.
-    std::vector<CornerBinding> bind_corners(const TimingGraph &graph,
+    std::vector<CornerBinding> bind_corners(const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
                                             const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages = nullptr);
+
+    /// @brief `previous`, a binding of `graph` in the same `libraries`, with the cells
+    /// of `leaves`: equal to bind_corners(), but only the leaves whose cell differs
+    /// are bound again and reported.
+    CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
+                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr);
+    /// @brief The leaves whose cell or library differs between two bindings of one
+    /// graph, in order; empty (nullopt) when an arc is disabled in only one of them.
+    std::optional<std::vector<netlist::Index>> rebound_leaves(const CornerBinding &a, const CornerBinding &b);
 
     /// @brief Whether a timing type is a check (kept in checks(), not edges).
     bool is_check(le::LibertyTimingType type);

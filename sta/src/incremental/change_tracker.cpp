@@ -22,7 +22,6 @@ namespace sta::incremental
         case K::NetBus:
         case K::Layout:
         case K::Placement:
-        case K::StaAnalysis:
             return true;
         default:
             return false;

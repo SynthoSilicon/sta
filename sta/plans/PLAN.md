@@ -1149,8 +1149,8 @@ occurrence is the one `NetParasitics` uses.
 - **Mapping back.** Flat instance → (path of `le::InstanceId`s); `le::InstanceId` →
   flat instances (a uniquified netlist gives one; otherwise several). A Placement maps to
   its flat instance through `Placement.name` (a hierarchical path) in the name index,
-  falling back to `Placement.instance` at the top level. Placement locations are kept
-  per flat instance for AOCV distance.
+  falling back to `Placement.instance` at the top level. Where it is, for AOCV
+  distance, is read from the Placement, so that a move doesn't link again.
 - **Occurrence references.** Objects store netlist references as LE-4 occurrence
   references (the instance path of `le::InstanceId`s plus the object id). The flat
   netlist converts between them and flat ids in O(path depth) through a hash of
@@ -1167,8 +1167,12 @@ How STA-020 builds it:
 - `sta_link -top` and `-allow_black_boxes` are user inputs, saved with the design:
   StaAnalysis's `top` and the option `link_allow_black_boxes`. The engine relinks
   lazily (`Engine::netlist(view)`) when a netlist class, Placement, library or
-  StaAnalysis changed, or the default top (the current Layout's or Schematic's
-  design) changed. Relinking is full; patching the netlist in place is §5.12's.
+  link option changed, or the default top (the current Layout's or Schematic's
+  design) changed. Relinking is full.
+- An instance that gets another cell `alike()` (the same pins, functions and arcs,
+  other numbers) doesn't link again: the netlist keeps the cell it was linked with
+  as the leaf's `shape`, and `netlist::LeafCells` beside it has each leaf's cell now
+  (`FlatNetlist::follow()`, `Engine::leaf_cells()`).
 - Black boxes are leaves with no cell: their pins come from the database Pins,
   with the Pin's direction or the design's Port's.
 - A hierarchical instance's Pins are `HierPin`s: each is on a flat net and has a
@@ -2573,11 +2577,11 @@ shows each model's `source` and `made_by`, so its origin is visible.
 | Source | Detected by | Effect |
 |---|---|---|
 | Instance create/delete | listener (Instance) | add/remove flat instance, pins, arcs; nets touched dirty |
-| Instance reference change (resize) | listener UPDATE + compare cached `reference_design` | rebind arcs; driver delays and fanin net loads dirty |
+| Instance reference change (resize) | listener UPDATE + compare the leaf's cell | a cell alike: that leaf bound again, its delays, checks and its nets' loads dirty; else a full re-link |
 | Instance rename | UPDATE, same reference | names only (index update) |
 | Pin create/delete/net change | listener (Pin) + compare cached net | reconnect: nets on both sides dirty, edges added/removed |
 | Net/Port create/delete/update | listener | connectivity rebuild for those nets |
-| Placement move | listener (Placement) | location cache (RC is the extractor's or the RC estimation extension's job; STA sees their `NetParasitics` changes) |
+| Placement move | listener (Placement) | none, unless it places another leaf (RC is the extractor's or the RC estimation extension's job; STA sees their `NetParasitics` changes) |
 | Hierarchical Schematic edit | listener (parent chain) | every occurrence of that Schematic |
 | `everything` (read_db, read_verilog, …) | listener | full re-link at the next update |
 | `NetParasitics` create/update/delete | listener | that net in that RC corner: π model, delays of its driver and loads |
@@ -2607,7 +2611,13 @@ test checks every input class has one):
   Adding u → v with `level(v) ≤ level(u)` raises `level(v)` and pushes the increase
   forward (bounded BFS). Deletions leave levels as valid upper bounds. A new loop
   triggers SCC re-detection on the affected component only.
-  (Not done yet: an edit of the netlist links again and times in full.)
+  (Not done yet: an edit that adds, removes or reconnects links again and times in full.)
+- **Resize:** another cell alike changes neither the netlist nor the graph, only the
+  leaf's cell (`LeafCells`) and its corner bindings (`graph::rebind()`). Delays and
+  slacks compare the bindings they last used with the new ones (`rebound_leaves()`), and
+  start from the leaves that differ. A mode's arcs and derates count on the leaves'
+  cells only where a setting names a library cell, and are then worked out again and
+  compared.
 - **Each step updates its last result.** `DelayCalc`, `ClockArrivals`, `Arrivals` and
   `Slacks` each have an `update()` beside `run()`. It takes the last result and what
   changed in the steps before it, gives the next result, and says what changed in it.

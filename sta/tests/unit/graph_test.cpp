@@ -247,7 +247,7 @@ TEST(Graph, MissingArcDisablesOnlyInThatCorner)
     ASSERT_EQ(libraries.size(), 2u);
     const liberty::CompiledLibrary *nldm = libraries[0].get(), *c2 = libraries[1].get();
     sta::util::MessageLog messages;
-    const auto bindings = sta::graph::bind_corners(*g, {{}, {nldm}, {c2}}, &messages);
+    const auto bindings = sta::graph::bind_corners(*g, g->netlist().linked_cells(), {{}, {nldm}, {c2}}, &messages);
     ASSERT_EQ(bindings.size(), 3u);
     std::size_t enabled[3] = {};
     for (std::size_t c = 0; c < 3; ++c)

@@ -3,6 +3,8 @@
 // every leaf instance bound to a Liberty cell, nets merged across hierarchy,
 // name indexes and the mapping back to Layout Engine's objects and
 // occurrences. Built by link() under a view, then immutable: share it freely.
+// An instance given another cell alike (alike()) leaves it as it is: which cell
+// each leaf has now is kept beside it, in LeafCells.
 
 #include "liberty/compiled.hpp"
 #include "util/error.hpp"
@@ -16,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -50,25 +53,25 @@ namespace sta::netlist
     };
 
     /// @brief A leaf occurrence: bound to a Liberty cell, or a black box
-    /// (`cell` null) whose pins get no arcs.
+    /// (`shape` null) whose pins get no arcs.
     struct FlatInstance
     {
         Index hier_parent = 0;
         le::InstanceId instance;
-        le::DesignId design;
         std::string name;
-        /// @brief Index into the libraries the netlist was linked with, and
-        /// the cell in it; -1 and null for a black box.
-        int library = -1;
-        const liberty::CompiledCell *cell = nullptr;
+        /// @brief The cell it was linked with: for its pins, functions and which
+        /// arcs it has, which are those of the cell it has now. For anything else
+        /// (a name, a table, a capacitance) take that one, from LeafCells or a
+        /// corner's binding. Null for a black box.
+        const liberty::CompiledCell *shape = nullptr;
         /// @brief Its pins: pins()[first_pin, first_pin + pin_count).
         Index first_pin = 0;
         Index pin_count = 0;
-        /// @brief Its Placement in the top design's Layout, if placed.
+        /// @brief Its Placement in the top design's Layout, if placed. Where that
+        /// is now is for the Placement to say: a move doesn't link again.
         le::PlacementId placement;
-        std::optional<le::Point> location;
 
-        bool black_box() const { return cell == nullptr; }
+        bool black_box() const { return shape == nullptr; }
     };
 
     /// @brief A leaf pin or a top port. A bound leaf has one per Liberty
@@ -134,6 +137,28 @@ namespace sta::netlist
         Index net = none;
     };
 
+    /// @brief The cell each leaf instance has. Immutable: share it freely.
+    struct LeafCells
+    {
+        struct Leaf
+        {
+            /// @brief Null for a black box.
+            const liberty::CompiledCell *cell = nullptr;
+            /// @brief The library it is from; null for a black box.
+            const liberty::CompiledLibrary *library = nullptr;
+            le::DesignId design;
+        };
+        std::vector<Leaf> leaves;
+        /// @brief What the cells are in, kept with them.
+        std::shared_ptr<const liberty::CompiledLibraries> libraries;
+    };
+
+    /// @brief Whether one cell can take the other's place in a linked netlist and
+    /// all that is worked out from its pins and arcs alone: the same pins, in the
+    /// same order, with the same directions and functions, and the same arcs but
+    /// for the values in their tables.
+    bool alike(const liberty::CompiledCell &a, const liberty::CompiledCell &b);
+
     struct LinkOptions
     {
         /// @brief The design to flatten.
@@ -143,6 +168,8 @@ namespace sta::netlist
         bool allow_black_boxes = false;
         /// @brief The top design's Layout, for Placements; invalid for none.
         le::LayoutId layout;
+
+        bool operator==(const LinkOptions &) const = default;
     };
 
     /// @brief Counts for reports and tests.
@@ -171,6 +198,15 @@ namespace sta::netlist
         le::DesignId top() const { return top_; }
         const std::string &top_name() const { return top_name_; }
         const liberty::CompiledLibraries &libraries() const { return *libraries_; }
+        const LinkOptions &options() const { return options_; }
+        /// @brief The cells the leaves had when it was linked.
+        const std::shared_ptr<const LeafCells> &linked_cells() const { return linked_cells_; }
+        /// @brief `cells`, the leaves' cells, after `changes` of the database;
+        /// the same object when no cell changed. Null when they need a new link:
+        /// anything but another cell alike, a Placement that places the same leaf as
+        /// before, or a new Design.
+        std::shared_ptr<const LeafCells> follow(const le::Root &root, std::span<const le::ChangeLogEntry> changes,
+                                                std::shared_ptr<const LeafCells> cells) const;
         const std::vector<HierInstance> &hier_instances() const { return hier_; }
         const std::vector<FlatInstance> &instances() const { return instances_; }
         const std::vector<FlatPin> &pins() const { return pins_; }
@@ -234,7 +270,11 @@ namespace sta::netlist
     private:
         friend class Linker;
         const Names &names() const;
+        // The leaf a Placement places: by its name, else at the top by its Instance.
+        Index placed_leaf(const le::PlacementData &placement) const;
 
+        LinkOptions options_;
+        std::shared_ptr<const LeafCells> linked_cells_;
         le::DesignId top_;
         std::string top_name_;
         std::shared_ptr<const liberty::CompiledLibraries> libraries_;

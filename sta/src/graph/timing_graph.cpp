@@ -109,7 +109,7 @@ namespace sta::graph
             const netlist::FlatInstance &instance = n.instances()[i];
             if (instance.black_box())
                 continue;
-            const liberty::CompiledCell &cell = *instance.cell;
+            const liberty::CompiledCell &cell = *instance.shape;
             // A clock-gating cell holds a latch too, but its clock goes
             // straight through to the gated clock.
             const bool data_latch = is_latch(cell) && !cell.is_clock_gate;
@@ -411,63 +411,73 @@ namespace sta::graph
         return std::span<const VertexId>(level_vertices_).subspan(level_offsets_[level], level_offsets_[level + 1] - level_offsets_[level]);
     }
 
-    std::vector<CornerBinding> bind_corners(const TimingGraph &graph,
-                                            const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
-                                            util::MessageLog *messages)
+    namespace
     {
-        const netlist::FlatNetlist &n = graph.netlist();
-        std::vector<CornerBinding> out;
-        for (std::size_t c = 0; c < corners.size(); ++c)
+        // Binds leaves in one corner's libraries, and counts what they lack.
+        class Binder
         {
-            CornerBinding binding;
-            binding.cells.reserve(n.instances().size());
-            if (corners[c].empty())
+        public:
+            // No libraries: the leaves' own cells.
+            explicit Binder(const std::vector<const liberty::CompiledLibrary *> &libraries) : libraries_(libraries) {}
+
+            // The leaf's cell here, by name, from the first library that has it.
+            std::pair<const liberty::CompiledCell *, const liberty::CompiledLibrary *> cell(const netlist::LeafCells::Leaf &leaf)
             {
-                for (const auto &instance : n.instances())
-                {
-                    binding.cells.push_back(instance.cell);
-                    binding.libraries.push_back(instance.library >= 0 ? n.libraries().libraries()[instance.library].get() : nullptr);
-                }
-                for (const Edge &edge : graph.edges())
-                    binding.edge_arcs.push_back(edge.arc);
-                for (const CheckArc &check : graph.checks())
-                    binding.check_arcs.push_back(check.arc);
-                out.push_back(std::move(binding));
-                continue;
+                if (!leaf.cell || libraries_.empty())
+                    return {leaf.cell, leaf.library};
+                for (const liberty::CompiledLibrary *library : libraries_)
+                    if (const liberty::CompiledCell *found = library->cell(leaf.cell->name))
+                    {
+                        ++maps_[{leaf.cell, found}].instances;
+                        return {found, library};
+                    }
+                ++missing_cells_[leaf.cell->name];
+                return {nullptr, nullptr};
             }
-            // Each leaf's cell, by name, from the first library that has it.
-            std::map<std::string, std::size_t, std::less<>> missing_cells;
-            for (const auto &instance : n.instances())
+
+            // Arc `index` of a leaf's own cell in the one it has here, or -1.
+            int arc(const liberty::CompiledCell *own, const liberty::CompiledCell *here, int index)
             {
-                const liberty::CompiledCell *cell = nullptr;
-                const liberty::CompiledLibrary *from = nullptr;
-                if (instance.cell)
-                {
-                    for (const liberty::CompiledLibrary *library : corners[c])
-                        if ((cell = library->cell(instance.cell->name)))
-                        {
-                            from = library;
-                            break;
-                        }
-                    if (!cell)
-                        ++missing_cells[instance.cell->name];
-                }
-                binding.cells.push_back(cell);
-                binding.libraries.push_back(from);
+                if (index < 0 || !here)
+                    return -1;
+                if (own == here)
+                    return index;
+                ArcMap &map = maps_[{own, here}];
+                if (!map.made)
+                    make(map, *own, *here);
+                return map.arcs[static_cast<std::size_t>(index)];
             }
-            // Corner-0 arc -> this corner's, per (corner-0 cell, this cell).
+
+            void report(std::size_t corner, util::MessageLog &messages)
+            {
+                for (const auto &[name, count] : missing_cells_)
+                    messages.report("STA-GRF-003", util::Severity::warning,
+                                    std::format("corner {}: no library has cell {} ({} instance{}); its arcs are disabled in this corner", corner,
+                                                name, count, count == 1 ? "" : "s"));
+                for (auto &[cells, map] : maps_)
+                {
+                    if (!map.made && cells.first != cells.second)
+                        make(map, *cells.first, *cells.second);
+                    for (const std::string &arc : map.missing)
+                        messages.report("STA-GRF-004", util::Severity::warning,
+                                        std::format("corner {}: cell {} has no arc {}; disabled on {} instance{} in this corner", corner,
+                                                    cells.second->name, arc, map.instances, map.instances == 1 ? "" : "s"));
+                }
+            }
+
+        private:
+            // A leaf's own cell's arcs -> those of its cell here.
             struct ArcMap
             {
+                bool made = false;
                 std::vector<int> arcs;
                 std::vector<std::string> missing;
                 std::size_t instances = 0;
             };
-            std::map<std::pair<const liberty::CompiledCell *, const liberty::CompiledCell *>, ArcMap> maps;
-            auto arc_map = [&](const liberty::CompiledCell *base, const liberty::CompiledCell *cell) -> ArcMap &
+
+            static void make(ArcMap &map, const liberty::CompiledCell &own, const liberty::CompiledCell &here)
             {
-                auto [it, made] = maps.try_emplace({base, cell});
-                if (!made)
-                    return it->second;
+                map.made = true;
                 auto pin_name = [](const liberty::CompiledCell &owner, int pin) { return pin >= 0 ? owner.pins[pin].name : std::string(); };
                 using Key = std::tuple<std::string, std::string, le::LibertyTimingType, std::string, le::LibertyTimingSense>;
                 // A check's timing_sense means nothing, and libraries differ on it.
@@ -477,55 +487,123 @@ namespace sta::graph
                                is_check(arc.timing_type) ? le::LibertyTimingSense{} : arc.timing_sense};
                 };
                 std::map<Key, std::vector<int>> candidates;
-                for (std::size_t a = 0; a < cell->arcs.size(); ++a)
-                    candidates[key(*cell, cell->arcs[a])].push_back(static_cast<int>(a));
+                for (std::size_t a = 0; a < here.arcs.size(); ++a)
+                    candidates[key(here, here.arcs[a])].push_back(static_cast<int>(a));
                 std::map<Key, std::size_t> used;
-                for (const liberty::CompiledArc &arc : base->arcs)
+                for (const liberty::CompiledArc &arc : own.arcs)
                 {
-                    const Key k = key(*base, arc);
+                    const Key k = key(own, arc);
                     const std::size_t nth = used[k]++;
                     auto found = candidates.find(k);
                     if (found != candidates.end() && nth < found->second.size())
                     {
-                        it->second.arcs.push_back(found->second[nth]);
+                        map.arcs.push_back(found->second[nth]);
                         continue;
                     }
-                    it->second.arcs.push_back(-1);
+                    map.arcs.push_back(-1);
                     std::string text = std::format("{}->{} {}", std::get<0>(k), std::get<1>(k), le::to_string(arc.timing_type));
                     if (!arc.when.empty())
                         text += std::format(" when {}", arc.when);
-                    it->second.missing.push_back(std::move(text));
+                    map.missing.push_back(std::move(text));
                 }
-                return it->second;
-            };
-            for (netlist::Index i = 0; i < n.instances().size(); ++i)
-                if (n.instances()[i].cell && binding.cells[i])
-                    ++arc_map(n.instances()[i].cell, binding.cells[i]).instances;
-            auto mapped = [&](netlist::Index instance, int arc)
-            {
-                const liberty::CompiledCell *cell = binding.cells[instance];
-                if (arc < 0 || !cell)
-                    return -1;
-                return arc_map(n.instances()[instance].cell, cell).arcs[arc];
-            };
-            for (const Edge &edge : graph.edges())
-                binding.edge_arcs.push_back(edge.kind == EdgeKind::cell ? mapped(n.pins()[graph.vertices()[edge.to].pin].instance, edge.arc) : -1);
-            for (const CheckArc &check : graph.checks())
-                binding.check_arcs.push_back(mapped(check.instance, check.arc));
-            if (messages)
-            {
-                for (const auto &[name, count] : missing_cells)
-                    messages->report("STA-GRF-003", util::Severity::warning,
-                                     std::format("corner {}: no library has cell {} ({} instance{}); its arcs are disabled in this corner", c,
-                                                 name, count, count == 1 ? "" : "s"));
-                for (const auto &[cells, map] : maps)
-                    for (const std::string &arc : map.missing)
-                        messages->report("STA-GRF-004", util::Severity::warning,
-                                         std::format("corner {}: cell {} has no arc {}; disabled on {} instance{} in this corner", c,
-                                                     cells.second->name, arc, map.instances, map.instances == 1 ? "" : "s"));
             }
+
+            const std::vector<const liberty::CompiledLibrary *> &libraries_;
+            std::map<std::string, std::size_t, std::less<>> missing_cells_;
+            std::map<std::pair<const liberty::CompiledCell *, const liberty::CompiledCell *>, ArcMap> maps_;
+        };
+    }
+
+    std::vector<CornerBinding> bind_corners(const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
+                                            const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
+                                            util::MessageLog *messages)
+    {
+        const netlist::FlatNetlist &n = graph.netlist();
+        std::vector<CornerBinding> out;
+        for (std::size_t c = 0; c < corners.size(); ++c)
+        {
+            CornerBinding binding{.leaves = leaves};
+            Binder binder(corners[c]);
+            binding.cells.reserve(leaves->leaves.size());
+            binding.libraries.reserve(leaves->leaves.size());
+            for (const netlist::LeafCells::Leaf &leaf : leaves->leaves)
+            {
+                const auto [cell, library] = binder.cell(leaf);
+                binding.cells.push_back(cell);
+                binding.libraries.push_back(library);
+            }
+            const auto arc = [&](netlist::Index instance, int index) { return binder.arc(leaves->leaves[instance].cell, binding.cells[instance], index); };
+            std::vector<int> edges, checks;
+            edges.reserve(graph.edges().size());
+            checks.reserve(graph.checks().size());
+            for (const Edge &edge : graph.edges())
+                edges.push_back(edge.kind == EdgeKind::cell ? arc(n.pins()[graph.vertices()[edge.to].pin].instance, edge.arc) : -1);
+            for (const CheckArc &check : graph.checks())
+                checks.push_back(arc(check.instance, check.arc));
+            binding.edge_arcs = std::make_shared<const std::vector<int>>(std::move(edges));
+            binding.check_arcs = std::make_shared<const std::vector<int>>(std::move(checks));
+            if (messages)
+                binder.report(c, *messages);
             out.push_back(std::move(binding));
         }
+        return out;
+    }
+
+    CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
+                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages)
+    {
+        const netlist::FlatNetlist &n = graph.netlist();
+        CornerBinding out = previous;
+        Binder binder(libraries);
+        // Copied when an arc's place in its cell differs.
+        std::shared_ptr<std::vector<int>> edges, checks;
+        const auto put = [](std::shared_ptr<std::vector<int>> &own, std::shared_ptr<const std::vector<int>> &shared, std::uint32_t at, int arc)
+        {
+            if ((*shared)[at] == arc)
+                return;
+            if (!own)
+                shared = own = std::make_shared<std::vector<int>>(*shared);
+            (*own)[at] = arc;
+        };
+        for (netlist::Index i = 0; i < leaves->leaves.size(); ++i)
+        {
+            const netlist::LeafCells::Leaf &leaf = leaves->leaves[i];
+            if (leaf.cell == previous.leaves->leaves[i].cell)
+                continue;
+            std::tie(out.cells[i], out.libraries[i]) = binder.cell(leaf);
+            const netlist::FlatInstance &instance = n.instances()[i];
+            for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
+            {
+                const VertexId load = graph.vertex(p, false), driver = graph.vertex(p, true);
+                for (VertexId v = load; v <= driver; ++v)
+                {
+                    graph.for_each_in(v,
+                                      [&](EdgeId e)
+                                      {
+                                          if (graph.edges()[e].kind == EdgeKind::cell)
+                                              put(edges, out.edge_arcs, e, binder.arc(leaf.cell, out.cells[i], graph.edges()[e].arc));
+                                      });
+                    for (const std::uint32_t c : graph.checks_at(v))
+                        put(checks, out.check_arcs, c, binder.arc(leaf.cell, out.cells[i], graph.checks()[c].arc));
+                }
+            }
+        }
+        out.leaves = std::move(leaves);
+        if (messages)
+            binder.report(0, *messages);
+        return out;
+    }
+
+    std::optional<std::vector<netlist::Index>> rebound_leaves(const CornerBinding &a, const CornerBinding &b)
+    {
+        const auto same_enabled = [](const auto &x, const auto &y)
+        { return x == y || std::ranges::equal(*x, *y, [](int m, int n) { return (m < 0) == (n < 0); }); };
+        if (a.cells.size() != b.cells.size() || !same_enabled(a.edge_arcs, b.edge_arcs) || !same_enabled(a.check_arcs, b.check_arcs))
+            return std::nullopt;
+        std::vector<netlist::Index> out;
+        for (netlist::Index i = 0; i < a.cells.size(); ++i)
+            if (a.cells[i] != b.cells[i] || a.libraries[i] != b.libraries[i])
+                out.push_back(i);
         return out;
     }
 }

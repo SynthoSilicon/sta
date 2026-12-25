@@ -55,14 +55,19 @@ namespace sta
         /// them. Call it with a view open; the result stays valid after it closes.
         std::shared_ptr<const liberty::CompiledLibraries> libraries(const le::Root &root);
         /// @brief The linked netlist (plan §5.2): linked again only when the
-        /// netlist, the libraries, the options or the top design changed
-        /// since the last link. Link messages go to messages(). Call it with
+        /// netlist, the libraries, the link's options or the top design changed
+        /// since the last link, and not for an instance that got another cell alike
+        /// (leaf_cells() has it). Link messages go to messages(). Call it with
         /// a view open; the result stays valid after it closes.
         Result<std::shared_ptr<const netlist::FlatNetlist>> netlist(const le::ReadView &view);
+        /// @brief The cell each leaf of netlist(view) has.
+        Result<std::shared_ptr<const netlist::LeafCells>> leaf_cells(const le::ReadView &view);
         /// @brief Links now, even if nothing changed.
         Result<std::shared_ptr<const netlist::FlatNetlist>> link(const le::ReadView &view);
         /// @brief The last netlist linked, if any; never links.
         std::shared_ptr<const netlist::FlatNetlist> linked_netlist();
+        /// @brief The cells its leaves had when it was last asked for.
+        std::shared_ptr<const netlist::LeafCells> linked_cells();
         /// @brief The timing graph of netlist(view) (plan §5.3), rebuilt when
         /// the netlist was linked again.
         Result<std::shared_ptr<const graph::TimingGraph>> graph(const le::ReadView &view);
@@ -81,7 +86,8 @@ namespace sta
         Result<search::ModeGraph> mode_graph(const le::ReadView &view, le::StaModeId mode);
         /// @brief A corner's cells and arcs for early or late analysis (plan
         /// §5.5): graph(view) bound to the corner's libraries, bound again
-        /// when the graph, the libraries or the corner's library names change.
+        /// when the graph, the libraries or the corner's library names change; where a
+        /// leaf got another cell alike, that leaf only.
         Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with
@@ -146,10 +152,13 @@ namespace sta
         util::Executor executor_;
         // The liberty extension's context: its compiled libraries.
         le::ext::ExtensionContext liberty_;
-        // The linked netlist and whether its inputs changed since.
+        // The linked netlist, its leaves' cells, and the changes of its inputs
+        // since they were last brought up to date (`netlist_everything_`: link again).
         std::mutex netlist_mutex_;
         std::shared_ptr<const netlist::FlatNetlist> netlist_;
-        bool netlist_dirty_ = true;
+        std::shared_ptr<const netlist::LeafCells> leaf_cells_;
+        std::vector<le::ChangeLogEntry> netlist_log_;
+        bool netlist_everything_ = true;
         std::mutex graph_mutex_;
         std::shared_ptr<graph::TimingGraph> graph_;
         // Constraint changes since the oldest compiled mode last caught up,
@@ -168,6 +177,7 @@ namespace sta
         {
             std::uint32_t generation = 0;
             std::shared_ptr<const graph::TimingGraph> graph;
+            std::shared_ptr<const netlist::LeafCells> leaves;
             std::vector<const liberty::CompiledLibrary *> libraries;
             std::shared_ptr<const liberty::CompiledLibraries> libs;
             std::shared_ptr<const graph::CornerBinding> binding;
@@ -201,6 +211,7 @@ namespace sta
             std::shared_ptr<const search::Derates> derates;
             std::shared_ptr<const sdc::CompiledSdc> derates_sdc;
             std::shared_ptr<const graph::TimingGraph> derates_graph;
+            // Null for derates that don't depend on the leaves' cells.
             std::shared_ptr<const graph::CornerBinding> derates_binding[2];
             // Changes each step hasn't seen, by the step that made them.
             struct Unseen
@@ -244,6 +255,8 @@ namespace sta
         {
             std::shared_ptr<const graph::TimingGraph> base;
             std::shared_ptr<const sdc::CompiledSdc> sdc;
+            // Null for arcs that don't depend on the leaves' cells.
+            std::shared_ptr<const netlist::LeafCells> leaves;
             bool preset_clear; // timing_enable_preset_clear_arcs
             search::ModeGraph result;
         };

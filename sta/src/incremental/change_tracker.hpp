@@ -39,8 +39,7 @@ namespace sta::incremental
     /// @brief RcCorner or NetParasitics (the core parasitics classes, §5.6).
     bool is_parasitics_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class can change the linked netlist:
-    /// the logical netlist, Placements, or StaAnalysis (the top design and
-    /// link options).
+    /// the logical netlist or Placements. (Its options are compared instead.)
     bool is_netlist_class(le::ChangeKlass klass);
 
     /// @brief Collects database changes between updates. Thread-safe: the

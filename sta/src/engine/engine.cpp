@@ -82,12 +82,6 @@ namespace sta
     void Engine::note_changes(const le::ext::MutationEvent &event)
     {
         changes_.note(event);
-        bool library = event.everything, netlist = event.everything;
-        for (const le::ChangeLogEntry &change : event.changes)
-        {
-            library = library || liberty::is_library_class(change.klass);
-            netlist = netlist || incremental::is_netlist_class(change.klass);
-        }
         {
             std::lock_guard lock(sdc_mutex_);
             if (event.everything)
@@ -109,10 +103,20 @@ namespace sta
             std::lock_guard lock(delay_mutex_);
             ++changes_seen_;
         }
-        if (netlist || library)
         {
             std::lock_guard lock(netlist_mutex_);
-            netlist_dirty_ = true;
+            if (event.everything)
+                netlist_everything_ = true;
+            else
+                for (const le::ChangeLogEntry &change : event.changes)
+                    if (liberty::is_library_class(change.klass))
+                        netlist_everything_ = true;
+                    else if (incremental::is_netlist_class(change.klass))
+                        netlist_log_.push_back(change);
+            if (netlist_log_.size() > incremental::ChangeTracker::max_entries)
+                netlist_everything_ = true;
+            if (netlist_everything_)
+                netlist_log_.clear();
         }
         {
             std::lock_guard lock(parasitics_mutex_);
@@ -515,10 +519,23 @@ namespace sta
     {
         {
             std::lock_guard lock(netlist_mutex_);
-            if (netlist_ && !netlist_dirty_ && netlist_->top() == link_options(view).top)
-                return netlist_;
+            if (netlist_ && !netlist_everything_ && netlist_->options() == link_options(view))
+                if (auto cells = netlist_->follow(view.root(), netlist_log_, leaf_cells_))
+                {
+                    leaf_cells_ = std::move(cells);
+                    netlist_log_.clear();
+                    return netlist_;
+                }
         }
         return link(view);
+    }
+
+    Result<std::shared_ptr<const netlist::LeafCells>> Engine::leaf_cells(const le::ReadView &view)
+    {
+        if (auto linked = netlist(view); !linked)
+            return std::unexpected(linked.error());
+        std::lock_guard lock(netlist_mutex_);
+        return leaf_cells_;
     }
 
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::link(const le::ReadView &view)
@@ -529,7 +546,9 @@ namespace sta
         if (!linked)
             return std::unexpected(linked.error());
         netlist_ = *linked;
-        netlist_dirty_ = false;
+        leaf_cells_ = netlist_->linked_cells();
+        netlist_log_.clear();
+        netlist_everything_ = false;
         return netlist_;
     }
 
@@ -537,6 +556,12 @@ namespace sta
     {
         std::lock_guard lock(netlist_mutex_);
         return netlist_;
+    }
+
+    std::shared_ptr<const netlist::LeafCells> Engine::linked_cells()
+    {
+        std::lock_guard lock(netlist_mutex_);
+        return leaf_cells_;
     }
 
     Result<std::shared_ptr<const graph::TimingGraph>> Engine::graph(const le::ReadView &view)
@@ -572,23 +597,30 @@ namespace sta
         auto sdc = compiled_sdc(view, mode);
         if (!sdc)
             return search::ModeGraph{};
+        auto leaves = leaf_cells(view);
+        if (!leaves)
+            return std::unexpected(leaves.error());
         const bool preset_clear = model::options(view.root()).timing_enable_preset_clear_arcs;
         {
             std::lock_guard lock(clock_mutex_);
-            if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc && it->second.preset_clear == preset_clear)
+            if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc &&
+                (!it->second.leaves || it->second.leaves == *leaves) && it->second.preset_clear == preset_clear)
                 return it->second.result;
         }
-        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, &messages_, preset_clear);
+        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, **leaves, &messages_, preset_clear);
+        if (!arcs->by_library_cell())
+            *leaves = nullptr;
         std::lock_guard lock(clock_mutex_);
         ModeCache &cache = modes_[mode.index];
         // Most constraint edits change no arc: keep the graph then.
         if (cache.base == *timing && cache.result.arcs->same_as(*arcs))
         {
             cache.sdc = std::move(sdc);
+            cache.leaves = std::move(*leaves);
             cache.preset_clear = preset_clear;
             return cache.result;
         }
-        cache = {*timing, std::move(sdc), preset_clear, search::mode_graph(*timing, std::move(arcs))};
+        cache = {*timing, std::move(sdc), std::move(*leaves), preset_clear, search::mode_graph(*timing, std::move(arcs))};
         if (cache.result.graph != *timing)
             cache.result.graph->report_loops(messages_);
         else if (loops_reported_ != *timing)
@@ -644,7 +676,10 @@ namespace sta
         const auto &sdc = (*network)->sdc_ptr();
         const auto &graph = (*network)->graph_ptr();
         const auto same_derates = [&](const Timing &t)
-        { return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates_binding[0] == binding[0] && t.derates_binding[1] == binding[1]; };
+        {
+            return t.derates && t.derates_sdc == sdc && t.derates_graph == graph &&
+                   (!t.derates->by_library_cell() || (t.derates_binding[0] == binding[0] && t.derates_binding[1] == binding[1]));
+        };
         {
             std::lock_guard lock(timing_mutex_);
             if (const auto it = timing_.find({scenario.index, pass}); it != timing_.end())
@@ -661,7 +696,7 @@ namespace sta
             timing.derates_sdc = sdc;
             timing.derates_graph = graph;
             for (int mm : {0, 1})
-                timing.derates_binding[mm] = binding[mm];
+                timing.derates_binding[mm] = timing.derates->by_library_cell() ? binding[mm] : nullptr;
         }
         // Another thread's timing says nothing about these delays.
         timing.for_clocks.delays.full |= timing.delays != *delays;
@@ -782,6 +817,9 @@ namespace sta
         auto timing = graph(view);
         if (!timing)
             return std::unexpected(timing.error());
+        auto leaves = leaf_cells(view);
+        if (!leaves)
+            return std::unexpected(leaves.error());
         const auto libs = libraries(view.root());
         auto chosen = model::corner_libraries(*data, *libs, late);
         if (!chosen)
@@ -792,8 +830,13 @@ namespace sta
         if (!cache.binding || cache.generation != corner.generation || cache.graph != *timing || cache.libraries != *chosen
             || cache.libs != libs)
         {
-            auto bound = graph::bind_corners(**timing, {*chosen}, &messages_);
-            cache = {corner.generation, *timing, *chosen, libs, std::make_shared<const graph::CornerBinding>(std::move(bound.front()))};
+            auto bound = graph::bind_corners(**timing, *leaves, {*chosen}, &messages_);
+            cache = {corner.generation, *timing, *leaves, *chosen, libs, std::make_shared<const graph::CornerBinding>(std::move(bound.front()))};
+        }
+        else if (cache.leaves != *leaves)
+        {
+            cache.binding = std::make_shared<const graph::CornerBinding>(graph::rebind(*cache.binding, **timing, *leaves, *chosen, &messages_));
+            cache.leaves = *leaves;
         }
         return cache.binding;
     }

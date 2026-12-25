@@ -362,7 +362,7 @@ namespace sta::sdc
                     // -from/-to name pins of each cell's library cell.
                     const liberty::CompiledCell *cell = nullptr;
                     if (ref.kind == K::cell)
-                        cell = context.netlist()->instances()[ref.a].cell;
+                        cell = context.netlist()->instances()[ref.a].shape;
                     else if (ref.kind == K::lib_cell)
                         cell = &context.libraries()->libraries()[ref.a]->cells()[ref.b];
                     else
@@ -372,7 +372,7 @@ namespace sta::sdc
                         return fail("STA-SDC-043", std::format("set_disable_timing: {} has no library cell", full_name(context, ref)));
                     for (const std::string &name : {from, to})
                         if (!name.empty() && cell->pin(name) < 0)
-                            return fail("STA-SDC-043", std::format("set_disable_timing: {} has no pin {}", cell->name, name));
+                            return fail("STA-SDC-043", std::format("set_disable_timing: {} has no pin {}", full_name(context, ref), name));
                 }
             le::StaDisableTimingData d{};
             set_targets(d, targets(context, *refs));
