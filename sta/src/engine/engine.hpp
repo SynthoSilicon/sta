@@ -38,7 +38,11 @@ namespace sta
     public:
         /// @brief `liberty` is the liberty extension's context for the same
         /// session, which owns the compiled libraries.
-        explicit Engine(le::ext::ExtensionContext liberty) : liberty_(std::move(liberty)) {}
+        /// timing_version() goes on from that of `before`.
+        explicit Engine(le::ext::ExtensionContext liberty, const Engine *before = nullptr)
+            : liberty_(std::move(liberty)), timing_version_(before ? before->timing_version_ + 1 : 0)
+        {
+        }
         Engine(const Engine &) = delete;
         Engine &operator=(const Engine &) = delete;
 
@@ -50,6 +54,18 @@ namespace sta
         /// database calls it first. Thread-safe.
         void catch_up(const le::Root &root);
         incremental::ChangeTracker &changes() { return changes_; }
+        /// @brief Grows with every change of something timing depends on; doesn't when
+        /// the same is worked out again.
+        std::uint64_t timing_version(const le::Root &root)
+        {
+            catch_up(root);
+            return timing_version_;
+        }
+        /// @brief The design that netlist(view) is of, or would be: the option `top`, else
+        /// the current one.
+        static le::DesignId design_to_time(const le::ReadView &view);
+        /// @brief The next number for a snapshot, from 1.
+        int next_snapshot() { return ++snapshots_; }
         /// @brief The session's diagnostics (plan §4.5); thread-safe.
         util::MessageLog &messages() { return messages_; }
         /// @brief Runs the engine's parallel work (plan §4.3).
@@ -211,6 +227,8 @@ namespace sta
         // How many times the database changed.
         std::mutex delay_mutex_;
         std::uint64_t changes_seen_ = 0;
+        std::atomic<std::uint64_t> timing_version_;
+        std::atomic<int> snapshots_ = 0;
         // One scenario's timing. A step whose inputs moved on since is out of
         // date, and what changed for it meanwhile is kept here. It is taken out of
         // timing_ while a step is brought up to date, so that its results can be

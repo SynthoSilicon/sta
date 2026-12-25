@@ -140,6 +140,12 @@ namespace sta
 
     void Engine::note(const le::ext::MutationEvent &event)
     {
+        // Results come from timing: storing them changes nothing in it.
+        if (!event.everything && !event.changes.empty() &&
+            std::ranges::all_of(event.changes, [](const le::ChangeLogEntry &change) { return incremental::is_result_class(change.klass); }))
+            return;
+        if (event.everything || std::ranges::any_of(event.changes, [](const le::ChangeLogEntry &change) { return incremental::is_input_class(change.klass); }))
+            ++timing_version_;
         changes_.note(event);
         {
             std::lock_guard lock(sdc_mutex_);
@@ -632,6 +638,8 @@ namespace sta
         }
     }
 
+    le::DesignId Engine::design_to_time(const le::ReadView &view) { return link_options(view).top; }
+
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::netlist(const le::ReadView &view)
     {
         catch_up(view.root());
@@ -1027,7 +1035,8 @@ namespace sta
     {
         // Queries already running keep their shared_ptr to the old engine
         // and finish on it; the next one gets the new engine.
-        auto fresh = std::make_shared<Engine>(liberty_context(ctx));
+        // The version goes on, so that no snapshot takes the new engine's for its own.
+        auto fresh = std::make_shared<Engine>(liberty_context(ctx), existing_engine(ctx).get());
         ctx.with_data<SessionHolder>([&](SessionHolder &holder) { holder.engine = std::move(fresh); });
     }
 }

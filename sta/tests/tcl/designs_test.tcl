@@ -99,7 +99,7 @@ foreach {design leaves} $designs {
         sta_set_active_scenarios $design
         set before [reported STA-SRC-018]
         set slacks [reported STA-SRC-025]
-        expect "$design times" [sta_update_timing] ""
+        expect "$design times" [sta_update_timing] [get_sta_snapshots]
         expect "$design has slack" [expr {[reported STA-SRC-025] - $slacks}] 1
         expect "$design is reported" [expr {[reported STA-SRC-018] - $before}] 1
         expect "$design has no input delay left out" [reported STA-SRC-014] 0
@@ -120,7 +120,7 @@ foreach {design leaves} $designs {
 read_verilog -netlist -library d_chain $cells_v [file join $data verilog chain.v]
 link
 sta_link -top design:chain
-expect "-full" [sta_update_timing -full] ""
+expect "-full" [sta_update_timing -full] [get_sta_snapshots]
 expect_error "inactive" {*STA-SCN-009*chain*isn't active*} { sta_update_timing -scenarios chain }
 sta_set_active_scenarios {chain reg2reg}
 set before [reported STA-SRC-018]
@@ -128,8 +128,8 @@ sta_update_timing -scenarios {sta_scenario:chain chain}
 expect "one scenario, once" [expr {[reported STA-SRC-018] - $before}] 1
 expect_error "unknown scenario" {*STA-SCN-005*nope*} { sta_update_timing -scenarios nope }
 expect_error "empty list" {*-scenarios is empty*} { sta_update_timing -scenarios {} }
-expect_error "no list" {*-scenarios needs*} { sta_update_timing -scenarios }
-expect_error "bad argument" {*unexpected argument -fast*} { sta_update_timing -fast }
+expect_error "no list" {*STA-SDC-004*-scenarios*} { sta_update_timing -scenarios }
+expect_error "bad argument" {*STA-SDC-002*-fast*} { sta_update_timing -fast }
 expect "help" [string match "*-scenarios*" [man sta_update_timing]] 1
 
 # sta_paths: objects from LE's own queries, files and errors.

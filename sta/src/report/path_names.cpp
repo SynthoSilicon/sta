@@ -1,0 +1,36 @@
+#include "report/path_names.hpp"
+
+namespace sta::report
+{
+    using graph::VertexId;
+
+    LiveNames::LiveNames(const search::Slacks &slacks)
+        : slacks_(slacks), leaves_(*slacks.inputs().binding[delaycalc::late]->leaves), network_(slacks.arrivals().clocks().network()), graph_(network_.graph())
+    {
+    }
+
+    const netlist::FlatNetlist &LiveNames::netlist() const { return graph_.netlist(); }
+    const netlist::FlatPin &LiveNames::flat(VertexId v) const { return netlist().pins()[graph_.vertices()[v].pin]; }
+    std::string LiveNames::name(VertexId v) const { return netlist().pin_name(graph_.vertices()[v].pin); }
+    std::string LiveNames::pin(VertexId v) const { return flat(v).name; }
+
+    std::string LiveNames::reference(VertexId v) const
+    {
+        const netlist::FlatPin &p = flat(v);
+        if (p.is_port())
+            return "";
+        const liberty::CompiledCell *c = leaves_.leaves[p.instance].cell;
+        return c ? c->name : "black box";
+    }
+
+    std::string LiveNames::net(VertexId v) const
+    {
+        const netlist::Index net = flat(v).net;
+        return net == netlist::none ? "" : netlist().nets()[net].name;
+    }
+
+    bool LiveNames::drives(VertexId v) const { return graph_.vertices()[v].drives && flat(v).net != netlist::none; }
+    bool LiveNames::through_cell(const search::PathPoint &p) const { return p.edge != graph::none && graph_.edges()[p.edge].kind == graph::EdgeKind::cell; }
+    std::string LiveNames::clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)].name; }
+    double LiveNames::period(int c) const { return network_.clocks()[static_cast<std::size_t>(c)].period; }
+}

@@ -59,6 +59,10 @@ namespace sta::incremental
         case K::StaSpiceCorner:
         case K::StaSpiceSupply:
         case K::StaSpicePinMap:
+        case K::StaSnapshot:
+        case K::StaSummary:
+        case K::StaTimingPath:
+        case K::StaTimingPoint:
             return Scope::none;
         case K::StaCorner:
         case K::StaSupplyVoltage:

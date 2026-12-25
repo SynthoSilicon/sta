@@ -463,10 +463,10 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaSnapshot` | root | `command` (the `sta_update_timing` line that made it), `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `from`/`through`/`to`, `slack_below`, `pba`), `keep` (exempt from retention); child lists `summaries`, `paths`, `violations`, `noise_results`. Computed: `stale` |
-| `StaSummary` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `wns`, `tns`, `violating_endpoints`, `endpoints` (one per scenario, path group and delay type) |
-| `StaTimingPath` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `check_type` (setup, hold, recovery, removal, clock-gating, data check, max/min delay, output, unconstrained), `startpoint`, `endpoint` (occurrence pin or port), `launch_clock`, `capture_clock`, edges and edge times, `arrival`, `required`, `slack`, `crpr`, `uncertainty`, `check_value`, `borrowed`, `exception` (StaException), `mean`, `sigma`, `pba`; child lists `points`, `launch_clock_points`, `capture_clock_points`. Computed: `stale` |
-| `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (LibertyArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (as `.sta_rc_source`: `parasitics:<source>` or `none`); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
+| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_update_timing` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); child lists `summaries`, `paths`, later `violations`, `noise_results`. Computed: `stale` |
+| `StaSummary` | StaSnapshot | `scenario`, `path_group`, `check` (`StaPathCheck`), `wns`, `tns`, `violating_endpoints`, `endpoints` (one per scenario, path group and check) |
+| `StaTimingPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `path_group`, `check` (setup or hold), `check_type`, `startpoint` and `endpoint` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `crpr`, `uncertainty`, `check_value`, the borrowing fields, `delay_exception` (StaException); child lists `points`, `launch_clock_points`, `capture_clock_points`, `launch_master_points`, `capture_master_points`. Later `mean`, `sigma`, `pba` (STA-110 on). Computed: `stale` |
+| `StaTimingPoint` | StaTimingPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `incr`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`. Later `mean`, `sigma`, `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaTimingPath, when made) |
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
 | `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
@@ -511,7 +511,7 @@ foreach path [get_sta_timing_paths] {
 }
 get_sta_timing_paths -filter {.slack < 0}
 get_properties [get_sta_summaries -filter {.wns < 0}] {.scenario .path_group .wns .tns}
-sta_paths -stored [get_sta_timing_paths -filter {.check_type == hold}]
+sta_paths -stored [get_sta_timing_paths -filter {.check == HOLD}]
 get_pins -of [get_instances **] -filter {.sta_max_slack < -0.1}
 get_properties [get_liberty_cells slow/NAND2_X1] .pins.capacitance
 update_sta_clock [get_sta_clocks CLK] -period 1.2    ;# then: undo
@@ -2219,8 +2219,8 @@ reconvergence pessimism"):
       ?-pba none|path|exhaustive? ?-delay_calculation? ?-max_violations n? ?-keep?
   ```
 
-  The snapshot holds: a `StaSummary` per active scenario, path group and delay type;
-  per scenario, path group and delay type, the worst `-count` paths with at most
+  The snapshot holds: a `StaSummary` per active scenario, path group and check;
+  per scenario, path group and kind of check (as `sta_paths` lists them), the worst `-count` paths with at most
   `-per_endpoint` per endpoint, filtered by the other options, as `StaTimingPath` and
   `StaTimingPoint` objects in report order; every violating check and DRV limit as a
   `StaViolation`, worst first, up to `-max_violations`; noise violations for scenarios
@@ -2228,6 +2228,14 @@ reconvergence pessimism"):
   on every cell-arc point. Missing options take their defaults from `StaAnalysis`
   (`path_max_paths 10`, `path_nworst 1`, `path_delay_type min_max`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
+- How STA-069 builds it (`src/results/`): `-pba`, `-delay_calculation` and `-max_violations` come
+  with what they store. `stored_path.hpp` turns a `TimingPath` into objects and back, and
+  `sta_paths -stored` prints the result with the same printer as a fresh path, so a value
+  the report shows has to be a field. Paths are found under a read view and written under a
+  write view; `.stale` compares `Engine::timing_version()`, read before timing, with the present
+  one. That version grows with every logged change of a class timing reads, never with the
+  results' own classes. A deleted snapshot logs one entry per class: one per object would overflow
+  the change log and make every engine start over.
 - `sta_paths` enumerates from the engine with its own options (§5.13.2), first
   bringing timing up to date if anything changed. `-stored [get_sta_timing_paths …]`
   prints path objects instead, from their stored values (marked stale when they are).
