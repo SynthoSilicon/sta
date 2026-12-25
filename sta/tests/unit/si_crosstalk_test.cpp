@@ -422,10 +422,10 @@ TEST(Crosstalk, Detail)
         {
             const auto d = calculator.detail(e, mm, rf);
             ASSERT_TRUE(d);
-            ASSERT_EQ(d->neighbours.size(), 1u);
-            EXPECT_EQ(d->neighbours[0].from.net, f.netlist->find_net("g"));
-            EXPECT_NEAR(d->neighbours[0].from.farads, 0.006 * pf, 1e-24);
-            EXPECT_EQ(d->neighbours[0].swing, 1);
+            ASSERT_EQ(d->aggressors.size(), 1u);
+            EXPECT_EQ(d->aggressors[0].from.net, f.netlist->find_net("g"));
+            EXPECT_NEAR(d->aggressors[0].from.farads, 0.006 * pf, 1e-24);
+            EXPECT_EQ(d->aggressors[0].swing, 1);
             EXPECT_GT(d->driver_ohms, 100);
             EXPECT_GT(d->pulses.at(0).peak, 0.01);
             EXPECT_EQ(d->delta.delay, deltas->front().delay[mm][rf]);
