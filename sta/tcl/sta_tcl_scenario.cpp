@@ -1,4 +1,4 @@
-// Scenario commands (plan §5.5): sta_set_active_scenarios, sta_report_scenarios.
+// Scenario commands (plan §5.5): sta_use_scenarios, sta_show_scenarios.
 
 #include "sta_tcl_common.hpp"
 
@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-int sta_set_active_scenarios_cmd(const char *names)
+int sta_use_scenarios_cmd(const char *names)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto split = sta::util::split_tcl_list(names);
@@ -26,9 +26,9 @@ int sta_set_active_scenarios_cmd(const char *names)
     }
     sta::Result<void> result;
     {
-        le::ext::WriteView view = ctx.write(std::string("sta_set_active_scenarios ") + names);
+        le::ext::WriteView view = ctx.write(std::string("sta_use_scenarios ") + names);
         auto made = sta::model::ensure_scenarios(view);
-        result = made ? sta::model::set_active_scenarios(view, wanted) : sta::Result<void>(std::unexpected(made.error()));
+        result = made ? sta::model::use_scenarios(view, wanted) : sta::Result<void>(std::unexpected(made.error()));
         if (!result)
             view.fail();
     }
@@ -37,7 +37,7 @@ int sta_set_active_scenarios_cmd(const char *names)
     return 0;
 }
 
-int sta_report_scenarios_cmd()
+int sta_show_scenarios_cmd()
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     std::string text;
@@ -45,7 +45,7 @@ int sta_report_scenarios_cmd()
         le::ext::ReadView view = ctx.read();
         text = sta::model::scenarios(view.root()).empty()
                    ? "No scenarios: timing makes the default scenario (mode default, corner default, every loaded library).\n"
-                   : sta::model::report_scenarios(view.root());
+                   : sta::model::show_scenarios(view.root());
     }
     sta::tcl::result(ctx, text);
     return 0;

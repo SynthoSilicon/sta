@@ -84,7 +84,7 @@ namespace sta::model
     /// One edit of `view`: the caller's write(label) makes it one undo step.
     Result<void> set_option(le::ext::WriteView &view, std::string_view name, std::string_view text);
 
-    /// @brief Sets what sta_link links: StaAnalysis's `top` (invalid for the
+    /// @brief Sets what sta_bind links: StaAnalysis's `top` (invalid for the
     /// current design) and `link_allow_black_boxes`. Writes only what
     /// differs, and makes no StaAnalysis just to store the defaults.
     Result<void> set_link(le::ext::WriteView &view, le::DesignId top, bool allow_black_boxes);

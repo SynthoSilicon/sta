@@ -44,7 +44,7 @@ foreach design {AES_1 CAST SEED} {
     link
     set token design:d_$design/$top
     current_schematic [get_schematics -of $token]
-    sta_link -top $token
+    sta_bind -top $token
     set mode [string tolower $design]
     set start [clock milliseconds]
     sta_read_sdc -mode $mode $sdc

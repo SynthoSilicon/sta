@@ -97,7 +97,7 @@ TEST(Scenario, Checks)
     EXPECT_TRUE(view.delete_sta_corner(slow));
 }
 
-// sta_set_active_scenarios makes exactly the named ones active; undo restores them.
+// sta_use_scenarios makes exactly the named ones active; undo restores them.
 TEST(Scenario, ActiveScenariosAndUndo)
 {
     DesignFixture f("chain");
@@ -110,8 +110,8 @@ TEST(Scenario, ActiveScenariosAndUndo)
     }
     {
         le::ext::WriteView view = f.session.write("activate");
-        ASSERT_TRUE(sta::model::set_active_scenarios(view, {"b"}));
-        auto unknown = sta::model::set_active_scenarios(view, {"nope"});
+        ASSERT_TRUE(sta::model::use_scenarios(view, {"b"}));
+        auto unknown = sta::model::use_scenarios(view, {"nope"});
         ASSERT_FALSE(unknown);
         EXPECT_EQ(unknown.error().id, "STA-SCN-005");
     }
@@ -120,7 +120,7 @@ TEST(Scenario, ActiveScenariosAndUndo)
         const auto active = sta::model::active_scenarios(view.root());
         ASSERT_EQ(active.size(), 1u);
         EXPECT_EQ(view.root().get_sta_scenario(active[0])->name, "b");
-        EXPECT_NE(sta::model::report_scenarios(view.root()).find("a                func         slow         no"), std::string::npos);
+        EXPECT_NE(sta::model::show_scenarios(view.root()).find("a                func         slow         no"), std::string::npos);
     }
     ASSERT_TRUE(f.session.write().undo());
     le::ext::ReadView view = f.session.read();

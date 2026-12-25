@@ -33,7 +33,7 @@ liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
 create_library -name work
 read_verilog -netlist -library work [file join [liberty::test_data] cells.v] [file join $data verilog reg2reg.v]
 current_schematic [get_schematics -of design:reg2reg]
-sta_link -top design:reg2reg
+sta_bind -top design:reg2reg
 sta_sdc_eval {
     create_clock -name c -period 10 [get_ports clk]
     set_input_delay 1 -clock c [get_ports a]
@@ -56,7 +56,7 @@ set overridden [report sta_paths -to r3/D]
 expect_match "a cell" $overridden {2\.0+[^\n]*override}
 expect_match "a net" $overridden {0\.50+[^\n]*override}
 expect_match "a check" $overridden {setup time of end, override}
-expect_match "how it is worked out" [report sta_report_delay_calculation -from g2/B -to g2/Z] {Override instead of the calculated delay: }
+expect_match "how it is worked out" [report sta_explain_delay -from g2/B -to g2/Z] {Override instead of the calculated delay: }
 
 update_sta_delay_override $d -value 3
 expect_match "updated" [report sta_paths -to r3/D] {3\.0+[^\n]*override}

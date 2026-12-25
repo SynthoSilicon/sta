@@ -1,4 +1,4 @@
-# sta_report_delay_calculation (STA-051): a net's RC in a cell's and a wire's
+# sta_explain_delay (STA-051): a net's RC in a cell's and a wire's
 # delay, tokens and names, -min and -scenario, and errors. Any error fails it.
 
 proc expect_match {what text pattern} {
@@ -17,7 +17,7 @@ proc expect_error {what pattern script} {
 }
 
 proc report {args} {
-    sta_report_delay_calculation {*}$args
+    sta_explain_delay {*}$args
     return [sta_last_result_cmd]
 }
 
@@ -26,7 +26,7 @@ liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
 create_library -name work
 read_verilog -netlist -library work [file join [liberty::test_data] cells.v] [file join $data verilog chain.v]
 current_schematic [get_schematics -of design:chain]
-sta_link -top design:chain
+sta_bind -top design:chain
 sta_sdc_eval {set_input_transition 0.08 [get_ports in]}
 
 create_rc_corner -name typ
@@ -49,17 +49,17 @@ expect_match "updated" [report -from u1/Z -to u2/A] {Elmore delay: 0\.020000 ns}
 undo
 expect_match "undone" [report -from u1/Z -to u2/A] {Elmore delay: 0\.040000 ns}
 
-expect_error "no arc" {*STA-DLY-008*no arc goes from u1/A to u3/Z*} { sta_report_delay_calculation -from u1/A -to u3/Z }
-expect_error "unknown pin" {*STA-DLY-008*} { sta_report_delay_calculation -from nope/A -to u3/Z }
-expect_error "unknown token" {*STA-DLY-008*} { sta_report_delay_calculation -from pin:nope/A -to u3/Z }
-expect_error "not a pin" {*STA-DLY-008*} { sta_report_delay_calculation -from net:n1 -to u3/Z }
-expect_error "unknown scenario" {*STA-SCN-005*} { sta_report_delay_calculation -from u1/A -to u1/Z -scenario nope }
-expect_error "missing -to" {*-from and -to are required*} { sta_report_delay_calculation -from u1/A }
-expect_error "missing value" {*-to needs a value*} { sta_report_delay_calculation -from u1/A -to }
-sta_set_active_scenarios {}
-expect_error "no active scenario" {*STA-SCN-009*} { sta_report_delay_calculation -from u1/A -to u1/Z }
-sta_set_active_scenarios default
+expect_error "no arc" {*STA-DLY-008*no arc goes from u1/A to u3/Z*} { sta_explain_delay -from u1/A -to u3/Z }
+expect_error "unknown pin" {*STA-DLY-008*} { sta_explain_delay -from nope/A -to u3/Z }
+expect_error "unknown token" {*STA-DLY-008*} { sta_explain_delay -from pin:nope/A -to u3/Z }
+expect_error "not a pin" {*STA-DLY-008*} { sta_explain_delay -from net:n1 -to u3/Z }
+expect_error "unknown scenario" {*STA-SCN-005*} { sta_explain_delay -from u1/A -to u1/Z -scenario nope }
+expect_error "missing -to" {*-from and -to are required*} { sta_explain_delay -from u1/A }
+expect_error "missing value" {*-to needs a value*} { sta_explain_delay -from u1/A -to }
+sta_use_scenarios {}
+expect_error "no active scenario" {*STA-SCN-009*} { sta_explain_delay -from u1/A -to u1/Z }
+sta_use_scenarios default
 update_net_parasitics $rc -node_pin_index {0 0} -res_a {} -res_b {} -res_ohms {}
 expect_match "lumped" [report -from u1/A -to u1/Z] {no wire resistance}
 update_net_parasitics $rc -node_count 3 -node_pin_index {0 2} -res_a {0} -res_b {1} -res_ohms {1}
-expect_error "open RC" {*STA-DLY-006*doesn't connect u1/Z to u2/A*} { sta_report_delay_calculation -from u1/A -to u1/Z }
+expect_error "open RC" {*STA-DLY-006*doesn't connect u1/Z to u2/A*} { sta_explain_delay -from u1/A -to u1/Z }
