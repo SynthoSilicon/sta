@@ -26,6 +26,7 @@ int sta_update_timing_cmd(int full, const char *scenarios);
 int sta_paths_cmd(const char *args, const char *date);
 int sta_crosstalk_nets_cmd(const char *args, const char *date);
 int sta_limits_cmd(const char *args, const char *date);
+int sta_clock_pulses_cmd(const char *args, const char *date);
 int sta_audit_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();
 %}
@@ -53,5 +54,6 @@ int sta_update_timing_cmd(int full, const char *scenarios);
 int sta_paths_cmd(const char *args, const char *date);
 int sta_crosstalk_nets_cmd(const char *args, const char *date);
 int sta_limits_cmd(const char *args, const char *date);
+int sta_clock_pulses_cmd(const char *args, const char *date);
 int sta_audit_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();

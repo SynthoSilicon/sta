@@ -145,9 +145,8 @@ apply something yet:
   `-to` names a pin where paths don't start or end.
 
 Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): `set_data_check`,
-clock gating by plain cells and `set_clock_gating_check`, `set_min_pulse_width`, skew and
-no-change checks. The libraries' own minimum pulse width and period checks aren't done either
-(STA-065).
+clock gating by plain cells and `set_clock_gating_check`, skew and no-change checks (STA-065).
+Minimum pulse widths and periods have no part in the slack: `sta_clock_pulses` checks them.
 
 ## Netlist
 
@@ -325,7 +324,7 @@ under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 | `set_ideal_network` | `-no_propagate`, pins, ports, nets. The later command says whether an object it names has `-no_propagate` |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
 | `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
-| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
+| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design). `sta_clock_pulses` checks it |
 | `set_max_time_borrow` | value, objects (clocks, pins, cells) |
 | `set_clock_jitter` | 2.2: `-clock clocks`, `-cycle c` and/or `-duty_cycle d`; later settings for the same clocks merge |
 | `get_clocks` | `-regexp`, `-nocase`, patterns |
@@ -971,6 +970,61 @@ to them. `-scenarios`, `-digits`, `-file`, `-append` and the units are as in `st
 sta_sdc_eval { set_max_transition 0.2 [current_design] }
 sta_limits
 sta_limits -kinds {max_transition max_capacitance} -count 50 -file limits.rpt
+```
+
+### sta_clock_pulses
+
+```
+sta_clock_pulses [-help] [-kinds list] [-scenarios list] [-count n] [-with_passing] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and checks how long the clocks stay high and low where they arrive, and how
+often they come, against the minimum there. It prints how many pins fail and lists them, worst
+first.
+
+| Kind | Compared | Minimum set by |
+|---|---|---|
+| `high` | From a rising edge to the falling one after it | `set_min_pulse_width`, Liberty `min_pulse_width_high`, `min_pulse_width` timing groups (`rise_constraint`) |
+| `low` | From a falling edge to the rising one after it | `set_min_pulse_width`, Liberty `min_pulse_width_low`, `min_pulse_width` timing groups (`fall_constraint`) |
+| `period` | From an edge to the next one like it | Liberty `min_period`, `minimum_period` timing groups (the larger constraint) |
+
+**Which minimum counts:** the longest of all that apply. `Minimum from` says where it is from:
+
+- `library`: the pin's own, in the corner's early or late library.
+- `design` and `clock`: `set_min_pulse_width` without objects or on the clock. They are for the clock pins
+  of registers, latches and clock gates.
+- `cell`: on the cell, for its clock pins.
+- `pin`: on that very pin, a clock pin or not.
+
+On the same object the later command counts, for `-high`, `-low` or both as it says.
+A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`).
+
+**The width** (`Actual`) is `Ideal` plus `Ends` less `Starts`, plus `Credit`, less `Jitter`:
+
+- `Ideal`: the time between the two edges at the clock's source, the shortest where its waveform has
+  several pulses. 0 where a pulse generator (`set_sense -pulse`) makes both from one edge.
+- `Starts`: the late arrival, after its own edge, of the edge that starts the pulse. `Ends`: the early
+  arrival of the one that ends it. Both include latencies and derates.
+- `Credit`: with `crpr_enabled`, the part of that difference between late and early that can't be real, since both
+  edges take the same way: the smaller of the two edges' own differences, whatever `crpr_mode` is.
+- `Jitter`: `set_clock_jitter -duty_cycle`. For a period, and between two pulses of a generator, `-cycle`.
+
+`set_clock_uncertainty` doesn't count: it is between two registers. A period is that of the clock,
+the same at every pin, less its jitter.
+
+**Not checked:** pins with a minimum that no clock gets to, such as an asynchronous reset driven by
+data, and a pulse generator's output in an ideal clock's network, where its width isn't known. The report says how
+many pins that is. Pins with a constant value aren't checked either.
+
+Each pin has one row for each kind, for the clock and the scenario where it is worst. At most
+`-count` rows are shown for each kind (default 10; 0 gives only the summary). `-with_passing` lists
+pins that meet their minimum too. `-scenarios`, `-digits`, `-file`, `-append` and the units are as in
+`sta_paths`.
+
+```tcl
+sta_sdc_eval { set_min_pulse_width -high 0.2 [get_clocks clk] }
+sta_clock_pulses
+sta_clock_pulses -kinds {high low} -with_passing -count 50 -file pulses.rpt
 ```
 
 ### sta_audit

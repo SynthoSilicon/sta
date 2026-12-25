@@ -43,6 +43,7 @@ le_add_extension(sta
         src/search/limits.cpp
         src/search/mode_arcs.cpp
         src/search/point_set.cpp
+        src/search/pulses.cpp
         src/search/relations.cpp
         src/search/slacks.cpp
         src/search/paths.cpp
@@ -50,6 +51,7 @@ le_add_extension(sta
         src/report/common.cpp
         src/report/limits.cpp
         src/report/paths.cpp
+        src/report/pulses.cpp
         src/report/table.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
@@ -101,6 +103,7 @@ le_add_extension(sta
         tests/unit/limits_test.cpp
         tests/unit/incremental_test.cpp
         tests/unit/paths_test.cpp
+        tests/unit/pulses_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp
         tests/unit/parasitics_test.cpp

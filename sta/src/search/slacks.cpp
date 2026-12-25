@@ -1071,7 +1071,6 @@ namespace sta::search
             };
             constraints(le::ChangeKlass::StaDataCheck, "set_data_check");
             constraints(le::ChangeKlass::StaClockGatingCheck, "set_clock_gating_check");
-            constraints(le::ChangeKlass::StaMinPulseWidth, "set_min_pulse_width");
             if (!network_.gates().empty())
                 left_out_.push_back(std::format("clock gating by plain cells ({})", network_.gates().size()));
             std::size_t others = 0;
