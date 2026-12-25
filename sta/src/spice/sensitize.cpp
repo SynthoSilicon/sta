@@ -17,6 +17,9 @@ namespace sta::spice
         // More would take too long, and no standard cell has as many.
         constexpr std::size_t max_inputs = 20;
         constexpr std::size_t max_nodes = 1 << 21;
+        // How many of the equally short ways are compared; a cell with more has too many
+        // inputs for a series stack to be what makes it slow.
+        constexpr int max_compared = 4096;
 
         enum class Kind
         {
@@ -270,6 +273,24 @@ namespace sta::spice
                 return std::nullopt;
             }
 
+            // How many of the other inputs hold the output up by themselves after the
+            // measured change: with the most, the fewest transistors in parallel help it.
+            int critical(const std::vector<Bit> &inputs, const CellLogic::State &state) const
+            {
+                std::vector<Bit> after = changed(inputs, {arc.from_pin, from_rise});
+                const CellLogic::State next = logic.next(state, inputs, after);
+                const Level level = logic.level(arc.to_pin, after, next);
+                int out = 0;
+                for (std::size_t i = 0; i < after.size(); ++i)
+                    if (static_cast<int>(i) != arc.from_pin && after[i])
+                    {
+                        after[i] = !*after[i];
+                        out += logic.level(arc.to_pin, after, next) != level;
+                        after[i] = !*after[i];
+                    }
+                return out;
+            }
+
             static std::vector<Bit> changed(std::vector<Bit> inputs, const Change &change)
             {
                 inputs[change.pin] = change.rise;
@@ -331,9 +352,33 @@ namespace sta::spice
                     {
                         if ((!wanted && !is_check()) || (plain && others.empty()))
                             continue;
-                        for (std::size_t n = 0; n < reach.nodes().size(); ++n)
-                            if (auto found = at(reach.inputs(reach.nodes()[n].inputs), reach.state(reach.nodes()[n]), plain, wanted))
+                        std::optional<Found> best;
+                        std::size_t best_node = 0, best_length = 0;
+                        int best_count = 0, compared = 0;
+                        for (std::size_t n = 0; n < reach.nodes().size() && compared < max_compared; ++n)
+                        {
+                            const Reach::Node &node = reach.nodes()[n];
+                            const std::vector<Bit> inputs = reach.inputs(node.inputs);
+                            auto found = at(inputs, reach.state(node), plain, wanted);
+                            if (!found)
+                                continue;
+                            if (is_check())
                                 return std::optional(result(reach, n, std::move(*found)));
+                            // Nodes come shortest way first.
+                            const std::size_t length = reach.way(n).size();
+                            if (best && length > best_length)
+                                break;
+                            ++compared;
+                            if (const int count = critical(inputs, reach.state(node)); !best || count > best_count)
+                            {
+                                best = std::move(found);
+                                best_node = n;
+                                best_length = length;
+                                best_count = count;
+                            }
+                        }
+                        if (best)
+                            return std::optional(result(reach, best_node, std::move(*best)));
                     }
                 return std::optional<Sensitization>{};
             }
