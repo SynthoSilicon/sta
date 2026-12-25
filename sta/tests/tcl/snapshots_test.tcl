@@ -55,7 +55,7 @@ foreach path [get_sta_paths] {
     expect "then" $last [get_properties $path .arrival]
 }
 if {[llength $rows] < 10} { error "too few points: $rows" }
-expect "the same path" [report sta_paths -with_clocks] [report sta_paths -stored $worst -with_clocks]
+expect "the same path" [report sta_paths -check setup -in_group clk -with_clocks] [report sta_paths -stored $worst -with_clocks]
 
 set failing [get_sta_paths -filter {.slack < 0}]
 set passing [get_sta_paths -filter {.slack >= 0}]

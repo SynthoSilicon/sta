@@ -20,6 +20,8 @@ prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
 - Units: `model::shown_unit(quantity, mode, view.user_units())`, for limits the user gives too.
 - Amounts add up (`ReportPaths.AmountsAddUp`): in `sta_paths` each `Total` is the one before plus
   the row's delays, and the lines under `Slack` give the slack. What changes the slack needs a line there.
+- `sta_paths` reports every kind of timing check when no `-check` is given, each in its own list, so that
+  nobody can miss one: a new kind goes into `kind_names` in `path_names.hpp` and into the test `EveryKindOfCheck`.
 - `sta_paths -stored` prints database objects (`src/results/stored_path.hpp`) with the same printer. A
   new value in a path's report needs a field in `StaPath` or `StaPathStep`, both ways in
   `stored_path.cpp`, and a row in `OBJECTS.md`; a printer takes names from `PathNames`, never the netlist.

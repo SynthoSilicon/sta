@@ -12,6 +12,7 @@
 
 #include <le/extension.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
@@ -29,9 +30,11 @@ namespace sta::report
     struct Checks
     {
         bool setup = true, hold = false;
+        std::uint8_t pulses = 0; // search::pulse_bit()s
     };
-    /// @brief -check, or `fallback` without it.
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback);
+    /// @brief -check, or `fallback` without it. `pulses`: whether it can ask for the
+    /// clocks' own checks (pulse_width, period, skew).
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool pulses = false);
 
     /// @brief What a -from, -through or -to names, in any mode.
     struct Named

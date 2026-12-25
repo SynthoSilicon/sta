@@ -1,4 +1,4 @@
-sta_paths -columns slew -to r3/D
+sta_paths -check setup -columns slew -to r3/D
 Design reg2reg, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
 

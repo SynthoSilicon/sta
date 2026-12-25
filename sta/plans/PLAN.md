@@ -2220,7 +2220,7 @@ reconvergence pessimism"):
   ```
 
   The snapshot holds: a `StaSummary` per active scenario, path group and check;
-  per scenario, path group and check, the worst `-count` paths with at most
+  per scenario, path group and kind of check (as `sta_paths` lists them), the worst `-count` paths with at most
   `-per_endpoint` per endpoint, filtered by the other options, as `StaPath` and
   `StaPathStep` objects in report order; every violating check and DRV limit as a
   `StaViolation`, worst first, up to `-max_violations`; noise violations for scenarios
@@ -2739,10 +2739,16 @@ How STA-092 builds it:
 #### 5.13.2 `sta_paths`
 
 Options: `-from/-rise_from/-fall_from`, `-through/-rise_through/-fall_through`
-(repeatable), `-to/-rise_to/-fall_to`, `-check setup|hold|both`, `-in_group`, `-scenarios`,
+(repeatable), `-to/-rise_to/-fall_to`, `-check {setup hold pulse_width period skew}`, `-in_group`, `-scenarios`,
 `-count`, `-per_endpoint`, `-distinct_routes`, `-slack_below`, `-slack_above`,
 `-split_by {group scenario}`, `-with_clocks`, `-with_master_clocks`, `-split_nets`,
 `-columns {slew load derate}`, `-list`, `-digits`, `-file`, `-append`.
+
+By default every kind of timing check is reported, each in a list of its own with its own `-count`,
+so that no failure is missed because another's slack is worse: setup, recovery, clock gating, data
+against data and no-change, the hold side of each, and the clocks' pulse widths, periods and
+skews (`search::check_pulses()`). A table before them gives each kind's worst. A new kind of check gets
+a list here too. `sta_clock_pulses` stays as the short table of the clocks' checks.
 
 `COMMANDS.md` shows a path. Its parts, in order:
 

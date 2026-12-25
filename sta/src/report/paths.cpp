@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -34,6 +35,9 @@ namespace sta::report
         using search::CheckKind;
         using search::Fanin;
         using search::PathPoint;
+        using search::PulseCheck;
+        using search::PulseKind;
+        using search::PulseSource;
         using search::TimingPath;
         using util::Quantity;
 
@@ -66,7 +70,8 @@ namespace sta::report
 
         struct Settings
         {
-            bool setup = true, hold = false;
+            bool setup = true, hold = true;
+            std::uint8_t pulses = 0; // search::pulse_bit()s
             std::size_t count = 1, per_endpoint = 1;
             bool distinct_routes = false;
             // The lists the paths are in, besides one per check.
@@ -81,11 +86,14 @@ namespace sta::report
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
             Settings out;
-            const auto check = checks(args, {.setup = true, .hold = false});
+            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1}, true);
             if (!check)
                 return std::unexpected(check.error());
             out.setup = check->setup;
             out.hold = check->hold;
+            // Those are at one pin of a clock, on no path from or through anything.
+            if (args.all_of({"-from", "-rise_from", "-fall_from", "-through", "-rise_through", "-fall_through"}).empty())
+                out.pulses = check->pulses;
             const auto split = chosen(args, "-split_by", std::array{"group", "scenario"});
             if (!split)
                 return std::unexpected(split.error());
@@ -139,15 +147,27 @@ namespace sta::report
             std::shared_ptr<const PathNames> names;
             TimingPath path;
         };
-        // Paths printed together, worst first: of setup or hold; with -split_by
-        // also of one path group, of one scenario or of both.
+        struct ReportedPulse
+        {
+            const Scenario *scenario;
+            std::shared_ptr<const LiveNames> names;
+            PulseCheck check;
+        };
+        // Checks of one kind printed together, worst first; with -split_by also of
+        // one path group, of one scenario or of both. Either `paths` or `pulses`.
         struct Section
         {
             const Scenario *scenario; // null: all of them
-            int mm;
+            std::size_t kind;
             std::string group; // empty: all of them
             std::vector<Reported> paths;
+            std::vector<ReportedPulse> pulses;
+
+            std::size_t size() const { return paths.size() + pulses.size(); }
         };
+
+        double slack(const Reported &r) { return r.path.slack(); }
+        double slack(const ReportedPulse &r) { return r.check.slack(); }
 
         // Prints paths, in the report's units.
         class Printer
@@ -180,48 +200,43 @@ namespace sta::report
                     print_clock(table, t, "End clock path", end, shared);
                 }
 
-                const std::string rule = table.rule();
-                std::string out = std::format("Path {}\n{}", index, rule);
-                const auto field = [&](const char *name, const std::string &value) { out += std::format("{:<9} {}\n", name, value); };
-                field("Start:", t.name(p.points.front().vertex));
-                field("End:", t.name(c.endpoint));
-                field("Clocks:", t.clock_edge(tag.clock, tag.edge) + " to " + t.clock_edge(c.clock, c.clock_edge));
-                field("Check:", t.check_name(c) + (c.against == graph::none ? "" : " against " + t.name(c.against) + " " + edge_name(c.against_rf)));
-                if (some(c.borrowed()))
-                    field("Borrows:", std::format("{} of at most {} {} from the next path", value(c.borrowed()), value(c.required - c.opens), unit_));
-                field("Slack:", value(p.slack()) + " " + unit_);
-                field("Scenario:", r.scenario);
-                field("Group:", t.group(c.group));
-                const bool hidden = p.slack() < 0 && value(p.slack()).find_first_not_of("0.") == std::string::npos;
-                field("Status:", p.slack() >= 0 ? "pass" : hidden ? "fail, by less than the digits shown" : "fail");
-                out += rule + "\n" + table.text();
-                return out + "Slack\n" + rule + slack_lines(p, t, launch, outside) + rule + "\n";
+                return block(index, table,
+                             {.start = t.name(p.points.front().vertex),
+                              .end = t.name(c.endpoint),
+                              .clocks = t.clock_edge(tag.clock, tag.edge) + " to " + t.clock_edge(c.clock, c.clock_edge),
+                              .check = t.check_name(c) + (c.against == graph::none ? "" : " against " + t.name(c.against) + " " + edge_name(c.against_rf)),
+                              .borrows = some(c.borrowed()) ? std::format("{} of at most {} {} from the next path", value(c.borrowed()), value(c.required - c.opens), unit_) : "",
+                              .slack = p.slack(),
+                              .scenario = r.scenario,
+                              .group = t.group(c.group)},
+                             slack_lines(p, t, launch, outside));
             }
 
-            /// @brief Each section, with its paths numbered through them all.
-            std::string all(std::span<const Section> sections) const
+            // A clock's pulse, period or skew, in the same form: it has no data path.
+            std::string full(const ReportedPulse &r, std::size_t index) const
             {
-                std::string out;
-                std::size_t index = 0;
-                for (const Section &section : sections)
+                const PulseCheck &c = r.check;
+                const LiveNames &t = *r.names;
+                Table table(columns());
+                if (s_.clocks)
                 {
-                    out += print(section, index);
-                    index += section.paths.size();
+                    const search::PulseWays ways = search::pulse_ways(*r.scenario->slacks, c);
+                    const ClockWay start = clock_way(ways.start, ways.start_origin), end = clock_way(ways.end, ways.end_origin);
+                    const std::size_t shared = start.shared(end);
+                    print_clock(table, t, "Start clock path", start, shared);
+                    print_clock(table, t, "End clock path", end, shared);
                 }
-                return out;
-            }
-            /// @brief The first path is number `index`.
-            std::string print(const Section &section, std::size_t index) const
-            {
-                if (s_.list)
-                    return list(section, index);
-                std::string out;
-                for (const Reported &r : section.paths)
-                    out += full(r, index++);
-                return out;
+                return block(index, table,
+                             {.start = t.netlist().pin_name(start_pin(c)),
+                              .end = t.netlist().pin_name(c.pin),
+                              .clocks = t.clock_edge(c.clock, c.start.edge) + " to " + t.clock_edge(c.clock, c.end.edge),
+                              .check = kind_names[kind_of(c)],
+                              .slack = c.slack(),
+                              .scenario = r.scenario->name,
+                              .group = t.group(c.clock)},
+                             slack_lines(c, t));
             }
 
-        private:
             // One line per path; the first is number `index`.
             std::string list(const Section &section, std::size_t index) const
             {
@@ -231,26 +246,87 @@ namespace sta::report
                 columns.push_back({.title = "Start"});
                 columns.push_back({.title = "End"});
                 Table table(columns);
-                std::string title = section.mm == late ? "Setup paths" : "Hold paths";
+                std::string title = kind_names[section.kind] + std::string(section.pulses.empty() ? " paths" : " checks");
+                title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(title[0])));
                 if (s_.by_group)
                     title += " in group " + section.group;
                 if (section.scenario)
                     title += " in scenario " + section.scenario->name;
                 table.section(title);
+                const auto row = [&](const std::string &scenario, double slack, std::string group, std::string start, std::string end)
+                {
+                    std::vector<std::string> cells{std::to_string(index++), value(slack), kind_names[section.kind], std::move(group)};
+                    if (many_)
+                        cells.push_back(scenario);
+                    cells.push_back(std::move(start));
+                    cells.push_back(std::move(end));
+                    table.row(std::move(cells));
+                };
                 for (const Reported &r : section.paths)
                 {
                     const TimingPath &p = r.path;
                     const PathNames &t = *r.names;
-                    std::vector<std::string> cells{std::to_string(index++), value(p.slack()), t.check_name(p.check), t.group(p.check.group)};
-                    if (many_)
-                        cells.push_back(r.scenario);
-                    cells.push_back(t.name(p.points.front().vertex) + " " + edge_name(p.points.front().rf));
-                    cells.push_back(t.name(p.check.endpoint) + " " + edge_name(p.check.rf));
-                    table.row(std::move(cells));
+                    row(r.scenario, p.slack(), t.group(p.check.group), t.name(p.points.front().vertex) + " " + edge_name(p.points.front().rf),
+                        t.name(p.check.endpoint) + " " + edge_name(p.check.rf));
+                }
+                for (const ReportedPulse &r : section.pulses)
+                {
+                    const PulseCheck &c = r.check;
+                    const LiveNames &t = *r.names;
+                    // A period is between edges at the clock's source.
+                    const auto edge = [&](const PulseCheck::End &e) { return " " + std::string(edge_name(e.point < 0 ? e.edge : e.rf)); };
+                    row(r.scenario->name, c.slack(), t.group(c.clock), t.netlist().pin_name(start_pin(c)) + edge(c.start), t.netlist().pin_name(c.pin) + edge(c.end));
                 }
                 return table.text();
             }
 
+            /// @brief The checks of a section; the first is number `index`.
+            std::string print(const Section &section, std::size_t index) const
+            {
+                if (s_.list)
+                    return list(section, index);
+                std::string out;
+                for (const Reported &r : section.paths)
+                    out += full(r, index++);
+                for (const ReportedPulse &r : section.pulses)
+                    out += full(r, index++);
+                return out;
+            }
+
+            /// @brief Each kind's worst, wherever it is in the report; nothing for one kind.
+            std::string summary(std::span<const Section> sections) const
+            {
+                if (std::ranges::all_of(sections, [&](const Section &x) { return x.kind == sections.front().kind; }))
+                    return "";
+                Table table({{.title = "Worst slack", .number = true}, {.title = "Status"}, {.title = "Path", .number = true}, {.title = "Check"}});
+                table.section("Summary");
+                for (std::size_t kind = 0; kind < kind_names.size(); ++kind)
+                {
+                    std::optional<double> worst;
+                    std::size_t index = 0, at = 0;
+                    const auto add = [&](std::size_t of, double slack)
+                    {
+                        if (of == kind && (!worst || slack < *worst))
+                        {
+                            worst = slack;
+                            at = index;
+                        }
+                        ++index;
+                    };
+                    for (const Section &section : sections)
+                    {
+                        for (const Reported &r : section.paths)
+                            add(section.kind, slack(r));
+                        for (const ReportedPulse &r : section.pulses)
+                            add(section.kind, slack(r));
+                    }
+                    if (worst)
+                        table.row({value(*worst), *worst < 0 ? "fail" : "pass", std::to_string(at), kind_names[kind]});
+                }
+                return table.text();
+            }
+
+        private:
             const Settings &s_;
             double time_;
             std::string unit_;
@@ -261,6 +337,34 @@ namespace sta::report
             static bool some(double time) { return std::abs(time) > 1e-24; }
             std::string value(double time) const { return number(time / time_, s_.digits); }
             std::string ideal_latency(double time) const { return ", ideal latency " + value(time); }
+
+            static Index start_pin(const PulseCheck &c) { return c.kind == PulseKind::skew ? c.from : c.pin; }
+
+            // What a check is, before its tables, and the amounts of its slack after them.
+            struct Head
+            {
+                std::string start, end, clocks, check, borrows = {};
+                double slack;
+                std::string scenario, group;
+            };
+            std::string block(std::size_t index, const Table &table, const Head &head, const std::string &amounts) const
+            {
+                const std::string rule = table.rule();
+                std::string out = std::format("Path {}\n{}", index, rule);
+                const auto field = [&](const char *name, const std::string &value) { out += std::format("{:<9} {}\n", name, value); };
+                field("Start:", head.start);
+                field("End:", head.end);
+                field("Clocks:", head.clocks);
+                field("Check:", head.check);
+                if (!head.borrows.empty())
+                    field("Borrows:", head.borrows);
+                field("Slack:", value(head.slack) + " " + unit_);
+                field("Scenario:", head.scenario);
+                field("Group:", head.group);
+                const bool hidden = head.slack < 0 && value(head.slack).find_first_not_of("0.") == std::string::npos;
+                field("Status:", head.slack >= 0 ? "pass" : hidden ? "fail, by less than the digits shown" : "fail");
+                return out + rule + "\n" + table.text() + "Slack\n" + rule + amounts + rule + "\n";
+            }
 
             std::vector<Column> columns() const
             {
@@ -501,6 +605,51 @@ namespace sta::report
                 if (some(c.limited))
                     lines.emplace_back(-c.limited, "borrowing limit of " + value(c.borrow_limit));
                 lines.emplace_back(p.slack(), "slack");
+                return amounts(lines);
+            }
+            std::string slack_lines(const PulseCheck &c, const LiveNames &t) const
+            {
+                const std::string clock = t.clock(c.clock);
+                const bool skew = c.kind == PulseKind::skew;
+                std::string from = "from the library";
+                switch (c.source)
+                {
+                case PulseSource::library:
+                    break;
+                case PulseSource::design:
+                    from = "set on the design";
+                    break;
+                case PulseSource::clock:
+                    from = "set on clock " + clock;
+                    break;
+                case PulseSource::cell:
+                    from = "set on cell " + t.netlist().instances()[c.on].name;
+                    break;
+                case PulseSource::pin:
+                    from = "set on the pin";
+                    break;
+                }
+                std::vector<std::pair<double, std::string>> lines;
+                if (skew)
+                    lines.emplace_back(c.limit, "largest skew, " + from);
+                if (!skew || some(c.ideal))
+                    lines.emplace_back(c.sign() * c.ideal, c.start.edge != c.end.edge                  ? t.clock_edge(c.clock, c.start.edge) + " to " + t.clock_edge(c.clock, c.end.edge)
+                                                           : !some(c.ideal)                            ? "same edge of " + clock
+                                                           : std::abs(c.ideal / t.period(c.clock) - 1) < 1e-6 ? "one period of " + clock
+                                                                                                       : t.clock_edge(c.clock, c.start.edge) + " to the next one");
+                if (c.kind != PulseKind::period)
+                    lines.emplace_back(c.sign() * (c.closes - c.opens), std::format("clock latency: {} at end, {} at start", value(c.closes), value(c.opens)));
+                if (some(c.credit))
+                    lines.emplace_back(c.credit, "credit for the shared clock path");
+                if (some(c.jitter))
+                    lines.emplace_back(-c.jitter, "clock jitter");
+                if (!skew)
+                    lines.emplace_back(-c.limit, std::format("{}{}, {}", c.kind == PulseKind::period ? "" : "minimum ", kind_names[kind_of(c)], from));
+                lines.emplace_back(c.slack(), "slack");
+                return amounts(lines);
+            }
+            std::string amounts(const std::vector<std::pair<double, std::string>> &lines) const
+            {
                 std::size_t width = 8;
                 for (const auto &[amount, name] : lines)
                     width = std::max(width, value(amount).size() + 2);
@@ -543,8 +692,10 @@ namespace sta::report
             if (!s)
                 return std::unexpected(s.error());
 
-            // Setup first, else in the order given.
-            std::vector<Section> sections{{nullptr, late, {}, {}}, {nullptr, early, {}, {}}};
+            // Kind by kind, else in the order given.
+            std::vector<Section> sections;
+            for (std::size_t kind = 0; kind < path_kinds; ++kind)
+                sections.push_back({.scenario = nullptr, .kind = kind});
             std::vector<std::string> scenarios, designs;
             std::vector<le::StaSnapshotId> snapshots;
             const auto add = [](auto &all, const auto &x)
@@ -559,7 +710,7 @@ namespace sta::report
                 results::StoredPath stored = results::from_objects(root, id);
                 Reported r{scenario ? scenario->name : "(deleted)", std::move(stored.names), std::move(stored.path)};
                 add(scenarios, r.scenario);
-                sections[r.path.check.mm == late ? 0 : 1].paths.push_back(std::move(r));
+                sections[r.names->kind(r.path.check)].paths.push_back(std::move(r));
             }
             std::erase_if(sections, [](const Section &x) { return x.paths.empty(); });
             std::string made;
@@ -579,11 +730,18 @@ namespace sta::report
                     shown[i + 1] = std::format("{} path{}", ids.size(), ids.size() == 1 ? "" : "s");
             std::string out = header("sta_paths", shown, joined(designs), scenarios,
                                      std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date) +
-                              made + "\n";
+                              made + "Pulse width, period and skew checks aren't stored: \"sta_paths -check {pulse_width period skew}\" reports them.\n\n";
             if (sections.empty())
                 return out + "No path found.\n";
             const Printer printer(*s, time, units.name(Quantity::time), units.scale(Quantity::capacitance), 1, scenarios.size() > 1);
-            return out + printer.all(sections);
+            out += printer.summary(sections);
+            std::size_t index = 0;
+            for (const Section &section : sections)
+            {
+                out += printer.print(section, index);
+                index += section.size();
+            }
+            return out;
         }
     }
 
@@ -639,11 +797,20 @@ namespace sta::report
         // The worst of each scenario and group, then the worst of those in each
         // list the report has: the limits count per list.
         std::vector<Section> sections;
+        const auto section_of = [&](const Scenario &scenario, std::size_t kind, int group) -> Section &
+        {
+            const Scenario *own = s->by_scenario ? &scenario : nullptr;
+            const std::string name = s->by_group ? scenario.slacks->group_name(group) : std::string();
+            const auto at = std::ranges::find_if(sections, [&](const Section &x) { return x.scenario == own && x.kind == kind && x.group == name; });
+            return at != sections.end() ? *at : sections.emplace_back(own, kind, name);
+        };
+        std::vector<std::uint8_t> unchecked;
         for (const Scenario &scenario : scenarios)
         {
             const search::Slacks &slacks = *scenario.slacks;
             search::PathQuery q{.setup = s->setup && scenario.setup,
                                 .hold = s->hold && scenario.hold,
+                                .by_class = true,
                                 .max_paths = s->count,
                                 .nworst = s->per_endpoint,
                                 .unique_pins = s->distinct_routes,
@@ -654,18 +821,32 @@ namespace sta::report
             const auto names_here = std::make_shared<const LiveNames>(slacks);
             for (TimingPath &p : search::find_paths(slacks, q, &engine.executor(), &engine.messages()))
             {
-                const std::string group = s->by_group ? slacks.group_name(p.check.group) : std::string();
-                const Scenario *own = s->by_scenario ? &scenario : nullptr;
-                auto at = std::ranges::find_if(sections, [&](const Section &x) { return x.scenario == own && x.mm == p.check.mm && x.group == group; });
-                if (at == sections.end())
-                    at = sections.insert(at, {own, p.check.mm, group, {}});
-                at->paths.push_back({scenario.name, names_here, std::move(p)});
+                Section &section = section_of(scenario, names_here->kind(p.check), p.check.group);
+                section.paths.push_back({scenario.name, names_here, std::move(p)});
+            }
+            if (!s->pulses)
+                continue;
+            const search::PulseChecks checks = search::check_pulses(root, slacks, s->pulses, !s->below || *s->below > 0, &engine.executor(), &engine.messages());
+            unchecked.resize(checks.unchecked.size(), 0);
+            for (std::size_t pin = 0; pin < unchecked.size(); ++pin)
+                unchecked[pin] |= checks.unchecked[pin];
+            const graph::TimingGraph &graph = slacks.arrivals().graph();
+            for (const PulseCheck &c : checks.checks)
+            {
+                if ((s->below && !(c.slack() < *s->below)) || (s->above && !(c.slack() > *s->above)) ||
+                    (!q.groups.empty() && std::ranges::find(q.groups, c.clock) == q.groups.end()))
+                    continue;
+                const auto reaches = [&](int edge, int rf) { return q.to->has(graph.vertex(c.pin, false), rf) || q.to->has(graph.vertex(c.pin, true), rf) || q.to->has_clock(c.clock, edge); };
+                // A period is between edges of either kind.
+                if (q.to && !reaches(c.end.edge, c.end.rf) && !(c.kind == PulseKind::period && reaches(1 - c.end.edge, 1 - c.end.rf)))
+                    continue;
+                section_of(scenario, kind_of(c), c.clock).pulses.push_back({&scenario, names_here, c});
             }
         }
-        // Scenario by scenario if asked; setup first; groups in the order they came up.
+        // Scenario by scenario if asked; kind by kind; groups in the order they came up.
         std::ranges::stable_sort(sections, [](const Section &a, const Section &b)
-                                 { return a.scenario == b.scenario ? a.mm > b.mm : std::less<>()(a.scenario, b.scenario); });
-        const auto worse = [](const Reported &a, const Reported &b) { return a.path.slack() < b.path.slack(); };
+                                 { return a.scenario == b.scenario ? a.kind < b.kind : std::less<>()(a.scenario, b.scenario); });
+        const auto worse = [](const auto &a, const auto &b) { return slack(a) < slack(b); };
         for (Section &section : sections)
         {
             std::ranges::stable_sort(section.paths, worse);
@@ -685,15 +866,34 @@ namespace sta::report
                 kept.push_back(std::move(r));
             }
             section.paths = std::move(kept);
+
+            std::ranges::stable_sort(section.pulses, worse);
+            std::map<Index, std::size_t> per_pin;
+            std::vector<ReportedPulse> worst;
+            for (const ReportedPulse &r : section.pulses)
+            {
+                if (worst.size() == s->count)
+                    break;
+                if (std::size_t &n = per_pin[r.check.pin]; n < s->per_endpoint)
+                {
+                    ++n;
+                    worst.push_back(r);
+                }
+            }
+            section.pulses = std::move(worst);
         }
         util::UserUnits units;
         units.set_scale(Quantity::time, time);
         units.set_scale(Quantity::capacitance, capacitance);
         std::string out = header("sta_paths", args, (*netlist)->top_name(), names,
                                  std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date) + "\n";
+        // The whole design's, so not where only some of it is asked for.
+        const auto skipped = !parsed->all_of({"-in_group", "-to", "-rise_to", "-fall_to"}).empty() ? 0 : std::ranges::count(unchecked, std::uint8_t{1});
+        const std::string not_checked = skipped ? std::format("Not checked: {} clock pin{} whose pulse, period or skew isn't known (sta_clock_pulses).\n\n", skipped, skipped == 1 ? "" : "s") : "";
         if (sections.empty())
-            return out + "No path found.\n";
+            return out + not_checked + "No path found.\n";
         const Printer printer(*s, time, units.name(Quantity::time), capacitance, (options.transition_upper_pct - options.transition_lower_pct) / 100, scenarios.size() > 1);
+        out += printer.summary(sections) + not_checked;
         // A scenario with nothing to show says so in its place.
         auto next = scenarios.begin();
         const auto empty_until = [&](const Scenario *scenario)
@@ -708,7 +908,7 @@ namespace sta::report
         {
             empty_until(section.scenario);
             out += printer.print(section, index);
-            index += section.paths.size();
+            index += section.size();
         }
         empty_until(nullptr);
         return out;

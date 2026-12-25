@@ -458,7 +458,7 @@ register_command_help sta_update_timing \
         {-check {type str required 0 description {setup, hold or both (default: the option path_delay_type)}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-count {type int required 0 description {The most paths of each scenario, check and path group (default: the option path_max_paths)}}}
+        {-count {type int required 0 description {The most paths of each scenario, kind of check and path group (default: the option path_max_paths)}}}
         {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option path_nworst)}}}
         {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_below {type double required 0 description {Only slack below this}}}
@@ -518,8 +518,8 @@ proc sta_paths {args} {
     return
 }
 register_command_help sta_paths \
-    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-scenarios list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-split_by list\] \[-with_clocks\] \[-with_master_clocks\] \[-split_nets\] \[-columns list\] \[-list\] \[-digits n\] \[-stored list\] \[-file value\] \[-append\]" \
-    "Prints the worst timing paths of the active scenarios, worst first, after bringing timing up to date: by default the one worst setup path over all scenarios and path groups. Times and loads are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
+    "sta_paths \[-help\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check list\] \[-in_group list\] \[-scenarios list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-slack_above time\] \[-split_by list\] \[-with_clocks\] \[-with_master_clocks\] \[-split_nets\] \[-columns list\] \[-list\] \[-digits n\] \[-stored list\] \[-file value\] \[-append\]" \
+    "Prints the worst timing paths and clock checks of the active scenarios, after bringing timing up to date: by default the worst of every kind of check (setup, hold, recovery, removal, clock gating, data against data, no-change, pulse width, period and skew) over all scenarios and path groups. Times and loads are in the units of set_units, else of set_user_units. Docs: COMMANDS.md." \
     {
         {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
         {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
@@ -530,7 +530,7 @@ register_command_help sta_paths \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {setup (the default), hold or both}}}
+        {-check {type str required 0 description {Any of setup, hold, pulse_width, period and skew; both is setup and hold. Default: all}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most paths, or with -split_by the most in each part (default: -per_endpoint)}}}

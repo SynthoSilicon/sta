@@ -254,7 +254,7 @@ reference to it empty; the names stay.
 | `timing_version` | int | Which state of the design and its constraints it is of; it grows with every change |
 | `scenarios` | list of StaScenario | The scenarios timed |
 | `check` | `StaPathCheck` (SETUP, HOLD, BOTH) | The checks whose paths it has |
-| `count`, `per_endpoint` | int | The most paths for each scenario, check and path group, and of those to one endpoint; 0 without paths |
+| `count`, `per_endpoint` | int | The most paths for each scenario, kind of check and path group, and of those to one endpoint; 0 without paths |
 | `groups` | list of string | `-in_group`; empty for all path groups |
 | `slack_below` | time, optional | `-slack_below` |
 | `distinct_routes` | bool | `-distinct_routes` |
@@ -279,7 +279,7 @@ One for each scenario, check and path group that has endpoints: `get_sta_summari
 
 ### StaPath
 
-`get_sta_paths`: by scenario, setup before hold, by path group, the worst first.
+`get_sta_paths`: by scenario, setup before hold, by kind of check, by path group, the worst first.
 Times are after the launching edge unless the table says otherwise.
 
 | Field | Type | |

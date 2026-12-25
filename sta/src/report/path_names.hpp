@@ -3,15 +3,26 @@
 // and its libraries have them, or as a snapshot stored them.
 
 #include "search/paths.hpp"
+#include "search/pulses.hpp"
 #include "search/slacks.hpp"
 
-#include <memory>
+#include <array>
+#include <cstddef>
 #include <string>
 
 namespace sta::report
 {
     inline const char *edge_name(int rf) { return rf == delaycalc::rise ? "rise" : "fall"; }
     inline const char *check_side(int mm) { return mm == delaycalc::late ? "setup" : "hold"; }
+
+    /// @brief The kinds of check, in a report's order: a path's CheckClass by its side,
+    /// then the clocks' own checks by PulseKind. Each has its own list, so that none
+    /// is hidden behind another's worse slack.
+    inline constexpr std::size_t path_kinds = 2 * search::check_classes;
+    inline constexpr std::array<const char *, path_kinds + search::pulse_kinds> kind_names{
+        "setup", "recovery", "clock gating setup", "data setup", "no-change setup", "hold", "removal", "clock gating hold", "data hold", "no-change hold",
+        "high pulse width", "low pulse width", "minimum period", "largest skew"};
+    inline std::size_t kind_of(const search::PulseCheck &c) { return path_kinds + static_cast<std::size_t>(c.kind); }
 
     /// @brief Of the vertices, clocks and groups in a search::TimingPath.
     class PathNames
@@ -33,14 +44,15 @@ namespace sta::report
         virtual std::string clock(int c) const = 0;
         virtual double period(int c) const = 0;
         virtual std::string group(int g) const = 0;
-        /// @brief Whether a setup or hold check is a clock gate's.
-        virtual bool gates_clock(const search::Check &check) const = 0;
+        virtual search::CheckClass check_class(const search::Check &check) const = 0;
 
         /// @brief The arc between two pins of a cell: "u1/A -> Z".
         std::string arc(graph::VertexId from, graph::VertexId to) const { return name(from) + " -> " + pin(to); }
         /// @brief "clk rise".
         std::string clock_edge(int c, int edge) const { return c < 0 ? "none" : clock(c) + " " + edge_name(edge); }
-        std::string check_name(const search::Check &c) const;
+        /// @brief A path's check, in kind_names.
+        std::size_t kind(const search::Check &c) const { return (c.mm == delaycalc::late ? 0 : search::check_classes) + static_cast<std::size_t>(check_class(c)); }
+        std::string check_name(const search::Check &c) const { return kind_names[kind(c)]; }
     };
 
     /// @brief Those of a scenario's timing, to use only while it is there.
@@ -57,7 +69,7 @@ namespace sta::report
         std::string clock(int c) const override;
         double period(int c) const override;
         std::string group(int g) const override { return slacks_.group_name(g); }
-        bool gates_clock(const search::Check &check) const override;
+        search::CheckClass check_class(const search::Check &check) const override { return search::check_class(graph_, check); }
 
         /// @brief Its place in netlist().pins().
         netlist::Index pin_index(graph::VertexId v) const { return graph_.vertices()[v].pin; }

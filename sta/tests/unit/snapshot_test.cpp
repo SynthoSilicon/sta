@@ -578,6 +578,53 @@ TEST(Snapshot, StoredPathsAreChosenAlready)
     EXPECT_FALSE(f.report({"-stored", stored}).contains("sta_path:"));
 }
 
+// Each kind of check is stored, whatever the others' slacks are, and what isn't
+// stored is said.
+TEST(Snapshot, EveryKindOfPath)
+{
+    Snapshots f("gates", gates);
+    f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_data_check -from [get_pins v/A] -to [get_pins u/A] -setup 0.04",
+           "set_data_check -from [get_pins v/A] -to [get_pins u/A] -hold 0.03", "set_min_pulse_width 0.1", "set_input_delay 0.1 -clock clk [concat [get_ports d] [get_ports e]]"});
+    using T = le::StaCheckKind;
+    std::vector<T> types;
+    const le::StaSnapshotId id = f.update({"-check", "both", "-count", "1"});
+    for (const le::StaPathData &p : f.paths(id))
+        types.push_back(p.check_kind);
+    std::ranges::sort(types);
+    std::vector<T> expected{T::SETUP, T::HOLD, T::CLOCK_GATING_SETUP, T::CLOCK_GATING_HOLD, T::DATA_SETUP, T::DATA_HOLD};
+    std::ranges::sort(expected);
+    EXPECT_EQ(types, expected);
+
+    // In one list per kind, in the report's order whatever the order given, with the summary.
+    std::vector<std::string> tokens = *sta::util::split_tcl_list(f.tokens(id));
+    std::ranges::reverse(tokens);
+    const std::string stored = sta::util::join_tcl_list(tokens), text = f.report({"-stored", stored});
+    EXPECT_EQ(f.body({"-stored", stored}), f.body({"-check", "both"}));
+    EXPECT_TRUE(f.body({"-stored", stored}).starts_with("Summary\n")) << text;
+    EXPECT_FALSE(f.report({"-stored", tokens.front()}).contains("Summary"));
+    EXPECT_TRUE(f.body({"-stored", stored, "-list"}).contains("Clock gating setup paths\n"));
+    const std::string missing = "Pulse width, period and skew checks aren't stored: \"sta_paths -check {pulse_width period skew}\" reports them.\n";
+    EXPECT_TRUE(text.contains(missing)) << text;
+    EXPECT_TRUE(f.report({"-stored", ""}).contains(missing));
+    EXPECT_FALSE(f.report({}).contains("aren't stored"));
+    EXPECT_TRUE(f.report({"-check", "pulse_width period skew"}).contains("high pulse width"));
+    // Two of a kind out of order: the summary has the worse.
+    const std::string two = f.tokens(f.update({"-check", "both", "-count", "2", "-per_endpoint", "2"}));
+    std::vector<std::string> worst_last = *sta::util::split_tcl_list(two);
+    std::ranges::reverse(worst_last);
+    const std::string there = f.body({"-stored", two}), back = f.body({"-stored", sta::util::join_tcl_list(worst_last)});
+    const auto slacks = [](const std::string &body)
+    {
+        std::vector<std::string> out;
+        const std::string summary = body.substr(0, body.find("\nPath 0"));
+        for (std::size_t at = 0; (at = summary.find('\n', at)) != std::string::npos; ++at)
+            out.push_back(summary.substr(at + 1, summary.find(' ', at + 1) - at - 1));
+        return out;
+    };
+    EXPECT_EQ(slacks(there), slacks(back));
+    EXPECT_NE(there.substr(0, there.find("\nPath 0")), back.substr(0, back.find("\nPath 0")));
+}
+
 // Slews are what a report shows, whatever the thresholds are later.
 TEST(Snapshot, SlewsKeepTheirThresholds)
 {

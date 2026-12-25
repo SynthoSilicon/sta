@@ -78,6 +78,33 @@ namespace sta::results
             return CheckKind::output;
         }
 
+        search::CheckClass check_class(le::StaCheckKind type)
+        {
+            using C = search::CheckClass;
+            using T = le::StaCheckKind;
+            switch (type)
+            {
+            case T::CLOCK_GATING_SETUP:
+            case T::CLOCK_GATING_HOLD:
+                return C::clock_gating;
+            case T::RECOVERY:
+            case T::REMOVAL:
+                return C::async;
+            case T::DATA_SETUP:
+            case T::DATA_HOLD:
+                return C::data_to_data;
+            case T::NOCHANGE_SETUP:
+            case T::NOCHANGE_HOLD:
+                return C::nochange;
+            case T::SETUP:
+            case T::HOLD:
+            case T::OUTPUT_SETUP:
+            case T::OUTPUT_HOLD:
+                break;
+            }
+            return C::data;
+        }
+
         le::StaPathStart start_type(Fanin::Kind kind)
         {
             switch (kind)
@@ -185,7 +212,7 @@ namespace sta::results
             std::vector<Vertex> vertices;
             std::vector<Clock> clocks;
             std::string path_group;
-            bool gate = false;
+            search::CheckClass kind = search::CheckClass::data;
 
             std::string name(VertexId v) const override { return vertices[v].name; }
             std::string pin(VertexId v) const override
@@ -200,7 +227,7 @@ namespace sta::results
             std::string clock(int c) const override { return clocks[static_cast<std::size_t>(c)].name; }
             double period(int c) const override { return clocks[static_cast<std::size_t>(c)].period; }
             std::string group(int) const override { return path_group; }
-            bool gates_clock(const Check &) const override { return gate; }
+            search::CheckClass check_class(const Check &) const override { return kind; }
 
             // What the edges of its points are.
             static constexpr graph::EdgeId net_edge = 0, cell_edge = 1;
@@ -270,7 +297,7 @@ namespace sta::results
                         .capture_clock = w.points(path.capture_clock),
                         .launch_master = w.points(path.launch_origin.master),
                         .capture_master = w.points(path.capture_origin.master)};
-        const bool gate = (c.kind == CheckKind::setup || c.kind == CheckKind::hold) && names.gates_clock(c);
+        const bool gate = names.check_class(c) == search::CheckClass::clock_gating;
         const bool input = path.start == Fanin::Kind::start;
         out.path = {.group = names.group(c.group),
                     .check = c.mm == delaycalc::late ? le::StaPathCheck::SETUP : le::StaPathCheck::HOLD,
@@ -327,7 +354,7 @@ namespace sta::results
         constexpr double none = std::numeric_limits<double>::quiet_NaN();
         auto names = std::make_shared<StoredNames>();
         names->path_group = d.group;
-        names->gate = d.check_kind == le::StaCheckKind::CLOCK_GATING_SETUP || d.check_kind == le::StaCheckKind::CLOCK_GATING_HOLD;
+        names->kind = check_class(d.check_kind);
         Reader r(root, *names);
         StoredPath out;
         TimingPath &p = out.path;

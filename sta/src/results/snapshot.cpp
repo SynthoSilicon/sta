@@ -200,6 +200,7 @@ namespace sta::results
                         return std::unexpected(made.error());
                 search::PathQuery q{.setup = check->setup && data.setup,
                                     .hold = check->hold && data.hold,
+                                    .by_class = true,
                                     .max_paths = *count,
                                     .nworst = *per_endpoint,
                                     .unique_pins = out.snapshot.distinct_routes,

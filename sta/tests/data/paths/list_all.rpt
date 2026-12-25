@@ -1,4 +1,4 @@
-sta_paths -list -count 4 -per_endpoint 2
+sta_paths -check setup -list -count 4 -per_endpoint 2
 Design multiclock, scenario default, times in ns, loads in pF
 sta 0.1.0, 2026-01-02 03:04:05
 

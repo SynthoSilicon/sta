@@ -1,9 +1,11 @@
 #include "report/path_selection.hpp"
 
 #include "report/common.hpp"
+#include "search/pulses.hpp"
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <format>
 #include <string_view>
@@ -180,9 +182,8 @@ namespace sta::report
             spec.flags.push_back({.name = flag, .type = T::objects});
         for (const char *flag : {"-through", "-rise_through", "-fall_through"})
             spec.flags.push_back({.name = flag, .type = T::objects, .repeatable = true});
-        for (const char *flag : {"-in_group", "-scenarios"})
+        for (const char *flag : {"-in_group", "-scenarios", "-check"})
             spec.flags.push_back({.name = flag, .type = T::list});
-        spec.flags.push_back({.name = "-check", .type = T::string});
         for (const char *flag : {"-count", "-per_endpoint"})
             spec.flags.push_back({.name = flag, .type = T::integer});
         // In the report's units, which depend on -scenarios.
@@ -192,14 +193,25 @@ namespace sta::report
         spec.exclusive.push_back({"-to", "-rise_to", "-fall_to"});
     }
 
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback)
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool pulses)
     {
+        using search::PulseKind;
         if (!args.has("-check"))
             return fallback;
-        const std::string check = args.text("-check");
-        if (check != "setup" && check != "hold" && check != "both")
-            return fail("STA-RPT-001", std::format("-check {}: expected one of setup, hold, both", check));
-        return Checks{.setup = check != "hold", .hold = check != "setup"};
+        if (!pulses)
+        {
+            const auto on = chosen(args, "-check", std::array{"setup", "hold", "both"});
+            if (!on)
+                return std::unexpected(on.error());
+            return Checks{.setup = (*on)[0] || (*on)[2], .hold = (*on)[1] || (*on)[2]};
+        }
+        const auto on = chosen(args, "-check", std::array{"setup", "hold", "both", "pulse_width", "period", "skew"});
+        if (!on)
+            return std::unexpected(on.error());
+        return Checks{.setup = (*on)[0] || (*on)[2],
+                      .hold = (*on)[1] || (*on)[2],
+                      .pulses = static_cast<std::uint8_t>(((*on)[3] ? search::pulse_bit(PulseKind::high) | search::pulse_bit(PulseKind::low) : 0) |
+                                                          ((*on)[4] ? search::pulse_bit(PulseKind::period) : 0) | ((*on)[5] ? search::pulse_bit(PulseKind::skew) : 0))};
     }
 
     Result<PathSelection> PathSelection::of(const le::ext::ReadView &view, const FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios,
