@@ -42,6 +42,13 @@ namespace sta::incremental
     /// the logical netlist or Placements. (Its options are compared instead.)
     bool is_netlist_class(le::ChangeKlass klass);
 
+    /// @brief What sta_update_timing stores: no input of timing.
+    inline constexpr le::ChangeKlass result_classes[] = {le::ChangeKlass::StaSnapshot, le::ChangeKlass::StaSummary, le::ChangeKlass::StaPath,
+                                                          le::ChangeKlass::StaPathStep};
+    bool is_result_class(le::ChangeKlass klass);
+    /// @brief Whether timing depends on objects of this class.
+    bool is_input_class(le::ChangeKlass klass);
+
     /// @brief Collects database changes between updates. Thread-safe: the
     /// listener runs on whichever thread made the change.
     class ChangeTracker

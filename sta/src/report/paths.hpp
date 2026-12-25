@@ -15,5 +15,9 @@ namespace sta::report
     /// COMMANDS.md lists them), but -file and -append, which the caller
     /// handles. Brings timing up to date first; makes no object, so there has to be an active
     /// scenario. `date` goes into the first lines.
+    /// With -stored it prints a snapshot's paths as they are stored, and neither brings
+    /// anything up to date nor needs a scenario.
     Result<std::string> report_paths(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date);
+    /// @brief Whether the arguments are right and have -stored.
+    bool stored_paths_asked(std::span<const std::string> args);
 }

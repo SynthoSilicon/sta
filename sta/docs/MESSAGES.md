@@ -193,6 +193,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-028` | warning | Data going round a loop of open latches still got later after `latch_max_iterations` passes. At the latches named it counts as coming when they close, so their paths may be worse than they really are, never better. | Usually the loop is too slow: look at the setup violations in it. Else raise `latch_max_iterations`. |
 | `STA-SRC-029` | warning | `set_max_time_borrow` names a cell that isn't a latch, or a pin that isn't a latch's data or enable pin. That object is ignored. A latch that a constant holds open doesn't borrow either. | Name the latch, one of those pins, or its clock. |
 | `STA-SRC-030` | warning | `set_clock_gating_check` names a cell that isn't a plain cell where data gates a clock, or a pin that isn't such a cell's enable or clock pin. That object is ignored. Integrated clock-gating cells have their library's checks. | Name the gate, one of those pins, or its clock. |
+| `STA-SRC-031` | error | The design changed while `sta_update_timing` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
 
 ## RPT: Reports
 

@@ -82,7 +82,7 @@ an issue in §9.
 | R12 | Incremental updates when objects or SDC change | §5.12 | STA-090…092, STA-036 | |
 | R13 | SPICE correlation as a user-run feature (per-path decks measuring delay, setup, hold, recovery, removal, …) | §5.16 | STA-080…085, STA-124 | RES-07, RES-08, RES-09 |
 | R14 | LE features where needed | §6 | LE-1 … LE-10 | |
-| R15 | (Follow-up request) As many STA objects as possible in the database, so users script them with LE's generic commands (`get_properties $path .points`, `-filter`, `report_properties`) | §3.5 | LE-4 … LE-10, STA-006, and each issue that adds a class | |
+| R15 | (Follow-up request) As many STA objects as possible in the database, so users script them with LE's generic commands (`get_properties $path .steps`, `-filter`, `report_properties`) | §3.5 | LE-4 … LE-10, STA-006, and each issue that adds a class | |
 
 "Incremental delay" is covered both ways it is used in STA: the cell and wire delay
 of each row of a path report (§5.13.2), and **annotated
@@ -150,7 +150,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
     patterns, `-of`, `-filter`), `report_properties`, a Properties panel entry, and
     `get_properties`, which follows chained paths (`.wires.layer`) and returns tokens for
     references and child lists. So a path's child list `points` reads as
-    `get_properties $path .points`.
+    `get_properties $path .steps`.
 14. **Hierarchical tokens name occurrences** (LE-4). A module instantiated twice has
     one Schematic, but a token keeps the path it was reached by
     (`get_instances u_mid2/u_leaf` returns `instance:u_mid2/u_leaf`, and
@@ -197,7 +197,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
           RcCorner, NetParasitics (LE-9; written by the extraction extension or LE-14's SPEF)  |
    input: LibertyLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
           StaPowerIntent..., annotations, OCV tables, StaAnalysis (options)            |
-   result: StaSnapshot -> StaSummary, StaTimingPath -> StaTimingPoint, StaViolation,  |
+   result: StaSnapshot -> StaSummary, StaPath -> StaPathStep, StaViolation,            |
           StaNoiseResult, StaDelayCalculation; StaCorrelationRun, StaMessage           |
    |  mutation listener (what changed)                    ^ results (batch create)    |
    v                                                       | computed properties (LE-5)|
@@ -327,7 +327,7 @@ its results (STA-123's objects, with STA-069's snapshots) when `glitches` is set
 Everything a user may want to find, inspect, filter, edit or script is an object of a
 class in `schema_ext.py`, so Layout Engine's generic commands work on it:
 `get_sta_<type>s` (patterns, `-of`, `-filter`), `get_properties` (with chained paths
-such as `.points.pin.name`), `report_properties`, `update_sta_<type>`,
+such as `.steps.pin.name`), `report_properties`, `update_sta_<type>`,
 `delete_sta_<type>`, the Properties panel and selection. Two things stay outside the
 database:
 
@@ -392,7 +392,7 @@ Rules:
   `sequence` (a per-mode counter), so `sta_write_sdc` writes commands back in their
   original order and "the later command wins" rules hold.
 - Tokens are LE's: `sta_clock:func/CLK` (parent-scoped names, LE-8; `sta_clock:CLK`
-  inside the current mode), `liberty_cell:slow/NAND2_X1`, `sta_timing_path:42`
+  inside the current mode), `liberty_cell:slow/NAND2_X1`, `sta_path:42`
   (numeric for unnamed results).
 - Class names are chosen so that no generated command reads like an STA command
   (§4.9): `StaDerate`, not `StaTimingDerate` (whose `update_sta_timing_derate` would
@@ -463,22 +463,22 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaSnapshot` | root | `command` (the `sta_update_timing` line that made it), `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `from`/`through`/`to`, `slack_below`, `pba`), `keep` (exempt from retention); child lists `summaries`, `paths`, `violations`, `noise_results`. Computed: `stale` |
-| `StaSummary` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `wns`, `tns`, `violating_endpoints`, `endpoints` (one per scenario, path group and delay type) |
-| `StaTimingPath` | StaSnapshot | `scenario`, `path_group`, `delay_type`, `check_type` (setup, hold, recovery, removal, clock-gating, data check, max/min delay, output, unconstrained), `startpoint`, `endpoint` (occurrence pin or port), `launch_clock`, `capture_clock`, edges and edge times, `arrival`, `required`, `slack`, `crpr`, `uncertainty`, `check_value`, `borrowed`, `exception` (StaException), `mean`, `sigma`, `pba`; child lists `points`, `launch_clock_points`, `capture_clock_points`. Computed: `stale` |
-| `StaTimingPoint` | StaTimingPath (owner: one of its three lists; if owner fields can't give one class three lists from the same parent, one `points` list with a `section` field) | `pin` or `port` (occurrence), `net` (occurrence, on net points), `lib_arc` (LibertyArc, on cell points), `rf`, `arrival`, `incr`, `slew`, `capacitance`, `fanout`, `derate`, `delta`, `mean`, `sigma`, `annotated`, `rc_source` (as `.sta_rc_source`: `parasitics:<source>` or `none`); child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
-| `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaTimingPath, when made) |
+| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_update_timing` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); child lists `summaries`, `paths`, later `violations`, `noise_results`. Computed: `stale` |
+| `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaPathCheck`), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
+| `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `mean`, `sigma`, `pba` (STA-110 on). Computed: `stale` |
+| `StaPathStep` | StaPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`. Later `mean`, `sigma`, `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
+| `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
 | `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
-| `StaDelayCalculation` | StaTimingPoint | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
+| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
 | `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_update_timing` brings timing up to date and writes one
 `StaSnapshot` holding the results it was asked for (§5.8.10). By default only the newest
-snapshot is kept (`result_retention 1`), so `get_sta_timing_paths` returns the paths of
+snapshot is kept (`result_retention 1`), so `get_sta_paths` returns the paths of
 the last update. A larger `result_retention`, or `update_sta_snapshot $s -keep true`,
-keeps earlier snapshots for comparison (`get_sta_timing_paths -of $s`), and
+keeps earlier snapshots for comparison (`get_sta_paths -of $s`), and
 `delete_sta_snapshot` frees them. Commands that need current timing (reports, computed
 properties) bring the engine up to date themselves but never write objects (they may run
 inside a read view, where writing is impossible). After such an update the newest
@@ -496,22 +496,22 @@ prefix); names on STA's own classes don't.
 | Pin and Port occurrences | `sta_{max,min}_{rise,fall}_arrival`, `…_required`, `…_slack`, `…_slew`; `sta_max_slack`, `sta_min_slack`; `sta_{max,min}_{rise,fall}_delta` (SI); `sta_clocks`; `sta_case_value`; `sta_is_startpoint`, `sta_is_endpoint`; `liberty_pin`; `sta_capacitance`; `sta_noise_slack`; `sta_supply`, `sta_supply_voltage`, `sta_power_domain` |
 | Instance occurrences | `liberty_cell`; `sta_max_slack`, `sta_min_slack`; `sta_power_domain`; `sta_aocv_depth` |
 | Net occurrences | `sta_total_capacitance`, `sta_wire_capacitance`, `sta_pin_capacitance`, `sta_coupling_capacitance`, `sta_fanout`, `sta_drivers`, `sta_loads`, `sta_rc_source`, `sta_max_slack`, `sta_aggressors` |
-| STA classes | `StaScenario`: `wns`, `tns`, `violations` and their `_hold` versions, `drv_violations`, `noise_violations`; `StaClock`: `max_latency`, `min_latency`, `skew`, `sinks`; `StaSnapshot`/`StaTimingPath`: `stale`; `StaAnalysis`: `timing_version`, `linked`, `up_to_date` |
+| STA classes | `StaScenario`: `worst_slack`, `total_negative_slack`, `violations` and their `_hold` versions, `drv_violations`, `noise_violations`; `StaClock`: `max_latency`, `min_latency`, `skew`, `sinks`; `StaSnapshot`/`StaPath`: `stale`; `StaAnalysis`: `timing_version`, `linked`, `up_to_date` |
 
 #### 3.5.4 What users can write
 
 ```tcl
 sta_update_timing -check setup -count 10             ;# compute, then write a snapshot
-foreach path [get_sta_timing_paths] {
-    puts "[get_properties $path .endpoint] slack [get_properties $path .slack]"
-    foreach point [get_properties $path .points] {
-        lassign [get_properties $point {.pin .rf .incr .arrival}] pin rf incr arrival
-        puts [format "  %-40s %s %8.3f %8.3f" $pin $rf $incr $arrival]
+foreach path [get_sta_paths] {
+    puts "[get_properties $path .end] slack [get_properties $path .slack]"
+    foreach step [get_properties $path .steps] {
+        lassign [get_properties $step {.pin .rf .delay .arrival}] pin rf delay arrival
+        puts [format "  %-40s %s %8.3f %8.3f" $pin $rf $delay $arrival]
     }
 }
-get_sta_timing_paths -filter {.slack < 0}
-get_properties [get_sta_summaries -filter {.wns < 0}] {.scenario .path_group .wns .tns}
-sta_paths -stored [get_sta_timing_paths -filter {.check_type == hold}]
+get_sta_paths -filter {.slack < 0}
+get_properties [get_sta_summaries -filter {.worst_slack < 0}] {.scenario .group .worst_slack .total_negative_slack}
+sta_paths -stored [get_sta_paths -filter {.check == HOLD}]
 get_pins -of [get_instances **] -filter {.sta_max_slack < -0.1}
 get_properties [get_liberty_cells slow/NAND2_X1] .pins.capacitance
 update_sta_clock [get_sta_clocks CLK] -period 1.2    ;# then: undo
@@ -741,7 +741,7 @@ Measured so far (Release build, x86_64 under WSL2):
 - **Object tokens.** STA returns and accepts LE's tokens: occurrence tokens for the
   netlist (`instance:u1/u2`, `pin:u1/u2/A`, `port:clk`, `net:u1/n3`; LE-4) and the
   generated tokens of STA's classes (`sta_clock:func/CLK`, `liberty_cell:slow/INV_X1`,
-  `liberty_pin:slow/INV_X1/A`, `sta_scenario:func_ss`, `sta_timing_path:42`; §3.5).
+  `liberty_pin:slow/INV_X1/A`, `sta_scenario:func_ss`, `sta_path:42`; §3.5).
   Plain names and patterns are accepted where SDC accepts them.
 - **STA command names never echo a generated one.** LE generates `get_sta_<type>s`,
   `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>` and
@@ -2219,17 +2219,25 @@ reconvergence pessimism"):
       ?-pba none|path|exhaustive? ?-delay_calculation? ?-max_violations n? ?-keep?
   ```
 
-  The snapshot holds: a `StaSummary` per active scenario, path group and delay type;
-  per scenario, path group and delay type, the worst `-count` paths with at most
-  `-per_endpoint` per endpoint, filtered by the other options, as `StaTimingPath` and
-  `StaTimingPoint` objects in report order; every violating check and DRV limit as a
+  The snapshot holds: a `StaSummary` per active scenario, path group and check;
+  per scenario, path group and check, the worst `-count` paths with at most
+  `-per_endpoint` per endpoint, filtered by the other options, as `StaPath` and
+  `StaPathStep` objects in report order; every violating check and DRV limit as a
   `StaViolation`, worst first, up to `-max_violations`; noise violations for scenarios
   with noise analysis (§5.10.4); and with `-delay_calculation`, a `StaDelayCalculation`
   on every cell-arc point. Missing options take their defaults from `StaAnalysis`
   (`path_max_paths 10`, `path_nworst 1`, `path_delay_type min_max`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
+- How STA-069 builds it (`src/results/`): `-pba`, `-delay_calculation` and `-max_violations` come
+  with what they store. `stored_path.hpp` turns a `TimingPath` into objects and back, and
+  `sta_paths -stored` prints the result with the same printer as a fresh path, so a value
+  the report shows has to be a field. Paths are found under a read view and written under a
+  write view; `.stale` compares `Engine::timing_version()`, read before timing, with the present
+  one. That version grows with every logged change of a class timing reads, never with the
+  results' own classes. A deleted snapshot logs one entry per class: one per object would overflow
+  the change log and make every engine start over.
 - `sta_paths` enumerates from the engine with its own options (§5.13.2), first
-  bringing timing up to date if anything changed. `-stored [get_sta_timing_paths …]`
+  bringing timing up to date if anything changed. `-stored [get_sta_paths …]`
   prints path objects instead, from their stored values (marked stale when they are).
   Reports never write objects.
 
@@ -2793,7 +2801,7 @@ Other extensions use STA through three layers:
 
 1. **The generated database API** for every STA object (§3.5): any extension in the
    build reads `view.root().get_sta_clock(id)`, iterates a mode's clocks, finds
-   `LibertyCell`s, or reads a `StaTimingPath`'s points, with no STA headers or linking.
+   `LibertyCell`s, or reads a `StaPath`'s points, with no STA headers or linking.
    Extensions can also make STA inputs through the generated `WriteView` members (an
    optimizer adding a `StaDerate`, for example), and STA picks them up through
    its listener.
@@ -2898,7 +2906,7 @@ generated commands make simple inputs and read everything.
 |---|---|
 | `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_crosstalk_ignore`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
-| `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
+| `get_sta_<type>s` for every class (`get_sta_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
 | `delete_sta_<type>` | Removing inputs (`delete_sta_clock` deletes a clock) and results |
 | `delete_net_parasitics` (LE-9) | Removing RC |
@@ -3057,7 +3065,7 @@ delay-calc error is separated from upstream slew error.
 
 - `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
   ?-crosstalk?` writes decks for path objects (typically
-  `[get_sta_timing_paths -filter {.slack < 0}]` after `sta_update_timing`),
+  `[get_sta_paths -filter {.slack < 0}]` after `sta_update_timing`),
   `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
   startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
   refused: decks must match current timing.
@@ -3067,7 +3075,7 @@ delay-calc error is separated from upstream slew error.
   quantity: the deck, the quantity, the SPICE and STA values, the status and message). It also makes a `StaCorrelationRun` with one
   `StaCorrelationResult` per measured quantity (§3.5.2), so results can be filtered
   (`get_sta_correlation_results -filter {.relative_error > 0.05}`) and followed to their
-  paths (`.path.points`). `sta_read_spice_correlation -dir d` re-creates the objects
+  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects
   by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
   each deck to the current timing paths by scenario, startpoint, endpoint and edges.
   `sta_spice_deck` and `sta_spice_result` only do anything inside it.
@@ -3170,7 +3178,7 @@ Not needed, noted for later: field-level change info in `ChangeLogEntry` (STA di
 compiled form instead), building a Schematic from DEF connectivity for DEF-only flows,
 a public placement-transform helper (STA implements the orientation transform itself),
 and drawing timing paths in the layout view (a later GUI issue: an overlay that draws
-selected `StaTimingPath`s).
+selected `StaPath`s).
 
 ---
 
@@ -3866,13 +3874,13 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Acceptance: golden reports per command.
 
 **STA-069 · `sta_update_timing` snapshots: summaries, timing paths and points** · M7 · area:reports, area:api · depends STA-070, STA-006
-- Scope: the result classes `StaSnapshot`, `StaSummary`, `StaTimingPath`,
-  `StaTimingPoint` (§3.5.2); the snapshot-writing options of `sta_update_timing`
+- Scope: the result classes `StaSnapshot`, `StaSummary`, `StaPath`,
+  `StaPathStep` (§3.5.2); the snapshot-writing options of `sta_update_timing`
   (§5.8.10) and their `StaAnalysis` defaults; `sta_paths -stored`; retention
   (`result_retention`, `keep`); `.stale`. (`sta_update_timing` itself exists from
   STA-061 as a plain update.)
 - Acceptance: the §3.5.4 script runs and prints the same points as `sta_paths`;
-  `get_sta_timing_paths -filter {.slack < 0}` and `-of` a snapshot work; with the
+  `get_sta_paths -filter {.slack < 0}` and `-of` a snapshot work; with the
   default retention only the newest snapshot exists; results never enter undo; a report
   or computed property after a design edit leaves the snapshot `.stale` without writing;
   a stale path still reads its values; the snapshot benchmark of §4.8.
