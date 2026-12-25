@@ -13,10 +13,10 @@ namespace sta::si
 {
     struct AggressorLimits
     {
-        /// @brief si_min_coupling_ratio: least coupling over the victim's
+        /// @brief crosstalk_min_share: least coupling over the victim's
         /// whole capacitance.
         double min_ratio = 0.03;
-        /// @brief si_max_aggressors, unknown neighbours apart.
+        /// @brief crosstalk_max_neighbours, unknown neighbours apart.
         int most = 10;
         bool operator==(const AggressorLimits &) const = default;
     };

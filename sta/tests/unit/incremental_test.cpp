@@ -320,22 +320,22 @@ namespace
             switch (pick(8))
             {
             case 0:
-                f.option("si_max_iterations", std::to_string(1 + pick(3)));
+                f.option("crosstalk_passes", std::to_string(1 + pick(3)));
                 break;
             case 1:
-                f.option("si_min_coupling_ratio", pick(2) ? "0.2" : "0.03");
+                f.option("crosstalk_min_share", pick(2) ? "0.2" : "0.03");
                 break;
             case 2:
-                f.option("si_max_aggressors", pick(2) ? "1" : "10");
+                f.option("crosstalk_max_neighbours", pick(2) ? "1" : "10");
                 break;
             case 3:
-                f.option("si_infinite_windows", pick(2) ? "1" : "0");
+                f.option("crosstalk_any_time", pick(2) ? "1" : "0");
                 break;
             case 4:
-                f.option("si_enabled", pick(3) ? "1" : "0");
+                f.option("crosstalk", pick(3) ? "1" : "0");
                 break;
             case 5:
-                ASSERT_TRUE(f.session.write("exclusion").create_sta_si_exclusion({.scenario = f.scenario, .victims = {flat(), flat(), flat()}, .aggressors = {flat(), flat(), flat()}}));
+                ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = {flat(), flat(), flat()}, .neighbours = {flat(), flat(), flat()}}));
                 break;
             case 6:
                 sdc(std::format("set_clock_groups -{} -group clk -group half", pick(2) ? "asynchronous" : "physically_exclusive"));
@@ -477,7 +477,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
         if ((f.crosstalk = GetParam()))
         {
-            f.option("si_enabled", "1");
+            f.option("crosstalk", "1");
             for (int i = 0; i < gates; ++i)
                 f.wire(std::format("n{}", i), 100 * (1 + i % 9), 4 * ff, (1 + i % 5) * ff, std::format("n{}", i * 7 % gates));
         }
@@ -931,7 +931,7 @@ TEST(Incremental, FollowsCrosstalkOptions)
 {
     Edited f("noise_options", rows("noise_options", 6));
     constrain_rows(f);
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     for (int i = 0; i < 6; ++i)
         for (int l = 0; l < 6; ++l)
             f.wire(std::format("a{}_{}", i, l), 300, 4 * ff, i ? 3 * ff : 0, std::format("a{}_{}", i - 1, (l + 1) % 6));
@@ -946,7 +946,7 @@ TEST(Incremental, FollowsCrosstalkOptions)
     };
     const std::vector<double> base = see();
     EXPECT_EQ(f.worked().passes, 2);
-    for (const char *name : {"si_max_iterations", "si_max_aggressors"})
+    for (const char *name : {"crosstalk_passes", "crosstalk_max_neighbours"})
     {
         SCOPED_TRACE(name);
         f.option(name, "1");
@@ -966,7 +966,7 @@ TEST(Incremental, CrosstalkByThreads)
 {
     Edited f("noisy_threads", rows("noisy_threads", 12));
     constrain_rows(f);
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     for (int i = 0; i < 48; ++i)
         f.wire(std::format("a{}_{}", i % 12, i / 12), 300, 4 * ff, 3 * ff, std::format("a{}_{}", (i + 1) % 12, i / 12));
     for (int i = 0; i < 6; ++i)
@@ -1109,11 +1109,11 @@ TEST(Incremental, BenchCrosstalk)
     show("without");
     for (const char *passes : {"1", "2"})
     {
-        f.option("si_enabled", "0");
+        f.option("crosstalk", "0");
         time();
-        f.option("si_max_iterations", passes);
+        f.option("crosstalk_passes", passes);
         time();
-        f.option("si_enabled", "1");
+        f.option("crosstalk", "1");
         show(std::format("{} passes", passes));
     }
 }

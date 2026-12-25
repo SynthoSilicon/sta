@@ -31,13 +31,13 @@ namespace sta::si
             out.erase(same.begin(), same.end());
             return out;
         };
-        for (const le::StaSiExclusionId id : root.get_sta_scenario_si_exclusions(scenario))
+        for (const le::StaCrosstalkIgnoreId id : root.get_sta_scenario_crosstalk_ignores(scenario))
         {
-            const le::StaSiExclusionData *d = root.get_sta_si_exclusion(id);
+            const le::StaCrosstalkIgnoreData *d = root.get_sta_crosstalk_ignore(id);
             if (!d)
                 continue;
-            const std::vector<netlist::Index> victims = nets(d->victims, "victim");
-            std::vector<netlist::Index> aggressors = nets(d->aggressors, "aggressor");
+            const std::vector<netlist::Index> victims = nets(d->nets, "victim");
+            std::vector<netlist::Index> aggressors = nets(d->neighbours, "neighbouring");
             if (victims.empty() || aggressors.empty())
                 continue;
             for (const netlist::Index victim : victims)

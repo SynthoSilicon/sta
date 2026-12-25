@@ -371,7 +371,7 @@ TEST(Crpr, Crosstalk)
     f.couple("k0", 0.01 * pf);
     for (int mm : {early, late})
         EXPECT_EQ(f.credit("r2/D", mm), 0);
-    f.option("si_enabled", "true");
+    f.option("crosstalk", "true");
     const double shared = f.spread("c0/Z", "clk");
     EXPECT_GT(shared, 1e-12);
     EXPECT_NEAR(f.credit("r2/D", early), shared, 1e-18);
@@ -408,7 +408,7 @@ TEST(Crpr, CrosstalkThroughADivider)
     f.couple("k", 0.01 * pf);
     f.couple("h", 0.01 * pf);
     const double quiet = f.credit("r3/D", late);
-    f.option("si_enabled", "true");
+    f.option("crosstalk", "true");
     const double both = f.spread("c1/Z", "half");
     EXPECT_NEAR(f.credit("r3/D", early), both, 1e-18);
     EXPECT_LT(f.credit("r3/D", late), both - 1e-12);
@@ -804,8 +804,8 @@ endmodule
     follows("a delay without latency", sdc("set_max_delay 1 -ignore_clock_latency -to [get_pins r2/D]"));
     follows("the clock's way", sdc("set_clock_sense -stop_propagation [get_pins c1/Z]"));
     follows("a generated clock", sdc("create_generated_clock -name gen -source [get_ports clk] -divide_by 1 [get_pins c1/Z]"));
-    follows("crosstalk", [&] { f.option("si_enabled", "true"); });
-    f.option("si_enabled", "true");
+    follows("crosstalk", [&] { f.option("crosstalk", "true"); });
+    f.option("crosstalk", "true");
     const std::vector<double> noisy = see();
     f.sdc({"set_timing_derate -late -dynamic 2 [get_nets k]"});
     EXPECT_FALSE(see() == noisy);

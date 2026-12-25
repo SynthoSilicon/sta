@@ -1,4 +1,4 @@
-// Neighbours the user says don't disturb a net (StaSiExclusion, STA-120).
+// Neighbours the user says don't disturb a net (StaCrosstalkIgnore, STA-120).
 
 #include "si/exclusions.hpp"
 #include "search_fixture.hpp"
@@ -26,9 +26,9 @@ namespace
                 out.push_back(netlist->net_occurrence(net(name)));
             return out;
         }
-        std::expected<le::StaSiExclusionId, std::string> exclude(std::initializer_list<const char *> victims, std::initializer_list<const char *> aggressors)
+        std::expected<le::StaCrosstalkIgnoreId, std::string> exclude(std::initializer_list<const char *> victims, std::initializer_list<const char *> aggressors)
         {
-            return session.write("exclusion").create_sta_si_exclusion({.scenario = scenario, .victims = nets(victims), .aggressors = nets(aggressors)});
+            return session.write("exclusion").create_sta_crosstalk_ignore({.scenario = scenario, .nets = nets(victims), .neighbours = nets(aggressors)});
         }
         Exclusions exclusions() { return Exclusions(session.read().root(), scenario, *netlist, &log); }
         bool excluded(const char *victim, const char *aggressor) { return exclusions().excluded(net(victim), net(aggressor)); }
@@ -73,7 +73,7 @@ TEST(CrosstalkExclusions, UpdateUndoAndChecks)
     Excluded f;
     const auto id = f.exclude({"n1"}, {"n3"});
     ASSERT_TRUE(id);
-    ASSERT_TRUE(f.session.write("update").update_sta_si_exclusion(*id, {.aggressors = f.nets({"n2"})}));
+    ASSERT_TRUE(f.session.write("update").update_sta_crosstalk_ignore(*id, {.neighbours = f.nets({"n2"})}));
     EXPECT_TRUE(f.excluded("n1", "n2"));
     EXPECT_FALSE(f.excluded("n1", "n3"));
     ASSERT_TRUE(f.session.write().undo());
@@ -83,7 +83,7 @@ TEST(CrosstalkExclusions, UpdateUndoAndChecks)
     const auto refused = [](const auto &result) { return !result && result.error().find("STA-SCN-012") != std::string::npos; };
     EXPECT_TRUE(refused(f.exclude({}, {"n3"})));
     EXPECT_TRUE(refused(f.exclude({"n1"}, {})));
-    EXPECT_TRUE(refused(f.session.write("update").update_sta_si_exclusion(*id, {.victims = f.nets({})})));
+    EXPECT_TRUE(refused(f.session.write("update").update_sta_crosstalk_ignore(*id, {.nets = f.nets({})})));
 
     ASSERT_TRUE(f.session.write().undo());
     EXPECT_TRUE(f.exclusions().empty());
@@ -116,9 +116,9 @@ TEST(CrosstalkExclusions, SavedWithTheDesign)
     const auto view = reopened.read();
     const auto scenarios = sta::model::scenarios(view.root());
     ASSERT_EQ(scenarios.size(), 1u);
-    const auto &ids = view.root().get_sta_scenario_si_exclusions(scenarios[0]);
+    const auto &ids = view.root().get_sta_scenario_crosstalk_ignores(scenarios[0]);
     ASSERT_EQ(ids.size(), 1u);
-    const le::StaSiExclusionData *d = view.root().get_sta_si_exclusion(ids[0]);
+    const le::StaCrosstalkIgnoreData *d = view.root().get_sta_crosstalk_ignore(ids[0]);
     ASSERT_TRUE(d);
     const auto names = [&](const auto &refs)
     {
@@ -127,6 +127,6 @@ TEST(CrosstalkExclusions, SavedWithTheDesign)
             out.push_back(view.root().get_net(ref.id)->name);
         return out;
     };
-    EXPECT_EQ(names(d->victims), std::vector<std::string>{"n1"});
-    EXPECT_EQ(names(d->aggressors), (std::vector<std::string>{"n3", "n2"}));
+    EXPECT_EQ(names(d->nets), std::vector<std::string>{"n1"});
+    EXPECT_EQ(names(d->neighbours), (std::vector<std::string>{"n3", "n2"}));
 }

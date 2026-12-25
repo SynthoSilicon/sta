@@ -130,7 +130,7 @@ TEST(Crosstalk, LaterAndEarlier)
     const auto quiet = f.delays();
     EXPECT_FALSE(quiet->crosstalk_ptr());
     const double before[2][2] = {{f.arrival("ya", early, rise), f.arrival("ya", early, fall)}, {f.arrival("ya", late, rise), f.arrival("ya", late, fall)}};
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     const auto noisy = f.delays();
     for (const char *to : {"u2/A", "w2/A"})
     {
@@ -153,7 +153,7 @@ TEST(Crosstalk, LaterAndEarlier)
         EXPECT_LT(f.arrival("ya", early, rf), before[early][rf]);
         EXPECT_GT(f.arrival("ya", late, rf), before[late][rf]);
     }
-    f.option("si_enabled", "0");
+    f.option("crosstalk", "0");
     for (int mm : {early, late})
         for (int rf : {rise, fall})
             EXPECT_EQ(f.arrival("ya", mm, rf), before[mm][rf]);
@@ -164,11 +164,11 @@ TEST(Crosstalk, LaterAndEarlier)
 TEST(Crosstalk, OnlyWhenBothMaySwitch)
 {
     Rows f;
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     EXPECT_FALSE(none(f.delta("u2/A")));
     f.at(1, 3);
     EXPECT_TRUE(none(f.delta("u2/A")));
-    f.option("si_infinite_windows", "1");
+    f.option("crosstalk_any_time", "1");
     EXPECT_FALSE(none(f.delta("u2/A")));
     ASSERT_TRUE(f.session.write().undo());
     EXPECT_TRUE(none(f.delta("u2/A")));
@@ -183,12 +183,12 @@ TEST(Crosstalk, ScenarioAndExclusions)
     Rows f;
     {
         le::ext::WriteView view = f.session.write("scenario");
-        ASSERT_TRUE(view.update_sta_scenario(f.scenario, {.si = true}));
+        ASSERT_TRUE(view.update_sta_scenario(f.scenario, {.crosstalk = true}));
     }
     const CrosstalkDelta all = f.delta("u2/A");
     EXPECT_FALSE(none(all));
     const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
-    ASSERT_TRUE(f.session.write("exclusion").create_sta_si_exclusion({.scenario = f.scenario, .victims = net("v"), .aggressors = net("g")}));
+    ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
     EXPECT_TRUE(none(f.delta("u2/A")));
     EXPECT_FALSE(none(f.delta("w2/A")));
     ASSERT_TRUE(f.session.write().undo());
@@ -201,7 +201,7 @@ TEST(Crosstalk, FollowsEachDependency)
 {
     Rows f;
     f.option("inc_full_threshold", "1");
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 400, 2);
     // The same time, as long as the period is 10.
     f.at(1, 11);
@@ -264,13 +264,13 @@ TEST(Crosstalk, FollowsEachDependency)
             [&]
             {
                 const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
-                ASSERT_TRUE(f.session.write("exclusion").create_sta_si_exclusion({.scenario = f.scenario, .victims = net("v"), .aggressors = net("g")}));
+                ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
             });
-    follows("si_enabled", option("si_enabled", "0"));
-    follows("si_min_coupling_ratio", option("si_min_coupling_ratio", "0.2"));
+    follows("crosstalk", option("crosstalk", "0"));
+    follows("crosstalk_min_share", option("crosstalk_min_share", "0.2"));
     f.at(1, 13);
     const std::vector<double> apart = see();
-    f.option("si_infinite_windows", "1");
+    f.option("crosstalk_any_time", "1");
     EXPECT_NE(see(), apart);
     ASSERT_TRUE(f.session.write().undo());
     EXPECT_EQ(see(), apart);
@@ -280,7 +280,7 @@ TEST(Crosstalk, FollowsEachDependency)
 TEST(Crosstalk, NeighbourWithoutRc)
 {
     Rows f;
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     const CrosstalkDelta all = f.delta("u2/A");
     EXPECT_FALSE(none(all));
     {
@@ -300,7 +300,7 @@ TEST(Crosstalk, NeighbourWithoutRc)
 TEST(Crosstalk, NeighbourExtractedTwice)
 {
     Rows f;
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     f.wire("g", "w1/Z", "w2/A", {}, 0);
     EXPECT_FALSE(none(f.delta("u2/A")));
     f.at(1, 3);
@@ -313,7 +313,7 @@ TEST(Crosstalk, NeighbourExtractedTwice)
 TEST(Crosstalk, NeighboursThatNeverSwitchTogether)
 {
     Rows f;
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     f.sdc({"set_case_analysis 0 [get_ports b]"});
     EXPECT_TRUE(none(f.delta("u2/A")));
     ASSERT_TRUE(f.session.write().undo());
@@ -330,7 +330,7 @@ TEST(Crosstalk, NeighboursThatNeverSwitchTogether)
 TEST(Crosstalk, UnknownNeighbours)
 {
     Rows f(false);
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     f.at(1, 3);
     const CrosstalkDelta d = f.delta("u2/A");
     EXPECT_GT(d.delay[late][rise], 0);
@@ -345,7 +345,7 @@ TEST(Crosstalk, CouplingFactorOnlyWithout)
     const double plain = f.arrival("ya", late, rise);
     f.option("coupling_cap_factor", "2");
     EXPECT_GT(f.arrival("ya", late, rise), plain);
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     const double with = f.arrival("ya", late, rise);
     f.option("coupling_cap_factor", "1");
     EXPECT_EQ(f.arrival("ya", late, rise), with);
@@ -355,7 +355,7 @@ TEST(Crosstalk, CouplingFactorOnlyWithout)
 TEST(Crosstalk, Derates)
 {
     Rows f;
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     const auto delay = [&](PathUse use = PathUse::data)
     {
         const auto a = f.data();
@@ -387,19 +387,19 @@ TEST(Crosstalk, Derates)
 TEST(Crosstalk, PassesUntilSettled)
 {
     Rows f;
-    f.option("si_enabled", "1");
-    f.option("si_max_iterations", "1");
+    f.option("crosstalk", "1");
+    f.option("crosstalk_passes", "1");
     f.data();
     EXPECT_EQ(f.engine->worked(f.scenario).passes, 1);
-    f.option("si_max_iterations", "50");
+    f.option("crosstalk_passes", "50");
     const double settled = f.arrival("ya", late, rise);
     const int passes = f.engine->worked(f.scenario).passes;
     EXPECT_GE(passes, 2);
     EXPECT_LT(passes, 20);
-    f.option("si_max_iterations", std::to_string(passes).c_str());
+    f.option("crosstalk_passes", std::to_string(passes).c_str());
     EXPECT_EQ(f.arrival("ya", late, rise), settled);
     // No coupling that counts: the first pass changes nothing, so it is the last.
-    f.option("si_min_coupling_ratio", "1");
+    f.option("crosstalk_min_share", "1");
     f.data();
     EXPECT_EQ(f.engine->worked(f.scenario).passes, 1);
 }
@@ -422,10 +422,10 @@ TEST(Crosstalk, Detail)
         {
             const auto d = calculator.detail(e, mm, rf);
             ASSERT_TRUE(d);
-            ASSERT_EQ(d->aggressors.size(), 1u);
-            EXPECT_EQ(d->aggressors[0].from.net, f.netlist->find_net("g"));
-            EXPECT_NEAR(d->aggressors[0].from.farads, 0.006 * pf, 1e-24);
-            EXPECT_EQ(d->aggressors[0].swing, 1);
+            ASSERT_EQ(d->neighbours.size(), 1u);
+            EXPECT_EQ(d->neighbours[0].from.net, f.netlist->find_net("g"));
+            EXPECT_NEAR(d->neighbours[0].from.farads, 0.006 * pf, 1e-24);
+            EXPECT_EQ(d->neighbours[0].swing, 1);
             EXPECT_GT(d->driver_ohms, 100);
             EXPECT_GT(d->pulses.at(0).peak, 0.01);
             EXPECT_EQ(d->delta.delay, deltas->front().delay[mm][rf]);
@@ -449,7 +449,7 @@ TEST(Crosstalk, PathColumn)
     // Cell, Wire, Crosstalk, Total, ... of the second inverter's row.
     const auto row = [&](const std::string &text) { return lines(text, "u2/A -> Z").at(0); };
     EXPECT_EQ(std::stod(row(report({}))[2]), 0);
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     f.sdc({"set_timing_derate -late -dynamic 2"});
     for (const int mm : {early, late})
     {
@@ -479,7 +479,7 @@ TEST(Crosstalk, WorstNets)
     };
     ASSERT_FALSE(report({}));
     EXPECT_EQ(report({}).error().id, "STA-RPT-006");
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     // A slower net is disturbed more.
     f.sdc({"set_input_transition 0.4 [get_ports b]"});
     f.sdc({"set_output_delay 1 -clock c [get_ports ya]"});
@@ -519,14 +519,14 @@ TEST(Crosstalk, WorstNets)
     }
     // Neighbours nobody knows, and none at all.
     Rows unknown(false);
-    unknown.option("si_enabled", "1");
+    unknown.option("crosstalk", "1");
     {
         const le::ext::ReadView view = unknown.session.read();
         const auto all = report::crosstalk_nets(*unknown.engine, view, std::vector<std::string>{}, "now");
         ASSERT_TRUE(all);
         EXPECT_EQ(lines(*all, "u2/A").at(0).back(), "(unknown)");
     }
-    unknown.option("si_min_coupling_ratio", "1");
+    unknown.option("crosstalk_min_share", "1");
     const le::ext::ReadView view = unknown.session.read();
     const auto quiet = report::crosstalk_nets(*unknown.engine, view, std::vector<std::string>{}, "now");
     ASSERT_TRUE(quiet);
@@ -546,7 +546,7 @@ TEST(Crosstalk, DelayCalculationReport)
         return text.value_or("");
     };
     EXPECT_EQ(report(late).find("rosstalk"), std::string::npos);
-    f.option("si_enabled", "1");
+    f.option("crosstalk", "1");
     for (const int mm : {early, late})
     {
         const std::string text = report(mm);

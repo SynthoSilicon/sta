@@ -481,26 +481,26 @@ the difference between the late and the early arrival at the last pin the two sh
 
 #### Crosstalk
 
-With the option `si_enabled`, or in the scenarios whose `si` is set (`update_sta_scenario`), STA works out what a
+With the option `crosstalk`, or in the scenarios whose `crosstalk` is set (`update_sta_scenario`), STA works out what a
 net's neighbours do to its delay when they switch at the same time. It needs RC with
 coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before routing).
 
 - **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
   ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
   there. Setup slack and hold slack both get worse.
-- **Which neighbours.** Those with at least `si_min_coupling_ratio` of the net's whole capacitance, at most
-  `si_max_aggressors`, the largest first. The others' coupling is capacitance to ground.
+- **Which neighbours.** Those with at least `crosstalk_min_share` of the net's whole capacitance, at most
+  `crosstalk_max_neighbours`, the largest first. The others' coupling is capacitance to ground.
 - **When.** Only neighbours that may switch while the net does, from their earliest and latest
   arrivals and clocks. Clocks that are asynchronous (`set_clock_groups -asynchronous`), have no common period within
-  `clock_lcm_limit`, or are ideal may switch at any time. `si_infinite_windows` says so of all neighbours.
+  `clock_lcm_limit`, or are ideal may switch at any time. `crosstalk_any_time` says so of all neighbours.
 - **Who doesn't count:** constant nets, clocks in `-physically_exclusive` groups, and what
-  `create_sta_si_exclusion` names. `-logically_exclusive` clocks do count: both run, and
+  `create_sta_crosstalk_ignore` names. `-logically_exclusive` clocks do count: both run, and
   only the paths between them aren't real.
 - **Before routing** an estimate can give a net's whole coupling without saying to what. It then
   counts as one neighbour that may switch at any time, as fast as the net itself. `coupling_cap_factor` is
   for timing without crosstalk; with it, the factor counts as 1.
 - **Passes.** The deltas depend on when nets switch, and that on the deltas. STA starts without crosstalk and
-  works them out again from each result, until no net's delay changes by 1 ps or more, or `si_max_iterations` times.
+  works them out again from each result, until no net's delay changes by 1 ps or more, or `crosstalk_passes` times.
 - **Shared clock paths.** Neighbours may do something else in the next cycle, so crosstalk on the
   shared part of two clock paths is given back only when launch and capture are the very same edge.
 - **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_report_delay_calculation` for one net.
@@ -883,7 +883,7 @@ Without crosstalk in any of the scenarios it is an error (`STA-RPT-006`). `-scen
 and `-append` are as in `sta_paths`, and so are the units.
 
 ```tcl
-sta_set_option si_enabled true
+sta_set_option crosstalk true
 sta_crosstalk_nets
 sta_crosstalk_nets -check both -count 50 -file crosstalk.rpt
 ```
@@ -964,13 +964,13 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
 | `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
 | `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
-| `si_enabled` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
-| `si_max_iterations` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
-| `si_min_coupling_ratio` | `0.03` | 0 to 1 | Ignore an aggressor whose coupling is less than this fraction of the victim's total capacitance |
-| `si_max_aggressors` | `10` | ≥ 1 | Most aggressors kept per victim net |
-| `si_infinite_windows` | `false` | switch | Treat every aggressor as switching at any time |
-| `si_noise_enabled` | `false` | switch | Glitch analysis |
-| `si_noise_threshold` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
+| `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
+| `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
+| `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
+| `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
+| `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
+| `glitches` | `false` | switch | Glitch analysis |
+| `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
 | `report_significant_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |

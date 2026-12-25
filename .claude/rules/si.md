@@ -21,7 +21,7 @@ missing: never take that for an ideal driver, which has no noise.
 included; `parasitics::Topology` shorts its 0-ohm resistors first.
 
 `select_aggressors()` (`aggressors.hpp`) picks a net's neighbours, `Windows` (`windows.hpp`) says when they may
-switch with it, `Exclusions` (`exclusions.hpp`) holds the scenario's `StaSiExclusion` objects, and
+switch with it, `Exclusions` (`exclusions.hpp`) holds the scenario's `StaCrosstalkIgnore` objects, and
 `crosstalk_delta()` (`delta.hpp`) lines the noise up. `CrosstalkCalculator` (`crosstalk.hpp`) puts these together for
 one net; its `detail()` gives a report what is behind a delta, from the same code, so the two can't disagree.
 
@@ -31,7 +31,7 @@ through them all in order, so a result never depends on what was timed before. `
 and `slacks()` without a pass give the last.
 
 A saved delta depends on the net's and its neighbours' RC, the slews, loads and bindings of their drivers, the
-receivers' thresholds, the arrivals and clocks that make their windows, the clock groups, the exclusions and the `si_*`
+receivers' thresholds, the arrivals and clocks that make their windows, the clock groups, the exclusions and the `crosstalk_*`
 options. `disturbed()` in `engine.cpp` turns what changed into the nets to work out again: a new input is
 added there, or makes it run in full, and goes into `incremental_test.cpp`'s random edits.
 

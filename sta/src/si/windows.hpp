@@ -37,7 +37,7 @@ namespace sta::si
 
     struct WindowOptions
     {
-        /// @brief si_infinite_windows: nets that can switch together do so at any
+        /// @brief crosstalk_any_time: nets that can switch together do so at any
         /// distance.
         bool infinite = false;
         /// @brief clock_lcm_limit.

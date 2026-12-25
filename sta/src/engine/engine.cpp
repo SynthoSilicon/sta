@@ -178,12 +178,12 @@ namespace sta
         // Less than this changes no delay worth another pass (seconds).
         constexpr double settled_delta = 1e-12;
 
-        bool with_crosstalk(const le::StaAnalysisData &options, const le::StaScenarioData &scenario) { return options.si_enabled || scenario.si; }
+        bool with_crosstalk(const le::StaAnalysisData &options, const le::StaScenarioData &scenario) { return options.crosstalk || scenario.crosstalk; }
 
         si::CrosstalkOptions crosstalk_options(const le::StaAnalysisData &options)
         {
-            return {.limits = {.min_ratio = options.si_min_coupling_ratio, .most = static_cast<int>(options.si_max_aggressors)},
-                    .windows = {.infinite = options.si_infinite_windows, .edge_limit = static_cast<int>(options.clock_lcm_limit)}};
+            return {.limits = {.min_ratio = options.crosstalk_min_share, .most = static_cast<int>(options.crosstalk_max_neighbours)},
+                    .windows = {.infinite = options.crosstalk_any_time, .edge_limit = static_cast<int>(options.clock_lcm_limit)}};
         }
 
         // The nets whose crosstalk may differ after these changes: those whose own
@@ -235,7 +235,7 @@ namespace sta
             std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>> before;
             // Always from timing without crosstalk, so that the result depends on
             // the design alone and not on what was timed before.
-            for (int pass = 1; pass <= options.si_max_iterations; ++pass)
+            for (int pass = 1; pass <= options.crosstalk_passes; ++pass)
             {
                 auto deltas = crosstalk(view, scenario, pass - 1);
                 if (!deltas)

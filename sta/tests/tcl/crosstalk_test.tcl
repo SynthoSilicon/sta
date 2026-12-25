@@ -44,7 +44,7 @@ create_net_parasitics -rc_corner rc_corner:typ -net net:n1 -source mock -node_co
 expect_error "off" {*STA-RPT-006*} { sta_crosstalk_nets }
 expect_match "no part of the net's report" [expr {[string match *rosstalk* [report sta_report_delay_calculation -from u1/Z -to u2/A]] ? "there" : "none"}] none
 
-sta_set_option si_enabled true
+sta_set_option crosstalk true
 expect_match "worst nets" [report sta_crosstalk_nets] {Setup: crosstalk makes 1 net slower.*n1 +u2/A +\(unknown\)}
 expect_match "hold" [report sta_crosstalk_nets -check hold] {Hold: crosstalk makes 1 net faster}
 expect_match "column" [report sta_paths -columns crosstalk] {Crosstalk}
@@ -64,6 +64,6 @@ expect_match "help" [sta_crosstalk_nets -help] {Prints the nets crosstalk change
 
 undo
 expect_error "off again" {*STA-RPT-006*} { sta_crosstalk_nets }
-update_sta_scenario sta_scenario:default -si true
+update_sta_scenario sta_scenario:default -crosstalk true
 expect_match "one scenario's" [report sta_crosstalk_nets -scenarios default] {crosstalk makes 1 net slower}
 puts "sta crosstalk timing Tcl test passed"

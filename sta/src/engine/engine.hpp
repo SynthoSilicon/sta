@@ -229,7 +229,7 @@ namespace sta
         Timing take_timing(le::StaScenarioId scenario, int pass);
         void keep_timing(le::StaScenarioId scenario, int pass, Timing timing);
         // Works the passes before the last out, and gives the last one: until the
-        // deltas settle, at most si_max_iterations.
+        // deltas settle, at most crosstalk_passes.
         Result<int> crosstalk_pass(const le::ReadView &view, le::StaScenarioId scenario);
         // The deltas a pass' timing gives.
         Result<std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>>> crosstalk(const le::ReadView &view, le::StaScenarioId scenario, int pass);
