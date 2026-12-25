@@ -727,6 +727,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 | 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
 | 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
+| 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 
 ### 4.9 Tcl conventions
 
@@ -1901,6 +1902,11 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   data. It comes first because delay calculation takes the ideal networks' slews from it
   (`delaycalc::Inputs::clock_slews`). `search::ClockArrivals` then adds a scenario's
   delays. `Engine::clock_network(view, mode)` and `clock_arrivals(view, scenario)` cache them.
+  After an edit to the connections `ClockNetwork::build()` takes the last network's points
+  when no clock gets to what the edit changed (`followed()`): the constraint objects are the
+  same and name the same pins, the arcs pass the same, no point has other edges out or
+  another level. Only the ways to generated clocks are traced again, since they go through
+  registers.
 - Arrivals are kept relative to the clock's own edge, per (early/late, clock edge,
   transition), so a multiplied or multi-pulse waveform needs no more storage. No predecessors
   are kept here (§5.8.8 has them).

@@ -881,7 +881,10 @@ namespace sta
         std::lock_guard lock(sdc_mutex_);
         SdcCache &cache = sdc_[mode.index];
         if (!cache.compiled || cache.compiled->netlist() != linked || cache.compiled->mode() != mode)
-            cache.compiled = std::make_shared<const sdc::CompiledSdc>(sdc::CompiledSdc::compile(view.root(), mode, linked));
+        {
+            const bool unchanged = cache.compiled && cache.compiled->mode() == mode && cache.seen == sdc_log_.size();
+            cache.compiled = std::make_shared<const sdc::CompiledSdc>(sdc::CompiledSdc::compile(view.root(), mode, linked, unchanged ? cache.compiled.get() : nullptr));
+        }
         else if (cache.seen < sdc_log_.size())
         {
             auto patched = std::make_shared<sdc::CompiledSdc>(*cache.compiled);

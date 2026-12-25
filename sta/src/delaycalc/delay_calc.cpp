@@ -448,7 +448,7 @@ namespace sta::delaycalc
         void cache_thresholds()
         {
             for (int mm : {early, late})
-                out_.leaf_thresholds_[mm].resize(n_.instances().size());
+                graph::fill(out_.leaf_thresholds_[mm], n_.instances().size());
             for (Index leaf = 0; leaf < n_.instances().size(); ++leaf)
                 cache_thresholds(leaf);
         }
@@ -528,7 +528,7 @@ namespace sta::delaycalc
         void compute_loads(util::Executor *executor)
         {
             const auto &nets = n_.nets();
-            out_.nets_.assign(nets.size(), {});
+            graph::fill(out_.nets_, nets.size());
             auto body = [&](std::size_t begin, std::size_t end)
             {
                 for (std::size_t k = begin; k < end; ++k)
@@ -539,7 +539,7 @@ namespace sta::delaycalc
             else
                 body(0, nets.size());
             // Each driver's own pin capacitance, which its load leaves out.
-            out_.own_cap_.assign(graph_.vertices().size(), {});
+            graph::fill(out_.own_cap_, graph_.vertices().size());
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
                 own_cap(v);
         }
@@ -746,8 +746,8 @@ namespace sta::delaycalc
         // Reduces every net with resistance, once per driver.
         Result<void> reduce_nets(util::Executor *executor)
         {
-            out_.driver_reduced_.assign(graph_.vertices().size(), graph::none);
-            out_.edge_moments_.assign(graph_.edges().size(), graph::none);
+            graph::fill(out_.driver_reduced_, graph_.vertices().size(), graph::none);
+            graph::fill(out_.edge_moments_, graph_.edges().size(), graph::none);
             if (!in_.parasitics)
                 return {};
             std::vector<Reduction> work;
@@ -1284,10 +1284,10 @@ namespace sta::delaycalc
         void propagate(util::Executor *executor)
         {
             const std::size_t vertices = graph_.vertices().size();
-            out_.slews_.assign(vertices, {});
-            out_.happens_.assign(vertices, 0b1111);
+            graph::fill(out_.slews_, vertices);
+            graph::fill(out_.happens_, vertices, std::uint8_t(0b1111));
             mark_vertices();
-            out_.edges_.assign(graph_.edges().size(), no_timing());
+            graph::fill(out_.edges_, graph_.edges().size(), no_timing());
             std::vector<EdgeId> latch_edges;
             for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
             {
@@ -1338,7 +1338,7 @@ namespace sta::delaycalc
         {
             Stats &stats = out_.stats_;
             stats.nets = n_.nets().size();
-            out_.poor_.assign(graph_.edges().size(), 0);
+            graph::fill(out_.poor_, graph_.edges().size());
             for (EdgeId e = 0; e < graph_.edges().size(); ++e)
                 if (!graph_.edges()[e].removed)
                 {
