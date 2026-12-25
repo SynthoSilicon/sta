@@ -2027,7 +2027,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
+- Liberty checks with a clock pin and output delays only; data, gating, skew and
   no-change checks (STA-065) are listed in a warning.
 
 #### 5.8.5 Exceptions engine (STA-063)
@@ -2106,8 +2106,12 @@ How STA-064 builds it:
   acts as the clock).
 - **Min pulse width:** Liberty `min_pulse_width_high/low` or `min_pulse_width` arcs,
   and `set_min_pulse_width`. The pulse at a clock pin is the late opening arrival vs the
-  early closing arrival, with CRPR.
-- **Min period:** `minimum_period` arcs. **No-change** and **skew** checks from Liberty.
+  early closing arrival, with CRPR. Done with the period, in `search/pulses.hpp` and
+  `sta_clock_pulses`: each pin's worst clock against the longest minimum, less duty-cycle jitter but
+  not uncertainty. The credit is the smaller of the two edges' spreads at the pin, whatever
+  `crpr_mode` is, since they are never the same transition.
+- **Min period:** Liberty `min_period` and `minimum_period` arcs, against the clock's period less
+  its cycle jitter. **No-change** and **skew** checks from Liberty.
   **Recovery/removal** on async pins, as setup/hold.
 
 #### 5.8.8 CRPR (STA-066)
@@ -2751,7 +2755,7 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 A summary of all failing checks by kind (setup, hold, pulse width, period, clock gating, recovery,
 removal, noise; its name and options to be chosen), `sta_report_qor` (per scenario
 and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
-`sta_limits` and `sta_audit` (§5.8.9, done), `sta_report_clock ?-skew?
+`sta_limits` and `sta_audit` (§5.8.9, done), `sta_clock_pulses` (§5.8.7, done), `sta_report_clock ?-skew?
 ?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
 `sta_report_delay_calculation -from -to`, `sta_report_net net`,
 `sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,

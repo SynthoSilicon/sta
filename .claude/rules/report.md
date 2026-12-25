@@ -1,7 +1,7 @@
 ---
 paths:
   - "sta/src/report/**"
-  - "sta/tests/unit/{report_paths,limits,audit}_test.cpp"
+  - "sta/tests/unit/{report_paths,limits,pulses,audit}_test.cpp"
   - "sta/tests/data/paths/**"
 ---
 
@@ -10,7 +10,8 @@ paths:
 Reports (STA-070, plan §5.13): `src/report/<name>.cpp` returns a report's text; its Tcl proc
 prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
 `table.hpp`: `Table`, with names in the last column, and `number()`, which never prints "-0.000".
-- `common.hpp` has what every report needs: the header, `-scenarios`, `-count`, `-digits`, lists of names (`chosen`).
+- `common.hpp` has what every report needs: the header, `-scenarios`, `-count`, `-digits`, lists of names (`chosen`),
+  and each pin's worst scenario (`keep_worst`).
 - Layouts, wording and option names are our own: don't follow another timer's report.
 - Options go through `sdc::ArgSpec` in C++, so abbreviations and errors are the same as in SDC.
   One that needs what STA can't do yet isn't there: never accept and ignore it.
