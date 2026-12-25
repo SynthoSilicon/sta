@@ -1901,6 +1901,11 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   data. It comes first because delay calculation takes the ideal networks' slews from it
   (`delaycalc::Inputs::clock_slews`). `search::ClockArrivals` then adds a scenario's
   delays. `Engine::clock_network(view, mode)` and `clock_arrivals(view, scenario)` cache them.
+  After an edit to the connections `ClockNetwork::build()` takes the last network's points
+  when no clock gets to what the edit changed (`followed()`): the constraint objects are the
+  same and name the same pins, the arcs pass the same, no point has other edges out or
+  another level. Only the ways to generated clocks are traced again, since they go through
+  registers.
 - Arrivals are kept relative to the clock's own edge, per (early/late, clock edge,
   transition), so a multiplied or multi-pulse waveform needs no more storage. No predecessors
   are kept here (§5.8.8 has them).

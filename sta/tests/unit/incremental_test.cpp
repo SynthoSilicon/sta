@@ -186,7 +186,9 @@ namespace
                 ASSERT_EQ(a.error().text, b.error().text);
                 return;
             }
-            same(**a, **b);
+            same((*a)->arrivals().clocks().network(), (*b)->arrivals().clocks().network());
+            if (!testing::Test::HasFatalFailure())
+                same(**a, **b);
         }
 
         static void same(const DelayCalc &a, const DelayCalc &b)
@@ -254,9 +256,6 @@ namespace
         static void same(const Slacks &a, const Slacks &b)
         {
             const Arrivals &x = a.arrivals(), &y = b.arrivals();
-            same(x.clocks().network(), y.clocks().network());
-            if (testing::Test::HasFatalFailure())
-                return;
             same(*x.clocks().delays_ptr(), *y.clocks().delays_ptr());
             if (testing::Test::HasFatalFailure())
                 return;

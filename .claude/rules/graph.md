@@ -44,7 +44,8 @@ only through `edit()` on the new one.
 
 What keeps values per vertex, edge, net or instance goes from one graph to the next with
 `graph::difference()` (the counts both share, and the edges, drivers, pins and nets that
-differ), `GraphChanges::same()` and `graph::refit()`. Vertices past the shared count are
+differ), `GraphChanges::same()` and `graph::refit()`. Size such values with `graph::fill()` in a full run: it leaves
+room, so that `refit()` doesn't move them all after it. Vertices past the shared count are
 new even if the last graph had some there too. Compare a kept value's inputs over the
 shared part, and work out the rest.
 
