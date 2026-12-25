@@ -1,0 +1,125 @@
+#include "spice/deck_set.hpp"
+
+#include "spice/circuit.hpp"
+#include "util/tcl_list.hpp"
+
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <system_error>
+#include <utility>
+
+namespace sta::spice
+{
+    Result<std::vector<PathDecks>> path_decks(Engine &engine, const le::ReadView &view, le::StaSpiceSetupId setup, le::StaScenarioId scenario,
+                                              std::span<const search::TimingPath> paths, const DeckTypes &types, const DeckOptions &options, int first)
+    {
+        const le::Root &root = view.root();
+        const le::StaScenarioData &data = *root.get_sta_scenario(scenario);
+        const auto at = setup_at(root, setup, data.corner);
+        if (!at)
+            return std::unexpected(at.error());
+        const auto netlists = CellNetlists::read(at->cell_netlists);
+        if (!netlists)
+            return std::unexpected(netlists.error());
+        const auto delays = engine.delay_calc(view, scenario);
+        if (!delays)
+            return std::unexpected(delays.error());
+        const auto parasitics = engine.parasitics(view);
+        if (!parasitics)
+            return std::unexpected(parasitics.error());
+        const auto mode = engine.mode_graph(view, data.mode);
+        if (!mode)
+            return std::unexpected(mode.error());
+
+        DeckWriter writer({root, *at, *netlists, data.corner, data.name, **delays, **parasitics, *mode->arcs, options});
+        const auto &vertices = (*delays)->graph().vertices();
+        const auto pin = [&](const search::PathPoint &p) { return (*delays)->graph().netlist().pin_name(vertices[p.vertex].pin); };
+        std::vector<PathDecks> out;
+        for (const search::TimingPath &path : paths)
+        {
+            const std::string name = std::format("p{}", first++);
+            PathDecks &p = out.emplace_back();
+            p.scenario = data.name;
+            p.setup = path.check.mm == delaycalc::late;
+            p.startpoint = pin(path.points.front());
+            p.endpoint = pin(path.points.back());
+            p.start_rise = path.points.front().rf == delaycalc::rise;
+            p.end_rise = path.points.back().rf == delaycalc::rise;
+            p.slack = path.slack();
+            if (types.stage)
+                for (Result<Deck> &deck : writer.stages(path))
+                    p.decks.push_back({std::format("{}_s{}", name, p.decks.size() + 1), std::move(deck)});
+            if (types.path)
+                p.decks.push_back({name + "_path", writer.path(path)});
+            // A clock made at the register's own pin has no way there.
+            if (types.clock && path.capture_clock.size() > 1)
+                p.decks.push_back({name + "_clock", writer.capture_clock(path)});
+        }
+        return out;
+    }
+
+    std::string manifest(std::span<const PathDecks> paths)
+    {
+        const auto edge = [](bool rise) { return std::string(rise ? "rise" : "fall"); };
+        std::string out = "# STA's SPICE decks: what each one measures, and STA's nominal values.\n"
+                          "# Times are in seconds. A measure is a name, what it is, from which pin and edge,\n"
+                          "# to which pin and edge, and STA's value.\n";
+        for (const PathDecks &p : paths)
+            for (const NamedDeck &d : p.decks)
+            {
+                std::vector<std::string> words{"sta_spice_deck", "-deck", d.name + ".sp"};
+                const auto add = [&](const char *flag, std::string value)
+                {
+                    words.emplace_back(flag);
+                    words.push_back(std::move(value));
+                };
+                if (d.deck)
+                    add("-type", std::string(to_string(d.deck->type)));
+                add("-scenario", p.scenario);
+                add("-check", p.setup ? "setup" : "hold");
+                add("-startpoint", p.startpoint);
+                add("-start_edge", edge(p.start_rise));
+                add("-endpoint", p.endpoint);
+                add("-end_edge", edge(p.end_rise));
+                add("-slack", number(p.slack));
+                if (d.deck)
+                {
+                    std::vector<std::string> measures;
+                    for (const Quantity &q : d.deck->quantities)
+                        measures.push_back(util::join_tcl_list(
+                            std::vector<std::string>{q.name, std::string(to_string(q.kind)), q.from, edge(q.from_rise), q.to, edge(q.to_rise), number(q.value)}));
+                    add("-measures", util::join_tcl_list(measures));
+                }
+                else
+                    add("-error", d.deck.error().id + " " + d.deck.error().text);
+                out += util::join_tcl_list(words) + "\n";
+            }
+        return out;
+    }
+
+    Result<void> write_decks(const std::string &directory, std::span<const PathDecks> paths)
+    {
+        const std::filesystem::path to = directory;
+        std::error_code error;
+        std::filesystem::create_directories(to, error);
+        if (error)
+            return fail("STA-SPC-014", std::format("can't make {}: {}", directory, error.message()));
+        const auto write = [&](const std::string &name, const std::string &text) -> Result<void>
+        {
+            std::ofstream out(to / name, std::ios::binary);
+            out << text;
+            out.close();
+            if (!out)
+                return fail("STA-SPC-014", std::format("can't write {}", (to / name).string()));
+            return {};
+        };
+        for (const PathDecks &p : paths)
+            for (const NamedDeck &d : p.decks)
+                if (d.deck)
+                    if (auto done = write(d.name + ".sp", d.deck->text); !done)
+                        return done;
+        // Last, so that it names no deck that isn't there.
+        return write("manifest.tcl", manifest(paths));
+    }
+}

@@ -46,6 +46,9 @@ namespace sta::spice
     ///
     /// The arc's when holds. For an arc without one, every when of the same pins' other
     /// arcs is false, if that is possible: the library's plain arc is for what they leave.
+    /// Of equally short ways to a delay it is the one with the fewest transistors in
+    /// parallel, the slowest, since that is what a library gives for an arc that doesn't
+    /// say: B alone pulls an OAI21 down through one of A1 and A2, not both.
     /// `constants` are the scenario's, by the cell's pin index (empty for none); they hold
     /// all along. STA-SPC-010 when there is no way, which says why; a path through such an
     /// arc may be a false one.
