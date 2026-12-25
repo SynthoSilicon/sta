@@ -1356,6 +1356,13 @@ How STA-033 builds the I/O and environment group (`src/sdc/io.cpp`,
 - `set_input_delay`/`set_output_delay` without `-add_delay` replace the objects'
   delays relative to every clock; with it, only those relative to the same clock
   edge (`-clock`, `-clock_fall`, `-level_sensitive`).
+- I/O delays and `set_ideal_network`, which would add up where they overlap,
+  are replaced object by object (`STA_PUT_EACH`): an older one
+  loses the objects the new one names and keeps the others, in constraints of at most 128
+  objects, so that undo doesn't keep a copy of a long list for every command. For the other classes
+  overlapping lists stay as they were given, and the later one wins on each object.
+- What is kept of a replaced constraint loses objects that are gone (STA-SDC-060): the
+  database makes no object that refers to one.
 - `set_load -pin_load` and `-wire_load` are separate settings (neither flag: the
   port's total external load).
 - `set_driving_cell` checks the cell and pins against the loaded libraries when it
@@ -1366,7 +1373,7 @@ How STA-033 builds the I/O and environment group (`src/sdc/io.cpp`,
 - `set_case_analysis` on objects that already have a case replaces it;
   `set_logic_*` are cases marked `logic`.
 - `set_timing_derate` with the same options and objects replaces the earlier derate;
-  `-increment` derates are a separate setting (§5.9.1 adds them to the base).
+  an `-increment` replaces nothing: each adds to the base (§5.9.1).
 
 #### 5.4.4 Per-mode constraint model
 

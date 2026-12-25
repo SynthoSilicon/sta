@@ -4,13 +4,22 @@
 #include "engine/engine.hpp"
 #include "incremental/invalidation.hpp"
 #include "sdc/compiled.hpp"
+#include "sdc/constraint_util.hpp"
 #include "sdc/writer.hpp"
 #include "sdc_fixture.hpp"
 #include "util/tcl_list.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <format>
+#include <map>
+#include <random>
 #include <sstream>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -244,4 +253,73 @@ TEST(SdcWriter, NestedLists)
     const auto loads = STA_ALL(f, port_load, port_loads);
     ASSERT_EQ(loads.size(), 1u);
     EXPECT_EQ(loads[0].ports.size(), 2u);
+}
+
+// Random I/O delays on lists that share ports: what the mode holds is what a
+// table of each port's delays says, before and after writing and reading back.
+TEST(SdcWriter, IoDelaysMatchATable)
+{
+    using Edge = std::pair<std::string, bool>;
+    // By output, port and (rise|fall) x (min|max) case: the delay for each clock edge.
+    using Table = std::map<std::tuple<bool, std::string, int>, std::map<Edge, double>>;
+    const char *const ports[] = {"clk", "d", "q1", "q2"};
+    for (unsigned seed = 1; seed <= 20; ++seed)
+    {
+        std::mt19937 random(seed);
+        auto pick = [&](unsigned n) { return random() % n; };
+        SdcFixture f, g;
+        Table expected;
+        auto held = [](SdcFixture &x)
+        {
+            Table out;
+            for (const auto &d : STA_ALL(x, io_delay, io_delays))
+                for (const std::string &port : d.objects)
+                    for (int c = 0; c < 4; ++c)
+                        if (sta::sdc::cover(d.rf, d.min_max) >> c & 1u)
+                        {
+                            const auto [it, added] = out[{d.output, port, c}].try_emplace(Edge{d.clock, d.clock_fall}, d.value);
+                            EXPECT_TRUE(added) << "two delays on " << port;
+                        }
+            return out;
+        };
+        for (const char *command : {"create_clock -name a -period 10", "create_clock -name b -period 7"})
+            ASSERT_TRUE(f.run(command));
+        for (int step = 0; step < 25; ++step)
+        {
+            const bool output = pick(2), fall = pick(3) == 0, add = pick(2);
+            const std::string clock = pick(2) ? "a" : "b";
+            const unsigned rf = pick(3), mm = pick(3);
+            std::vector<std::string> chosen;
+            for (const char *port : ports)
+                if (pick(2))
+                    chosen.push_back(port);
+            if (chosen.empty())
+                chosen.push_back("d");
+            std::ranges::shuffle(chosen, random);
+            const std::string command =
+                std::format("set_{}_delay {} -clock {}{}{}{}{} [get_ports {{{}}}]", output ? "output" : "input", step + 1, clock, fall ? " -clock_fall" : "",
+                            rf == 1 ? " -rise" : rf == 2 ? " -fall" : "", mm == 1 ? " -min" : mm == 2 ? " -max" : "", add ? " -add_delay" : "",
+                            sta::util::join_tcl_list(chosen));
+            ASSERT_TRUE(f.run(command)) << command;
+            for (const std::string &port : chosen)
+                for (int c = 0; c < 4; ++c)
+                {
+                    if ((rf && (c < 2) != (rf == 1)) || (mm && (c % 2 == 0) != (mm == 1)))
+                        continue;
+                    auto &delays = expected[{output, port, c}];
+                    if (!add)
+                        delays.clear();
+                    delays[{clock, fall}] = (step + 1) * 1e-9;
+                }
+            ASSERT_EQ(held(f), expected) << "seed " << seed << ", " << command;
+        }
+        const std::string text = write(f);
+        read(g, text);
+        EXPECT_EQ(write(g), text);
+        Table again = held(g);
+        ASSERT_EQ(again.size(), expected.size());
+        for (const auto &[key, delays] : expected)
+            for (const auto &[edge, value] : delays)
+                EXPECT_NEAR(again[key][edge], value, 1e-18);
+    }
 }
