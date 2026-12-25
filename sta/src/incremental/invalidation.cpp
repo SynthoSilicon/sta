@@ -66,6 +66,8 @@ namespace sta::incremental
         case K::StaSummary:
         case K::StaPath:
         case K::StaPathStep:
+        case K::StaGlitch:
+        case K::StaNeighbour:
             return Scope::none;
         case K::StaCorner:
         case K::StaSupplyVoltage:

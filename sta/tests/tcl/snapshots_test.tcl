@@ -132,4 +132,4 @@ write_db $file
 set info [db_info $file]
 file delete $file
 expect "its inputs are saved" [regexp {StaClock } $info] 1
-expect "its results aren't" [regexp {Sta(Snapshot|Summary|Path|PathStep) } $info] 0
+expect "its results aren't" [regexp {Sta(Snapshot|Summary|Path|PathStep|Glitch|Neighbour) } $info] 0

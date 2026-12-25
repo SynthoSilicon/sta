@@ -305,7 +305,7 @@ TEST(SpiceSensitize, CombinationalCells)
     Libraries libraries(std::vector{synthetic("sta_tt_0p9v_nldm.lib")});
     const Way way{libraries};
     EXPECT_EQ(way("NAND2_X1", "A", true, "Z", false, T::COMBINATIONAL), "A=0 B=1 | A+ | Z 1 0");
-    EXPECT_EQ(way("AOI21_X1", "B", false, "Z", true, T::COMBINATIONAL), "A1=0 A2=0 B=1 | B- | Z 0 1");
+    EXPECT_EQ(way("AOI21_X1", "B", false, "Z", true, T::COMBINATIONAL), "A1=1 A2=0 B=1 | B- | Z 0 1");
     EXPECT_EQ(way("NAND2_X1", "A", true, "Z", true, T::COMBINATIONAL), "STA-SPC-010 cell NAND2_X1: A rising to Z rising: no values of the other pins let it switch");
     // Either way round, as the path has it.
     EXPECT_EQ(way("XOR2_X1", "A", true, "Z", true, T::COMBINATIONAL), "A=0 B=0 | A+ | Z 0 1");
@@ -452,6 +452,20 @@ TEST(SpiceSensitize, Statetables)
     EXPECT_EQ(way("FLIP", "C", true, "Q", true, T::RISING_EDGE), "C=0 D=0 | C+ C- D+ C+ | Q x 0 0 0 1");
     // A toggle with nothing to clear it never has a known value.
     EXPECT_EQ(way("TOGGLE", "C", true, "Q", true, T::RISING_EDGE), "STA-SPC-010 cell TOGGLE: C rising to Q rising: no values of the other pins let it switch");
+}
+
+// Of the values that let an output switch, those that leave one transistor of a parallel
+// group on: what a library gives without a when is the slowest.
+TEST(SpiceSensitize, FewestInParallel)
+{
+    Libraries libraries("cell (OAI) { " + inputs("ABC") + "pin (Z) { direction : output; function : \"!((A|B)&C)\"; " + edge_arc("C", "combinational") + edge_arc("A", "combinational") + "} }" +
+                        "cell (AOI) { " + inputs("ABC") + "pin (Z) { direction : output; function : \"!((A&B)|C)\"; " + edge_arc("C", "combinational") + "} }");
+    const Way way{libraries};
+    EXPECT_EQ(way("OAI", "C", true, "Z", false, T::COMBINATIONAL), "A=1 B=0 C=0 | C+ | Z 1 0");
+    EXPECT_EQ(way("AOI", "C", false, "Z", true, T::COMBINATIONAL), "A=1 B=0 C=1 | C- | Z 0 1");
+    // A constant is stronger.
+    EXPECT_EQ(way("OAI", "C", true, "Z", false, T::COMBINATIONAL, "", {{"A", true}, {"B", true}}), "A=1 B=1 C=0 | C+ | Z 1 0");
+    EXPECT_EQ(way("OAI", "A", true, "Z", false, T::COMBINATIONAL), "A=0 B=0 C=1 | A+ | Z 1 0");
 }
 
 // A retention register's pins aren't in its functions: they stay as in normal use.

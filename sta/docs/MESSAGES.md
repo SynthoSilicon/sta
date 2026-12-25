@@ -161,7 +161,7 @@ liberty extension's `LIB-<nnn>` messages
 |---|---|---|---|
 | `STA-SI-001` | error | The noise on a net can't be worked out: a coupling is on a node the net doesn't have or is larger than that node's whole capacitance, a receiver isn't connected to the driver, or an aggressor's transition isn't a non-negative number. | Fix the extractor or the SPEF file that wrote the net's RC. |
 | `STA-SI-002` | warning | A crosstalk exclusion names a net that is gone or isn't in the linked design; that net is left out of it. | Give it the right nets with `update_sta_crosstalk_ignore`, or delete it. |
-| `STA-SI-003` | warning | `sta_glitches` in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report; when that leaves none, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
+| `STA-SI-003` | warning | `sta_glitches`, or `sta_update_timing` with glitch analysis on, in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report, and its snapshot has no glitches of it; when that leaves `sta_glitches` no scenario, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
 
 ## SRC: Search
 
@@ -196,6 +196,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-029` | warning | `set_max_time_borrow` names a cell that isn't a latch, or a pin that isn't a latch's data or enable pin. That object is ignored. A latch that a constant holds open doesn't borrow either. | Name the latch, one of those pins, or its clock. |
 | `STA-SRC-030` | warning | `set_clock_gating_check` names a cell that isn't a plain cell where data gates a clock, or a pin that isn't such a cell's enable or clock pin. That object is ignored. Integrated clock-gating cells have their library's checks. | Name the gate, one of those pins, or its clock. |
 | `STA-SRC-031` | error | The design changed while `sta_update_timing` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
+| `STA-SRC-032` | info | A scenario's glitches, with glitch analysis on: how many receivers get a higher one than they bear, the worst slack, how many nets have coupling capacitances, and how many couldn't be checked. | None needed; `get_sta_glitches` finds the failing ones, and `sta_glitches` prints them. |
 
 ## RPT: Reports
 
@@ -221,4 +222,8 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SPC-007` | error | A simulator's results can't be read, have no measurements, or aren't in the format of the setup's `simulator`. | Look at the simulation's log; check `simulator`, and that the command leaves the results beside the deck. |
 | `STA-SPC-008` | error | A SPICE setup or corner that doesn't exist, asked for by the engine. | Make it with `create_sta_spice_setup` or `create_sta_corner`. |
 | `STA-SPC-009` | error | What a cell does can't be worked out for a simulation: a function or condition that doesn't parse, a function that names something other than the cell's pins and stored values (such as a bundle), a statetable row that doesn't fit its nodes, a latch with `enable_also`, more than 20 inputs that matter to one arc, or too many stored states. | Correct the library. For the last two, constants on the cell's pins (`set_case_analysis`) leave less to go through. |
-| `STA-SPC-010` | error | No values of a cell's other pins make an arc switch, or a check end otherwise, in a simulation. The message says whether the scenario's constants, the arc's `when` or the function is in the way. | Often nothing: a path through such an arc may be a false one. Otherwise compare the cell's `function` with its `timing` groups. |
+| `STA-SPC-010` | error | An arc can't be simulated or has nothing to measure: the corner's library doesn't have it or has no delay for it, it switches its output off, or no values of a cell's other pins make an arc switch, or a check end otherwise. The message says whether the scenario's constants, the arc's `when` or the function is in the way. | Often nothing: a path through such an arc may be a false one. Otherwise compare the cell's `function` with its `timing` groups. |
+| `STA-SPC-011` | error | The cells of a path can't be made ready to switch one after another from one source, such as a register clocked by another register's output. | Look at the path's stage decks instead, or start the path at the register's clock pin. |
+| `STA-SPC-012` | error | A cell in a deck has no `.subckt` in the setup's `cell_netlists`. | Add the file that has it. For a cell that is only a load, its pin's capacitance can stand in. |
+| `STA-SPC-013` | error | Nothing says what voltage a cell's supply has: neither the corner nor the library, or no cell is on a port's net. | Give it: `create_sta_supply_voltage -corner <corner> -name <supply> -voltage <volts>`. |
+| `STA-SPC-014` | error | A deck, the manifest or their directory can't be written. | Check the directory, its permissions and the space left. |

@@ -198,7 +198,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
    input: LibertyLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
           StaPowerIntent..., annotations, OCV tables, StaAnalysis (options)            |
    result: StaSnapshot -> StaSummary, StaPath -> StaPathStep, StaViolation,            |
-          StaNoiseResult, StaDelayCalculation; StaCorrelationRun, StaMessage           |
+          StaGlitch, StaDelayCalculation; StaCorrelationRun, StaMessage                |
    |  mutation listener (what changed)                    ^ results (batch create)    |
    v                                                       | computed properties (LE-5)|
  Engine (ctx.data<T>()): compiled snapshot of the inputs, read under one ReadView      |
@@ -319,8 +319,8 @@ class Engine {                       // internally synchronized
 | 10 | Summaries (WNS, TNS, violator counts per path group and scenario) | no |
 | 11 | Publish: bump `timing_version` and update `StaMessage` counts; for `sta_update_timing` only, write the new `StaSnapshot` and its results (§5.8.10), then apply `result_retention` | WriteView (session-managed, no undo) |
 
-Noise (glitch) analysis runs on demand (`sta_glitches`), and once `sta_update_timing` stores
-its results (STA-123's objects, with STA-069's snapshots) when `glitches` is set.
+Noise (glitch) analysis runs on demand (`sta_glitches`), and in `sta_update_timing`, which stores
+the failing glitches, when `glitches` or the scenario's `noise` is set.
 
 ### 3.5 Database object model
 
@@ -463,13 +463,13 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_update_timing` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); child lists `summaries`, `paths`, later `violations`, `noise_results`. Computed: `stale` |
+| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_update_timing` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; child lists `summaries`, `paths`, `glitches`, later `violations`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaPathCheck`), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
 | `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `mean`, `sigma`, `pba` (STA-110 on). Computed: `stale` |
 | `StaPathStep` | StaPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`. Later `mean`, `sigma`, `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
-| `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
-| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
+| `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
+| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
 | `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
@@ -2444,9 +2444,8 @@ derates"):
   through cells with CCSN `propagated_noise` tables is RES-02.
 - `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
   neighbour, and with `-neighbours` what each neighbour adds.
-  For scripts, `sta_update_timing` is to store the same results for noise violations as
-  `StaNoiseResult` objects with `StaAggressor` children in its snapshot (not built: there are no
-  snapshots yet).
+  For scripts, `sta_update_timing` stores the failing ones as `StaGlitch` objects with
+  `StaNeighbour` children in its snapshot (`results/stored_glitch.hpp`), in scenarios with glitch analysis on.
 - How it is built: `si/glitch.hpp` adds the pulses up, `si/glitches.hpp` works each net out and finds the
   limits, `Engine::glitches()` runs it on the last pass' arrivals and keeps nothing. The sum is
   highest with every peak at once, or with one aggressor at an end of its window, so only those
@@ -3004,6 +3003,10 @@ reported beside them. Stage decks drive the stage input with a PWL ramp of STA's
 canonical slew (or the library's `normalized_driver_waveform` when present), so
 delay-calc error is separated from upstream slew error.
 
+Each deck's STA values are worked out again along its own cells from its first slew, so
+in a path deck, too, a slew comes from the cell before and not from the worst of all
+inputs. A deck has no receiver model but the cells themselves.
+
 #### 5.16.3 Deck contents (STA-082)
 
 - Header comments: path id, scenario, STA values expected (also in `manifest.tcl`).
@@ -3016,13 +3019,28 @@ delay-calc error is separated from upstream slew error.
   real cells with their outputs loaded by their pin caps (`-side_loads cells`, the
   default) or as their pin caps (`-side_loads caps`).
 - Stimulus:
-  - Launch register: initialized by a preliminary clock edge that captures the opposite
-    value, then the measured launch edge. The CK source is a PWL ramp with STA's clock
-    slew at the CK pin and the launch clock arrival as its time offset, or the actual
-    clock tree with `-clock_tree simulate` (its cells and nets added the same way).
-  - Input-port startpoints: a PWL ramp at the port with the input delay's arrival and slew.
-- `.tran` step and stop from the path length; one `.meas` per measured quantity, named
-  `d_<point>`, `s_<point>`, `a_<point>`.
+  - One source drives the deck's first pin: a port, a register's clock pin, or with
+    `-clock_tree simulate` the clock's source. Its measured edge starts with STA's slew
+    there, as the library's driver waveform for that pin, stretched to the slew, or a
+    ramp. Times count from this pin, not from the clock's edge.
+  - What a cell needs first (§5.16.4) is done before it, one change at a time: a pulse of
+    the source to store the opposite value, and the cells' other inputs by sources of
+    their own. All of a path's cells must be made ready by the one source; going through
+    the changes with the cells' logic shows whether they are (`STA-SPC-011` if not, as
+    for a register clocked by a divider).
+  - The capturing clock's way is a deck of its own (type `clock`).
+- Changes are far enough apart for everything to settle: twice the deck's delay and four
+  times its slowest slew.
+- Supplies: the corner's `StaSupplyVoltage` by the pg_pin's `voltage_name` or name; else
+  the corner's voltage, for what has the library's nominal voltage; else the library's
+  (`STA-SPC-013` when none has it). A three-state output starts at the opposite level
+  through 1 MΩ; one that is switched off has nothing to measure.
+- `.tran` step from the setup and stop from the path length; one `.meas` per measured quantity, named
+  `d_<point>`, `s_<point>`, `a_<point>`: the delay from the point before (in a stage from
+  its input), the slew between the library's thresholds, and the arrival from the first
+  pin. A stage's point 0 is the cell's output and its others are the net's loads.
+- A path that has a cell that can't switch, or without a netlist, has the reason in the
+  manifest (`-error`) in place of the deck; the others are made.
 
 #### 5.16.4 Arc sensitization (STA-081)
 
@@ -3034,6 +3052,10 @@ delay-calc error is separated from upstream slew error.
   stored, one pin changing at a time, so nothing races and the way found is the
   shortest. Up to 20 inputs that matter (2²⁰ values). A cell without storage needs
   no way there, so there it is the truth table.
+- Of equally short ways to a delay, the one that leaves the fewest transistors in
+  parallel: as many other inputs as possible that would each switch the output back.
+  Libraries give the slowest delay for an arc that doesn't say, so any other choice
+  compares it with a faster one.
 - An arc without a `when` prefers values for which every `when` of the same pins' other
   arcs is false: it stands for what they leave.
 - Pins that don't matter are 0, or their constant; retention pins are as in normal use
@@ -3302,7 +3324,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries |
+| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so the 5 % of STA-085 needs netlists with parasitics |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
@@ -4047,7 +4069,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-123 · Glitch analysis and `sta_glitches`** · M12 · area:si · depends STA-121
 - Scope: §5.10.4; noise violations in `sta_update_timing`'s snapshot as
-  `StaNoiseResult`/`StaAggressor` objects.
+  `StaGlitch`/`StaNeighbour` objects.
 - Acceptance: aggregation with overlapping and disjoint windows; thresholds from
   immunity tables vs the default; four glitch types.
 

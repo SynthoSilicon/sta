@@ -1,0 +1,9 @@
+* Simple transistors for STA's own tests: no real process has these numbers.
+.lib tt
+.model nch nmos level=1 vto=0.25 kp=400u lambda=0.05 tox=1.5n cgso=0.2n cgdo=0.2n cj=1m cjsw=0.1n
+.model pch pmos level=1 vto=-0.25 kp=200u lambda=0.05 tox=1.5n cgso=0.2n cgdo=0.2n cj=1m cjsw=0.1n
+.endl tt
+.lib ss
+.model nch nmos level=1 vto=0.3 kp=320u lambda=0.05 tox=1.5n cgso=0.2n cgdo=0.2n cj=1m cjsw=0.1n
+.model pch pmos level=1 vto=-0.3 kp=160u lambda=0.05 tox=1.5n cgso=0.2n cgdo=0.2n cj=1m cjsw=0.1n
+.endl ss

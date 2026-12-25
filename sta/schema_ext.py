@@ -906,6 +906,17 @@ def _result_enums():
             ("CLOCK", "With a clock that is used as data"),
             ("LATCH", "At a latch, with data that came while it was open"),
         ], persistent=False),
+        enum("StaGlitchType", "The level a net has, and where the glitch goes from it", [
+            ("LOW_UP", "Up from ground"),
+            ("HIGH_DOWN", "Down from the supply"),
+            ("HIGH_UP", "Above the supply"),
+            ("LOW_DOWN", "Below ground"),
+        ], persistent=False),
+        enum("StaGlitchLimit", "Where the highest glitch a receiver bears is from", [
+            ("LIBRARY_TABLE", "Its cell's noise immunity tables"),
+            ("LIBRARY_CURVE", "Its pin's hyperbolic noise curve"),
+            ("GLITCH_MIN_HEIGHT", "The option glitch_min_height"),
+        ], persistent=False),
     ]
 
 
@@ -948,6 +959,8 @@ def _result_classes():
         flag("keep", "Not deleted by later updates, whatever the option result_retention says"),
         _children("summaries", "StaSummary", "The slack of each scenario, check and path group"),
         _children("paths", "StaPath", "Its paths: by scenario, setup before hold, by path group, the worst first"),
+        Field(name="glitch_scenarios", description="The scenarios whose glitches were worked out", type="StaScenario", is_list=True),
+        _children("glitches", "StaGlitch", "The glitches that are higher than their receivers bear: by scenario, the least slack first"),
     ], tcl_update=True)
     for field in snapshot.fields:
         if field.name != "keep" and not field.is_child:
@@ -1059,7 +1072,37 @@ def _result_classes():
               example=2e-15, is_optional=True),
         number("fanout", "How many pins the net it drives goes to"),
     ])
-    return [snapshot, summary, path, point]
+
+    def volts(name, description):
+        return Field(name=name, description=description, type="voltage", example=0.25)
+
+    glitch = result_class("StaGlitch", "A glitch that neighbouring nets make on a net that doesn't switch, higher than a receiver bears", [
+        Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="glitches"),
+        scenario,
+        Field(name="type", description="The level the net has, and where the glitch goes from it", type="StaGlitchType", example="HIGH_DOWN"),
+        ref("net", "Net", "The net", occurrence=True),
+        text("net_name", "n1", "That net's name"),
+        text("receiver", "u2/A", "The name of the pin or port that receives it"),
+        ref("receiver_pin", "Pin", "That pin", occurrence=True),
+        ref("receiver_port", "Port", "That port"),
+        volts("slack", "Its limit less its height: negative"),
+        volts("height", "Its height at the receiver, from the net's level"),
+        volts("limit", "The highest one the receiver bears at that width"),
+        Field(name="limit_from", description="Where the limit is from", type="StaGlitchLimit", example="LIBRARY_CURVE"),
+        time("width", "How long it is above half its height"),
+        Field(name="holding_resistance", description="The resistance the net's driver holds it through", type="resistance", example=1200.0),
+        _children("neighbours", "StaNeighbour", "The nets that make it, the one that adds most first"),
+    ], tcl_plural="sta_glitches")
+
+    neighbour = result_class("StaNeighbour", "A net that has a part in a glitch", [
+        Field(name="glitch", description="The glitch", type="StaGlitch", parent="neighbours"),
+        ref("net", "Net", "The net", occurrence=True),
+        text("net_name", "n2", "That net's name"),
+        volts("adds", "What it adds to the glitch's height"),
+        volts("alone", "The height of its noise alone"),
+        Field(name="coupling", description="Its coupling capacitance to the glitch's net", type="capacitance", example=2e-15),
+    ])
+    return [snapshot, summary, path, point, glitch, neighbour]
 
 
 def _children(name, type, description):
