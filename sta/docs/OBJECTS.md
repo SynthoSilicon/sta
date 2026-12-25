@@ -15,7 +15,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaSpiceSetup` and its children |
-| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep` |
+| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
@@ -84,7 +84,7 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `name` | string | Its name (`sta_scenario:NAME`) |
 | `mode`, `corner` | StaMode, StaCorner | What it times, and where; both must exist (`STA-SCN-001`) |
 | `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
-| `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
+| `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis (`noise`: `sta_update_timing` stores the failing glitches); off by default |
 | `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
 | `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
 
@@ -260,6 +260,8 @@ reference to it empty; the names stay.
 | `distinct_routes` | bool | `-distinct_routes` |
 | `keep` | bool | Later updates don't delete it |
 | `summaries`, `paths` | child lists | Its `StaSummary` and `StaPath` objects |
+| `glitch_scenarios` | list of StaScenario | The scenarios whose glitches were worked out: those with glitch analysis on and coupling capacitances |
+| `glitches` | child list | Its `StaGlitch` objects |
 | `stale` | 0 or 1, worked out when read | Whether the netlist, constraints, scenarios, libraries, parasitics or options changed since, or another design is the one to time now. Undoing the change leaves it 1. |
 
 ### StaSummary
@@ -330,3 +332,34 @@ One pin of a path or of a clock's way, read through its path: `get_properties $p
 | `slew` | time | Between the thresholds of `transition_lower_pct` and `transition_upper_pct` |
 | `capacitance` | capacitance, optional | What it drives, wire and pins |
 | `fanout` | int | How many pins the net it drives goes to |
+
+### StaGlitch
+
+`get_sta_glitches`: a glitch that is higher than its receiver bears, as `sta_glitches` works it out
+(`COMMANDS.md`), in the scenarios with glitch analysis on. Each receiver has at most one of each type
+in a scenario. They are listed by scenario, the least slack first.
+
+| Field | Type | |
+|---|---|---|
+| `snapshot`, `scenario` | StaSnapshot, StaScenario | |
+| `type` | `StaGlitchType` (LOW_UP, HIGH_DOWN, HIGH_UP, LOW_DOWN) | The level the net has, and where the glitch goes |
+| `net_name`, `net` | string, Net | The net it is on |
+| `receiver`, `receiver_pin`, `receiver_port` | string, Pin, Port | What receives it; one of the last two is set |
+| `slack` | voltage | `limit` less `height`: negative |
+| `height`, `limit` | voltage | Its height there, and the highest one the receiver bears |
+| `limit_from` | `StaGlitchLimit` (LIBRARY_TABLE, LIBRARY_CURVE, GLITCH_MIN_HEIGHT) | Where the limit is from |
+| `width` | time | How long it is above half its height |
+| `holding_resistance` | resistance | What the net's driver holds it through |
+| `neighbours` | child list | The nets that make it, the one that adds most first |
+| `stale` | 0 or 1, worked out when read | As the snapshot's |
+
+### StaNeighbour
+
+A net with a part in a glitch, read through it: `get_properties $glitch .neighbours.net_name`.
+
+| Field | Type | |
+|---|---|---|
+| `glitch` | StaGlitch | |
+| `net_name`, `net` | string, Net | |
+| `adds`, `alone` | voltage | What it adds to the glitch's height, and the height of its noise alone |
+| `coupling` | capacitance | Its coupling to the glitch's net |

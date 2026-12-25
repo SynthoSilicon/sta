@@ -198,7 +198,7 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
    input: LibertyLibrary..., StaCorner, StaMode + constraints, StaScenario,                |
           StaPowerIntent..., annotations, OCV tables, StaAnalysis (options)            |
    result: StaSnapshot -> StaSummary, StaPath -> StaPathStep, StaViolation,            |
-          StaNoiseResult, StaDelayCalculation; StaCorrelationRun, StaMessage           |
+          StaGlitch, StaDelayCalculation; StaCorrelationRun, StaMessage                |
    |  mutation listener (what changed)                    ^ results (batch create)    |
    v                                                       | computed properties (LE-5)|
  Engine (ctx.data<T>()): compiled snapshot of the inputs, read under one ReadView      |
@@ -319,8 +319,8 @@ class Engine {                       // internally synchronized
 | 10 | Summaries (WNS, TNS, violator counts per path group and scenario) | no |
 | 11 | Publish: bump `timing_version` and update `StaMessage` counts; for `sta_update_timing` only, write the new `StaSnapshot` and its results (§5.8.10), then apply `result_retention` | WriteView (session-managed, no undo) |
 
-Noise (glitch) analysis runs on demand (`sta_glitches`), and once `sta_update_timing` stores
-its results (STA-123's objects, with STA-069's snapshots) when `glitches` is set.
+Noise (glitch) analysis runs on demand (`sta_glitches`), and in `sta_update_timing`, which stores
+the failing glitches, when `glitches` or the scenario's `noise` is set.
 
 ### 3.5 Database object model
 
@@ -463,13 +463,13 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_update_timing` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); child lists `summaries`, `paths`, later `violations`, `noise_results`. Computed: `stale` |
+| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_update_timing` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; child lists `summaries`, `paths`, `glitches`, later `violations`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaPathCheck`), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
 | `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `mean`, `sigma`, `pba` (STA-110 on). Computed: `stale` |
 | `StaPathStep` | StaPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`. Later `mean`, `sigma`, `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_update_timing -delay_calculation`) |
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
-| `StaNoiseResult` | StaSnapshot | `net`, `receiver` (occurrences), `scenario`, `type`, `height`, `width`, `threshold`, `slack`; child list `aggressors`: `StaAggressor` (`net`, `coupling`, `contribution`, `window_start`, `window_end`, `alignment`) |
-| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `aggressors` (StaAggressor) |
+| `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
+| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
 | `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
@@ -2438,9 +2438,8 @@ derates"):
   through cells with CCSN `propagated_noise` tables is RES-02.
 - `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
   neighbour, and with `-neighbours` what each neighbour adds.
-  For scripts, `sta_update_timing` is to store the same results for noise violations as
-  `StaNoiseResult` objects with `StaAggressor` children in its snapshot (not built: there are no
-  snapshots yet).
+  For scripts, `sta_update_timing` stores the failing ones as `StaGlitch` objects with
+  `StaNeighbour` children in its snapshot (`results/stored_glitch.hpp`), in scenarios with glitch analysis on.
 - How it is built: `si/glitch.hpp` adds the pulses up, `si/glitches.hpp` works each net out and finds the
   limits, `Engine::glitches()` runs it on the last pass' arrivals and keeps nothing. The sum is
   highest with every peak at once, or with one aggressor at an end of its window, so only those
@@ -4058,7 +4057,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-123 · Glitch analysis and `sta_glitches`** · M12 · area:si · depends STA-121
 - Scope: §5.10.4; noise violations in `sta_update_timing`'s snapshot as
-  `StaNoiseResult`/`StaAggressor` objects.
+  `StaGlitch`/`StaNeighbour` objects.
 - Acceptance: aggregation with overlapping and disjoint windows; thresholds from
   immunity tables vs the default; four glitch types.
 

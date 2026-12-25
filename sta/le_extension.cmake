@@ -60,6 +60,7 @@ le_add_extension(sta
         src/report/pulses.cpp
         src/report/table.cpp
         src/results/snapshot.cpp
+        src/results/stored_glitch.cpp
         src/results/stored_path.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp

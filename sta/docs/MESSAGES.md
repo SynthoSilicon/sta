@@ -159,7 +159,7 @@ liberty extension's `LIB-<nnn>` messages
 |---|---|---|---|
 | `STA-SI-001` | error | The noise on a net can't be worked out: a coupling is on a node the net doesn't have or is larger than that node's whole capacitance, a receiver isn't connected to the driver, or an aggressor's transition isn't a non-negative number. | Fix the extractor or the SPEF file that wrote the net's RC. |
 | `STA-SI-002` | warning | A crosstalk exclusion names a net that is gone or isn't in the linked design; that net is left out of it. | Give it the right nets with `update_sta_crosstalk_ignore`, or delete it. |
-| `STA-SI-003` | warning | `sta_glitches` in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report; when that leaves none, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
+| `STA-SI-003` | warning | `sta_glitches`, or `sta_update_timing` with glitch analysis on, in a scenario where no net has a coupling capacitance to another net of the design. An estimate's, to neighbours nobody knows, isn't used for glitches. The scenario is left out of the report, and its snapshot has no glitches of it; when that leaves `sta_glitches` no scenario, there is no report. | Read the parasitics of a routed design, with their couplings, at the scenario's RC corner. |
 
 ## SRC: Search
 
@@ -194,6 +194,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-029` | warning | `set_max_time_borrow` names a cell that isn't a latch, or a pin that isn't a latch's data or enable pin. That object is ignored. A latch that a constant holds open doesn't borrow either. | Name the latch, one of those pins, or its clock. |
 | `STA-SRC-030` | warning | `set_clock_gating_check` names a cell that isn't a plain cell where data gates a clock, or a pin that isn't such a cell's enable or clock pin. That object is ignored. Integrated clock-gating cells have their library's checks. | Name the gate, one of those pins, or its clock. |
 | `STA-SRC-031` | error | The design changed while `sta_update_timing` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
+| `STA-SRC-032` | info | A scenario's glitches, with glitch analysis on: how many receivers get a higher one than they bear, the worst slack, how many nets have coupling capacitances, and how many couldn't be checked. | None needed; `get_sta_glitches` finds the failing ones, and `sta_glitches` prints them. |
 
 ## RPT: Reports
 

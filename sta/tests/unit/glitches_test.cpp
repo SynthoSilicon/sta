@@ -2,6 +2,7 @@
 // receiver bears, what they follow, and sta_glitches.
 
 #include "report/glitches.hpp"
+#include "results/snapshot.hpp"
 #include "rows_fixture.hpp"
 #include "si/glitches.hpp"
 
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <optional>
 
@@ -95,6 +97,37 @@ namespace
                                    "  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(ya));\n  DFF_X1 r (.D(v), .CK(clk), .Q(q));\n"
                                    "  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\n"
                                    "  INV_X1 w3 (.A(d), .Z(h));\n  INV_X1 w4 (.A(h), .Z(yd));\nendmodule\n";
+
+    // v beside both g and h.
+    struct Three : Clocks
+    {
+        le::RcCornerId corner;
+        Three() : Clocks("trio", three_rows)
+        {
+            corner = *session.write("corner").create_rc_corner({.name = "typ"});
+            const le::NetParasiticsId g = net("g", {"w1/Z", "w2/A"}, {}), h = net("h", {"w3/Z", "w4/A"}, {});
+            net("v", {"u1/Z", "u2/A", "r/D"}, {{g, 0.006}, {h, 0.004}});
+            sdc({"create_clock -name c -period 10", "create_clock -name k -period 10 [get_ports clk]", "set_input_transition 0.05 [get_ports {a b d}]", "set_input_delay -min 1 -clock c [get_ports {a b d}]", "set_input_delay -max 1.5 -clock c [get_ports {a b d}]"});
+        }
+        le::NetParasiticsId net(const char *name, const std::vector<const char *> &pins, const std::vector<std::pair<le::NetParasiticsId, double>> &couplings)
+        {
+            le::ext::WriteView view = session.write("extract");
+            le::ext::ParasiticsBuilder rc;
+            for (std::size_t i = 0; i < pins.size(); ++i)
+            {
+                const std::uint32_t node = rc.add_node();
+                rc.add_pin(node, netlist->pin_occurrence(netlist->find_pin(pins[i])));
+                rc.add_capacitor(node, 0.002 * pf);
+                if (i)
+                    rc.add_resistor(node - 1, node, 200);
+            }
+            for (const auto &[other, farads] : couplings)
+                rc.add_coupling(1, other, 0, farads * pf);
+            const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(name)), "mock");
+            EXPECT_TRUE(made);
+            return *made;
+        }
+    };
 }
 
 // Each type in turn, against the closed form of a net without wire resistance.
@@ -199,34 +232,8 @@ TEST(Glitches, TooNarrowToMatter)
 // Neighbours whose windows overlap add up, others don't: the higher one counts.
 TEST(Glitches, NeighboursTogether)
 {
-    struct Trio : Clocks
+    struct Trio : Three
     {
-        le::RcCornerId corner;
-        Trio() : Clocks("trio", three_rows)
-        {
-            corner = *session.write("corner").create_rc_corner({.name = "typ"});
-            const le::NetParasiticsId g = net("g", {"w1/Z", "w2/A"}, {}), h = net("h", {"w3/Z", "w4/A"}, {});
-            net("v", {"u1/Z", "u2/A", "r/D"}, {{g, 0.006}, {h, 0.004}});
-            sdc({"create_clock -name c -period 10", "create_clock -name k -period 10 [get_ports clk]", "set_input_transition 0.05 [get_ports {a b d}]", "set_input_delay -min 1 -clock c [get_ports {a b d}]", "set_input_delay -max 1.5 -clock c [get_ports {a b d}]"});
-        }
-        le::NetParasiticsId net(const char *name, const std::vector<const char *> &pins, const std::vector<std::pair<le::NetParasiticsId, double>> &couplings)
-        {
-            le::ext::WriteView view = session.write("extract");
-            le::ext::ParasiticsBuilder rc;
-            for (std::size_t i = 0; i < pins.size(); ++i)
-            {
-                const std::uint32_t node = rc.add_node();
-                rc.add_pin(node, netlist->pin_occurrence(netlist->find_pin(pins[i])));
-                rc.add_capacitor(node, 0.002 * pf);
-                if (i)
-                    rc.add_resistor(node - 1, node, 200);
-            }
-            for (const auto &[other, farads] : couplings)
-                rc.add_coupling(1, other, 0, farads * pf);
-            const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(name)), "mock");
-            EXPECT_TRUE(made);
-            return *made;
-        }
         // What g and h add to v's low_up at u2/A, and do alone.
         struct Parts
         {
@@ -595,4 +602,234 @@ TEST(Glitches, SeveralScenarios)
     ASSERT_EQ(rows.size(), 1u) << text;
     EXPECT_NE(std::ranges::find(rows[0], "second"), rows[0].end()) << text;
     EXPECT_TRUE(lines(f.text({"-scenarios", "default"}), " u2/A").empty());
+}
+
+namespace
+{
+    struct Stored
+    {
+        le::StaGlitchData glitch;
+        std::vector<le::StaNeighbourData> neighbours;
+    };
+    le::StaSnapshotId update(Clocks &f, const std::vector<std::string> &args = {})
+    {
+        const auto made = results::update_timing(f.ctx, *f.engine, args);
+        EXPECT_TRUE(made) << (made ? "" : made.error().text);
+        return made.value_or(le::StaSnapshotId{});
+    }
+    std::vector<Stored> stored(Clocks &f, le::StaSnapshotId id)
+    {
+        const le::ext::ReadView view = f.session.read();
+        std::vector<Stored> out;
+        for (const le::StaGlitchId g : view.root().get_sta_snapshot_glitches(id))
+        {
+            out.push_back({*view.root().get_sta_glitch(g), {}});
+            for (const le::StaNeighbourId n : view.root().get_sta_glitch_neighbours(g))
+                out.back().neighbours.push_back(*view.root().get_sta_neighbour(n));
+        }
+        return out;
+    }
+    std::vector<le::StaScenarioId> glitch_scenarios(Clocks &f, le::StaSnapshotId id) { return f.session.read().root().get_sta_snapshot(id)->glitch_scenarios; }
+}
+
+// sta_update_timing stores each failing receiver's glitches of each type, as worked out now.
+TEST(StoredGlitches, AreTheFailingOnes)
+{
+    Three f;
+    const auto option = [&](const char *name, const std::string &value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(model::set_option(view, name, value));
+    };
+    const auto glitches = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto made = f.engine->glitches(view, f.scenario);
+        EXPECT_TRUE(made);
+        return made.value_or(nullptr);
+    };
+    // Off by default.
+    le::StaSnapshotId id = update(f);
+    EXPECT_TRUE(stored(f, id).empty());
+    EXPECT_TRUE(glitch_scenarios(f, id).empty());
+    option("glitches", "true");
+    id = update(f);
+    EXPECT_TRUE(stored(f, id).empty()); // all pass
+    EXPECT_EQ(glitch_scenarios(f, id), std::vector{f.scenario});
+
+    // A limit that some pass and some don't.
+    const auto live = glitches();
+    std::vector<double> heights;
+    for (const Glitch &g : live->all())
+        heights.push_back(g.height);
+    std::ranges::sort(heights);
+    ASSERT_GE(heights.size(), 8u);
+    const double limit = (heights[heights.size() / 2 - 1] + heights[heights.size() / 2]) / 2;
+    option("glitch_min_height", std::format("{}", limit / 0.9));
+    id = update(f, {"-no_paths"});
+    const std::vector<Stored> all = stored(f, id);
+    const auto now = glitches();
+    std::size_t failing = 0;
+    for (const Glitch &g : now->all())
+    {
+        if (!(g.slack() < 0))
+            continue;
+        ++failing;
+        const std::string receiver = Noisy::receiver(*now, g);
+        static constexpr le::StaGlitchType types[] = {le::StaGlitchType::HIGH_DOWN, le::StaGlitchType::LOW_UP, le::StaGlitchType::HIGH_UP, le::StaGlitchType::LOW_DOWN}; // by NoiseRegion
+        const auto same = std::ranges::find_if(all, [&](const Stored &s) { return s.glitch.receiver == receiver && s.glitch.type == types[static_cast<int>(g.region)]; });
+        ASSERT_NE(same, all.end()) << receiver;
+        const le::StaGlitchData &d = same->glitch;
+        EXPECT_EQ(d.scenario, std::optional(f.scenario));
+        EXPECT_EQ(d.slack, g.slack());
+        EXPECT_EQ(d.height, g.height);
+        EXPECT_EQ(d.limit, g.limit);
+        EXPECT_EQ(d.width, g.width);
+        EXPECT_EQ(d.limit_from, le::StaGlitchLimit::GLITCH_MIN_HEIGHT);
+        const auto pin = f.netlist->find_pin(receiver);
+        EXPECT_EQ(f.netlist->pin(d.receiver_pin), pin);
+        EXPECT_FALSE(d.receiver_port.valid());
+        EXPECT_EQ(f.netlist->net(d.net), f.netlist->pins()[pin].net);
+        EXPECT_EQ(d.net_name, f.netlist->nets()[f.netlist->pins()[pin].net].name);
+        const auto detail = now->detail(g);
+        ASSERT_TRUE(detail);
+        EXPECT_EQ(d.holding_resistance, detail->holding.ohms);
+        ASSERT_EQ(same->neighbours.size(), detail->neighbours.size());
+        double before = std::numeric_limits<double>::infinity();
+        for (const le::StaNeighbourData &n : same->neighbours)
+        {
+            const auto from = std::ranges::find(detail->neighbours, f.netlist->net(n.net), &GlitchDetail::Neighbour::net);
+            ASSERT_NE(from, detail->neighbours.end());
+            EXPECT_EQ(n.net_name, f.netlist->nets()[from->net].name);
+            EXPECT_EQ(n.adds, from->adds);
+            EXPECT_EQ(n.alone, from->height);
+            EXPECT_EQ(n.coupling, from->farads);
+            EXPECT_LE(n.adds, before);
+            before = n.adds;
+        }
+    }
+    EXPECT_EQ(all.size(), failing);
+    EXPECT_GT(failing, 0u);
+    EXPECT_LT(failing, now->all().size());
+    EXPECT_TRUE(std::ranges::is_sorted(all, {}, [](const Stored &s) { return s.glitch.slack; }));
+}
+
+// Glitch analysis is on by the option for all scenarios, or by one's own field.
+TEST(StoredGlitches, PerScenario)
+{
+    Noisy f;
+    f.option("glitch_min_height", "0.001");
+    le::StaScenarioId second;
+    {
+        le::ext::WriteView view = f.session.write("second");
+        const le::StaScenarioData first = *view.root().get_sta_scenario(f.scenario);
+        second = *view.create_sta_scenario({.name = "second", .mode = first.mode, .corner = first.corner, .noise = true, .active = true});
+    }
+    le::StaSnapshotId id = update(f);
+    EXPECT_EQ(glitch_scenarios(f, id), std::vector{second});
+    std::vector<Stored> all = stored(f, id);
+    ASSERT_EQ(all.size(), 8u); // each type at u2/A and at w2/A
+    for (const Stored &s : all)
+        EXPECT_EQ(s.glitch.scenario, std::optional(second));
+    f.option("glitches", "true");
+    id = update(f);
+    EXPECT_EQ(glitch_scenarios(f, id), (std::vector{f.scenario, second}));
+    all = stored(f, id);
+    ASSERT_EQ(all.size(), 16u);
+    EXPECT_EQ(all.front().glitch.scenario, std::optional(f.scenario));
+    EXPECT_EQ(all.back().glitch.scenario, std::optional(second));
+    EXPECT_EQ(glitch_scenarios(f, update(f, {"-scenarios", "second"})), std::vector{second});
+}
+
+TEST(StoredGlitches, NoneWithoutCouplings)
+{
+    Noisy f(false);
+    f.option("glitches", "true");
+    f.option("glitch_min_height", "0.001");
+    warnings(f);
+    const le::StaSnapshotId id = update(f);
+    EXPECT_EQ(warnings(f).size(), 1u);
+    EXPECT_TRUE(stored(f, id).empty());
+    EXPECT_TRUE(glitch_scenarios(f, id).empty());
+}
+
+// A record: stale after a change of what the glitches come from, gone with its snapshot,
+// not touched by undo, and readable when its nets are gone.
+TEST(StoredGlitches, LiveWithTheirSnapshot)
+{
+    const struct
+    {
+        const char *what;
+        std::function<void(Noisy &)> make;
+    } changes[] = {
+        {"its RC", [](Noisy &f) { f.wire("v", "u1/Z", "u2/A", f.neighbour, 9); }},
+        {"the RC corner", [](Noisy &f) { ASSERT_TRUE(f.session.write("scale").update_rc_corner(f.corner, {.coupling_scale = 1.5})); }},
+        {"glitch_min_height", [](Noisy &f) { f.option("glitch_min_height", "0.002"); }},
+        {"glitches", [](Noisy &f) { f.option("glitches", "false"); }},
+        {"a cell", [](Noisy &f) { f.swap("w1", "INV_X4"); }},
+        {"a constraint", [](Noisy &f) { f.sdc({"set_input_delay 2 -clock c [get_ports b]"}); }},
+        {"an exclusion",
+         [](Noisy &f)
+         {
+             const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
+             ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
+         }},
+    };
+    for (const auto &c : changes)
+    {
+        SCOPED_TRACE(c.what);
+        Noisy f(true, {sized_library("strong", "X4", 0.6)});
+        f.option("glitches", "true");
+        f.option("glitch_min_height", "0.001");
+        const le::StaSnapshotId id = update(f, {"-keep"});
+        const auto stale = [&]
+        {
+            const le::ext::ReadView view = f.session.read();
+            return results::stale(*f.engine, view, *view.root().get_sta_snapshot(id));
+        };
+        const std::vector<Stored> before = stored(f, id);
+        ASSERT_EQ(before.size(), 8u);
+        EXPECT_FALSE(stale());
+        c.make(f);
+        EXPECT_TRUE(stale());
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_TRUE(stale());
+        const std::vector<Stored> after = stored(f, id);
+        ASSERT_EQ(after.size(), before.size());
+        EXPECT_EQ(after[0].glitch.height, before[0].glitch.height);
+        // What a fresh one has is as before the change.
+        const std::vector<Stored> again = stored(f, update(f));
+        ASSERT_EQ(again.size(), before.size());
+        for (std::size_t i = 0; i < again.size(); ++i)
+            EXPECT_EQ(again[i].glitch.height, before[i].glitch.height);
+    }
+
+    Noisy f;
+    f.option("glitches", "true");
+    f.option("glitch_min_height", "0.001");
+    const auto count = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        std::pair<int, int> n;
+        view.root().for_each_sta_glitch_id([&](auto) { ++n.first; });
+        view.root().for_each_sta_neighbour_id([&](auto) { ++n.second; });
+        return n;
+    };
+    update(f);
+    const auto one = count();
+    EXPECT_EQ(one, (std::pair{8, 8}));
+    le::StaSnapshotId id = update(f);
+    EXPECT_EQ(count(), one); // the first went with its glitches
+    const auto w1 = f.netlist->occurrence(f.netlist->find_instance("w1")).id;
+    ASSERT_TRUE(f.session.write("delete").delete_instance(w1));
+    int of_v = 0;
+    for (const Stored &s : stored(f, id))
+        if (s.glitch.net_name == "v")
+        {
+            ++of_v;
+            EXPECT_EQ(s.neighbours.at(0).net_name, "g");
+        }
+    EXPECT_EQ(of_v, 4);
+    ASSERT_TRUE(f.session.write("delete").delete_sta_snapshot(id));
+    EXPECT_EQ(count(), (std::pair{0, 0}));
 }
