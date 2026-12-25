@@ -342,6 +342,16 @@ namespace sta::search
                                            { return skew_from(n_.instances()[c.instance].shape->arcs[static_cast<std::size_t>(c.arc)].timing_type) >= 0; });
             }
 
+            // The longest time from an edge of one kind to the next of the other.
+            static double longest(const Clock &clock, int from)
+            {
+                const std::vector<double> &w = clock.waveform;
+                double out = 0;
+                for (std::size_t i = static_cast<std::size_t>(from); i < w.size(); i += 2)
+                    out = std::max(out, (i + 1 < w.size() ? w[i + 1] : w[0] + clock.period) - w[i]);
+                return out;
+            }
+
             // The worst skew at `v`, from an edge at a related pin to the first of the
             // same clock from then on here. False: some have no clock in common.
             bool skew(VertexId v, std::optional<PulseCheck> &worst, Crpr::Way &opens, Crpr::Way &closes) const
@@ -384,7 +394,7 @@ namespace sta::search
                                         const bool same = edge == from_edge;
                                         const Jitter &jitter = jitter_[static_cast<std::size_t>(here.clock)];
                                         PulseCheck s{.pin = graph_.vertices()[v].pin, .kind = PulseKind::skew, .on = netlist::none, .clock = here.clock,
-                                                     .ideal = same ? 0.0 : shortest(clock, from_edge, edge),
+                                                     .ideal = same ? 0.0 : longest(clock, from_edge),
                                                      .opens = clocks_.arrival(here.clock, from, early, from_edge, from_rf),
                                                      .closes = clocks_.arrival(here.clock, here.point, late, edge, rf),
                                                      .jitter = same ? 0.0 : jitter.duty, .limit = limit, .from = graph_.vertices()[check.related].pin};

@@ -1044,7 +1044,8 @@ A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`
 the same at every pin, less its jitter.
 
 **A skew** is `Ideal` plus `Ends` less `Starts`, less `Credit`, plus `Jitter`. `Ideal` is 0 where one clock
-edge gets to both pins, else the time from its edge there to the next one here. `Starts` is the early
+edge gets to both pins, else the time from its edge there to the next one here, the longest where its waveform has
+several pulses. `Starts` is the early
 arrival at the other pin and `Ends` the late one here. `Credit` is what `crpr_mode` gives back. Pins
 that share no clock aren't checked.
 

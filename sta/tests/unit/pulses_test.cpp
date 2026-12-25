@@ -522,6 +522,9 @@ TEST(Pulses, Skew)
     EXPECT_TRUE(words.contains("Slack Actual Maximum Ideal")) << words;
     EXPECT_TRUE(words.contains("skew: 2 fail\n")) << words;
     EXPECT_TRUE(words.contains(" t/C1 clk t/C2\n")) << words;
+    // Of several pulses the longest counts, for it is a maximum.
+    f.sdc({"create_clock -name clk -period 5 -waveform {0 1 2 2.5} [get_ports clk]"});
+    expect_near(f.at("n/C2", PulseKind::skew).ideal, 1 * ns);
     // Nothing of it is missing from the slack.
     EXPECT_EQ(f.reported("STA-SRC-022"), 0u);
 }

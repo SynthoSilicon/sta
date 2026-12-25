@@ -44,7 +44,8 @@ namespace sta::search
         /// @brief Of `source`: the leaf or the pin.
         std::uint32_t on = netlist::none;
         int clock = -1;
-        /// @brief The shortest there is between the two edges at the clock's source.
+        /// @brief The shortest there is between the two edges at the clock's source; for
+        /// a skew the longest.
         double ideal = 0;
         /// @brief The arrivals of the edge that starts the pulse, late, and of the
         /// one that ends it, early, after their own edges. 0 for a period. For a skew
