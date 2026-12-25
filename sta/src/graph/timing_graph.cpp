@@ -102,13 +102,47 @@ namespace sta::graph
             graph->vertices_.push_back(Vertex{.pin = p, .drives = drives, .loads = !drives});
         }
 
-        // Cell arcs, and checks apart.
+        // Each net's drivers, in pin order.
+        std::vector<std::uint32_t> first_driver{0};
+        std::vector<VertexId> drivers;
+        for (const netlist::FlatNet &net : n.nets())
+        {
+            for (netlist::Index p : net.pins)
+                if (const VertexId v = graph->vertex(p, true); graph->vertices_[v].drives)
+                    drivers.push_back(v);
+            first_driver.push_back(static_cast<std::uint32_t>(drivers.size()));
+        }
+        // Net arcs into a load: from each driver of its net but itself.
+        const auto load = [&](netlist::Index p)
+        {
+            const VertexId v = graph->vertex(p, false);
+            const netlist::Index net = n.pins()[p].net;
+            if (!graph->vertices_[v].loads || net == netlist::none)
+                return;
+            for (std::uint32_t d = first_driver[net]; d < first_driver[net + 1]; ++d)
+                if (graph->vertices_[drivers[d]].pin != p)
+                    graph->edges_.push_back(Edge{.from = drivers[d], .to = v, .kind = EdgeKind::net});
+        };
+
+        // The edges are numbered by the port or instance they lead into, so that
+        // connecting a load to another net's driver renumbers none, and an
+        // instance added last has the last ones. Checks are kept apart.
+        for (const netlist::Index p : n.ports())
+            load(p);
         std::vector<netlist::Index> lib_to_flat;
         for (netlist::Index i = 0; i < n.instances().size(); ++i)
         {
             const netlist::FlatInstance &instance = n.instances()[i];
+            const auto loads = [&]
+            {
+                for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
+                    load(p);
+            };
             if (instance.black_box())
+            {
+                loads();
                 continue;
+            }
             const liberty::CompiledCell &cell = *instance.shape;
             // A clock-gating cell holds a latch too, but its clock goes
             // straight through to the gated clock.
@@ -142,30 +176,7 @@ namespace sta::graph
                                              .latch_d_q = data_latch && is_combinational(arc.timing_type) &&
                                                           !cell.pins[static_cast<std::size_t>(arc.from_pin)].is_clock});
             }
-        }
-
-        // Net arcs: each driver to each load of the net (not to itself).
-        std::vector<VertexId> drivers, loads;
-        for (const netlist::FlatNet &net : n.nets())
-        {
-            drivers.clear();
-            loads.clear();
-            for (netlist::Index p : net.pins)
-            {
-                const VertexId first = graph->pin_vertex_[p];
-                const bool bidi = n.pins()[p].direction == PinDirection::inout;
-                for (VertexId v = first; v < first + (bidi ? 2 : 1); ++v)
-                {
-                    if (graph->vertices_[v].drives)
-                        drivers.push_back(v);
-                    if (graph->vertices_[v].loads)
-                        loads.push_back(v);
-                }
-            }
-            for (VertexId d : drivers)
-                for (VertexId l : loads)
-                    if (graph->vertices_[d].pin != graph->vertices_[l].pin)
-                        graph->edges_.push_back(Edge{.from = d, .to = l, .kind = EdgeKind::net});
+            loads();
         }
 
         graph->compact();

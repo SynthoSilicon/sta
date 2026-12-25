@@ -138,6 +138,40 @@ namespace sta::test
             EXPECT_TRUE(done) << instance << " " << cell;
         }
 
+        // Connects a pin of an instance of the top design (or of `in`) to a net,
+        // or to none, making the Pin when there is none.
+        void connect(le::ext::WriteView &view, const std::string &instance, const std::string &pin, const std::string &net, le::SchematicId in = {})
+        {
+            const le::Root &root = view.root();
+            const le::SchematicId schematic = in.valid() ? in : this->schematic;
+            const auto id = root.get_instance_by_name(schematic, instance);
+            const auto to = net.empty() ? le::NetId{} : root.get_net_by_name(schematic, net);
+            EXPECT_TRUE(id.valid() && (net.empty() || to.valid())) << instance << " " << net;
+            if (const auto p = root.get_pin_by_name(id, pin); p.valid())
+                EXPECT_TRUE(view.update_pin(p, {.net = to})) << instance << "/" << pin;
+            else
+                EXPECT_TRUE(view.create_pin({.instance = id, .name = pin, .net = to})) << instance << "/" << pin;
+        }
+        // Adds an instance to the top design: its pins' names and nets.
+        void add(le::ext::WriteView &view, const std::string &name, const std::string &cell, const std::vector<std::pair<std::string, std::string>> &pins)
+        {
+            const le::Root &root = view.root();
+            const le::LibraryId library = root.get_design(top)->library;
+            const auto made = view.create_instance({.schematic = schematic, .name = name, .reference_design = root.get_design_by_name(library, cell)});
+            ASSERT_TRUE(made) << name;
+            for (const auto &[pin, net] : pins)
+                connect(view, name, pin, net);
+        }
+        // Puts a buffer in front of the `loads` (instance, pin) of a net.
+        void buffer(le::ext::WriteView &view, const std::string &name, const std::string &net, const std::vector<std::pair<std::string, std::string>> &loads,
+                    const std::string &cell = "BUF_X1")
+        {
+            ASSERT_TRUE(view.create_net({.schematic = schematic, .name = name + "_z"}));
+            add(view, name, cell, {{"A", net}, {"Z", name + "_z"}});
+            for (const auto &[instance, pin] : loads)
+                connect(view, instance, pin, name + "_z");
+        }
+
         std::uint64_t count(std::string_view id) const
         {
             for (const auto &entry : messages.counts())

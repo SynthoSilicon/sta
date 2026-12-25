@@ -309,9 +309,10 @@ namespace sta
         {
             std::lock_guard lock(netlist_mutex_);
             if (netlist_ && !netlist_everything_ && netlist_->options() == link_options(view))
-                if (auto cells = netlist_->follow(view.root(), netlist_log_, leaf_cells_))
+                if (auto next = netlist::FlatNetlist::follow({netlist_, leaf_cells_}, view.root(), netlist_log_, &messages_))
                 {
-                    leaf_cells_ = std::move(cells);
+                    netlist_ = std::move(next->netlist);
+                    leaf_cells_ = std::move(next->cells);
                     netlist_log_.clear();
                     return netlist_;
                 }
