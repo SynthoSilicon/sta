@@ -209,7 +209,10 @@ write one from.
   `le::FlatConnectivity`. Let the `shared_ptr` go before anything writes, and
   never keep it in `data<T>()`, a member or a capture: one still held makes
   the next read copy the whole snapshot. Keep `version()` and ask
-  `changes_since(version)` instead.
+  `changes_since(version)` instead. A net's non-default rule and shield nets
+  are on each `Net` segment; for a Route, use `le::routing_rule` and
+  `le::routing_shield_nets`. A wire's width is `le::wire_width`, which
+  follows the rule: never keep it.
 - **GUI** ("GUI", "Modes", "Your own icons"): `GUI_SOURCES` define
   `void le_ext_sta_register_gui(le::ext::GuiRegistry &registry)`:
   `add_window`, `add_menu_item`, `add_toolbar_button`, `add_key_binding`,
