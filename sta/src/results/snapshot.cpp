@@ -192,7 +192,7 @@ namespace sta::results
         {
             const le::Root &root = view.root();
             // Before anything is read: a change that comes meanwhile makes it stale.
-            const std::uint64_t version = engine.timing_version(root);
+            const std::uint64_t version = engine.timing_version();
             const auto ids = report::scenarios(root, args);
             if (!ids)
                 return std::unexpected(ids.error());
@@ -475,7 +475,7 @@ namespace sta::results
 
     bool stale(Engine &engine, const le::ReadView &view, const le::StaSnapshotData &snapshot)
     {
-        return static_cast<int>(engine.timing_version(view.root())) != snapshot.timing_version || engine.design_to_time(view) != snapshot.design;
+        return static_cast<int>(engine.timing_version()) != snapshot.timing_version || engine.design_to_time(view) != snapshot.design;
     }
 
     void register_properties(le::ext::Registry &registry)
