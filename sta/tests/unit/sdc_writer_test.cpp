@@ -130,6 +130,43 @@ TEST(SdcWriter, RoundTripEveryClass)
     EXPECT_TRUE(compile(f).same_as(compile(g)));
 }
 
+// Names with a '/' or a '\' of their own, as a flattened netlist has, at the top
+// and in a block, are written as get_* take them.
+TEST(SdcWriter, NamesWithSlashes)
+{
+    const char *const design = R"(
+module inner (a, z);
+  input a;
+  output z;
+  wire \m/1 ;
+  BUF_X1 \g/1 (.A(a), .Z(\m/1 ));
+  INV_X1 g2 (.A(\m/1 ), .Z(z));
+endmodule
+module slashes (clk, \d/in , q);
+  input clk, \d/in ;
+  output q;
+  wire \n/1 , \n/2 , n3;
+  BUF_X1 \u/slash (.A(\d/in ), .Z(\n/1 ));
+  BUF_X1 \back\slash (.A(\n/1 ), .Z(\n/2 ));
+  inner \b/k (.a(\n/2 ), .z(n3));
+  BUF_X1 o (.A(n3), .Z(q));
+endmodule
+)";
+    SdcFixture f("slashes", design);
+    for (const char *command : {"create_clock -name clk -period 1 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d/in]",
+                                "set_disable_timing -from A -to Z [get_cells {u/slash back\\slash b/k/g/1}]", "set_load 0.01 [get_nets {n/1 b/k/m/1}]",
+                                "set_false_path -through [get_pins {u/slash/A b/k/g/1/Z}]", "set_timing_derate -late 1.1 [get_cells b/k]"})
+        ASSERT_TRUE(f.run(command)) << command;
+    const std::string first = write(f);
+    for (const char *names : {"[get_ports {d/in}]", "u/slash ", "b/k/g/1", "[get_nets {n/1 b/k/m/1}]", "[get_pins {u/slash/A b/k/g/1/Z}]", "[get_cells {b/k}]"})
+        EXPECT_TRUE(first.contains(names)) << names << "\n" << first;
+    SdcFixture g("slashes", design);
+    read(g, first);
+    EXPECT_EQ(write(g), first);
+    EXPECT_TRUE(compile(f).same_as(compile(g)));
+    EXPECT_EQ(g.logged("STA-SDC-028"), 0u);
+}
+
 TEST(SdcWriter, UnitsAndEdits)
 {
     SdcFixture f;

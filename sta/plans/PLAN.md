@@ -3097,7 +3097,7 @@ uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fie
 pins 72a6d86. STA-040 pins 69ad3d7, with field defaults in creates (#463), root-level
 current objects (#464), unset optional fields read and cleared as `{}` (#468, #470)
 and bare bool filters (#456). LE-13 (#481), LE-14 (#490) and LE-15 (#493, #499) are
-merged too, and the pin is now 876664d; STA-023, STA-042 and the computed properties
+merged too, and the pin is now d5abdd6; STA-023, STA-042 and the computed properties
 (§3.5) can use them.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so
