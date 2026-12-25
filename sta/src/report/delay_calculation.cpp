@@ -118,15 +118,15 @@ namespace sta::report
             }
 
             // What the user gives for the edge's delay.
-            void annotated(EdgeId e, int rf)
+            void overridden(EdgeId e, int rf)
             {
-                const Annotations::Given *given = d_.annotations() ? d_.annotations()->delay(e) : nullptr;
+                const Overrides::Given *given = d_.overrides() ? d_.overrides()->delay(e) : nullptr;
                 if (!given)
                     return;
                 if (const double value = given->value[mm_][rf]; value == value)
-                    line("    Annotated instead of the calculated delay: {}", time(value));
+                    line("    Override instead of the calculated delay: {}", time(value));
                 if (given->added[mm_][rf] != 0)
-                    line("    Annotated, added to it on paths: {}", time(given->added[mm_][rf]));
+                    line("    Override, added to it on paths: {}", time(given->added[mm_][rf]));
             }
 
             void cell(EdgeId e, const graph::Edge &edge)
@@ -185,7 +185,7 @@ namespace sta::report
                     line("    Driver resistance: {}", ohms(driver_resistance(arc, th, in_rf, out_rf, in_slew, r->ceff_slew)));
                 }
                 line("    Delay: {}", time(d_.edge(e).delay[mm_][in_rf][out_rf]));
-                annotated(e, out_rf);
+                overridden(e, out_rf);
                 line("    Output transition: {}", transition(d_.edge(e).slew[mm_][in_rf][out_rf], out_rf));
             }
 
@@ -246,7 +246,7 @@ namespace sta::report
                     if (o_.crosstalk)
                         crosstalk(e, rf);
                     line("    Delay: {}", time(d_.edge(e).delay[mm_][rf][rf]));
-                    annotated(e, rf);
+                    overridden(e, rf);
                     line("    Load transition: {}", transition(d_.edge(e).slew[mm_][rf][rf], rf));
                 }
                 if (!any)

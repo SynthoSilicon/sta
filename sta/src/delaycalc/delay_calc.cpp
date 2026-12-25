@@ -110,7 +110,7 @@ namespace sta::delaycalc
             out_.passes_ = in_.passes;
             out_.libraries_ = in_.libraries;
             previous_crosstalk_ = std::exchange(out_.crosstalk_, in_.crosstalk);
-            previous_annotations_ = std::exchange(out_.annotations_, in_.annotations);
+            previous_overrides_ = std::exchange(out_.overrides_, in_.overrides);
             for (int mm : {early, late})
                 out_.rc_corner_[mm] = in_.rc_corner[mm];
         }
@@ -323,13 +323,13 @@ namespace sta::delaycalc
                                 });
             }
 
-            if (previous_annotations_ || in_.annotations)
+            if (previous_overrides_ || in_.overrides)
             {
-                static const Annotations none;
-                const Annotations &a = previous_annotations_ ? *previous_annotations_ : none, &b = in_.annotations ? *in_.annotations : none;
-                const auto same_given = [](const Annotations::Given &x, const Annotations::Given &y)
+                static const Overrides none;
+                const Overrides &a = previous_overrides_ ? *previous_overrides_ : none, &b = in_.overrides ? *in_.overrides : none;
+                const auto same_given = [](const Overrides::Given &x, const Overrides::Given &y)
                 { return util::same_bits(x.value, y.value) && util::same_bits(x.added, y.added); };
-                each_difference(a.delays, b.delays, &Annotations::Given::id, same_given,
+                each_difference(a.delays, b.delays, &Overrides::Given::id, same_given,
                                 [&](EdgeId e)
                                 {
                                     if (e >= other.edges)
@@ -337,14 +337,14 @@ namespace sta::delaycalc
                                     driver_changed(graph_.edges()[e].to);
                                     changes.edges.push_back(e); // its increment isn't in its EdgeTiming
                                 });
-                each_difference(a.checks, b.checks, &Annotations::Given::id, same_given,
+                each_difference(a.checks, b.checks, &Overrides::Given::id, same_given,
                                 [&](std::uint32_t c)
                                 {
                                     if (c < other.checks)
                                         changes.slews.push_back(graph_.checks()[c].constrained);
                                 });
-                each_difference(a.transitions, b.transitions, &Annotations::Transition::vertex,
-                                [](const Annotations::Transition &x, const Annotations::Transition &y) { return util::same_bits(x.value, y.value); }, seed);
+                each_difference(a.transitions, b.transitions, &Overrides::Transition::vertex,
+                                [](const Overrides::Transition &x, const Overrides::Transition &y) { return util::same_bits(x.value, y.value); }, seed);
             }
 
             if (!repropagate(full_above, latches, executor, changes))
@@ -374,7 +374,7 @@ namespace sta::delaycalc
         // Driving cells whose effective capacitance didn't settle.
         std::size_t unsettled_drives_ = 0;
         std::shared_ptr<const std::vector<CrosstalkDelta>> previous_crosstalk_; // of update()
-        std::shared_ptr<const Annotations> previous_annotations_;
+        std::shared_ptr<const Overrides> previous_overrides_;
 
         static Thresholds transition_measure(const Options &options)
         {
@@ -1104,8 +1104,8 @@ namespace sta::delaycalc
             EdgeTiming t = no_timing();
             const VertexId u = edge.from, v = edge.to;
             const CrosstalkDelta *noise = edge.kind == graph::EdgeKind::net ? out_.crosstalk(e) : nullptr;
-            const Annotations::Given *given = out_.annotations_ ? out_.annotations_->delay(e) : nullptr;
-            // An annotated delay instead of the calculated one.
+            const Overrides::Given *given = out_.overrides_ ? out_.overrides_->delay(e) : nullptr;
+            // An overridden delay instead of the calculated one.
             const auto delay_of = [given](double calculated, int mm, int rf)
             { return given && given->value[mm][rf] == given->value[mm][rf] ? given->value[mm][rf] : calculated; };
             const auto passes = [mask = passes_of(e)](int in_rf, int out_rf) { return (mask >> (2 * in_rf + out_rf) & 1) != 0; };
@@ -1223,10 +1223,10 @@ namespace sta::delaycalc
                 for (double &x : mm)
                     if (x != x)
                         x = 0;
-            if (out_.annotations_)
+            if (out_.overrides_)
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        if (const double t = out_.annotations_->transition(v, mm, rf); t == t)
+                        if (const double t = out_.overrides_->transition(v, mm, rf); t == t)
                             s.v[mm][rf] = measure_.to_canonical(t, rf);
         }
 

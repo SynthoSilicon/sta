@@ -41,8 +41,8 @@ them so it can't disagree.
 the result and compared there, queueing the vertices it is for, or makes `update` run in full.
 Add it to `incremental_test.cpp`'s random edits and `FollowsEachDependency` too.
 
-`Annotations` (`annotations.hpp`) are what the user gives instead of calculated values or adds
+`Overrides` (`overrides.hpp`) are what the user gives instead of calculated values or adds
 to them, resolved to the graph's edges, checks and vertices. `edge()` has an absolute delay in
 place of the calculated one; increments are apart in `added()`, as they aren't derated:
 `Derates::delay()` adds them, so take a path's delays from there. `Slacks` applies those of
-checks. What may be annotated is checked in `model/annotations.cpp` without a linked netlist.
+checks. What may be overridden is checked in `model/overrides.cpp` without a linked netlist.

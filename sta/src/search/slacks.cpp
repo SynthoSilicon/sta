@@ -230,7 +230,7 @@ namespace sta::search
                 // The capturing clock's edge is early for setup, late for hold; so is its slew.
                 const int clock_mm = 1 - mm;
                 const delaycalc::Thresholds thresholds = delaycalc::Thresholds::of(binding.libraries[arc.instance]);
-                const delaycalc::Annotations::Given *given = delays.annotations() ? delays.annotations()->check(c) : nullptr;
+                const delaycalc::Overrides::Given *given = delays.overrides() ? delays.overrides()->check(c) : nullptr;
                 for (int rf : {rise, fall})
                 {
                     const liberty::CompiledTable *table =

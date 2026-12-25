@@ -85,8 +85,8 @@ an issue in §9.
 | R15 | (Follow-up request) As many STA objects as possible in the database, so users script them with LE's generic commands (`get_properties $path .points`, `-filter`, `report_properties`) | §3.5 | LE-4 … LE-10, STA-006, and each issue that adds a class | |
 
 "Incremental delay" is covered both ways it is used in STA: the cell and wire delay
-of each row of a path report (§5.13.2), and **annotated
-incremental delays** (`create_sta_annotated_delay -incremental`, §5.7.8).
+of each row of a path report (§5.13.2), and **added
+delays** (`create_sta_delay_override -add`, §5.7.8).
 
 "Any more you can think of": besides the listed components, the plan includes clock
 latency (ideal and propagated), clock uncertainty (intra- and inter-clock), clock
@@ -275,7 +275,7 @@ class Engine {                       // internally synchronized
   // Compiled from the database (§3.5); rebuilt piecewise from listener changes.
   CompiledOptions options_;  MessageLog messages_;
   CompiledLibraries libraries_;  CompiledScenarios scenarios_;  CompiledPowerIntent upf_;
-  ParasiticCache parasitics_;  CompiledAnnotations annotations_;
+  ParasiticCache parasitics_;  CompiledAnnotations overrides_;
   std::unique_ptr<FlatNetlist> netlist_;  std::unique_ptr<TimingGraph> graph_;
   // Engine-only results.
   std::vector<ScenarioState> states_;   // per scenario: delays, slews, arrivals, required...
@@ -407,7 +407,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
 | `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner`, or `rc_corner_early` and `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
-| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `crosstalk`, `noise`, `active` (bools); child lists: `crosstalk_ignores`, `annotated_delays`, `annotated_transitions`, `annotated_checks` |
+| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `crosstalk`, `noise`, `active` (bools); child lists: `crosstalk_ignores`, `delay_overrides`, `transition_overrides`, `check_overrides` |
 
 **Libraries (imported, STA-011…017)**
 
@@ -446,8 +446,8 @@ with child lists of `StaPowerDomain`, `StaSupplyPort`, `StaSupplyNet`, `StaSuppl
 `StaRetentionStrategy`, `StaPortAttributes`, and `StaUpfCommand` (a command STA records
 but doesn't use, kept with its text so nothing is lost silently).
 
-**Annotations (inputs, children of StaScenario, STA-053, STA-120)**:
-`StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaCrosstalkIgnore`.
+**Overrides and crosstalk exclusions (inputs, children of StaScenario, STA-053, STA-120)**:
+`StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaCrosstalkIgnore`.
 
 **SPICE setup (simple inputs, STA-080)**: `StaSpiceSetup` (root; simulator, cell
 netlists, command, options, step, time limit, criteria) with child lists `models`
@@ -1847,24 +1847,24 @@ clocks (`set_propagated_clock`) use computed delays.
 Each vertex's slew, each driver's load and each net's fanout, for the limits (§5.8.9), come from
 the delay calculation when they are asked for: nothing more is saved.
 
-#### 5.7.8 Annotations (STA-053)
+#### 5.7.8 Overridden delays, transitions and checks (STA-053)
 
-- Annotations are `StaAnnotatedDelay`, `StaAnnotatedTransition` and
-  `StaAnnotatedCheck` objects under a scenario (simple inputs), made with the generated
-  `create_sta_annotated_delay -scenario s -kind CELL|NET -from pin -to pin ?-rf RISE|FALL|BOTH?
-  ?-min_max MIN|MAX|BOTH? ?-incremental true? -value v` (`-from_port` and `-to_port` for a net at a
-  top port), and `create_sta_annotated_transition`,
-  `create_sta_annotated_check -check SETUP|HOLD|RECOVERY|REMOVAL|NOCHANGE_SETUP|NOCHANGE_HOLD`. STA's
+- Overrides are `StaDelayOverride`, `StaTransitionOverride` and
+  `StaCheckOverride` objects under a scenario (simple inputs), made with the generated
+  `create_sta_delay_override -scenario s -kind CELL|NET -from pin -to pin ?-rf RISE|FALL|BOTH?
+  ?-min_max MIN|MAX|BOTH? ?-add true? -value v` (`-from_port` and `-to_port` for a net at a
+  top port), and `create_sta_transition_override`,
+  `create_sta_check_override -check SETUP|HOLD|RECOVERY|REMOVAL|NOCHANGE_SETUP|NOCHANGE_HOLD`. STA's
   create check resolves the arc in the database, without the linked netlist, and refuses one that
-  doesn't exist. `delete_sta_annotated_delay [get_sta_annotated_delays -of $s]` removes them.
-- Per case, the last absolute annotation replaces the calculated value, and every incremental one is
+  doesn't exist. `delete_sta_delay_override [get_sta_delay_overrides -of $s]` removes them.
+- Per case, the last absolute override replaces the calculated value, and every incremental one is
   added after derates, whatever the order. An absolute delay or check is derated as the calculated one
   is. Crosstalk comes on top. A transition is absolute only.
-- `delaycalc::Annotations` holds a scenario's, resolved to edges, checks and vertices of the graph
+- `delaycalc::Overrides` holds a scenario's, resolved to edges, checks and vertices of the graph
   each time the delays are brought up to date; absolute delays are in `DelayCalc::edge()`, increments
   in `DelayCalc::added()`, which `Derates::delay()` adds, and checks are applied where
   `Slacks` works them out. `DelayCalc::update` compares them with the last result's.
-- Reports have "annotated" at those points.
+- Reports have "override" at those points.
 
 ### 5.8 Search: clocks, arrivals, checks (STA-060…068)
 
@@ -2251,7 +2251,7 @@ reconvergence pessimism"):
   `base + Σincrements`) rather than replacing it.
 - `-dynamic` applies to SI deltas only; `-static` to the rest. Cell-check derates scale
   setup/hold values.
-- Applied delay = base × derate (+ incremental annotation, §5.7.8) + SI delta ×
+- Applied delay = base × derate (+ added override, §5.7.8) + SI delta ×
   dynamic derate. The report's `Derate` column shows the factor used.
 
 How STA-110 builds it (`src/search/derates.hpp`; what users see is in `COMMANDS.md`, "Timing
@@ -2897,7 +2897,7 @@ generated commands make simple inputs and read everything.
 
 | Commands | Used for |
 |---|---|
-| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_crosstalk_ignore`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
+| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_delay_override`, `create_sta_transition_override`, `create_sta_check_override`, `create_sta_crosstalk_ignore`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
 | `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
@@ -3785,11 +3785,11 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Acceptance: on a lumped load, CCS delay matches the synthetic NLDM within 2 %;
   receiver C1/C2 switch at the threshold; coverage report of NLDM fallbacks.
 
-**STA-053 · Annotated delays, transitions and checks** · M5 · area:delaycalc · depends STA-050
-- Scope: §5.7.8: `StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`
+**STA-053 · Overridden delays, transitions and checks** · M5 · area:delaycalc · depends STA-050
+- Scope: §5.7.8: `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`
   with generated create commands and STA's create checks (arc resolution).
-- Acceptance: absolute vs `-incremental` precedence; what reports mark; an annotation
-  on a missing arc is refused; removal by `delete_sta_annotated_delay` and by undo give
+- Acceptance: absolute vs `-add` precedence; what reports mark; an override
+  on a missing arc is refused; removal by `delete_sta_delay_override` and by undo give
   the same timing.
 
 #### M6 Search and checks

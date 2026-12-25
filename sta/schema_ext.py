@@ -6,7 +6,7 @@ Every class is made through one of the kind helpers below (plan §3.5.1),
 which decide whether it is saved in .led files and recorded for undo:
 
 - input_class:    what the user sets up (options, corners, modes, scenarios,
-                  constraints, power intent, annotations, SPICE setups).
+                  constraints, power intent, overrides, SPICE setups).
                   Saved, undoable.
 - imported_class: data read from files that are read again in each session.
                   Session-only, never in undo history. (Liberty libraries are
@@ -690,7 +690,7 @@ def _mode():
     )
 
 
-def _annotation_enums():
+def _override_enums():
     return [
         enum("StaArcKind", "What a delay is of", [
             ("CELL", "A cell, from one of its pins to another"),
@@ -707,7 +707,7 @@ def _annotation_enums():
     ]
 
 
-def _annotation_classes():
+def _override_classes():
     """What the user gives in place of a calculated delay, transition or check
     (STA-053, plan §5.7.8), or adds to it."""
     def scenario(children):
@@ -719,12 +719,12 @@ def _annotation_classes():
     def port(name, description):
         return Field(name=name, description=description, type="Port", is_optional=True, read_only=True)
 
-    incremental = Field(name="incremental", description="Added to the calculated value, after derates, instead of replacing it", type="bool",
+    add = Field(name="add", description="Added to the calculated value, after derates, instead of replacing it", type="bool",
                         example=True)
     min_max = Field(name="min_max", description="Which analysis it is for", type="StaMinMax", example="MAX", default="BOTH")
     return [
-        input_class("StaAnnotatedDelay", "The delay between two pins in a scenario, given instead of calculated", [
-            scenario("annotated_delays"),
+        input_class("StaDelayOverride", "The delay between two pins in a scenario, given instead of calculated", [
+            scenario("delay_overrides"),
             Field(name="kind", description="Of a cell or of a net", type="StaArcKind", example="NET", read_only=True),
             pin("from", "The pin it starts at: a cell's input, or a net's driver"),
             port("from_port", "The top port it starts at, for a net"),
@@ -732,11 +732,11 @@ def _annotation_classes():
             port("to_port", "The top port it ends at, for a net"),
             Field(name="rf", description="The transition at its end", type="StaRiseFall", example="RISE", default="BOTH"),
             min_max,
-            incremental,
+            add,
             Field(name="value", description="The delay, or what is added to it", type="time", example=2e-11),
         ]),
-        input_class("StaAnnotatedTransition", "The transition time at a pin in a scenario, given instead of calculated", [
-            scenario("annotated_transitions"),
+        input_class("StaTransitionOverride", "The transition time at a pin in a scenario, given instead of calculated", [
+            scenario("transition_overrides"),
             pin("pin", "The pin"),
             port("port", "The top port"),
             Field(name="rf", description="The transition", type="StaRiseFall", example="RISE", default="BOTH"),
@@ -744,13 +744,13 @@ def _annotation_classes():
             Field(name="value", description="The transition time, measured between transition_lower_pct and transition_upper_pct", type="time",
                   example=2e-11),
         ]),
-        input_class("StaAnnotatedCheck", "The time a library check asks for in a scenario, given instead of looked up", [
-            scenario("annotated_checks"),
+        input_class("StaCheckOverride", "The time a library check asks for in a scenario, given instead of looked up", [
+            scenario("check_overrides"),
             Field(name="check", description="Which check", type="StaLibraryCheck", example="HOLD", read_only=True),
             pin("from", "The clock pin, or the pin it is checked against"),
             pin("to", "The data pin"),
             Field(name="rf", description="The data's transition", type="StaRiseFall", example="RISE", default="BOTH"),
-            incremental,
+            add,
             Field(name="value", description="The time, or what is added to it", type="time", example=2e-11),
         ]),
     ]
@@ -796,9 +796,9 @@ def _scenario_classes():
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
         Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
         _children("crosstalk_ignores", "StaCrosstalkIgnore", "Nets that don't disturb each other"),
-        _children("annotated_delays", "StaAnnotatedDelay", "Delays given instead of calculated"),
-        _children("annotated_transitions", "StaAnnotatedTransition", "Transition times given instead of calculated"),
-        _children("annotated_checks", "StaAnnotatedCheck", "Setup, hold and other check times given instead of looked up"),
+        _children("delay_overrides", "StaDelayOverride", "Delays given instead of calculated"),
+        _children("transition_overrides", "StaTransitionOverride", "Transition times given instead of calculated"),
+        _children("check_overrides", "StaCheckOverride", "Setup, hold and other check times given instead of looked up"),
     ], has_current_access=True)
     exclusion = input_class("StaCrosstalkIgnore", "Nets whose switching a scenario's crosstalk leaves out: their coupling to the nets "
                             "counts as capacitance to ground", [
@@ -889,7 +889,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _scenario_classes() + _annotation_enums() + _annotation_classes() + _spice_enums() + _spice_classes())
+               + _scenario_classes() + _override_enums() + _override_classes() + _spice_enums() + _spice_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

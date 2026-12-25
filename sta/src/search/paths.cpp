@@ -552,8 +552,8 @@ namespace sta::search
                 {
                     out.derate = clocks_.derates().factor(edge, mm, rf, use);
                     out.crosstalk = clocks_.derates().crosstalk(delays_, edge, mm, rf, use);
-                    const delaycalc::Annotations::Given *given = delays_.annotations() ? delays_.annotations()->delay(edge) : nullptr;
-                    out.annotated = given && given->any(mm, rf);
+                    const delaycalc::Overrides::Given *given = delays_.overrides() ? delays_.overrides()->delay(edge) : nullptr;
+                    out.overridden = given && given->any(mm, rf);
                 }
                 if (edge != graph::none && graph_.edges()[edge].kind == graph::EdgeKind::net)
                     out.rc = delays_.has_rc(graph_.netlist().pins()[vertex.pin].net, mm);

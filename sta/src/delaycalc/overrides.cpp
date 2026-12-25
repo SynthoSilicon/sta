@@ -1,4 +1,4 @@
-#include "delaycalc/annotations.hpp"
+#include "delaycalc/overrides.hpp"
 
 #include "delaycalc/nldm.hpp"
 
@@ -66,7 +66,7 @@ namespace sta::delaycalc
             {
             }
 
-            void delay(const le::StaAnnotatedDelayData &d)
+            void delay(const le::StaDelayOverrideData &d)
             {
                 const Index from = pin(d.from, d.from_port), to = pin(d.to, d.to_port);
                 bool found = false;
@@ -80,13 +80,13 @@ namespace sta::delaycalc
                                            found = true;
                                            for (int mm : {early, late})
                                                if (applies(d.min_max, mm))
-                                                   give(delays_, e, mm, d.rf, d.incremental, d.value);
+                                                   give(delays_, e, mm, d.rf, d.add, d.value);
                                        });
                 if (!found)
                     lost("delay", name(d.from, d.from_port) + " to " + name(d.to, d.to_port));
             }
 
-            void check(const le::StaAnnotatedCheckData &d)
+            void check(const le::StaCheckOverrideData &d)
             {
                 const Index from = pin(d.from, {}), to = pin(d.to, {});
                 bool found = false;
@@ -101,21 +101,21 @@ namespace sta::delaycalc
                             if (check_of(type, mm) == d.check)
                             {
                                 found = true;
-                                give(checks_, c, mm, d.rf, d.incremental, d.value);
+                                give(checks_, c, mm, d.rf, d.add, d.value);
                             }
                     }
                 if (!found)
                     lost("check", name(d.from, {}) + " to " + name(d.to, {}));
             }
 
-            void transition(const le::StaAnnotatedTransitionData &d)
+            void transition(const le::StaTransitionOverrideData &d)
             {
                 const Index at = pin(d.pin, d.port);
                 if (at == netlist::none)
                     return lost("transition", name(d.pin, d.port));
                 for (const bool driver : {false, true})
                 {
-                    Annotations::Transition &t = transitions_.try_emplace(graph_.vertex(at, driver), Annotations::Transition{.value = {{unset, unset}, {unset, unset}}}).first->second;
+                    Overrides::Transition &t = transitions_.try_emplace(graph_.vertex(at, driver), Overrides::Transition{.value = {{unset, unset}, {unset, unset}}}).first->second;
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
                             if (applies(d.min_max, mm) && applies(d.rf, rf))
@@ -123,14 +123,14 @@ namespace sta::delaycalc
                 }
             }
 
-            std::shared_ptr<const Annotations> finish()
+            std::shared_ptr<const Overrides> finish()
             {
                 if (lost_ && messages_)
                     messages_->report("STA-DLY-009", util::Severity::warning,
-                                      std::format("scenario {}: {} annotation(s) are of nothing that is timed now, first {}; they are left out", scenario_, lost_, first_));
+                                      std::format("scenario {}: {} override(s) are of nothing that is timed now, first {}; they are left out", scenario_, lost_, first_));
                 if (delays_.empty() && checks_.empty() && transitions_.empty())
                     return nullptr;
-                auto out = std::make_shared<Annotations>();
+                auto out = std::make_shared<Overrides>();
                 for (auto &[id, given] : delays_)
                     out->delays.push_back(given);
                 for (auto &[id, given] : checks_)
@@ -149,18 +149,18 @@ namespace sta::delaycalc
             const netlist::FlatNetlist &n_;
             std::string scenario_;
             util::MessageLog *messages_;
-            std::map<std::uint32_t, Annotations::Given> delays_, checks_;
-            std::map<VertexId, Annotations::Transition> transitions_;
+            std::map<std::uint32_t, Overrides::Given> delays_, checks_;
+            std::map<VertexId, Overrides::Transition> transitions_;
             std::size_t lost_ = 0;
             std::string first_;
 
-            void give(std::map<std::uint32_t, Annotations::Given> &in, std::uint32_t id, int mm, le::StaRiseFall transition, bool incremental, double value)
+            void give(std::map<std::uint32_t, Overrides::Given> &in, std::uint32_t id, int mm, le::StaRiseFall transition, bool add, double value)
             {
-                Annotations::Given &g = in.try_emplace(id, Annotations::Given{.id = id, .value = {{unset, unset}, {unset, unset}}}).first->second;
+                Overrides::Given &g = in.try_emplace(id, Overrides::Given{.id = id, .value = {{unset, unset}, {unset, unset}}}).first->second;
                 for (int rf : {rise, fall})
                     if (applies(transition, rf))
                     {
-                        if (incremental)
+                        if (add)
                             g.added[mm][rf] += value;
                         else
                             g.value[mm][rf] = value;
@@ -194,34 +194,34 @@ namespace sta::delaycalc
         };
     }
 
-    const Annotations::Given *Annotations::find(const std::vector<Given> &in, std::uint32_t id)
+    const Overrides::Given *Overrides::find(const std::vector<Given> &in, std::uint32_t id)
     {
         const auto it = std::ranges::lower_bound(in, id, {}, &Given::id);
         return it != in.end() && it->id == id ? &*it : nullptr;
     }
 
-    double Annotations::transition(graph::VertexId v, int mm, int rf) const
+    double Overrides::transition(graph::VertexId v, int mm, int rf) const
     {
         const auto it = std::ranges::lower_bound(transitions, v, {}, &Transition::vertex);
         return it != transitions.end() && it->vertex == v ? it->value[mm][rf] : unset;
     }
 
-    std::shared_ptr<const Annotations> Annotations::read(const le::Root &root, le::StaScenarioId scenario, const graph::TimingGraph &graph,
+    std::shared_ptr<const Overrides> Overrides::read(const le::Root &root, le::StaScenarioId scenario, const graph::TimingGraph &graph,
                                                          util::MessageLog *messages)
     {
-        const auto &delays = root.get_sta_scenario_annotated_delays(scenario);
-        const auto &transitions = root.get_sta_scenario_annotated_transitions(scenario);
-        const auto &checks = root.get_sta_scenario_annotated_checks(scenario);
+        const auto &delays = root.get_sta_scenario_delay_overrides(scenario);
+        const auto &transitions = root.get_sta_scenario_transition_overrides(scenario);
+        const auto &checks = root.get_sta_scenario_check_overrides(scenario);
         const le::StaScenarioData *s = root.get_sta_scenario(scenario);
         if (!s || (delays.empty() && transitions.empty() && checks.empty()))
             return nullptr;
         Reader reader(root, graph, s->name, messages);
         for (const auto id : delays)
-            reader.delay(*root.get_sta_annotated_delay(id));
+            reader.delay(*root.get_sta_delay_override(id));
         for (const auto id : transitions)
-            reader.transition(*root.get_sta_annotated_transition(id));
+            reader.transition(*root.get_sta_transition_override(id));
         for (const auto id : checks)
-            reader.check(*root.get_sta_annotated_check(id));
+            reader.check(*root.get_sta_check_override(id));
         return reader.finish();
     }
 }

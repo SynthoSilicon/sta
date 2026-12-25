@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaSpiceSetup` and its children |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -87,7 +87,7 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
 | `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
 | `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
-| `annotated_delays`, `annotated_transitions`, `annotated_checks` | lists | Delays, transition times and check times given instead of calculated |
+| `delay_overrides`, `transition_overrides`, `check_overrides` | lists | Delays, transition times and check times given instead of calculated |
 
 `current_sta_scenario` is the scenario computed properties read (STA-090);
 `get_sta_scenarios` lists every one whichever is current.
@@ -107,13 +107,13 @@ round: make another for the other way. The coupling stays, as capacitance to gro
 Both lists need a net (`STA-SCN-012`). A net that is gone, or isn't in the linked design, is
 left out with a warning (`STA-SI-002`).
 
-### StaAnnotatedDelay, StaAnnotatedTransition, StaAnnotatedCheck
+### StaDelayOverride, StaTransitionOverride, StaCheckOverride
 
 What you give in one scenario instead of a calculated value, or add to it. `COMMANDS.md`
-(Annotated delays, transitions and checks) has how they combine. Deleting the scenario deletes
+(Overriding delays, transitions and checks) has how they combine. Deleting the scenario deletes
 them.
 
-| `StaAnnotatedDelay` field | Type | |
+| `StaDelayOverride` field | Type | |
 |---|---|---|
 | `scenario` | StaScenario | Its scenario |
 | `kind` | StaArcKind | `CELL` or `NET`. Can't be updated |
@@ -121,23 +121,23 @@ them.
 | `from_port`, `to_port` | Port | A top port instead, for a net. Can't be updated |
 | `rf` | StaRiseFall | The transition at its end: `RISE`, `FALL` or `BOTH`, the default |
 | `min_max` | StaMinMax | The analysis: `MIN` (hold), `MAX` (setup) or `BOTH`, the default |
-| `incremental` | bool | Added to the calculated delay instead of replacing it; off by default |
+| `add` | bool | Added to the calculated delay instead of replacing it; off by default |
 | `value` | time | The delay, or what is added; it can be negative |
 
-| `StaAnnotatedTransition` field | Type | |
+| `StaTransitionOverride` field | Type | |
 |---|---|---|
 | `scenario` | StaScenario | Its scenario |
 | `pin` or `port` | Pin, Port | Where. Can't be updated |
 | `rf`, `min_max` | | As above |
 | `value` | time | The transition time, measured between `transition_lower_pct` and `transition_upper_pct`; not negative |
 
-| `StaAnnotatedCheck` field | Type | |
+| `StaCheckOverride` field | Type | |
 |---|---|---|
 | `scenario` | StaScenario | Its scenario |
 | `check` | StaLibraryCheck | `SETUP`, `HOLD`, `RECOVERY`, `REMOVAL`, or `NOCHANGE_SETUP` and `NOCHANGE_HOLD`, before and after the pulse. Can't be updated |
 | `from`, `to` | Pin | The clock pin (for a no-change check, the pin with the pulse) and the data pin. Can't be updated |
 | `rf` | StaRiseFall | The data's transition: `RISE`, `FALL` or `BOTH`, the default |
-| `incremental` | bool | Added to the library's time instead of replacing it; off by default |
+| `add` | bool | Added to the library's time instead of replacing it; off by default |
 | `value` | time | The time, or what is added; it can be negative |
 
 ## SPICE setups

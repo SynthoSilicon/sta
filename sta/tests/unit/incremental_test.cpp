@@ -387,29 +387,29 @@ namespace
                "set_input_transition 0.05 [get_ports {d0 d1 d2 clk}]", "set_timing_derate -late 1.05", "set_timing_derate -early 0.95"});
     }
 
-    // An annotated delay, transition or check made at random, or an earlier one
-    // changed or taken away. What isn't there to be annotated is refused.
-    void annotate(Edited &f, std::mt19937 &random, const std::string &gate, const std::string &flop, const std::string &net)
+    // An overridden delay, transition or check made at random, or an earlier one
+    // changed or taken away. What isn't there to be overridden is refused.
+    void override_one(Edited &f, std::mt19937 &random, const std::string &gate, const std::string &flop, const std::string &net)
     {
         const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
         const double value = 0.01 * ns * static_cast<double>(1 + pick(20));
         const auto rf = std::vector{le::StaRiseFall::BOTH, le::StaRiseFall::RISE, le::StaRiseFall::FALL}[pick(3)];
         const auto mm = std::vector{le::StaMinMax::BOTH, le::StaMinMax::MIN, le::StaMinMax::MAX}[pick(3)];
-        const bool incremental = pick(2);
+        const bool add = pick(2);
         const auto place = [&](Index p) { return f.netlist->pins()[p].is_port() ? le::OccurrenceOf<le::PinId>{} : f.netlist->pin_occurrence(p); };
         const auto pin = [&](const std::string &name)
         {
             const Index p = f.netlist->find_pin(name);
             return p == sta::netlist::none ? le::OccurrenceOf<le::PinId>{} : place(p);
         };
-        le::ext::WriteView view = f.session.write("annotate");
+        le::ext::WriteView view = f.session.write("override");
         const le::Root &root = view.root();
         switch (pick(7))
         {
         case 0:
         case 1:
-            (void)view.create_sta_annotated_delay({.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin(gate + (pick(2) ? "/A" : "/B")), .to = pin(gate + "/Z"),
-                                                   .rf = rf, .min_max = mm, .incremental = incremental, .value = value});
+            (void)view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin(gate + (pick(2) ? "/A" : "/B")), .to = pin(gate + "/Z"),
+                                                   .rf = rf, .min_max = mm, .add = add, .value = value});
             break;
         case 2:
             if (const Index n = f.netlist->find_net(net); n != sta::netlist::none && f.netlist->nets()[n].pins.size() > 1)
@@ -417,24 +417,24 @@ namespace
                 std::vector<Index> pins(f.netlist->nets()[n].pins.begin(), f.netlist->nets()[n].pins.end());
                 std::ranges::stable_partition(pins, [&](Index p) { return f.netlist->pins()[p].drives(); });
                 const Index to = pins[1 + pick(pins.size() - 1)];
-                (void)view.create_sta_annotated_delay({.scenario = f.scenario, .kind = le::StaArcKind::NET, .from = place(pins[0]), .from_port = f.netlist->pins()[pins[0]].port,
-                                                       .to = place(to), .to_port = f.netlist->pins()[to].port, .rf = rf, .min_max = mm, .incremental = incremental, .value = value});
+                (void)view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::NET, .from = place(pins[0]), .from_port = f.netlist->pins()[pins[0]].port,
+                                                       .to = place(to), .to_port = f.netlist->pins()[to].port, .rf = rf, .min_max = mm, .add = add, .value = value});
             }
             break;
         case 3:
-            (void)view.create_sta_annotated_transition({.scenario = f.scenario, .pin = pin(gate + (pick(2) ? "/A" : "/Z")), .rf = rf, .min_max = mm, .value = value});
+            (void)view.create_sta_transition_override({.scenario = f.scenario, .pin = pin(gate + (pick(2) ? "/A" : "/Z")), .rf = rf, .min_max = mm, .value = value});
             break;
         case 4:
-            (void)view.create_sta_annotated_check({.scenario = f.scenario, .check = pick(2) ? le::StaLibraryCheck::SETUP : le::StaLibraryCheck::HOLD, .from = pin(flop + "/CK"),
-                                                   .to = pin(flop + "/D"), .rf = rf, .incremental = incremental, .value = value});
+            (void)view.create_sta_check_override({.scenario = f.scenario, .check = pick(2) ? le::StaLibraryCheck::SETUP : le::StaLibraryCheck::HOLD, .from = pin(flop + "/CK"),
+                                                   .to = pin(flop + "/D"), .rf = rf, .add = add, .value = value});
             break;
         case 5:
-            if (const auto &all = root.get_sta_scenario_annotated_delays(f.scenario); !all.empty())
-                ASSERT_TRUE(view.update_sta_annotated_delay(all[pick(all.size())], {.rf = rf, .incremental = incremental, .value = value}));
+            if (const auto &all = root.get_sta_scenario_delay_overrides(f.scenario); !all.empty())
+                ASSERT_TRUE(view.update_sta_delay_override(all[pick(all.size())], {.rf = rf, .add = add, .value = value}));
             break;
         default:
-            if (const auto &all = root.get_sta_scenario_annotated_delays(f.scenario); !all.empty())
-                ASSERT_TRUE(view.delete_sta_annotated_delay(all[pick(all.size())]));
+            if (const auto &all = root.get_sta_scenario_delay_overrides(f.scenario); !all.empty())
+                ASSERT_TRUE(view.delete_sta_delay_override(all[pick(all.size())]));
         }
     }
 
@@ -603,7 +603,7 @@ namespace
         case 42:
         case 43:
         case 44:
-            annotate(f, random, gate(), flop(), net());
+            override_one(f, random, gate(), flop(), net());
             break;
         case 0:
         case 1:
@@ -989,24 +989,24 @@ TEST(Incremental, FollowsEachDependency)
     follows("a constant", sdc("set_case_analysis 0 [get_ports e]"));
     follows("a disabled cell", sdc("set_disable_timing [get_cells g3_3]"));
     follows("a data check", sdc("set_data_check 0.1 -from [get_pins g1_3/A] -to [get_pins g2_1/A]"));
-    // (Each field of an annotation is in annotations_test.cpp.)
+    // (Each field of an override is in overrides_test.cpp.)
     const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
-    const auto delay = [&](le::StaArcKind kind, const char *from, const char *to, bool incremental)
+    const auto delay = [&](le::StaArcKind kind, const char *from, const char *to, bool add)
     {
-        return [&f, pin, kind, from, to, incremental]
+        return [&f, pin, kind, from, to, add]
         {
-            ASSERT_TRUE(f.session.write("annotate").create_sta_annotated_delay(
-                {.scenario = f.scenario, .kind = kind, .from = pin(from), .to = pin(to), .incremental = incremental, .value = 0.07 * ns}));
+            ASSERT_TRUE(f.session.write("override").create_sta_delay_override(
+                {.scenario = f.scenario, .kind = kind, .from = pin(from), .to = pin(to), .add = add, .value = 0.07 * ns}));
         };
     };
-    follows("an annotated cell delay", delay(le::StaArcKind::CELL, "g1_2/A", "g1_2/Z", false));
-    follows("an annotated net delay", delay(le::StaArcKind::NET, "g1_2/Z", "g1_3/A", false));
-    follows("an annotated increment on a clock", delay(le::StaArcKind::CELL, "c1/A", "c1/Z", true));
-    follows("an annotated transition", [&] { ASSERT_TRUE(f.session.write("annotate").create_sta_annotated_transition({.scenario = f.scenario, .pin = pin("g1_2/A"), .value = 0.3 * ns})); });
-    follows("an annotated check",
+    follows("an overridden cell delay", delay(le::StaArcKind::CELL, "g1_2/A", "g1_2/Z", false));
+    follows("an overridden net delay", delay(le::StaArcKind::NET, "g1_2/Z", "g1_3/A", false));
+    follows("an overridden increment on a clock", delay(le::StaArcKind::CELL, "c1/A", "c1/Z", true));
+    follows("an overridden transition", [&] { ASSERT_TRUE(f.session.write("override").create_sta_transition_override({.scenario = f.scenario, .pin = pin("g1_2/A"), .value = 0.3 * ns})); });
+    follows("an overridden check",
             [&]
             {
-                ASSERT_TRUE(f.session.write("annotate").create_sta_annotated_check(
+                ASSERT_TRUE(f.session.write("override").create_sta_check_override(
                     {.scenario = f.scenario, .check = le::StaLibraryCheck::SETUP, .from = pin("e1/CK"), .to = pin("e1/D"), .value = 0.07 * ns}));
             });
     follows("crpr_enabled", option("crpr_enabled", "false"));

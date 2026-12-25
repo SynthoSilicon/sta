@@ -1,4 +1,4 @@
-#include "model/annotations.hpp"
+#include "model/overrides.hpp"
 
 #include "graph/timing_graph.hpp"
 
@@ -43,7 +43,7 @@ namespace sta::model
             return out;
         }
 
-        // An end of an annotation: a leaf cell's pin, or a top port.
+        // An end of an override: a leaf cell's pin, or a top port.
         struct End
         {
             Pin pin;
@@ -60,7 +60,7 @@ namespace sta::model
             const le::PinData *data = pin.id.valid() ? root.get_pin(pin.id) : nullptr;
             const le::PortData *top = port.valid() ? root.get_port(port) : nullptr;
             if (!data == !top)
-                return refused(std::format("the annotation needs one {}: a pin or a port", what));
+                return refused(std::format("the override needs one {}: a pin or a port", what));
             End out{.pin = pin, .port = port};
             if (top)
             {
@@ -199,13 +199,13 @@ namespace sta::model
             return name.starts_with(start.empty() ? le::to_string(check) + "_" : std::string(start) + "_");
         }
 
-        Refusal check_value(double value) { return std::isfinite(value) ? std::nullopt : refuse("an annotation's value must be a number"); }
+        Refusal check_value(double value) { return std::isfinite(value) ? std::nullopt : refuse("an override's value must be a number"); }
         Refusal check_transition_value(double value)
         {
-            return value < 0 ? refuse("an annotated transition can't be negative") : check_value(value);
+            return value < 0 ? refuse("an overridden transition can't be negative") : check_value(value);
         }
 
-        Refusal check_delay(const le::Root &root, const le::StaAnnotatedDelayData &d)
+        Refusal check_delay(const le::Root &root, const le::StaDelayOverrideData &d)
         {
             if (auto refusal = check_value(d.value))
                 return refusal;
@@ -221,7 +221,7 @@ namespace sta::model
                        : refuse(std::format("no net goes from {} to {}: name its driver, then a load", from->name, to->name));
         }
 
-        Refusal check_transition(const le::Root &root, const le::StaAnnotatedTransitionData &d)
+        Refusal check_transition(const le::Root &root, const le::StaTransitionOverrideData &d)
         {
             if (auto refusal = check_transition_value(d.value))
                 return refusal;
@@ -229,7 +229,7 @@ namespace sta::model
             return at ? std::nullopt : Refusal(at.error());
         }
 
-        Refusal check_check(const le::Root &root, const le::StaAnnotatedCheckData &d)
+        Refusal check_check(const le::Root &root, const le::StaCheckOverrideData &d)
         {
             if (auto refusal = check_value(d.value))
                 return refusal;
@@ -251,15 +251,15 @@ namespace sta::model
         }
     }
 
-    void register_annotation_checks(le::ext::Registry &registry)
+    void register_override_checks(le::ext::Registry &registry)
     {
-        // What an annotation is of is looked for only when that is given: its value can
+        // What an override is of is looked for only when that is given: its value can
         // change while the libraries aren't loaded.
-        registry.add_create_check<le::StaAnnotatedDelayData>(&check_delay);
-        registry.add_update_check<le::StaAnnotatedDelayData, le::StaAnnotatedDelayChanges>(
-            [](const le::Root &root, const le::StaAnnotatedDelayData &d, const le::StaAnnotatedDelayChanges &x)
+        registry.add_create_check<le::StaDelayOverrideData>(&check_delay);
+        registry.add_update_check<le::StaDelayOverrideData, le::StaDelayOverrideChanges>(
+            [](const le::Root &root, const le::StaDelayOverrideData &d, const le::StaDelayOverrideChanges &x)
             {
-                le::StaAnnotatedDelayData n = d;
+                le::StaDelayOverrideData n = d;
                 set(n.kind, x.kind);
                 set(n.from, x.from);
                 set(n.from_port, x.from_port);
@@ -268,21 +268,21 @@ namespace sta::model
                 set(n.value, x.value);
                 return x.kind || x.from || x.from_port || x.to || x.to_port ? check_delay(root, n) : check_value(n.value);
             });
-        registry.add_create_check<le::StaAnnotatedTransitionData>(&check_transition);
-        registry.add_update_check<le::StaAnnotatedTransitionData, le::StaAnnotatedTransitionChanges>(
-            [](const le::Root &root, const le::StaAnnotatedTransitionData &d, const le::StaAnnotatedTransitionChanges &x)
+        registry.add_create_check<le::StaTransitionOverrideData>(&check_transition);
+        registry.add_update_check<le::StaTransitionOverrideData, le::StaTransitionOverrideChanges>(
+            [](const le::Root &root, const le::StaTransitionOverrideData &d, const le::StaTransitionOverrideChanges &x)
             {
-                le::StaAnnotatedTransitionData n = d;
+                le::StaTransitionOverrideData n = d;
                 set(n.pin, x.pin);
                 set(n.port, x.port);
                 set(n.value, x.value);
                 return x.pin || x.port ? check_transition(root, n) : check_transition_value(n.value);
             });
-        registry.add_create_check<le::StaAnnotatedCheckData>(&check_check);
-        registry.add_update_check<le::StaAnnotatedCheckData, le::StaAnnotatedCheckChanges>(
-            [](const le::Root &root, const le::StaAnnotatedCheckData &d, const le::StaAnnotatedCheckChanges &x)
+        registry.add_create_check<le::StaCheckOverrideData>(&check_check);
+        registry.add_update_check<le::StaCheckOverrideData, le::StaCheckOverrideChanges>(
+            [](const le::Root &root, const le::StaCheckOverrideData &d, const le::StaCheckOverrideChanges &x)
             {
-                le::StaAnnotatedCheckData n = d;
+                le::StaCheckOverrideData n = d;
                 set(n.check, x.check);
                 set(n.from, x.from);
                 set(n.to, x.to);

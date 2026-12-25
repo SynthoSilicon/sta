@@ -1,10 +1,10 @@
 #pragma once
 // What the user gives in place of a calculated delay, transition or library
-// check, or adds to it (StaAnnotatedDelay, StaAnnotatedTransition and
-// StaAnnotatedCheck, plan §5.7.8), found in one timing graph.
+// check, or adds to it (StaDelayOverride, StaTransitionOverride and
+// StaCheckOverride, plan §5.7.8), found in one timing graph.
 //
 // Per case (early or late, and the transition at the end) the scenario's last
-// absolute annotation replaces the calculated value, and every incremental one is
+// absolute override replaces the calculated value, and every added one is
 // added, whatever the order. An absolute delay or check is derated as the
 // calculated one is; increments aren't. What crosstalk adds comes on top.
 
@@ -19,7 +19,7 @@
 
 namespace sta::delaycalc
 {
-    struct Annotations
+    struct Overrides
     {
         /// @brief An edge's delay, or a check's time. [min_max][rf]: the transition at
         /// the edge's end, or the checked data's; early is a hold side, late a setup one.
@@ -51,7 +51,7 @@ namespace sta::delaycalc
 
         /// @brief A scenario's, or null when it has none. One whose pins no arc of the
         /// graph joins any more is left out and reported (STA-DLY-009).
-        static std::shared_ptr<const Annotations> read(const le::Root &root, le::StaScenarioId scenario, const graph::TimingGraph &graph,
+        static std::shared_ptr<const Overrides> read(const le::Root &root, le::StaScenarioId scenario, const graph::TimingGraph &graph,
                                                        util::MessageLog *messages);
 
     private:

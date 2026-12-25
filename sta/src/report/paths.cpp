@@ -330,7 +330,7 @@ namespace sta::report
         class Text
         {
         public:
-            explicit Text(const search::Slacks &slacks) : leaves_(*slacks.inputs().binding[late]->leaves), network_(slacks.arrivals().clocks().network()), graph_(network_.graph()), n_(graph_.netlist()), annotations_(slacks.arrivals().clocks().delays_ptr()->annotations()) {}
+            explicit Text(const search::Slacks &slacks) : leaves_(*slacks.inputs().binding[late]->leaves), network_(slacks.arrivals().clocks().network()), graph_(network_.graph()), n_(graph_.netlist()), overrides_(slacks.arrivals().clocks().delays_ptr()->overrides()) {}
 
             const netlist::FlatPin &flat(VertexId v) const { return n_.pins()[graph_.vertices()[v].pin]; }
             std::string name(VertexId v) const { return n_.pin_name(graph_.vertices()[v].pin); }
@@ -363,9 +363,9 @@ namespace sta::report
             // "clk rise".
             std::string clock_edge(int c, int edge) const { return c < 0 ? "none" : std::format("{} {}", clock(c).name, edge_name(edge)); }
             /// @brief Whether the user gave the library check's time, or adds to it.
-            bool annotated(const search::Check &c) const
+            bool overridden(const search::Check &c) const
             {
-                const delaycalc::Annotations::Given *given = c.check != graph::none && annotations_ ? annotations_->check(c.check) : nullptr;
+                const delaycalc::Overrides::Given *given = c.check != graph::none && overrides_ ? overrides_->check(c.check) : nullptr;
                 return given && given->any(c.mm, c.rf);
             }
             // An integrated clock-gating cell's, or (without a library check) a plain gate's.
@@ -408,7 +408,7 @@ namespace sta::report
             const search::ClockNetwork &network_;
             const graph::TimingGraph &graph_;
             const FlatNetlist &n_;
-            const delaycalc::Annotations *annotations_;
+            const delaycalc::Overrides *overrides_;
         };
 
         // Prints paths, in the report's units.
@@ -582,8 +582,8 @@ namespace sta::report
                     const bool split = printer.s_.split_nets;
                     // The wire to the pin before, for that pin's cell's row, and its crosstalk.
                     std::optional<double> wire, crosstalk;
-                    bool wire_annotated = false;
-                    const auto annotated = [](bool is) { return is ? ", annotated" : ""; };
+                    bool wire_overridden = false;
+                    const auto overridden = [](bool is) { return is ? ", override" : ""; };
                     for (std::size_t i = 0; i < points.size(); ++i)
                     {
                         const PathPoint &p = points[i];
@@ -603,11 +603,11 @@ namespace sta::report
                         {
                             printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
                                                 .fanout = fanout(points, i), .total = p.arrival - zero,
-                                                .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + annotated(p.annotated || wire_annotated), .reference = t.reference(p.vertex),
+                                                .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + overridden(p.overridden || wire_overridden), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
                             wire.reset();
                             crosstalk.reset();
-                            wire_annotated = false;
+                            wire_overridden = false;
                         }
                         else
                         {
@@ -616,15 +616,15 @@ namespace sta::report
                             if (split)
                                 printer.add(table, {.wire = delay, .derate = p.derate, .crosstalk = p.crosstalk, .slew = p.slew,
                                                     .fanout = points[i - 1].fanout, .total = p.arrival - p.network_latency - zero,
-                                                    .properties = std::string(edge_name(p.rf)) + (p.rc ? ", RC" : "") + annotated(p.annotated),
+                                                    .properties = std::string(edge_name(p.rf)) + (p.rc ? ", RC" : "") + overridden(p.overridden),
                                                     .name = t.net(points[i - 1].vertex)});
                             if (!enters || ideal)
-                                pin(p, fanout(points, i), std::nullopt, split ? std::nullopt : std::optional(delay), (ideal ? printer.ideal_latency(p.network_latency) : "") + annotated(!split && p.annotated));
+                                pin(p, fanout(points, i), std::nullopt, split ? std::nullopt : std::optional(delay), (ideal ? printer.ideal_latency(p.network_latency) : "") + overridden(!split && p.overridden));
                             else if (!split)
                             {
                                 wire = delay;
                                 crosstalk = p.crosstalk;
-                                wire_annotated = p.annotated;
+                                wire_overridden = p.overridden;
                             }
                         }
                     }
@@ -739,7 +739,7 @@ namespace sta::report
                 if (c.kind != CheckKind::output)
                     lines.emplace_back(-c.value, t.check_name(c) + " time of end" +
                                                      (s_.derate && c.check != graph::none ? ", derate " + number(c.derate, s_.digits) : "") +
-                                                     (t.annotated(c) ? ", annotated" : ""));
+                                                     (t.overridden(c) ? ", override" : ""));
                 else if (c.clock >= 0 || some(c.value))
                     lines.emplace_back(-sign * c.value, "output delay");
                 if (some(c.limited))

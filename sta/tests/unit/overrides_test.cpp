@@ -1,4 +1,4 @@
-// Annotated delays, transitions and checks (STA-053, plan §5.7.8): what they
+// Overridden delays, transitions and checks (STA-053, plan §5.7.8): what they
 // replace and what they add to, what is refused, and that timing follows them.
 
 #include "check_fixture.hpp"
@@ -31,9 +31,9 @@ namespace
     using Kind = le::StaArcKind;
     using Library = le::StaLibraryCheck;
 
-    struct Annotated : Checks
+    struct Overriding : Checks
     {
-        explicit Annotated(const std::string &design = "reg2reg", const std::string &text = {}) : Checks(design, text)
+        explicit Overriding(const std::string &design = "reg2reg", const std::string &text = {}) : Checks(design, text)
         {
             if (design == "reg2reg")
                 sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_propagated_clock clk", "set_input_delay 0.2 -clock clk [get_ports {a b rst_n}]",
@@ -49,10 +49,10 @@ namespace
         }
         le::PortId port(std::string_view name) const { return netlist->pins()[netlist->find_pin(name)].port; }
 
-        std::expected<le::StaAnnotatedDelayId, std::string> delay(Kind kind, const char *from, const char *to, double value, bool incremental = false, Rf rf = Rf::BOTH,
+        std::expected<le::StaDelayOverrideId, std::string> delay(Kind kind, const char *from, const char *to, double value, bool add = false, Rf rf = Rf::BOTH,
                                                                   Mm mm = Mm::BOTH)
         {
-            return session.write("annotate").create_sta_annotated_delay({.scenario = scenario,
+            return session.write("override").create_sta_delay_override({.scenario = scenario,
                                                                          .kind = kind,
                                                                          .from = pin(from),
                                                                          .from_port = port(from),
@@ -60,18 +60,18 @@ namespace
                                                                          .to_port = port(to),
                                                                          .rf = rf,
                                                                          .min_max = mm,
-                                                                         .incremental = incremental,
+                                                                         .add = add,
                                                                          .value = value});
         }
-        std::expected<le::StaAnnotatedTransitionId, std::string> transition(const char *at, double value, Rf rf = Rf::BOTH, Mm mm = Mm::BOTH)
+        std::expected<le::StaTransitionOverrideId, std::string> transition(const char *at, double value, Rf rf = Rf::BOTH, Mm mm = Mm::BOTH)
         {
-            return session.write("annotate").create_sta_annotated_transition(
+            return session.write("override").create_sta_transition_override(
                 {.scenario = scenario, .pin = pin(at), .port = port(at), .rf = rf, .min_max = mm, .value = value});
         }
-        std::expected<le::StaAnnotatedCheckId, std::string> check(Library check, const char *from, const char *to, double value, bool incremental = false, Rf rf = Rf::BOTH)
+        std::expected<le::StaCheckOverrideId, std::string> check(Library check, const char *from, const char *to, double value, bool add = false, Rf rf = Rf::BOTH)
         {
-            return session.write("annotate").create_sta_annotated_check(
-                {.scenario = scenario, .check = check, .from = pin(from), .to = pin(to), .rf = rf, .incremental = incremental, .value = value});
+            return session.write("override").create_sta_check_override(
+                {.scenario = scenario, .check = check, .from = pin(from), .to = pin(to), .rf = rf, .add = add, .value = value});
         }
 
         std::shared_ptr<const DelayCalc> delays()
@@ -138,9 +138,9 @@ namespace
     std::string refusal(const auto &made) { return made ? "" : made.error(); }
 }
 
-TEST(Annotations, AbsoluteAndIncremental)
+TEST(Overrides, AbsoluteAndIncremental)
 {
-    Annotated f;
+    Overriding f;
     f.sdc({"set_timing_derate -late 1.1", "set_timing_derate -early 0.9"});
     const auto before = f.edge("g1/A", "g1/Z"), before_fall = f.edge("g1/A", "g1/Z", late, fall), before_early = f.edge("g1/A", "g1/Z", early);
     expect_near(before.on_path, 1.1 * before.calculated);
@@ -159,14 +159,14 @@ TEST(Annotations, AbsoluteAndIncremental)
     ASSERT_TRUE(f.delay(Kind::CELL, "g1/A", "g1/Z", 0.2 * ns));
     expect_near(f.edge("g1/A", "g1/Z").on_path, 0.235 * ns);
     expect_near(f.edge("g1/A", "g1/Z", early).on_path, 0.2 * ns);
-    // The other input's arc isn't annotated.
-    EXPECT_FALSE(f.delays()->annotations()->delays.empty());
+    // The other input's arc isn't overridden.
+    EXPECT_FALSE(f.delays()->overrides()->delays.empty());
     EXPECT_NE(f.edge("g1/B", "g1/Z").calculated, 0.2 * ns);
 }
 
-TEST(Annotations, NetsAndPorts)
+TEST(Overrides, NetsAndPorts)
 {
-    Annotated f;
+    Overriding f;
     ASSERT_TRUE(f.delay(Kind::NET, "g1/Z", "g2/A1", 0.03 * ns));
     ASSERT_TRUE(f.delay(Kind::NET, "a", "r1/D", 0.04 * ns));
     ASSERT_TRUE(f.delay(Kind::NET, "r3/Q", "out", 0.05 * ns, true));
@@ -176,15 +176,15 @@ TEST(Annotations, NetsAndPorts)
     expect_near(f.edge("r3/Q", "out").on_path, 0.05 * ns);
     ASSERT_TRUE(f.delay(Kind::NET, "a", "r1/D", 0.06 * ns));
     expect_near(f.slack("r1/D", CheckKind::setup), before - 0.02 * ns);
-    // A net's own annotation counts though the net is ideal.
+    // A net's own override counts though the net is ideal.
     f.sdc({"set_ideal_network -no_propagate [get_nets n1]"});
     expect_near(f.edge("g1/Z", "g2/A1").on_path, 0.03 * ns);
 }
 
 // On a clock's way, and early and late apart.
-TEST(Annotations, ClockPath)
+TEST(Overrides, ClockPath)
 {
-    Annotated f;
+    Overriding f;
     const double setup = f.slack("r3/D", CheckKind::setup), hold = f.slack("r3/D", CheckKind::hold);
     ASSERT_TRUE(f.delay(Kind::NET, "ckb/Z", "r3/CK", 0.05 * ns, true));
     expect_near(f.slack("r3/D", CheckKind::setup), setup + 0.05 * ns);
@@ -195,9 +195,9 @@ TEST(Annotations, ClockPath)
     expect_near(f.slack("r3/D", CheckKind::hold), hold);
 }
 
-TEST(Annotations, Transitions)
+TEST(Overrides, Transitions)
 {
-    Annotated f;
+    Overriding f;
     const double delay = f.edge("g2/A1", "g2/Z").calculated, driver = f.slew("g1/Z"), other = f.slew("g2/A1", early, rise);
     ASSERT_TRUE(f.transition("g2/A1", 0.3 * ns, Rf::BOTH, Mm::MAX));
     expect_near(f.slew("g2/A1"), 0.3 * ns);
@@ -213,9 +213,9 @@ TEST(Annotations, Transitions)
     expect_near(f.slew("r2/D", late, fall), 0.4 * ns);
 }
 
-TEST(Annotations, LibraryChecks)
+TEST(Overrides, LibraryChecks)
 {
-    Annotated f;
+    Overriding f;
     f.sdc({"set_timing_derate -late -cell_check 1.2"});
     const Check setup = f.worst("r3/D", CheckKind::setup), hold = f.worst("r3/D", CheckKind::hold);
     ASSERT_TRUE(f.check(Library::SETUP, "r3/CK", "r3/D", 0.01 * ns, true));
@@ -233,7 +233,7 @@ TEST(Annotations, LibraryChecks)
     expect_near(f.worst("r1/RN", CheckKind::removal).slack(), removal.slack() - 0.03 * ns);
 }
 
-TEST(Annotations, NoChangeChecks)
+TEST(Overrides, NoChangeChecks)
 {
     const char *const library = R"(library (still) {
   time_unit : "1ns"; capacitive_load_unit (1, pf);
@@ -250,26 +250,26 @@ TEST(Annotations, NoChangeChecks)
         Quiet(const char *design, const char *library) : Checks("quiet", design, {library}) {}
     } f(design, library);
     f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d]"});
-    const auto annotate = [&](Library check, double value)
+    const auto override_one = [&](Library check, double value)
     {
-        return f.session.write("annotate").create_sta_annotated_check({.scenario = f.scenario,
+        return f.session.write("override").create_sta_check_override({.scenario = f.scenario,
                                                                        .check = check,
                                                                        .from = f.netlist->pin_occurrence(f.netlist->find_pin("s/CK")),
                                                                        .to = f.netlist->pin_occurrence(f.netlist->find_pin("s/H")),
                                                                        .value = value});
     };
     const double hold = f.worst("s/H", CheckKind::nochange_hold).value;
-    ASSERT_TRUE(annotate(Library::NOCHANGE_SETUP, 0.2 * ns));
+    ASSERT_TRUE(override_one(Library::NOCHANGE_SETUP, 0.2 * ns));
     EXPECT_EQ(f.worst("s/H", CheckKind::nochange_setup).value, 0.2 * ns);
     EXPECT_EQ(f.worst("s/H", CheckKind::nochange_hold).value, hold);
-    ASSERT_TRUE(annotate(Library::NOCHANGE_HOLD, 0.3 * ns));
+    ASSERT_TRUE(override_one(Library::NOCHANGE_HOLD, 0.3 * ns));
     EXPECT_EQ(f.worst("s/H", CheckKind::nochange_hold).value, 0.3 * ns);
-    EXPECT_NE(refusal(annotate(Library::SETUP, 0.2 * ns)).find("STA-SCN-013"), std::string::npos);
+    EXPECT_NE(refusal(override_one(Library::SETUP, 0.2 * ns)).find("STA-SCN-013"), std::string::npos);
 }
 
-TEST(Annotations, OfNothingRefused)
+TEST(Overrides, OfNothingRefused)
 {
-    Annotated f;
+    Overriding f;
     const auto refused = [](const auto &made, const char *what)
     {
         const std::string text = refusal(made);
@@ -295,21 +295,21 @@ TEST(Annotations, OfNothingRefused)
     refused(f.transition("g1/Z", -ns), "can't be negative");
     {
         le::ext::WriteView view = f.session.write("ends");
-        refused(view.create_sta_annotated_transition({.scenario = f.scenario, .value = ns}), "needs one place");
-        refused(view.create_sta_annotated_transition({.scenario = f.scenario, .pin = f.pin("g1/Z"), .port = f.port("a"), .value = ns}), "needs one place");
-        refused(view.create_sta_annotated_delay({.scenario = f.scenario, .kind = Kind::NET, .from = f.pin("g1/Z"), .value = ns}), "needs one end");
+        refused(view.create_sta_transition_override({.scenario = f.scenario, .value = ns}), "needs one place");
+        refused(view.create_sta_transition_override({.scenario = f.scenario, .pin = f.pin("g1/Z"), .port = f.port("a"), .value = ns}), "needs one place");
+        refused(view.create_sta_delay_override({.scenario = f.scenario, .kind = Kind::NET, .from = f.pin("g1/Z"), .value = ns}), "needs one end");
         view.fail();
     }
     const auto made = f.transition("g1/Z", 0.1 * ns);
     ASSERT_TRUE(made);
-    refused(f.session.write("update").update_sta_annotated_transition(*made, {.value = -ns}), "can't be negative");
-    refused(f.session.write("update").update_sta_annotated_transition(*made, {.pin = Pin{}}), "needs one place");
+    refused(f.session.write("update").update_sta_transition_override(*made, {.value = -ns}), "can't be negative");
+    refused(f.session.write("update").update_sta_transition_override(*made, {.pin = Pin{}}), "needs one place");
 }
 
-TEST(Annotations, AcrossTheHierarchy)
+TEST(Overrides, AcrossTheHierarchy)
 {
     // Two of one block: n is a net through both, and w one that a block passes on.
-    Annotated f("across", "module across_block (i, o, p, q);\n  input i, p;\n  output o, q;\n  wire m;\n  INV_X1 g0 (.A(i), .Z(m));\n  INV_X1 g1 (.A(m), .Z(o));\n"
+    Overriding f("across", "module across_block (i, o, p, q);\n  input i, p;\n  output o, q;\n  wire m;\n  INV_X1 g0 (.A(i), .Z(m));\n  INV_X1 g1 (.A(m), .Z(o));\n"
                           "  assign q = p;\nendmodule\n"
                           "module across (a, b, y, z);\n  input a, b;\n  output y, z;\n  wire n, w, x;\n"
                           "  across_block u0 (.i(a), .o(n), .p(w), .q(x));\n  across_block u1 (.i(n), .o(y), .p(b), .q());\n"
@@ -332,9 +332,9 @@ TEST(Annotations, AcrossTheHierarchy)
     EXPECT_NE(refusal(f.delay(Kind::CELL, "u0/g0/A", "u1/g0/Z", ns)).find("no cell arc"), std::string::npos);
 }
 
-TEST(Annotations, OnlyTheirScenario)
+TEST(Overrides, OnlyTheirScenario)
 {
-    Annotated f;
+    Overriding f;
     le::StaScenarioId other;
     {
         le::ext::WriteView view = f.session.write("scenario");
@@ -350,11 +350,11 @@ TEST(Annotations, OnlyTheirScenario)
     EXPECT_EQ(f.all(), before);
 }
 
-// Each field of each annotation, changed alone between two reads of kept timing;
+// Each field of each override, changed alone between two reads of kept timing;
 // and undo, redo and delete.
-TEST(Annotations, TimingFollowsThem)
+TEST(Overrides, TimingFollowsThem)
 {
-    Annotated f;
+    Overriding f;
     f.sdc({"set_timing_derate -late 1.05"});
     {
         le::ext::WriteView view = f.session.write("option");
@@ -375,9 +375,9 @@ TEST(Annotations, TimingFollowsThem)
         EXPECT_EQ(f.all(), changed);
         EXPECT_FALSE(f.engine->worked(f.scenario).delays_full);
     };
-    le::StaAnnotatedDelayId cell, more;
-    le::StaAnnotatedTransitionId slew;
-    le::StaAnnotatedCheckId setup;
+    le::StaDelayOverrideId cell, more;
+    le::StaTransitionOverrideId slew;
+    le::StaCheckOverrideId setup;
     follows("a cell's delay", [&] { cell = f.delay(Kind::CELL, "g1/A", "g1/Z", 0.3 * ns).value(); });
     follows("an increment", [&] { more = f.delay(Kind::CELL, "g1/A", "g1/Z", 0.1 * ns, true).value(); });
     follows("a transition", [&] { slew = f.transition("g2/B", 0.2 * ns).value(); });
@@ -391,39 +391,39 @@ TEST(Annotations, TimingFollowsThem)
             ASSERT_TRUE(done) << done.error();
         };
     };
-    follows("its value", update([&](auto &view) { return view.update_sta_annotated_delay(cell, {.value = 0.4 * ns}); }));
-    follows("its transition", update([&](auto &view) { return view.update_sta_annotated_delay(cell, {.rf = Rf::FALL}); }));
-    follows("the increment's value", update([&](auto &view) { return view.update_sta_annotated_delay(more, {.value = 0.2 * ns}); }));
-    follows("the increment's analysis", update([&](auto &view) { return view.update_sta_annotated_delay(more, {.min_max = Mm::MIN}); }));
-    follows("the increment instead of the delay", update([&](auto &view) { return view.update_sta_annotated_delay(more, {.incremental = false}); }));
-    follows("the transition's value", update([&](auto &view) { return view.update_sta_annotated_transition(slew, {.value = 0.3 * ns}); }));
-    follows("the transition's edge", update([&](auto &view) { return view.update_sta_annotated_transition(slew, {.rf = Rf::RISE}); }));
-    follows("the transition's analysis", update([&](auto &view) { return view.update_sta_annotated_transition(slew, {.min_max = Mm::MIN}); }));
-    follows("the check's value", update([&](auto &view) { return view.update_sta_annotated_check(setup, {.value = 0.3 * ns}); }));
-    follows("the check added to", update([&](auto &view) { return view.update_sta_annotated_check(setup, {.incremental = true}); }));
-    follows("the check taken away", update([&](auto &view) { return view.delete_sta_annotated_check(setup); }));
-    follows("the transition taken away", update([&](auto &view) { return view.delete_sta_annotated_transition(slew); }));
-    follows("the first delay taken away", update([&](auto &view) { return view.delete_sta_annotated_delay(cell); }));
+    follows("its value", update([&](auto &view) { return view.update_sta_delay_override(cell, {.value = 0.4 * ns}); }));
+    follows("its transition", update([&](auto &view) { return view.update_sta_delay_override(cell, {.rf = Rf::FALL}); }));
+    follows("the increment's value", update([&](auto &view) { return view.update_sta_delay_override(more, {.value = 0.2 * ns}); }));
+    follows("the increment's analysis", update([&](auto &view) { return view.update_sta_delay_override(more, {.min_max = Mm::MIN}); }));
+    follows("the increment instead of the delay", update([&](auto &view) { return view.update_sta_delay_override(more, {.add = false}); }));
+    follows("the transition's value", update([&](auto &view) { return view.update_sta_transition_override(slew, {.value = 0.3 * ns}); }));
+    follows("the transition's edge", update([&](auto &view) { return view.update_sta_transition_override(slew, {.rf = Rf::RISE}); }));
+    follows("the transition's analysis", update([&](auto &view) { return view.update_sta_transition_override(slew, {.min_max = Mm::MIN}); }));
+    follows("the check's value", update([&](auto &view) { return view.update_sta_check_override(setup, {.value = 0.3 * ns}); }));
+    follows("the check added to", update([&](auto &view) { return view.update_sta_check_override(setup, {.add = true}); }));
+    follows("the check taken away", update([&](auto &view) { return view.delete_sta_check_override(setup); }));
+    follows("the transition taken away", update([&](auto &view) { return view.delete_sta_transition_override(slew); }));
+    follows("the first delay taken away", update([&](auto &view) { return view.delete_sta_delay_override(cell); }));
 }
 
 // Taking the first of two away and putting it back keeps which one is the last.
-TEST(Annotations, DeleteAndUndoGiveTheSameTiming)
+TEST(Overrides, DeleteAndUndoGiveTheSameTiming)
 {
-    Annotated f;
+    Overriding f;
     const auto none = f.all();
     const auto first = f.delay(Kind::CELL, "g1/A", "g1/Z", 0.3 * ns), second = f.delay(Kind::CELL, "g1/A", "g1/Z", 0.1 * ns);
     const auto both = f.all();
-    ASSERT_TRUE(f.session.write("delete").delete_sta_annotated_delay(*second));
+    ASSERT_TRUE(f.session.write("delete").delete_sta_delay_override(*second));
     expect_near(f.edge("g1/A", "g1/Z").calculated, 0.3 * ns);
     f.undo();
-    ASSERT_TRUE(f.session.write("delete").delete_sta_annotated_delay(*first));
+    ASSERT_TRUE(f.session.write("delete").delete_sta_delay_override(*first));
     EXPECT_EQ(f.all(), both);
     f.undo();
     EXPECT_EQ(f.all(), both);
     {
         le::ext::WriteView view = f.session.write("delete");
-        ASSERT_TRUE(view.delete_sta_annotated_delay(*first));
-        ASSERT_TRUE(view.delete_sta_annotated_delay(*second));
+        ASSERT_TRUE(view.delete_sta_delay_override(*first));
+        ASSERT_TRUE(view.delete_sta_delay_override(*second));
     }
     EXPECT_EQ(f.all(), none);
     for (int i = 0; i < 3; ++i)
@@ -431,10 +431,10 @@ TEST(Annotations, DeleteAndUndoGiveTheSameTiming)
     EXPECT_EQ(f.all(), none);
 }
 
-// An edit can take away what an annotation is of: it is said, and comes back.
-TEST(Annotations, WhatIsGone)
+// An edit can take away what an override is of: it is said, and comes back.
+TEST(Overrides, WhatIsGone)
 {
-    Annotated f;
+    Overriding f;
     ASSERT_TRUE(f.delay(Kind::NET, "g1/Z", "g2/A1", 0.3 * ns));
     ASSERT_TRUE(f.transition("g1/Z", 0.1 * ns));
     ASSERT_TRUE(f.check(Library::SETUP, "r3/CK", "r3/D", 0.2 * ns));
@@ -455,11 +455,11 @@ TEST(Annotations, WhatIsGone)
     EXPECT_EQ(f.all(), before);
 }
 
-TEST(Annotations, SavedWithTheDesign)
+TEST(Overrides, SavedWithTheDesign)
 {
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("sta_annotations_{}.led", getpid());
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("sta_overrides_{}.led", getpid());
     {
-        Annotated f;
+        Overriding f;
         ASSERT_TRUE(f.delay(Kind::NET, "a", "r1/D", 0.02 * ns, true, Rf::FALL, Mm::MAX));
         ASSERT_TRUE(f.delay(Kind::CELL, "g1/A", "g1/Z", 0.03 * ns));
         ASSERT_TRUE(f.transition("g1/Z", 0.1 * ns, Rf::RISE, Mm::MIN));
@@ -469,36 +469,36 @@ TEST(Annotations, SavedWithTheDesign)
     le::Session reopened;
     ASSERT_TRUE(reopened.write().read_db(path.string()));
     std::filesystem::remove(path);
-    le::StaAnnotatedDelayId second;
+    le::StaDelayOverrideId second;
     {
         const auto view = reopened.read();
         const le::Root &root = view.root();
         const le::StaScenarioId s = sta::model::scenarios(root).at(0);
-        ASSERT_EQ(root.get_sta_scenario_annotated_delays(s).size(), 2u);
-        const le::StaAnnotatedDelayData &net = *root.get_sta_annotated_delay(root.get_sta_scenario_annotated_delays(s)[0]);
+        ASSERT_EQ(root.get_sta_scenario_delay_overrides(s).size(), 2u);
+        const le::StaDelayOverrideData &net = *root.get_sta_delay_override(root.get_sta_scenario_delay_overrides(s)[0]);
         EXPECT_EQ(net.kind, Kind::NET);
         EXPECT_EQ(root.get_port(net.from_port)->name, "a");
         EXPECT_EQ(root.get_pin(net.to.id)->name, "D");
-        EXPECT_TRUE(net.incremental && net.rf == Rf::FALL && net.min_max == Mm::MAX);
+        EXPECT_TRUE(net.add && net.rf == Rf::FALL && net.min_max == Mm::MAX);
         EXPECT_DOUBLE_EQ(net.value, 0.02 * ns);
-        second = root.get_sta_scenario_annotated_delays(s)[1];
-        EXPECT_EQ(root.get_pin(root.get_sta_annotated_delay(second)->from.id)->name, "A");
-        ASSERT_EQ(root.get_sta_scenario_annotated_transitions(s).size(), 1u);
-        const le::StaAnnotatedTransitionData &t = *root.get_sta_annotated_transition(root.get_sta_scenario_annotated_transitions(s)[0]);
+        second = root.get_sta_scenario_delay_overrides(s)[1];
+        EXPECT_EQ(root.get_pin(root.get_sta_delay_override(second)->from.id)->name, "A");
+        ASSERT_EQ(root.get_sta_scenario_transition_overrides(s).size(), 1u);
+        const le::StaTransitionOverrideData &t = *root.get_sta_transition_override(root.get_sta_scenario_transition_overrides(s)[0]);
         EXPECT_TRUE(root.get_pin(t.pin.id)->name == "Z" && t.rf == Rf::RISE && t.min_max == Mm::MIN);
-        ASSERT_EQ(root.get_sta_scenario_annotated_checks(s).size(), 1u);
-        const le::StaAnnotatedCheckData &c = *root.get_sta_annotated_check(root.get_sta_scenario_annotated_checks(s)[0]);
-        EXPECT_TRUE(c.check == Library::HOLD && root.get_pin(c.to.id)->name == "D" && c.incremental && c.rf == Rf::RISE);
+        ASSERT_EQ(root.get_sta_scenario_check_overrides(s).size(), 1u);
+        const le::StaCheckOverrideData &c = *root.get_sta_check_override(root.get_sta_scenario_check_overrides(s)[0]);
+        EXPECT_TRUE(c.check == Library::HOLD && root.get_pin(c.to.id)->name == "D" && c.add && c.rf == Rf::RISE);
         EXPECT_DOUBLE_EQ(c.value, -0.01 * ns);
     }
     // Before its libraries are read again, a value can change.
-    const auto updated = reopened.write("update").update_sta_annotated_delay(second, {.value = 0.05 * ns});
+    const auto updated = reopened.write("update").update_sta_delay_override(second, {.value = 0.05 * ns});
     EXPECT_TRUE(updated) << updated.error();
 }
 
-TEST(Annotations, Reports)
+TEST(Overrides, Reports)
 {
-    Annotated f;
+    Overriding f;
     ASSERT_TRUE(f.delay(Kind::CELL, "g1/A", "g1/Z", 0.1 * ns));
     ASSERT_TRUE(f.delay(Kind::CELL, "g1/B", "g1/Z", 0.1 * ns));
     ASSERT_TRUE(f.delay(Kind::NET, "g2/Z", "r3/D", 0.02 * ns, true));
@@ -512,7 +512,7 @@ TEST(Annotations, Reports)
         std::vector<std::string> out;
         std::istringstream in(text ? *text : "");
         for (std::string line; std::getline(in, line);)
-            if (line.find("annotated") != std::string::npos)
+            if (line.find("averride") != std::string::npos)
                 out.push_back(line);
         return out;
     };
@@ -520,7 +520,7 @@ TEST(Annotations, Reports)
     ASSERT_EQ(rows.size(), 3u);
     EXPECT_NE(rows[0].find("-> Z"), std::string::npos) << rows[0];
     EXPECT_NE(rows[1].find("r3/D"), std::string::npos) << rows[1];
-    EXPECT_NE(rows[2].find("setup time of end, annotated"), std::string::npos) << rows[2];
+    EXPECT_NE(rows[2].find("setup time of end, override"), std::string::npos) << rows[2];
     const auto split = lines({"-check", "setup", "-split_nets"});
     ASSERT_EQ(split.size(), 3u);
     EXPECT_NE(split[1].find("n2"), std::string::npos) << split[1];
@@ -536,7 +536,7 @@ TEST(Annotations, Reports)
         EXPECT_TRUE(text) << (text ? "" : text.error().text);
         return text ? *text : "";
     };
-    EXPECT_NE(calculation("g1/A", "g1/Z").find("Annotated instead of the calculated delay: "), std::string::npos);
-    EXPECT_NE(calculation("g2/Z", "r3/D").find("Annotated, added to it on paths: "), std::string::npos);
-    EXPECT_EQ(calculation("g1/Z", "g2/A1").find("nnotated"), std::string::npos);
+    EXPECT_NE(calculation("g1/A", "g1/Z").find("Override instead of the calculated delay: "), std::string::npos);
+    EXPECT_NE(calculation("g2/Z", "r3/D").find("Override, added to it on paths: "), std::string::npos);
+    EXPECT_EQ(calculation("g1/Z", "g2/A1").find("verride"), std::string::npos);
 }

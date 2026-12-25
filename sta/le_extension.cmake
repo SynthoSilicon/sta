@@ -8,14 +8,14 @@ le_add_extension(sta
         src/incremental/change_tracker.cpp
         src/incremental/invalidation.cpp
         src/model/analysis.cpp
-        src/model/annotations.cpp
+        src/model/overrides.cpp
         src/model/command_names.cpp
         src/model/constraints.cpp
         src/model/mode.cpp
         src/model/scenario.cpp
         src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
-        src/delaycalc/annotations.cpp
+        src/delaycalc/overrides.cpp
         src/delaycalc/ceff.cpp
         src/delaycalc/delay_calc.cpp
         src/delaycalc/nldm.cpp
@@ -90,7 +90,7 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
         tests/unit/rc_delay_test.cpp
-        tests/unit/annotations_test.cpp
+        tests/unit/overrides_test.cpp
         tests/unit/si_aggressors_test.cpp
         tests/unit/si_crosstalk_test.cpp
         tests/unit/si_glitch_test.cpp
