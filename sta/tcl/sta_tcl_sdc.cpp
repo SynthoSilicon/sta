@@ -66,6 +66,7 @@ int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, 
         if (*version)
             context.set_sdc_version(version);
         context.set_libraries(engine->libraries(view.root()));
+        context.set_leaf_cells(engine->linked_cells());
         context.set_graph([&engine] { return engine->linked_graph(); });
         result = sta::sdc::exec(sta::sdc::sdc_commands(), context, std::string_view(cmdline));
         if (!result)

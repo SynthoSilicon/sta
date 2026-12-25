@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "cb201f4e9d815cfb",
+  "fingerprint": "31dbe18fcdd5f321",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -260,43 +260,43 @@
             "default": 10000
           },
           {
-            "name": "si_enabled",
+            "name": "crosstalk",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "si_max_iterations",
+            "name": "crosstalk_passes",
             "kind": "scalar",
             "type": "int",
             "default": 2
           },
           {
-            "name": "si_min_coupling_ratio",
+            "name": "crosstalk_min_share",
             "kind": "scalar",
             "type": "double",
             "default": 0.03
           },
           {
-            "name": "si_max_aggressors",
+            "name": "crosstalk_max_neighbours",
             "kind": "scalar",
             "type": "int",
             "default": 10
           },
           {
-            "name": "si_infinite_windows",
+            "name": "crosstalk_any_time",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "si_noise_enabled",
+            "name": "glitches",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "si_noise_threshold",
+            "name": "glitch_min_height",
             "kind": "scalar",
             "type": "double",
             "default": 0.3
@@ -3408,7 +3408,7 @@
             "default": true
           },
           {
-            "name": "si",
+            "name": "crosstalk",
             "kind": "scalar",
             "type": "bool"
           },
@@ -3422,6 +3422,36 @@
             "kind": "scalar",
             "type": "bool",
             "default": true
+          },
+          {
+            "name": "crosstalk_ignores",
+            "kind": "child",
+            "type": "StaCrosstalkIgnore",
+            "list": true
+          }
+        ]
+      },
+      {
+        "name": "StaCrosstalkIgnore",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "scenario",
+            "kind": "parent",
+            "type": "StaScenario",
+            "parent_field": "crosstalk_ignores"
+          },
+          {
+            "name": "nets",
+            "kind": "occurrence",
+            "type": "Net",
+            "list": true
+          },
+          {
+            "name": "neighbours",
+            "kind": "occurrence",
+            "type": "Net",
+            "list": true
           }
         ]
       },

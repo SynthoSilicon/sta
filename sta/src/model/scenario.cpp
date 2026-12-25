@@ -199,7 +199,7 @@ namespace sta::model
             const auto *mode = root.get_sta_mode(d.mode);
             const auto *corner = root.get_sta_corner(d.corner);
             std::string list;
-            for (const auto &[on, name] : {std::pair{d.setup, "setup"}, {d.hold, "hold"}, {d.drv, "drv"}, {d.si, "si"}, {d.noise, "noise"}})
+            for (const auto &[on, name] : {std::pair{d.setup, "setup"}, {d.hold, "hold"}, {d.drv, "drv"}, {d.crosstalk, "crosstalk"}, {d.noise, "noise"}})
                 if (on)
                     list += (list.empty() ? "" : " ") + std::string(name);
             out += std::format("{:<16} {:<12} {:<12} {:<6} {}\n", d.name, mode ? mode->name : "?", corner ? corner->name : "?", d.active ? "yes" : "no",
@@ -239,6 +239,13 @@ namespace sta::model
                 return message("STA-SCN-011", std::format("corner {}: rc_corner is for both early and late analysis, so it can't be set "
                                                           "with {}; unset one of them",
                                                           d.name, d.rc_corner_early ? "rc_corner_early" : "rc_corner_late"));
+            return std::nullopt;
+        }
+
+        std::optional<std::string> check_exclusion(const le::StaCrosstalkIgnoreData &d)
+        {
+            if (d.nets.empty() || d.neighbours.empty())
+                return message("STA-SCN-012", "a crosstalk exclusion needs at least one net and one neighbour");
             return std::nullopt;
         }
 
@@ -290,6 +297,14 @@ namespace sta::model
                 if (x.voltage.value_or(d.voltage) < 0)
                     return message("STA-SCN-002", std::format("supply {}: the voltage can't be negative", d.name));
                 return std::nullopt;
+            });
+        registry.add_create_check<le::StaCrosstalkIgnoreData>([](const le::Root &, const le::StaCrosstalkIgnoreData &d) { return check_exclusion(d); });
+        registry.add_update_check<le::StaCrosstalkIgnoreData, le::StaCrosstalkIgnoreChanges>(
+            [](const le::Root &, const le::StaCrosstalkIgnoreData &d, const le::StaCrosstalkIgnoreChanges &x) {
+                le::StaCrosstalkIgnoreData n = d;
+                set(n.nets, x.nets);
+                set(n.neighbours, x.neighbours);
+                return check_exclusion(n);
             });
         // A mode or corner a scenario uses stays.
         registry.add_delete_check<le::StaModeId>([](const le::Root &root, le::StaModeId id) -> std::optional<std::string> {

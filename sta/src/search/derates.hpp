@@ -44,9 +44,11 @@ namespace sta::search
         double delay(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int in, int out, PathUse use) const
         {
             const double delay = delays.edge(e).delay[mm][in][out];
-            return plain_ ? delay : derated(delay, e, mm, out, use);
+            return plain_ ? delay : derated(delays, delay, e, mm, out, use);
         }
-        double factor(graph::EdgeId e, int mm, int rf, PathUse use) const { return plain_ ? 1.0 : arc_factor(e, mm, rf, use); }
+        double factor(graph::EdgeId e, int mm, int rf, PathUse use) const { return plain_ ? 1.0 : factors(e).arc[mm][rf][static_cast<int>(use)]; }
+        /// @brief The part of delay() that is crosstalk, with its derate (-dynamic).
+        double crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const;
         /// @brief A library check's: late for setup and recovery, early for hold
         /// and removal, by the data's transition.
         double check_factor(netlist::Index instance, int mm, int rf) const { return plain_ ? 1.0 : sets_[cells_[instance]].check[mm][rf]; }
@@ -54,19 +56,29 @@ namespace sta::search
         /// @brief The derates STA can't apply, for an error; empty for none.
         const std::string &unsupported() const { return unsupported_; }
 
+        /// @brief Whether some are of library cells, so that the leaves' cells count.
+        bool by_library_cell() const { return by_library_cell_; }
+
+        /// @brief Whether every factor is the same, of what the graphs have in common
+        /// where they differ by `changes`.
+        bool same_as(const Derates &other, const graph::GraphChanges &changes) const;
+
     private:
         friend class DerateBuilder;
         struct Factors
         {
             double arc[2][2][2]; // [early/late][transition][PathUse]
             double check[2][2];
+            double crosstalk[2][2][2]; // a net's deltas
+            bool operator==(const Factors &) const = default;
         };
-        double arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const;
+        const Factors &factors(graph::EdgeId e) const;
         // Not inline, so that every caller's product is rounded alike.
-        double derated(double delay, graph::EdgeId e, int mm, int rf, PathUse use) const;
+        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const;
 
         std::shared_ptr<const graph::TimingGraph> graph_;
         bool plain_ = true;
+        bool by_library_cell_ = false;
         std::string unsupported_;
         // Each distinct set of factors, and each leaf's and net's.
         std::vector<Factors> sets_;

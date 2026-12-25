@@ -52,6 +52,10 @@ namespace sta::sdc
             return libraries_ ? libraries_.get() : netlist_ ? &netlist_->libraries() : nullptr;
         }
         void set_libraries(std::shared_ptr<const liberty::CompiledLibraries> libraries) { libraries_ = std::move(libraries); }
+        /// @brief The cells the linked netlist's leaves have: those set, else those
+        /// it was linked with. Only with a netlist.
+        const netlist::LeafCells &leaf_cells() const { return leaf_cells_ ? *leaf_cells_ : *netlist_->linked_cells(); }
+        void set_leaf_cells(std::shared_ptr<const netlist::LeafCells> cells) { leaf_cells_ = std::move(cells); }
         /// @brief The linked netlist's timing graph, for the queries that follow
         /// clocks: from the engine when it was given, else built here. Null
         /// with no netlist.
@@ -75,6 +79,7 @@ namespace sta::sdc
         std::string source_;
         std::string sdc_version_;
         std::shared_ptr<const liberty::CompiledLibraries> libraries_;
+        std::shared_ptr<const netlist::LeafCells> leaf_cells_;
         std::function<std::shared_ptr<const graph::TimingGraph>()> graph_;
     };
 

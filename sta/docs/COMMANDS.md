@@ -322,7 +322,7 @@ under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 | `set_propagated_clock` | clocks, pins, ports |
 | `set_clock_groups` | one of `-asynchronous`, `-logically_exclusive`, `-physically_exclusive`; `-group clocks` (repeated); `-allow_paths` (with `-asynchronous`); `-name` (else `clock_groups_<sequence>`; the same name replaces); `-comment` |
 | `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data` (`data` only with `-stop_propagation`, `STA-SDC-039`); `-clocks clocks`; pins. `set_clock_sense` is SDC 1.7 to 2.0's name for it, without `-type` |
-| `set_ideal_network` | `-no_propagate`, pins, ports, nets |
+| `set_ideal_network` | `-no_propagate`, pins, ports, nets. The later command says whether an object it names has `-no_propagate` |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
 | `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
 | `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
@@ -508,6 +508,32 @@ the difference between the late and the early arrival at the last pin the two sh
   every endpoint with slack below `crpr_refine_threshold` before anything is given back (default 0:
   all violations). Other endpoints' slack may keep some pessimism; it is never better than it should be.
 
+#### Crosstalk
+
+With the option `crosstalk`, or in the scenarios whose `crosstalk` is set (`update_sta_scenario`), STA works out what a
+net's neighbours do to its delay when they switch at the same time. It needs RC with
+coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before routing).
+
+- **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
+  ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
+  there. Setup slack and hold slack both get worse.
+- **Which neighbours.** Those with at least `crosstalk_min_share` of the net's whole capacitance, at most
+  `crosstalk_max_neighbours`, the largest first. The others' coupling is capacitance to ground.
+- **When.** Only neighbours that may switch while the net does, from their earliest and latest
+  arrivals and clocks. Clocks that are asynchronous (`set_clock_groups -asynchronous`), have no common period within
+  `clock_lcm_limit`, or are ideal may switch at any time. `crosstalk_any_time` says so of all neighbours.
+- **Who doesn't count:** constant nets, clocks in `-physically_exclusive` groups, and what
+  `create_sta_crosstalk_ignore` names. `-logically_exclusive` clocks do count: both run, and
+  only the paths between them aren't real.
+- **Before routing** an estimate can give a net's whole coupling without saying to what. It then
+  counts as one neighbour that may switch at any time, as fast as the net itself. `coupling_cap_factor` is
+  for timing without crosstalk; with it, the factor counts as 1.
+- **Passes.** The deltas depend on when nets switch, and that on the deltas. STA starts without crosstalk and
+  works them out again from each result, until no net's delay changes by 1 ps or more, or `crosstalk_passes` times.
+- **Shared clock paths.** Neighbours may do something else in the next cycle, so crosstalk on the
+  shared part of two clock paths is given back only when launch and capture are the very same edge.
+- **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_report_delay_calculation` for one net.
+
 #### Constants and disabled arcs
 
 - **Constants** come from `set_case_analysis`, `set_logic_zero`, `set_logic_one` and tie
@@ -537,7 +563,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 
 | Command | Options and STA's choices |
 |---|---|
-| `set_input_delay`, `set_output_delay` | delay, ports or pins; `-clock clk` (one), `-clock_fall`, `-level_sensitive` (both need `-clock`), `-rise`, `-fall`, `-min`, `-max`, `-add_delay`, `-network_latency_included`, `-source_latency_included`, `-reference_pin pin`. Without `-add_delay` a delay replaces the objects' delays relative to any clock; with it, only those relative to the same clock edge |
+| `set_input_delay`, `set_output_delay` | delay, ports or pins; `-clock clk` (one), `-clock_fall`, `-level_sensitive` (both need `-clock`), `-rise`, `-fall`, `-min`, `-max`, `-add_delay`, `-network_latency_included`, `-source_latency_included`, `-reference_pin pin`. Without `-add_delay` a delay replaces the objects' delays relative to any clock; with it, only those relative to the same clock edge. An earlier command that named other objects too keeps its delay on those (a list of more than 128 becomes several `StaIoDelay`s) |
 | `set_load` | capacitance, ports or nets; `-min`, `-max`, `-rise`/`-fall` (2.2), `-pin_load`, `-wire_load`, `-subtract_pin_load` (a pin load and a wire load are separate settings) |
 | `set_driving_cell` | ports; `-lib_cell cell` (or `LIB/CELL`; `-cell` is the older name), `-library`, `-pin` (default: the cell's only output), `-from_pin` (must have an arc to `-pin`), `-input_transition_rise`, `-input_transition_fall` (default 0), `-dont_scale`, `-no_design_rule`, `-clock`, `-clock_fall`, `-rise`, `-fall`, `-min`, `-max`. The cell and pins are checked against the loaded libraries (`STA-SDC-042`); `-multiply_by` isn't SDC's and is refused |
 | `set_drive` | resistance, ports; `-rise`, `-fall`, `-min`, `-max` |
@@ -551,7 +577,7 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_logic_zero`, `set_logic_one`, `set_logic_dc` | ports or pins: case values 0, 1, and don't-care |
 | `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
-| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
+| `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number, and it adds to the earlier ones instead of replacing them. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
 
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
@@ -605,11 +631,13 @@ they mean together, so these are STA's choices:
   wins. Each case (early or late, transition, clock or data, kind) is settled on its own: a cell's
   `-late -clock` derate leaves its data delays to the design's.
 - **`-increment`** adds to the derate that wins (1 when there is none). Every increment that covers the
-  object counts: a cell's, its library cell's, its blocks' and the design's.
+  object counts: a cell's, its library cell's, its blocks' and the design's. Two on the
+  same object with the same options both count, so reading a constraint file again into the same mode
+  adds its increments again: delete the mode's derates (`delete_sta_derate`) first.
 - **Library cells** are matched by the corner's own library. When no derate names the cell in that library,
   one that names the same cell in another library counts.
-- **`-static`** is every delay without crosstalk, so all of today's. `-dynamic` alone is crosstalk's
-  deltas, which STA doesn't work out yet: it changes nothing.
+- **`-static`** is every delay without crosstalk, and **`-dynamic`** what crosstalk adds to it (see
+  "Crosstalk"), or takes from it in early analysis. With neither, a derate is for both.
 - **Not derated:** latencies, uncertainty, input and output delays, `set_ideal_latency`, `set_max_delay` values, and the
   drive of an input port (`set_drive`, `set_driving_cell`). Negative numbers are multiplied like others.
 - `sta_report_delay_calculation` shows delays before derates; `sta_paths -columns derate` shows the factors.
@@ -704,7 +732,7 @@ sta_paths [-help]
     [-check setup|hold|both] [-in_group list] [-scenarios list]
     [-count n] [-per_endpoint n] [-distinct_routes]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
-    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate}]
+    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk}]
     [-list] [-digits n] [-file name [-append]]
 ```
 
@@ -837,12 +865,13 @@ whole report.
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
 | `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire`. |
-| `-columns` | More columns before `Total`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`). |
+| `-columns` | More columns before `Total`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_significant_digits`. |
 
 Delays are shown with their derates in them. A net and a cell can have different ones, so
-`-columns derate` splits the nets too, and it adds the check's derate to its line of the slack.
+`-columns derate` splits the nets too, and it adds the check's derate to its line of the slack. A
+net's factor there is the one for its delay without crosstalk.
 
 `-file` writes the report to a file instead of printing it, and `-append` adds it to the end of
 that file; when the command fails, the file is left as it was.
@@ -862,6 +891,127 @@ sta_paths -list -count 100 -file worst.rpt
 sta_paths -list -count 10 -split_by {group scenario}
 ```
 
+### sta_crosstalk_nets
+
+```
+sta_crosstalk_nets [-help] [-check setup|hold|both] [-scenarios list] [-count n] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and prints the nets whose delay crosstalk changes most, the largest change
+first: made slower for setup (the default), faster for hold. At most `-count` nets for each (default 10). Each net has one row, for the load,
+transition and scenario where it changes most:
+
+| Column | |
+|---|---|
+| `Delay`, `Slew` | What crosstalk adds to the net's delay, and to the transition time at the load; negative for hold. Without derates. |
+| `Slack` | The load's worst slack, with crosstalk in it; `-` where nothing constrains it. It may keep some clock reconvergence pessimism. |
+| `Edge` | The net's transition. |
+| `Neighbours` | How many neighbours were counted. |
+| `Net`, `Load` | |
+| `Strongest neighbour` | The one with the highest noise; `(unknown)` for an estimate's. |
+
+Without crosstalk in any of the scenarios it is an error (`STA-RPT-006`). `-scenarios`, `-digits`, `-file`
+and `-append` are as in `sta_paths`, and so are the units.
+
+```tcl
+sta_set_option crosstalk true
+sta_crosstalk_nets
+sta_crosstalk_nets -check both -count 50 -file crosstalk.rpt
+```
+
+### sta_limits
+
+```
+sta_limits [-help] [-kinds list] [-scenarios list] [-count n] [-with_passing] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and checks each pin's transition time, and what each driver drives,
+against their limits. It prints how many pins fail each kind of limit and lists them, worst first.
+
+| Kind | Compared | Set by |
+|---|---|---|
+| `max_transition` | The slowest transition time at each pin and port | `set_max_transition`, Liberty `max_transition` |
+| `max_capacitance` | The largest load of each driver, wire and pins | `set_max_capacitance`, Liberty `max_capacitance` |
+| `min_capacitance` | Its smallest load | `set_min_capacitance`, Liberty `min_capacitance` |
+| `max_fanout` | The fanout loads that each driver's net adds up to | `set_max_fanout`, Liberty `max_fanout` |
+
+**Which limit counts:** the tightest of all that apply to the pin. `Limit from` says where it is
+from:
+
+- `library`: the pin's own in its cell. An output pin without one has its library's
+  `default_max_transition`, `default_max_capacitance` or `default_max_fanout` (`library default`).
+- `driving cell`: at a port with `set_driving_cell`, the limits of the cell's output pin, unless
+  it was set with `-no_design_rule`, or a later `set_drive` or `set_input_transition` replaced it.
+- `design`: set on the current design.
+- `clock`: set on a clock. It applies in the clock's network (`-clock_path`), to data that the clock
+  launches (`-data_path`), or to both with neither option.
+- `cell`: set on a cell. It applies to the cell's outputs, and `set_max_transition` to its inputs too.
+- `pin` or `port`: set on it. A load or fanout limit on a pin or port that a net goes to
+  applies to the net's driver.
+
+A hierarchical cell or pin gets no limit, and a message says so (`STA-SRC-011`): name the leaf cells or
+pins. Two commands of the same kind on the same object don't add up: the later one counts, for the
+transitions and paths (`-rise`, `-clock_path` and so on) that it names.
+
+**Fanout:** a load pin counts as its Liberty `fanout_load`, else its library's `default_fanout_load`,
+else 1. An output port counts as its `set_fanout_load`, else its `set_port_fanout_number`, else 1.
+
+**Not checked:** ideal nets, the networks of ideal clocks (the summary says how many pins that
+is), and the transitions and loads of pins with a constant value. Scenarios whose `drv` is off are
+left out; when that is all of them it is an error (`STA-RPT-007`).
+
+Each pin has one row for each kind, for the transition and the scenario where it is worst. At
+most `-count` rows are shown for each kind (default 10; 0 gives only the summary).
+`-with_passing` lists pins that meet their limit too. Transition times are measured between
+the thresholds of `transition_lower_pct` and `transition_upper_pct`, and library limits are converted
+to them. `-scenarios`, `-digits`, `-file`, `-append` and the units are as in `sta_paths`.
+
+```tcl
+sta_sdc_eval { set_max_transition 0.2 [current_design] }
+sta_limits
+sta_limits -kinds {max_transition max_capacitance} -count 50 -file limits.rpt
+```
+
+### sta_audit
+
+```
+sta_audit [-help] [-only list | -skip list] [-scenarios list] [-count n] [-file name [-append]]
+```
+
+Looks for what keeps STA from timing the whole design, or makes its times less exact. It prints how many
+of each kind there are and lists the first `-count` (default 10; 0 gives only the summary).
+`-only` and `-skip` choose the kinds:
+
+| Kind | |
+|---|---|
+| `clock_missing` | Clock pins of registers, latches and clock-gating cells that no clock gets to |
+| `several_clocks` | Such pins with several clocks that `set_clock_groups` doesn't keep apart |
+| `clock_ideal` | Clocks with an ideal network at some registers: no `set_propagated_clock` |
+| `clocks_unexpanded` | Pairs of clocks that data goes between, with no common period within the option `clock_lcm_limit`, unless `set_clock_groups` keeps them apart. A false path between them doesn't count as that |
+| `generated_clock_broken` | Generated clocks without edges, or whose master doesn't get to their `-source` pin |
+| `input_without_delay` | Input ports that lead somewhere and have no `set_input_delay`. Not a clock's source |
+| `output_without_delay` | Output ports that something drives and that have no `set_output_delay` |
+| `delay_incomplete` | Input and output delays without a clock, or without a case that the scenario's analyses need, such as `-min` for hold |
+| `endpoint_unchecked` | Data pins of registers, and outputs with a delay, where no path is checked, with the reason |
+| `latches_in_series` | Latches that get data from another latch that the same clock edge opens, so data can run through both |
+| `loop` | Combinational loops, and where each was cut |
+| `black_box` | Cells that no library, or none of the corner's, has |
+| `net_without_rc` | Nets without parasitics in the scenario's corner. Not ideal nets |
+
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out. Each thing is listed
+once for all scenarios; `Scenarios` says which have it when not all do.
+
+When a scenario can't be timed, the report says why and still looks for what doesn't need
+timing. A kind that couldn't be looked for has `-` for its count.
+
+`-scenarios`, `-file` and `-append` are as in `sta_paths`.
+
+```tcl
+sta_audit
+sta_audit -skip {clock_ideal net_without_rc}
+sta_audit -only endpoint_unchecked -count 1000 -file unchecked.rpt
+```
+
 ### sta_report_delay_calculation
 
 ```
@@ -879,7 +1029,9 @@ updating delays first if anything changed.
 For a cell's arc it shows, per transition, the net's load as a pi model, the
 effective capacitances and the passes they took, each table lookup with the axis points
 around it, and the driver's resistance. For a net's arc it shows the load's Elmore delay,
-and the poles its wire response was fitted with. Values have three more digits than
+and the poles its wire response was fitted with; with crosstalk also the driver's
+resistance, each neighbour's coupling, the height of its noise and when it does most, and what they add to
+the delay and the transition. Values have three more digits than
 `report_significant_digits`. Unknown pins and pins no arc joins are errors
 (`STA-DLY-008`).
 
@@ -936,13 +1088,13 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
 | `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
 | `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
-| `si_enabled` | `false` | switch | Crosstalk delta delay and slew |
-| `si_max_iterations` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
-| `si_min_coupling_ratio` | `0.03` | 0 to 1 | Ignore an aggressor whose coupling is less than this fraction of the victim's total capacitance |
-| `si_max_aggressors` | `10` | ≥ 1 | Most aggressors kept per victim net |
-| `si_infinite_windows` | `false` | switch | Treat every aggressor as switching at any time |
-| `si_noise_enabled` | `false` | switch | Glitch analysis |
-| `si_noise_threshold` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
+| `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
+| `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
+| `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
+| `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
+| `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
+| `glitches` | `false` | switch | Glitch analysis |
+| `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
 | `report_significant_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |

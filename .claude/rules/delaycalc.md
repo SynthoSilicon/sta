@@ -4,13 +4,14 @@ paths:
   - "sta/src/report/delay_calculation.*"
   - "sta/tests/unit/delay_calc_test.cpp"
   - "sta/tests/unit/rc_delay_test.cpp"
+  - "sta/tests/unit/incremental_test.cpp"
 ---
 
 # Delay calculation
 
 Delay calculation (STA-050, plan §5.7): `engine->delay_calc(view, scenario)` is the
 scenario's `delaycalc::DelayCalc` (`src/delaycalc/delay_calc.hpp`), kept until the
-database changes. It holds per-edge `EdgeTiming` (`delay`/`slew[min_max][in_rf][out_rf]`,
+database changes, then updated. It holds per-edge `EdgeTiming` (`delay`/`slew[min_max][in_rf][out_rf]`,
 NaN where the edge has no such transition), vertex slews (canonical: the full 0-to-1
 ramp; convert with `Thresholds::to_table`/`to_canonical`), loads, port drives and ideal
 nets. `src/delaycalc/nldm.hpp` is the table side (`arc_delay`, `transitions`, `lookup`
@@ -34,3 +35,8 @@ net's RC doesn't join a driver to every pin (STA-DLY-006). A new input to the de
 a case in `rc_delay_test.cpp`'s `FollowsEverythingItDependsOn`.
 `report::delay_calculation` works an arc out again with the same functions; keep it on
 them so it can't disagree.
+
+`DelayCalc::update` makes the next result from the last one, bit for bit what `run` gives
+(plan §5.12.2). It compares every input with what the last result read: a new input is kept in
+the result and compared there, queueing the vertices it is for, or makes `update` run in full.
+Add it to `incremental_test.cpp`'s random edits and `FollowsEachDependency` too.

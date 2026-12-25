@@ -49,7 +49,7 @@ TEST(Scenario, DefaultsMatchTheSchema)
     EXPECT_TRUE(c.library_names.empty());
     const auto s = sta::model::default_scenario("s", {}, {});
     EXPECT_TRUE(s.setup && s.hold && s.drv && s.active);
-    EXPECT_FALSE(s.si || s.noise);
+    EXPECT_FALSE(s.crosstalk || s.noise);
 }
 
 // With no scenario, the default mode, corner and scenario are made once.

@@ -445,8 +445,8 @@ namespace sta::sdc
             d.no_propagate = args.has("-no_propagate");
             if (auto s = stamp(context, d); !s)
                 return std::unexpected(s.error());
-            auto same = [](const le::StaIdealNetworkData &a, const le::StaIdealNetworkData &b) { return same_targets(a, b); };
-            return STA_PUT(ideal_network, ideal_networks, d, same);
+            auto same = [](const le::StaIdealNetworkData &, const le::StaIdealNetworkData &) { return true; };
+            return STA_PUT_EACH(ideal_network, ideal_networks, d, same);
         }
 
         template <typename Data>

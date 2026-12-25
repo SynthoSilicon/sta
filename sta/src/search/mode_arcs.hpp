@@ -29,11 +29,12 @@ namespace sta::search
     class ModeArcs
     {
     public:
-        /// @brief `sdc` may be null (no constraints: tie cells only). `root` is
+        /// @brief `leaves`: the cells the graph's leaves have, for set_disable_timing
+        /// on library cells. `sdc` may be null (no constraints: tie cells only). `root` is
         /// read while it runs; nothing is kept from it. Objects no longer in
         /// the design are reported as STA-SRC-011. `preset_clear`: data passes
         /// preset and clear arcs (timing_enable_preset_clear_arcs).
-        static std::shared_ptr<const ModeArcs> build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
+        static std::shared_ptr<const ModeArcs> build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves,
                                                      util::MessageLog *messages = nullptr, bool preset_clear = false);
 
         /// @brief The transitions an edge may pass; its arc may have fewer.
@@ -42,6 +43,8 @@ namespace sta::search
         /// @brief Passes nothing: disabled by the user, by a constant, or a
         /// preset or clear arc without timing_enable_preset_clear_arcs.
         bool disabled(graph::EdgeId e) const { return (*passes_)[e] == 0; }
+        /// @brief Whether a library cell is disabled, so that the leaves' cells count.
+        bool by_library_cell() const { return by_library_cell_; }
         bool check_disabled(std::uint32_t check) const { return checks_[check]; }
         /// @brief A vertex's constant value, if it has one.
         std::optional<bool> value(graph::VertexId v) const
@@ -52,14 +55,19 @@ namespace sta::search
         /// constant, nor the other one where the case is rising or falling.
         bool makes(graph::VertexId v, int rf) const { return makes_[v] & (1u << rf); }
 
-        bool same_as(const ModeArcs &other) const
+        /// @brief Whether they are the same, of what the graphs have in common where
+        /// they differ by `changes`.
+        bool same_as(const ModeArcs &other, const graph::GraphChanges &changes = {}) const
         {
-            return *passes_ == *other.passes_ && checks_ == other.checks_ && values_ == other.values_ && makes_ == other.makes_;
+            using Changes = graph::GraphChanges;
+            return Changes::same(*passes_, *other.passes_, changes.edges) && Changes::same(checks_, other.checks_, changes.checks) &&
+                   Changes::same(values_, other.values_, changes.vertices) && Changes::same(makes_, other.makes_, changes.vertices);
         }
 
     private:
         friend class ModeArcsBuilder;
         std::shared_ptr<const std::vector<Passes>> passes_;
+        bool by_library_cell_ = false;
         std::vector<std::uint8_t> checks_;
         std::vector<std::int8_t> values_; // -1: not constant
         std::vector<std::uint8_t> makes_; // bit per transition

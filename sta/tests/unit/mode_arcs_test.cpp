@@ -279,7 +279,7 @@ endmodule
     {
         std::vector<std::string> out;
         const ModeGraph m = f.arcs();
-        const auto &cell = *m.graph->netlist().instances()[m.graph->netlist().find_instance("w")].cell;
+        const auto &cell = *m.graph->netlist().instances()[m.graph->netlist().find_instance("w")].shape;
         for (auto e : edges(m, "w/A", "w/Z"))
             if (!m.arcs->disabled(e))
                 out.push_back(cell.arcs[static_cast<std::size_t>(m.graph->edges()[e].arc)].when);

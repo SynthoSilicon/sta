@@ -22,7 +22,6 @@ namespace sta::incremental
         case K::NetBus:
         case K::Layout:
         case K::Placement:
-        case K::StaAnalysis:
             return true;
         default:
             return false;
@@ -80,7 +79,7 @@ namespace sta::incremental
     bool is_scenario_class(le::ChangeKlass klass)
     {
         using K = le::ChangeKlass;
-        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaScenario;
+        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaScenario || klass == K::StaCrosstalkIgnore;
     }
 
     bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }

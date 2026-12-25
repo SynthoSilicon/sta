@@ -106,6 +106,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-057` | error | `create_generated_clock` without `-add` on a source that has a generated clock from another master, or one of the masters isn't known yet. Nothing is changed. | Use `-add` with `-master_clock` to keep both, or delete the first (`delete_sta_clock`) to replace it. |
 | `STA-SDC-058` | error | `set_timing_derate` with an empty list of objects, as from a `[get_cells ...]` that found nothing. Without a list it would be the whole design's derate. | Fix the pattern, or leave the objects out to derate the design. |
 | `STA-SDC-059` | error | A clock, or `group_path -name`, has the name of a path group STA makes itself: `auto_async`, `auto_clock_gating` or `auto_default`. Nothing is changed. Timing stops with it too, for a design saved before STA kept these names. | Choose another name. For a clock named after its port, add `-name`. |
+| `STA-SDC-060` | warning | A command replaced part of an earlier constraint, and what was to stay of it names objects that are no longer in the design (deleted, or made again by reading the netlist again). It is dropped on those. | Set it again if the objects are back. |
 
 ## SCN: Scenarios
 
@@ -115,13 +116,14 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing`, `sta_paths` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_set_active_scenarios`, `sta_update_timing`, `sta_paths`, `sta_limits`, `sta_audit` or `sta_report_delay_calculation` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner`, `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
-| `STA-SCN-009` | error | `sta_update_timing` or `sta_paths` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
+| `STA-SCN-009` | error | `sta_update_timing`, `sta_paths`, `sta_limits` or `sta_audit` when no scenario is active, or for one that isn't; `sta_report_delay_calculation` without `-scenario` when none is. | Make it active with `sta_set_active_scenarios`. |
 | `STA-SCN-010` | error | A corner doesn't name its RC corner, for early or late analysis, and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner <rc corner>`, or `-rc_corner_early` and `-rc_corner_late` when they differ. With no corner defined yet, `create_sta_corner -name default -rc_corner <rc corner>`. |
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
+| `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
 
 ## PAR: Parasitics
 
@@ -156,6 +158,7 @@ liberty extension's `LIB-<nnn>` messages
 | Id | Severity | Meaning | What to do |
 |---|---|---|---|
 | `STA-SI-001` | error | The noise on a net can't be worked out: a coupling is on a node the net doesn't have or is larger than that node's whole capacitance, a receiver isn't connected to the driver, or an aggressor's transition isn't a non-negative number. | Fix the extractor or the SPEF file that wrote the net's RC. |
+| `STA-SI-002` | warning | A crosstalk exclusion names a net that is gone or isn't in the linked design; that net is left out of it. | Give it the right nets with `update_sta_crosstalk_ignore`, or delete it. |
 
 ## SRC: Search
 
@@ -171,7 +174,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-008` | error | A generated clock's options give edges that don't increase within one period (usually its `-edge_shift`). It has no waveform. | Fix the shifts or edges. |
 | `STA-SRC-009` | warning | `set_clock_latency -source` on a pin or port where no clock is defined; it is ignored. | Set it on the clock or its source. |
 | `STA-SRC-010` | warning | A pin or port a clock is defined on is no longer in the design. The clock starts at the ones that are left, or goes nowhere when there are none. | Define the clock again on the right pin, or delete it. |
-| `STA-SRC-011` | warning | A `set_case_analysis`, `set_logic_*`, `set_disable_timing`, `set_input_delay`, `set_output_delay`, `set_clock_uncertainty`, `set_max_time_borrow`, `set_timing_derate` or timing exception names objects that are no longer in the design, or a timing exception a hierarchical pin in `-from` or `-to`, or in `-through` one that is joined to another pin of its block or whose net is driven on both sides. It counts for the ones that are left. | Set it again on the right objects, or delete it. |
+| `STA-SRC-011` | warning | A `set_case_analysis`, `set_logic_*`, `set_disable_timing`, `set_input_delay`, `set_output_delay`, `set_clock_uncertainty`, `set_max_time_borrow`, `set_timing_derate`, `set_max_transition`, `set_max_capacitance`, `set_min_capacitance`, `set_max_fanout` or timing exception names objects that are no longer in the design, or a `set_max_...` or `set_min_capacitance` a hierarchical cell or pin, or a timing exception a hierarchical pin in `-from` or `-to`, or in `-through` one that is joined to another pin of its block or whose net is driven on both sides. It counts for the ones that are left. | Set it again on the right objects, or delete it. |
 | `STA-SRC-012` | warning | Case analysis or a tie cell makes the pin a clock is defined on constant: the clock doesn't start there. | Remove the case, or define the clock elsewhere. |
 | `STA-SRC-013` | info | `set_input_delay` on pins where a clock is defined is ignored: the clock says when they switch. | None needed; often from `[all_inputs]`. |
 | `STA-SRC-014` | error | An input or output delay's clock doesn't exist. The scenario isn't timed. | Define the clock, or set the delay again with another. |
@@ -197,6 +200,8 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
 | `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
+| `STA-RPT-006` | error | `sta_crosstalk_nets` with no crosstalk in any scenario it is for. | Turn it on with `sta_set_option crosstalk true`, or in one scenario with `update_sta_scenario -crosstalk true`. |
+| `STA-RPT-007` | error | `sta_limits` when `drv` is off in every scenario it is for. | Turn it on with `update_sta_scenario -drv true`, or name other scenarios. |
 
 ## SPC: SPICE correlation
 

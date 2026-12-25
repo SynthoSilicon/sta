@@ -20,7 +20,7 @@ namespace sta::sdc
         if (!graph)
             return nullptr;
         auto compiled = std::make_shared<const CompiledSdc>(CompiledSdc::compile(context.root(), context.mode(), graph->netlist_ptr()));
-        auto arcs = search::ModeArcs::build(context.root(), compiled.get(), *graph);
+        auto arcs = search::ModeArcs::build(context.root(), compiled.get(), *graph, context.leaf_cells());
         return search::ClockNetwork::build(context.root(), std::move(compiled), search::mode_graph(std::move(graph), std::move(arcs)));
     }
 
@@ -549,37 +549,43 @@ namespace sta::sdc
     Targets targets(const SdcContext &context, const std::vector<ObjectRef> &refs)
     {
         Targets out;
+        std::vector<std::string> pins, ports, cells, nets, libs;
         for (const ObjectRef &ref : refs)
         {
-            out.objects.push_back(full_name(context, ref));
             switch (ref.kind)
             {
             case ObjectKind::clock:
                 out.clocks.push_back(clock_data(context, ref.a).name);
                 break;
             case ObjectKind::cell:
+                cells.push_back(full_name(context, ref));
                 out.cells.push_back(netlist_of(context).occurrence(ref.a));
                 break;
             case ObjectKind::hier_cell:
             {
+                cells.push_back(full_name(context, ref));
                 const auto &h = netlist_of(context).hier_instances()[ref.a];
                 out.cells.push_back({h.instance, netlist_of(context).path(h.parent)});
                 break;
             }
             case ObjectKind::pin:
+                pins.push_back(full_name(context, ref));
                 out.pins.push_back(netlist_of(context).pin_occurrence(ref.a));
                 break;
             case ObjectKind::hier_pin:
             {
+                pins.push_back(full_name(context, ref));
                 const auto &n = netlist_of(context);
                 const auto &hp = n.hier_pins()[ref.a];
                 out.pins.push_back({hp.pin, n.path(n.hier_instances()[hp.hier_instance].parent)});
                 break;
             }
             case ObjectKind::port:
+                ports.push_back(full_name(context, ref));
                 out.ports.push_back(netlist_of(context).pins()[ref.a].port);
                 break;
             case ObjectKind::net:
+                nets.push_back(full_name(context, ref));
                 out.nets.push_back({netlist_of(context).nets()[ref.a].segments[ref.b].second,
                                     netlist_of(context).path(netlist_of(context).nets()[ref.a].segments[ref.b].first)});
                 break;
@@ -590,9 +596,12 @@ namespace sta::sdc
                 out.lib_pins.push_back(full_name(context, ref));
                 break;
             case ObjectKind::lib:
+                libs.push_back(full_name(context, ref));
                 break;
             }
         }
+        for (std::vector<std::string> *names : {&out.clocks, &pins, &ports, &cells, &nets, &out.lib_cells, &out.lib_pins, &libs})
+            out.objects.insert(out.objects.end(), names->begin(), names->end());
         return out;
     }
 
@@ -1058,7 +1067,7 @@ namespace sta::sdc
                     if (flag == "-clock")
                         out[pin.instance] = true;
                     else
-                        for (const liberty::CompiledArc &arc : n.instances()[pin.instance].cell->arcs)
+                        for (const liberty::CompiledArc &arc : n.instances()[pin.instance].shape->arcs)
                             if (arc.from_pin == pin.lib_pin && (arc.timing_type == T::RISING_EDGE || arc.timing_type == T::FALLING_EDGE) &&
                                 p.reaches(flag == "-rise_clock" ? delaycalc::rise : delaycalc::fall,
                                           arc.timing_type == T::RISING_EDGE ? delaycalc::rise : delaycalc::fall))
@@ -1125,7 +1134,7 @@ namespace sta::sdc
             std::map<const liberty::CompiledCell *, PinRoles> roles;
             for (std::size_t i = 0; i < n.instances().size(); ++i)
             {
-                const liberty::CompiledCell *cell = n.instances()[i].cell;
+                const liberty::CompiledCell *cell = n.instances()[i].shape;
                 if (!cell || !is_register(*cell) || (by_clock && !clocked[i]))
                     continue;
                 if (args.has("-level_sensitive") && !is_latch(*cell))

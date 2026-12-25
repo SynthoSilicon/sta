@@ -17,6 +17,7 @@
 #include "search/crpr.hpp"
 #include "search/relations.hpp"
 #include "util/error.hpp"
+#include "util/held_messages.hpp"
 
 #include <le/extension.hpp>
 
@@ -142,6 +143,18 @@ namespace sta::search
         bool crpr = false;
         bool crpr_any_transition = false;
         double crpr_threshold = 0;
+
+        bool operator==(const SlackInputs &) const = default;
+    };
+
+    /// @brief What an update did.
+    struct SlackChanges
+    {
+        bool full = false;
+        /// @brief How many vertices' required times were worked out, and how many
+        /// endpoints were gone back from for clock reconvergence pessimism.
+        std::size_t worked_out = 0;
+        std::size_t refined = 0;
     };
 
     class Slacks
@@ -154,6 +167,18 @@ namespace sta::search
         /// nothing (STA-SRC-014, -015).
         static Result<std::shared_ptr<const Slacks>> run(const le::Root &root, SlackInputs inputs, util::Executor *executor, util::MessageLog *messages);
 
+        /// @brief run(), from the `previous` result, of delays, clock arrivals and
+        /// arrivals that changed since as given. Works everything out again when a
+        /// check, a clock pair or an option changes, or when more than `full_above`
+        /// vertices would be. Uses up `previous` when nobody else holds it.
+        static Result<std::shared_ptr<const Slacks>> update(const le::Root &root, std::shared_ptr<const Slacks> previous, SlackInputs inputs,
+                                                            const delaycalc::DelayChanges &delays, const ClockChanges &clocks, const ArrivalChanges &arrivals,
+                                                            std::size_t full_above, util::Executor *executor, util::MessageLog *messages, SlackChanges &changes);
+        /// @brief Lets go of the arrivals when nobody else holds `result`, so that
+        /// they can be updated in place; it is then only good for update().
+        static void release(const std::shared_ptr<const Slacks> &result);
+
+        const SlackInputs &inputs() const { return in_; }
         const Arrivals &arrivals() const { return *in_.arrivals; }
         const std::shared_ptr<const Arrivals> &arrivals_ptr() const { return in_.arrivals; }
 
@@ -249,7 +274,9 @@ namespace sta::search
 
         SlackInputs in_;
         // Null with crpr_enabled off, or when there is nothing to give back.
-        std::shared_ptr<const Crpr> crpr_;
+        std::shared_ptr<Crpr> crpr_;
+        // What it was made from, for update().
+        std::shared_ptr<const ClockNetwork> network_;
         // Those that meet at a check: pair_of_[pair_index()] is the pair's
         // place in pairs_ (graph::none: they never meet).
         std::vector<std::uint32_t> pair_of_;
@@ -267,5 +294,10 @@ namespace sta::search
         double borrow_limit(graph::VertexId data, graph::VertexId enable, int clock) const;
         std::vector<Value> required_;
         std::vector<EndpointSlack> endpoints_;
+        // Beside endpoints_: the slack with all pessimism in it, and with none
+        // (NaN: not worked out).
+        std::vector<double> plain_, exact_;
+        // What was said about the constraints: the same until they change.
+        util::HeldMessages said_;
     };
 }

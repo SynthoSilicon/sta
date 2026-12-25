@@ -6,6 +6,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <format>
+#include <map>
+#include <string>
+#include <vector>
+
 namespace
 {
     using sta::test::SdcFixture;
@@ -210,4 +216,208 @@ TEST(SdcIo, UpdateChecks)
     le::StaDerateChanges zero;
     zero.value = 0.0;
     EXPECT_FALSE(view.update_sta_derate(derate, zero));
+}
+
+// A new delay replaces an older list's on the objects it names, and only there.
+TEST(SdcIo, DelaysOnPartOfAList)
+{
+    using Names = std::vector<std::string>;
+    struct Found
+    {
+        Names objects;
+        Case c;
+        bool operator==(const Found &) const = default;
+    };
+    SdcFixture f;
+    auto found = [&]
+    {
+        std::vector<Found> out;
+        for (const auto &d : STA_ALL(f, io_delay, io_delays))
+        {
+            EXPECT_EQ(d.objects.size(), d.ports.size() + d.pins.size());
+            out.push_back({d.objects, {d.rf, d.min_max, d.value}});
+        }
+        return out;
+    };
+    ASSERT_TRUE(f.run("create_clock -name clk -period 10 [get_ports clk]"));
+    ASSERT_TRUE(f.run("create_clock -name v -period 10"));
+    ASSERT_TRUE(f.run("set_output_delay 5 -clock clk [get_ports {q1 q2}]"));
+    ASSERT_TRUE(f.run("set_output_delay 1 -clock clk [get_ports q1]"));
+    const std::vector<Found> split{{{"q2"}, {RF::BOTH, MM::BOTH, 5 * ns}}, {{"q1"}, {RF::BOTH, MM::BOTH, 1 * ns}}};
+    EXPECT_EQ(found(), split);
+    // Only the cases given: the rest of the old delay stays on both ports.
+    ASSERT_TRUE(f.run("set_output_delay 4 -clock v [get_ports {q2 q1}]"));
+    EXPECT_EQ(found(), (std::vector<Found>{{{"q2", "q1"}, {RF::BOTH, MM::BOTH, 4 * ns}}}));
+    ASSERT_TRUE(f.run("set_output_delay -max -rise 2 -clock clk [get_ports q1]"));
+    const std::vector<Found> cases_split{{{"q2"}, {RF::BOTH, MM::BOTH, 4 * ns}},
+                                         {{"q1"}, {RF::FALL, MM::BOTH, 4 * ns}},
+                                         {{"q1"}, {RF::RISE, MM::MIN, 4 * ns}},
+                                         {{"q1"}, {RF::RISE, MM::MAX, 2 * ns}}};
+    EXPECT_EQ(found(), cases_split);
+    // -add_delay relative to another clock leaves the list; to the same edge it replaces there.
+    ASSERT_TRUE(f.run("set_output_delay 5 -clock clk [get_ports {q1 q2}]"));
+    ASSERT_TRUE(f.run("set_output_delay 3 -clock v -add_delay [get_ports q1]"));
+    ASSERT_TRUE(f.run("set_output_delay 3.5 -clock clk -clock_fall -add_delay [get_ports q1]"));
+    EXPECT_EQ(found().size(), 3u);
+    EXPECT_EQ(found()[0].objects, (Names{"q1", "q2"}));
+    ASSERT_TRUE(f.run("set_output_delay 2 -clock clk -add_delay [get_ports q1]"));
+    ASSERT_EQ(found().size(), 4u);
+    EXPECT_EQ(found()[2], (Found{{"q2"}, {RF::BOTH, MM::BOTH, 5 * ns}}));
+    // Without -add_delay all of the port's go, and one undo brings them back.
+    const auto before = found();
+    ASSERT_TRUE(f.run("set_output_delay 6 -clock clk [get_ports q1]"));
+    EXPECT_EQ(found(), (std::vector<Found>{{{"q2"}, {RF::BOTH, MM::BOTH, 5 * ns}}, {{"q1"}, {RF::BOTH, MM::BOTH, 6 * ns}}}));
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(found().size(), before.size());
+    for (const Found &x : before)
+        EXPECT_EQ(std::ranges::count(found(), x), 1);
+
+    // Input delays, on ports and pins at once: names stay with their references.
+    ASSERT_TRUE(f.run("set_input_delay 1 -clock clk [concat [get_pins u_out/A] [get_ports d] [get_pins u_mid1/u_buf/A]]"));
+    ASSERT_TRUE(f.run("set_input_delay 2 -clock clk [get_ports d]"));
+    std::vector<le::StaIoDelayData> inputs;
+    for (const auto &d : STA_ALL(f, io_delay, io_delays))
+        if (!d.output)
+            inputs.push_back(d);
+    ASSERT_EQ(inputs.size(), 2u);
+    EXPECT_EQ(inputs[0].objects, (Names{"u_out/A", "u_mid1/u_buf/A"}));
+    EXPECT_EQ(inputs[0].pins.size(), 2u);
+    EXPECT_TRUE(inputs[0].ports.empty());
+    EXPECT_EQ(inputs[1].objects, Names{"d"});
+}
+
+// The same object is found by reference when its name has changed, and by name
+// when it was made again. Objects that are gone don't stop a command.
+TEST(SdcIo, DelaysOnRenamedAndLostObjects)
+{
+    using Names = std::vector<std::string>;
+    SdcFixture f("pair", "module pair (a, y1, y2);\n  input a;\n  output y1, y2;\n  INV_X1 u1 (.A(a), .Z(y1));\n  INV_X1 u2 (.A(a), .Z(y2));\nendmodule\n");
+    auto objects = [&]
+    {
+        std::vector<Names> out;
+        for (const auto &d : STA_ALL(f, io_delay, io_delays))
+        {
+            EXPECT_EQ(d.objects.size(), d.ports.size() + d.pins.size());
+            out.push_back(d.objects);
+        }
+        return out;
+    };
+    auto edit = [&](auto change)
+    {
+        {
+            le::ext::WriteView view = f.session.write("edit");
+            change(view, view.root().get_port_by_name(f.schematic, "y1"));
+        }
+        f.netlist = *f.link();
+    };
+    ASSERT_TRUE(f.run("set_output_delay 1 [get_ports {y1 y2}]"));
+    edit([](auto &view, le::PortId y1) { ASSERT_TRUE(view.update_port(y1, {.name = "z1"})); });
+    ASSERT_TRUE(f.run("set_output_delay 3 [get_ports z1]"));
+    EXPECT_EQ(objects(), (std::vector<Names>{{"y2"}, {"z1"}}));
+
+    // Replaced on one, dropped on the one that's gone.
+    ASSERT_TRUE(f.run("set_input_delay 1 [get_pins {u1/A u2/A}]"));
+    edit([&](auto &view, le::PortId) { ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "u2"))); });
+    ASSERT_TRUE(f.run("set_input_delay 2 [get_pins u1/A]"));
+    EXPECT_EQ(objects(), (std::vector<Names>{{"y2"}, {"z1"}, {"u1/A"}}));
+    EXPECT_EQ(f.logged("STA-SDC-060"), 1u);
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(STA_ALL(f, io_delay, io_delays).size(), 3u);
+}
+
+// A netlist read again has new objects of the same names: the old settings on
+// them are replaced, and the cases the new ones leave out don't come back.
+TEST(SdcIo, SettingsOnObjectsMadeAgain)
+{
+    using Names = std::vector<std::string>;
+    SdcFixture f;
+    ASSERT_TRUE(f.run("create_clock -name clk -period 10 [get_ports clk]"));
+    ASSERT_TRUE(f.run("set_output_delay 1 -clock clk [get_ports {q1 q2}]"));
+    ASSERT_TRUE(f.run("set_output_delay 2 -clock clk -reference_pin [get_pins u_out/A] -add_delay -clock_fall [get_ports q2]"));
+    ASSERT_TRUE(f.run("set_load 0.1 [get_ports q1]"));
+    ASSERT_TRUE(f.run("set_input_delay 3 -clock clk -reference_pin [get_pins u_out/A] [get_ports d]"));
+    {
+        le::ext::WriteView view = f.session.write("again");
+        const le::Root &root = view.root();
+        ASSERT_TRUE(view.delete_instance(root.get_instance_by_name(f.schematic, "u_out")));
+        const le::PortData q1 = *root.get_port(root.get_port_by_name(f.schematic, "q1"));
+        ASSERT_TRUE(view.delete_port(root.get_port_by_name(f.schematic, "q1")));
+        ASSERT_TRUE(view.create_port(q1));
+    }
+    f.netlist = *f.link();
+    ASSERT_TRUE(f.run("set_load -max 0.2 [get_ports q1]"));
+    const auto loads = STA_ALL(f, port_load, port_loads);
+    ASSERT_EQ(loads.size(), 1u);
+    EXPECT_EQ(cases(loads), (std::vector<Case>{{RF::BOTH, MM::MAX, 0.2 * pf}}));
+    EXPECT_EQ(f.logged("STA-SDC-060"), 1u);
+
+    ASSERT_TRUE(f.run("set_output_delay 4 -clock clk [get_ports q1]"));
+    auto delays = STA_ALL(f, io_delay, io_delays);
+    ASSERT_EQ(delays.size(), 4u);
+    EXPECT_EQ(std::ranges::count(delays, Names{"q1"}, &le::StaIoDelayData::objects), 1);
+    EXPECT_EQ(std::ranges::count(delays, Names{"q2"}, &le::StaIoDelayData::objects), 2);
+    EXPECT_EQ(f.logged("STA-SDC-060"), 1u); // replaced, not dropped
+
+    // One relative to a pin that's gone keeps its name, to be reported.
+    ASSERT_TRUE(f.run("set_input_delay -max 5 -clock clk [get_ports d]"));
+    delays = STA_ALL(f, io_delay, io_delays);
+    const auto kept = std::ranges::find_if(delays, [](const auto &d) { return !d.output && d.min_max == MM::MIN; });
+    ASSERT_NE(kept, delays.end());
+    EXPECT_EQ(kept->reference_object, "u_out/A");
+    EXPECT_FALSE(kept->reference_pin.id.valid());
+}
+
+// An update that changes references and not names: those named still go.
+TEST(SdcIo, DelaysWithoutMatchingNames)
+{
+    SdcFixture f;
+    ASSERT_TRUE(f.run("set_output_delay 1 [get_ports q1]"));
+    {
+        le::ext::WriteView view = f.session.write("update");
+        const auto id = view.root().get_sta_mode_io_delays(f.mode).front();
+        const le::PortId q1 = view.root().get_port_by_name(f.schematic, "q1"), q2 = view.root().get_port_by_name(f.schematic, "q2");
+        ASSERT_TRUE(view.update_sta_io_delay(id, {.ports = std::vector<le::PortId>{q1, q2}}));
+    }
+    ASSERT_TRUE(f.run("set_output_delay 2 [get_ports q1]"));
+    const auto all = STA_ALL(f, io_delay, io_delays);
+    ASSERT_EQ(all.size(), 2u);
+    ASSERT_EQ(all[0].ports.size(), 1u);
+    EXPECT_NE(all[0].ports[0], all[1].ports[0]);
+}
+
+// What is left of a long list is kept in pieces, every object in one of them.
+TEST(SdcIo, DelaysOnPartOfALongList)
+{
+    std::string names;
+    for (int i = 0; i < 300; ++i)
+        names += std::format("{}y{}", i ? ", " : "", i);
+    SdcFixture f("wide", std::format("module wide (a, {0});\n  input a;\n  output {0};\n  INV_X1 u (.A(a), .Z(y0));\nendmodule\n", names));
+    ASSERT_TRUE(f.run("set_output_delay 1 [all_outputs]"));
+    EXPECT_EQ(STA_ALL(f, io_delay, io_delays).size(), 1u);
+    const auto check = [&](std::size_t objects)
+    {
+        std::map<std::string, double> found;
+        const auto all = STA_ALL(f, io_delay, io_delays);
+        EXPECT_EQ(all.size(), objects);
+        le::ext::ReadView view = f.session.read();
+        for (const auto &d : all)
+        {
+            ASSERT_EQ(d.objects.size(), d.ports.size());
+            EXPECT_LE(d.objects.size(), 128u);
+            for (std::size_t i = 0; i < d.objects.size(); ++i)
+            {
+                EXPECT_EQ(view.root().get_port(d.ports[i])->name, d.objects[i]);
+                EXPECT_TRUE(found.emplace(d.objects[i], d.value).second) << d.objects[i];
+            }
+        }
+        EXPECT_EQ(found.size(), 300u);
+        EXPECT_EQ(std::ranges::count(found, 2 * ns, [](const auto &x) { return x.second; }), static_cast<long>(objects) - 3);
+    };
+    ASSERT_TRUE(f.run("set_output_delay 2 [get_ports y7]"));
+    check(4);
+    ASSERT_TRUE(f.run("set_output_delay 2 [get_ports y200]"));
+    check(5);
+    ASSERT_TRUE(f.session.write().undo());
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_EQ(STA_ALL(f, io_delay, io_delays).size(), 1u);
 }

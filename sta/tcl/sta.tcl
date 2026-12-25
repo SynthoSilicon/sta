@@ -133,7 +133,7 @@ register_command_help sta_set_option \
     "sta_set_option \[-help\] option value" \
     "Sets an analysis option: a field of the one StaAnalysis object, sta_analysis:sta, which the first call makes. Options are saved with the design and undoable. Read them with report_properties sta_analysis:sta. Docs: COMMANDS.md lists every option, its default and its values." \
     {
-        {<option> {type str required 1 description {The option's name, such as si_enabled}}}
+        {<option> {type str required 1 description {The option's name, such as crosstalk}}}
         {<value> {type str required 1 description {Its value: true/false, a number, a choice in lower case, or a time in user units}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
@@ -481,33 +481,38 @@ proc sta::_put_report {command text file append} {
     }
 }
 
-proc sta_paths {args} {
-    if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_paths \[-help\] \[options\] - Prints the worst timing paths"
-    }
+# Runs a report command: `cmd` gives its text for the arguments but -file and -append.
+proc sta::_text_report {command cmd arguments} {
     set file ""
     set append 0
     set rest {}
-    for {set i 0} {$i < [llength $args]} {incr i} {
-        set arg [lindex $args $i]
+    for {set i 0} {$i < [llength $arguments]} {incr i} {
+        set arg [lindex $arguments $i]
         switch -exact -- $arg {
             -file {
-                if {$i + 1 >= [llength $args] || [lindex $args [incr i]] eq ""} {
-                    error "sta_paths: -file needs a file name"
+                if {$i + 1 >= [llength $arguments] || [lindex $arguments [incr i]] eq ""} {
+                    error "$command: -file needs a file name"
                 }
-                set file [lindex $args $i]
+                set file [lindex $arguments $i]
             }
             -append { set append 1 }
             default { lappend rest $arg }
         }
     }
     if {$append && $file eq ""} {
-        error "sta_paths: -append needs -file"
+        error "$command: -append needs -file"
     }
-    set status [sta_paths_cmd $rest [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]]
+    set status [$cmd $rest [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]]
     sta::_print_messages
-    sta::_check sta_paths $status
-    sta::_put_report sta_paths [sta_last_result_cmd] $file $append
+    sta::_check $command $status
+    sta::_put_report $command [sta_last_result_cmd] $file $append
+}
+
+proc sta_paths {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_paths \[-help\] \[options\] - Prints the worst timing paths"
+    }
+    sta::_text_report sta_paths sta_paths_cmd $args
     return
 }
 register_command_help sta_paths \
@@ -535,9 +540,70 @@ register_command_help sta_paths \
         {-with_clocks {type flag required 0 description {Also the clocks' ways to the start and the end}}}
         {-with_master_clocks {type flag required 0 description {The same, with a generated clock's way from its master's source}}}
         {-split_nets {type flag required 0 description {A row for each net, apart from the cells}}}
-        {-columns {type str required 0 description {More columns: any of slew, load and derate (which splits the nets too)}}}
+        {-columns {type str required 0 description {More columns: any of slew, load, derate (which splits the nets too) and crosstalk}}}
         {-list {type flag required 0 description {One line per path}}}
         {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_crosstalk_nets {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_crosstalk_nets \[-help\] \[options\] - Prints the nets crosstalk changes most"
+    }
+    sta::_text_report sta_crosstalk_nets sta_crosstalk_nets_cmd $args
+    return
+}
+register_command_help sta_crosstalk_nets \
+    "sta_crosstalk_nets \[-help\] \[-check value\] \[-scenarios list\] \[-count n\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints the nets whose delay crosstalk changes most, largest change first, after bringing timing up to date: for each its worst load, what is added to the delay and the slew there, the slack, and the neighbour with the highest noise. Needs crosstalk: the option crosstalk, or a scenario's si. Docs: COMMANDS.md." \
+    {
+        {-check {type str required 0 description {setup (the default), hold or both}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most nets for each check (default 10)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_limits {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_limits \[-help\] \[options\] - Prints the pins whose transition, load or fanout is over its limit"
+    }
+    sta::_text_report sta_limits sta_limits_cmd $args
+    return
+}
+register_command_help sta_limits \
+    "sta_limits \[-help\] \[-kinds list\] \[-scenarios list\] \[-count n\] \[-with_passing\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Checks every pin's transition and every driver's load and fanout against the tightest limit that its library and the constraints (set_max_transition, set_max_capacitance, set_min_capacitance, set_max_fanout) give it, after bringing timing up to date, and prints those that fail, worst first. A pin is listed once for each kind of limit, with its worst scenario. Docs: COMMANDS.md." \
+    {
+        {-kinds {type str required 0 description {Only these limits: any of max_transition, max_capacitance, min_capacitance and max_fanout}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
+        {-with_passing {type flag required 0 description {Also list pins that meet their limit}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_audit {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_audit \[-help\] \[options\] - Prints what is missing from the constraints"
+    }
+    sta::_text_report sta_audit sta_audit_cmd $args
+    return
+}
+register_command_help sta_audit \
+    "sta_audit \[-help\] \[-only list | -skip list\] \[-scenarios list\] \[-count n\] \[-file value\] \[-append\]" \
+    "Looks for what keeps STA from timing the whole design: registers no clock gets to, ports without delays, endpoints where nothing is checked, loops, nets without parasitics and so on, and prints how many of each there are and the first ones. When a scenario can't be timed it says why, and still looks for what it can. Docs: COMMANDS.md lists what it looks for." \
+    {
+        {-only {type str required 0 description {Look only for these, by the names in the report's summary}}}
+        {-skip {type str required 0 description {Look for everything but these}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most to list of each (default 10; 0: only the summary)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -575,7 +641,7 @@ proc sta_report_delay_calculation {args} {
 }
 register_command_help sta_report_delay_calculation \
     "sta_report_delay_calculation \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\]" \
-    "Prints how the delay and transition of each arc from one pin to another were worked out: for a cell's arc, the load as a pi model, the effective capacitances, and the table lookups with the axis points around them; for a net's arc, from its driver to a load, the Elmore delay and the wire response. Works out delays first if anything changed. Docs: COMMANDS.md." \
+    "Prints how the delay and transition of each arc from one pin to another were worked out: for a cell's arc, the load as a pi model, the effective capacitances, and the table lookups with the axis points around them; for a net's arc, from its driver to a load, the Elmore delay, the wire response, and with crosstalk what each neighbour does. Works out delays first if anything changed. Docs: COMMANDS.md." \
     {
         {-from {type str required 1 description {A cell's input pin, or a net's driver: a pin or port token, or its full name}}}
         {-to {type str required 1 description {The cell's output pin, or a load on the net}}}

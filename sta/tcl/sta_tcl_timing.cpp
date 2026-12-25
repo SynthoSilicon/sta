@@ -1,11 +1,14 @@
 // SWIG-facing C functions for timing (plan §5.8.10, §5.13.2):
-// sta_update_timing and sta_paths. Built
-// into the le_tcl module only.
+// sta_update_timing, sta_paths, sta_crosstalk_nets, sta_limits and sta_audit.
+// Built into the le_tcl module only.
 
 #include "engine/engine.hpp"
 #include "model/analysis.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "report/audit.hpp"
+#include "report/crosstalk.hpp"
+#include "report/limits.hpp"
 #include "report/paths.hpp"
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
@@ -88,23 +91,32 @@ int sta_update_timing_cmd(int full, const char *scenarios)
     return 0;
 }
 
-int sta_paths_cmd(const char *args, const char *date)
+namespace
 {
-    le::ext::ExtensionContext ctx = sta::tcl::context();
-    auto words = sta::util::split_tcl_list(args);
-    if (!words)
-        return sta::tcl::error(ctx, sta::model::describe(words.error()));
-    if (auto made = ensure_scenarios(ctx, "sta_paths"); !made)
-        return sta::tcl::error(ctx, sta::model::describe(made.error()));
-    auto engine = sta::engine(ctx);
-    sta::Result<std::string> text;
+    // Runs a report command: `report` gives its text for the command's arguments.
+    int text_report(const char *command, decltype(sta::report::report_paths) &report, const char *args, const char *date)
     {
-        le::ext::ReadView view = ctx.read();
-        engine->sync_concurrency(view);
-        text = sta::report::report_paths(*engine, view, *words, date);
+        le::ext::ExtensionContext ctx = sta::tcl::context();
+        auto words = sta::util::split_tcl_list(args);
+        if (!words)
+            return sta::tcl::error(ctx, sta::model::describe(words.error()));
+        if (auto made = ensure_scenarios(ctx, command); !made)
+            return sta::tcl::error(ctx, sta::model::describe(made.error()));
+        auto engine = sta::engine(ctx);
+        sta::Result<std::string> text;
+        {
+            le::ext::ReadView view = ctx.read();
+            engine->sync_concurrency(view);
+            text = report(*engine, view, *words, date);
+        }
+        if (!text)
+            return sta::tcl::error(ctx, sta::model::describe(text.error()));
+        sta::tcl::result(ctx, std::move(*text));
+        return 0;
     }
-    if (!text)
-        return sta::tcl::error(ctx, sta::model::describe(text.error()));
-    sta::tcl::result(ctx, std::move(*text));
-    return 0;
 }
+
+int sta_paths_cmd(const char *args, const char *date) { return text_report("sta_paths", sta::report::report_paths, args, date); }
+int sta_crosstalk_nets_cmd(const char *args, const char *date) { return text_report("sta_crosstalk_nets", sta::report::crosstalk_nets, args, date); }
+int sta_limits_cmd(const char *args, const char *date) { return text_report("sta_limits", sta::report::limits, args, date); }
+int sta_audit_cmd(const char *args, const char *date) { return text_report("sta_audit", sta::report::audit, args, date); }

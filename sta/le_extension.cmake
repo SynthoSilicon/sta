@@ -22,10 +22,17 @@ le_add_extension(sta
         src/parasitics/elimination.cpp
         src/parasitics/network.cpp
         src/parasitics/topology.cpp
+        src/si/aggressors.cpp
+        src/si/crosstalk.cpp
+        src/si/delta.cpp
+        src/si/exclusions.cpp
         src/si/holding.cpp
         src/si/victim.cpp
+        src/si/windows.cpp
+        src/report/crosstalk.cpp
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
+        src/search/audit.cpp
         src/search/clock_arrivals.cpp
         src/search/clock_groups.cpp
         src/search/clock_network.cpp
@@ -33,11 +40,15 @@ le_add_extension(sta
         src/search/derates.cpp
         src/search/exceptions.cpp
         src/search/latches.cpp
+        src/search/limits.cpp
         src/search/mode_arcs.cpp
         src/search/point_set.cpp
         src/search/relations.cpp
         src/search/slacks.cpp
         src/search/paths.cpp
+        src/report/audit.cpp
+        src/report/common.cpp
+        src/report/limits.cpp
         src/report/paths.cpp
         src/report/table.cpp
         src/sdc/args.cpp
@@ -73,9 +84,15 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
         tests/unit/rc_delay_test.cpp
+        tests/unit/si_aggressors_test.cpp
+        tests/unit/si_crosstalk_test.cpp
+        tests/unit/si_delta_test.cpp
+        tests/unit/si_exclusions_test.cpp
         tests/unit/si_holding_test.cpp
         tests/unit/si_victim_test.cpp
+        tests/unit/si_windows_test.cpp
         tests/unit/arrivals_test.cpp
+        tests/unit/audit_test.cpp
         tests/unit/clock_network_test.cpp
         tests/unit/mode_arcs_test.cpp
         tests/unit/relations_test.cpp
@@ -83,6 +100,8 @@ le_add_extension(sta
         tests/unit/derates_test.cpp
         tests/unit/crpr_test.cpp
         tests/unit/latches_test.cpp
+        tests/unit/limits_test.cpp
+        tests/unit/incremental_test.cpp
         tests/unit/paths_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp
