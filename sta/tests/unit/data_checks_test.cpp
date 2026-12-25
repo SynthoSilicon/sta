@@ -1,9 +1,8 @@
 // Data checked against data (STA-065, plan §5.8.7): set_data_check and the
 // libraries' non-sequential checks, by hand from the arrivals at the two pins.
 
-#include "path_listing.hpp"
+#include "check_fixture.hpp"
 
-#include "model/analysis.hpp"
 #include "report/paths.hpp"
 
 #include <gtest/gtest.h>
@@ -50,39 +49,12 @@ endmodule
 )";
     const char *const clock = "create_clock -name clk -period 2 [get_ports clk]";
 
-    struct DataChecks : Paths
+    struct DataChecks : Checks
     {
-        DataChecks() : Paths("pair", design, {library})
+        DataChecks() : Checks("pair", design, {library})
         {
             sdc({clock, "set_propagated_clock clk", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"});
         }
-        using Paths::Paths;
-
-        void option(const char *name, const char *value)
-        {
-            le::ext::WriteView view = session.write("option");
-            ASSERT_TRUE(sta::model::set_option(view, name, value));
-        }
-        void undo() { ASSERT_TRUE(session.write().undo()); }
-        std::vector<Check> at(const char *pin, CheckKind kind)
-        {
-            std::vector<Check> out;
-            const Slacks &s = slacks();
-            s.for_each_check(s.arrivals().graph().vertex(netlist->find_pin(pin), false),
-                             [&](const Check &c)
-                             {
-                                 if (c.kind == kind)
-                                     out.push_back(c);
-                             });
-            return out;
-        }
-        Check worst(const char *pin, CheckKind kind)
-        {
-            const auto all = at(pin, kind);
-            EXPECT_FALSE(all.empty()) << pin;
-            return all.empty() ? Check{} : *std::ranges::min_element(all, {}, &Check::slack);
-        }
-        double slack(const char *pin, CheckKind kind) { return worst(pin, kind).slack(); }
         // What the clock's rising edge launches.
         double arrival(const char *pin, int mm, int rf)
         {

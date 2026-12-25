@@ -66,8 +66,8 @@ namespace sta::search
         /// `clock` launches that one, and `clock_arrival` is when it comes.
         graph::VertexId against = graph::none;
         int against_rf = 0;
-        /// @brief The graph's check (TimingGraph::checks()); none for an output delay
-        /// or a set_data_check.
+        /// @brief The graph's check (TimingGraph::checks()); none for an output delay,
+        /// a set_data_check or a ClockGate's setup and hold.
         std::uint32_t check = graph::none;
         /// @brief The path group (Slacks::group_name()).
         int group = 0;
@@ -211,6 +211,8 @@ namespace sta::search
         /// captures, then those below, then group_path's.
         int group_count() const { return clock_count() + 3 + static_cast<int>(in_.arrivals->exceptions().groups().size()); }
         int async_group() const { return clock_count(); }
+        /// @brief Whether a pin's data gates a clock in a plain cell, and is checked for it.
+        bool gates_clock(graph::VertexId v) const { return std::ranges::binary_search(gate_checks_, v, {}, &GateCheck::enable); }
         int clock_gating_group() const { return clock_count() + 1; }
         int default_group() const { return clock_count() + 2; }
         std::string group_name(int group) const;
@@ -278,6 +280,17 @@ namespace sta::search
             double value[2]; // by the transition at `to`; NaN: none
         };
 
+        // What a ClockGate asks of its enable, for one clock at its clock pin.
+        struct GateCheck
+        {
+            graph::VertexId enable;
+            graph::VertexId clock_pin;
+            int clock;
+            // The clock pin's transition from which on the enable must hold still.
+            int opens;
+            double value[2][2]; // by early/late and the enable's transition
+        };
+
         int clock_count() const { return static_cast<int>(in_.arrivals->clocks().network().clocks().size()); }
         // A clock of -1 has a place too.
         std::size_t pair_index(int clock, int edge, int to_clock, int to_edge) const
@@ -312,6 +325,8 @@ namespace sta::search
         std::vector<Output> outputs_;
         // Sorted by `to`.
         std::vector<DataCheck> data_checks_;
+        // Sorted by `enable`.
+        std::vector<GateCheck> gate_checks_;
         // The pins that libraries' checks are against as data, in order.
         std::vector<graph::VertexId> data_related_;
         // set_max_time_borrow: on latches' data and enable pins, on those of

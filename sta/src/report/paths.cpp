@@ -362,9 +362,12 @@ namespace sta::report
             const search::Clock &clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)]; }
             // "clk rise".
             std::string clock_edge(int c, int edge) const { return c < 0 ? "none" : std::format("{} {}", clock(c).name, edge_name(edge)); }
-            bool gates_clock(VertexId v) const
+            // An integrated clock-gating cell's, or (without a library check) a plain gate's.
+            bool gates_clock(const search::Check &check) const
             {
-                const netlist::FlatPin &p = flat(v);
+                if (check.check == graph::none)
+                    return true;
+                const netlist::FlatPin &p = flat(check.endpoint);
                 const liberty::CompiledCell *c = p.is_port() ? nullptr : n_.instances()[p.instance].shape;
                 return c && c->is_clock_gate;
             }
@@ -373,9 +376,9 @@ namespace sta::report
                 switch (c.kind)
                 {
                 case CheckKind::setup:
-                    return gates_clock(c.endpoint) ? "clock gating setup" : "setup";
+                    return gates_clock(c) ? "clock gating setup" : "setup";
                 case CheckKind::hold:
-                    return gates_clock(c.endpoint) ? "clock gating hold" : "hold";
+                    return gates_clock(c) ? "clock gating hold" : "hold";
                 case CheckKind::recovery:
                     return "recovery";
                 case CheckKind::removal:

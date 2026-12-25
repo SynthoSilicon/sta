@@ -5,6 +5,7 @@
 
 #include "model/path_groups.hpp"
 #include "search/clock_groups.hpp"
+#include "search/latches.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <queue>
+#include <ranges>
 #include <span>
 #include <set>
 #include <tuple>
@@ -91,6 +93,16 @@ namespace sta::search
 
         EdgeTrain train(const Clock &clock, int edge) { return {clock.waveform, edge, clock.period}; }
 
+        // The longest time from an edge of this kind to the clock's next edge.
+        double longest(const Clock &clock, int edge)
+        {
+            double out = 0;
+            const std::vector<double> &w = clock.waveform;
+            for (std::size_t i = static_cast<std::size_t>(edge); i < w.size(); i += 2)
+                out = std::max(out, (i + 1 < w.size() ? w[i + 1] : w[0] + clock.period) - w[i]);
+            return out;
+        }
+
         // "a, b, c, d, e and 3 more"
         std::string listed(const std::vector<std::string> &names)
         {
@@ -115,6 +127,10 @@ namespace sta::search
             // At a latch, `edge` closes it and this one opens it; else -1.
             int opening = -1;
             double opened = 0; // its early arrival at `vertex`
+            // For a hold check at a clock gate, whose enable must hold still from this
+            // edge, for this long, until `edge`; else -1.
+            int still_from = -1;
+            double still_for = 0;
             double arrival;
             double value[2]; // by the data's transition, derated; NaN: no such check
             double derate[2] = {1, 1};
@@ -249,6 +265,44 @@ namespace sta::search
                                 .value = {it->value[rise], it->value[fall]},
                                 .against = it->from},
                         it->clock);
+        for (auto it = std::ranges::lower_bound(gate_checks_, v, {}, &GateCheck::enable); it != gate_checks_.end() && it->enable == v; ++it)
+        {
+            const int point = network.point(it->clock, it->clock_pin);
+            if (point < 0)
+                continue;
+            const ClockPoint &at = network.points(it->clock)[static_cast<std::size_t>(point)];
+            for (int mm : {early, late})
+            {
+                if (!(mm == late ? in_.setup : in_.hold))
+                    continue;
+                Capture out{.kind = mm == late ? CheckKind::setup : CheckKind::hold,
+                            .mm = mm,
+                            .vertex = it->clock_pin,
+                            .rf = mm == late ? it->opens : 1 - it->opens,
+                            .clock = it->clock,
+                            .edge = 0,
+                            .point = point,
+                            .group = clock_gating_group(),
+                            .arrival = 0,
+                            .value = {it->value[mm][rise], it->value[mm][fall]}};
+                for (int edge : {rise, fall})
+                {
+                    out.edge = edge;
+                    out.arrival = clocks.arrival(it->clock, point, 1 - mm, edge, out.rf);
+                    if (!is_set(out.arrival))
+                        continue;
+                    if (mm == early)
+                    {
+                        out.still_from = opening_edge(at, edge, it->opens);
+                        if (out.still_from < 0)
+                            continue;
+                        // (A pulse generator makes both from one edge.)
+                        out.still_for = out.still_from == edge ? 0 : longest(network.clocks()[static_cast<std::size_t>(it->clock)], out.still_from);
+                    }
+                    fn(out);
+                }
+            }
+        }
         // An output port's transitions without an output delay.
         const netlist::FlatPin &pin = graph.netlist().pins()[graph.vertices()[v].pin];
         const bool port = data.exceptions().has_delays() && pin.is_port() && pin.loads() && graph.vertex(graph.vertices()[v].pin, false) == v;
@@ -295,6 +349,10 @@ namespace sta::search
                              const Pair &pair = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, c.edge)]];
                              if (!pair.timed)
                                  continue;
+                             // A clock gate's hold check belongs to the edge that opened it: that one
+                             // is what paths go to, for setup and hold alike.
+                             const int to_edge = c.still_from >= 0 ? c.still_from : c.edge;
+                             const Pair &opening = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, to_edge)]];
                              double uncertainty = pair.between[mm];
                              if (!is_set(uncertainty) && c.point >= 0 && !pin_uncertainty_[static_cast<std::size_t>(c.clock)].empty())
                                  uncertainty = pin_uncertainty_[static_cast<std::size_t>(c.clock)][static_cast<std::size_t>(c.point)].v[mm][c.edge];
@@ -308,7 +366,7 @@ namespace sta::search
                                      continue;
                                  Effect effect;
                                  if (!exceptions.empty())
-                                     effect = exceptions.effect(in_.arrivals->state(arrivals[i].tag), pair.exceptions, tag.clock, tag.edge, c.clock, c.edge, v, rf, mm);
+                                     effect = exceptions.effect(in_.arrivals->state(arrivals[i].tag), opening.exceptions, tag.clock, tag.edge, c.clock, to_edge, v, rf, mm);
                                  // Without both clocks only a delay constrains the path.
                                  if (!effect.timed || (!clocked && !effect.delay))
                                      continue;
@@ -333,6 +391,13 @@ namespace sta::search
                                      r = latch.relation.closing;
                                      if (mm == late)
                                          opens = latch.relation.opening + moved({}, effect.multicycle, period(tag.clock), period(c.clock)).setup + c.opened;
+                                 }
+                                 // Data for one opening of a clock gate must not come before the
+                                 // last one has ended.
+                                 if (clocked && c.still_from >= 0)
+                                 {
+                                     r = opening.relation;
+                                     r.hold += c.still_for;
                                  }
                                  double launch_edge = 0;
                                  if (clocked)
@@ -420,6 +485,7 @@ namespace sta::search
             if (auto read = read_outputs(); !read)
                 return read;
             read_data_checks();
+            read_gates();
             make_pairs();
             read_borrow_limits();
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
@@ -509,6 +575,13 @@ namespace sta::search
             }
             for (VertexId v : clocks.vertices)
                 checked_against(v);
+            if (!out_.gate_checks_.empty())
+            {
+                const std::unordered_set<VertexId> moved_clocks(clocks.vertices.begin(), clocks.vertices.end());
+                for (const Slacks::GateCheck &g : out_.gate_checks_)
+                    if (moved_clocks.contains(g.clock_pin))
+                        queue(g.enable);
+            }
             // Another cell's checks have other values.
             for (const Index leaf : swapped)
             {
@@ -604,6 +677,7 @@ namespace sta::search
         Result<bool> same_constraints()
         {
             const auto data_checks = std::exchange(out_.data_checks_, {});
+            const auto gate_checks = std::exchange(out_.gate_checks_, {});
             const auto pair_of = std::exchange(out_.pair_of_, {});
             const auto pairs = std::exchange(out_.pairs_, {});
             const auto clock_uncertainty = std::exchange(out_.clock_uncertainty_, {});
@@ -617,6 +691,7 @@ namespace sta::search
             if (auto read = read_outputs(); !read)
                 return std::unexpected(read.error());
             read_data_checks();
+            read_gates();
             make_pairs();
             read_borrow_limits();
             for (VertexId v = 0; v < graph_.vertices().size(); ++v)
@@ -637,7 +712,12 @@ namespace sta::search
             {
                 return a.to == b.to && a.from == b.from && a.clock == b.clock && a.mm == b.mm && a.from_rf == b.from_rf && util::same_bits(a.value, b.value);
             };
+            const auto same_gate = [](const Slacks::GateCheck &a, const Slacks::GateCheck &b)
+            {
+                return a.enable == b.enable && a.clock_pin == b.clock_pin && a.clock == b.clock && a.opens == b.opens && util::same_bits(a.value, b.value);
+            };
             return pair_of.size() == out_.pair_of_.size() && std::ranges::equal(data_checks, out_.data_checks_, same_check) &&
+                   std::ranges::equal(gate_checks, out_.gate_checks_, same_gate) &&
                    std::ranges::equal(clock_uncertainty, out_.clock_uncertainty_, same_value) &&
                    std::ranges::equal(pin_uncertainty, out_.pin_uncertainty_, [&](const auto &a, const auto &b) { return std::ranges::equal(a, b, same_value); }) &&
                    pin_borrow == out_.pin_borrow_ && cell_borrow == out_.cell_borrow_ &&
@@ -892,6 +972,111 @@ namespace sta::search
             }
         }
 
+        // set_clock_gating_check, and the margins and opening edge of each gate. The
+        // first of these that has one counts: the enable pin, the clock pin, the
+        // cell, the clock, the design. -high and -low on a clock or the design are for
+        // the gates whose function doesn't say.
+        void read_gates()
+        {
+            struct Setting
+            {
+                double value[2][2] = {{unset, unset}, {unset, unset}};
+                std::string active;
+            };
+            std::unordered_map<Index, Setting> on_pins, on_cells;
+            std::vector<Setting> on_clocks(count());
+            Setting design;
+            std::vector<std::string> ignored;
+            std::unordered_set<Index> gate_pins, gate_cells;
+            for (const ClockGate &g : network_.gates())
+            {
+                gate_pins.insert(graph_.vertices()[g.enable_pin].pin);
+                gate_pins.insert(graph_.vertices()[g.clock_pin].pin);
+                gate_cells.insert(g.instance);
+            }
+            each(le::ChangeKlass::StaClockGatingCheck, [&](auto i, auto g) { return root_.get_sta_clock_gating_check(le::StaClockGatingCheckId{i, g}); },
+                 [&](const sdc::CompiledConstraint &c, const le::StaClockGatingCheckData &d)
+                 {
+                     const auto set = [&](Setting &into)
+                     {
+                         for (int mm : {early, late})
+                             for (int rf : {rise, fall})
+                                 if (const auto &value = mm == late ? d.setup : d.hold; value && applies(d.rf, rf))
+                                     into.value[mm][rf] = *value;
+                         if (!d.active.empty())
+                             into.active = d.active;
+                     };
+                     if (c.targets.unresolved)
+                         report("STA-SRC-011", util::Severity::warning,
+                                std::format("the clock gating check on {}: some of its objects are hierarchical, or no longer in the design", listed(d.objects)));
+                     // Without objects it is for the design; not when they are gone from it.
+                     if (c.targets.design || (d.objects.empty() && d.clocks.empty() && d.pins.empty() && d.cells.empty()))
+                         set(design);
+                     for (const int k : indices(c.targets.clocks))
+                         set(on_clocks[static_cast<std::size_t>(k)]);
+                     for (const Index pin : c.targets.pins)
+                         if (gate_pins.contains(pin))
+                             set(on_pins[pin]);
+                         else
+                             ignored.push_back(n_.pin_name(pin));
+                     for (const Index cell : c.targets.instances)
+                         if (gate_cells.contains(cell))
+                             set(on_cells[cell]);
+                         else
+                             ignored.push_back(n_.instances()[cell].name);
+                 });
+            if (!ignored.empty())
+                report("STA-SRC-030", util::Severity::warning,
+                       std::format("set_clock_gating_check is ignored on what isn't a cell where data gates a clock, or its enable or clock pin: {}", listed(ignored)));
+            unclear_gates_.clear();
+            for (const ClockGate &g : network_.gates())
+            {
+                bool unclear = false;
+                for (const ClockNetwork::At &at : network_.at(g.clock_pin))
+                {
+                    const auto find = [](const auto &map, Index i)
+                    {
+                        const auto it = map.find(i);
+                        return it == map.end() ? nullptr : &it->second;
+                    };
+                    const Setting *const settings[] = {find(on_pins, graph_.vertices()[g.enable_pin].pin), find(on_pins, graph_.vertices()[g.clock_pin].pin),
+                                                       find(on_cells, g.instance), &on_clocks[static_cast<std::size_t>(at.clock)], &design};
+                    constexpr std::size_t own = 3; // on the gate itself
+                    Slacks::GateCheck out{g.enable_pin, g.clock_pin, at.clock, -1, {{0, 0}, {0, 0}}};
+                    std::string active;
+                    for (std::size_t i = 0; i < std::size(settings); ++i)
+                    {
+                        if (i == own && active.empty() && g.active != ClockGate::Active::unknown)
+                            active = g.active == ClockGate::Active::high ? "high" : "low";
+                        if (settings[i] && active.empty())
+                            active = settings[i]->active;
+                    }
+                    if (active.empty())
+                    {
+                        unclear = true;
+                        continue;
+                    }
+                    out.opens = active == "high" ? rise : fall;
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                            for (const Setting *s : settings)
+                                if (s && is_set(s->value[mm][rf]))
+                                {
+                                    out.value[mm][rf] = s->value[mm][rf];
+                                    break;
+                                }
+                    // (A cell's other outputs may gate the clock with the same pins.)
+                    const auto same = [&](const Slacks::GateCheck &x) { return x.clock_pin == out.clock_pin && x.clock == out.clock && x.opens == out.opens; };
+                    auto others = out_.gate_checks_ | std::views::reverse | std::views::take_while([&](const Slacks::GateCheck &x) { return x.enable == out.enable; });
+                    if (std::ranges::none_of(others, same))
+                        out_.gate_checks_.push_back(out);
+                }
+                if (unclear)
+                    unclear_gates_.push_back(g.enable_pin);
+            }
+        }
+        std::vector<VertexId> unclear_gates_; // their enables
+
         // Whether a library's check is against data.
         bool against_data(const graph::CheckArc &arc) const
         {
@@ -1062,6 +1247,10 @@ namespace sta::search
                     reference(arc.related, -1);
             for (auto it = std::ranges::lower_bound(out_.data_checks_, v, {}, &Slacks::DataCheck::to); it != out_.data_checks_.end() && it->to == v; ++it)
                 reference(it->from, it->clock);
+            for (auto it = std::ranges::lower_bound(out_.gate_checks_, v, {}, &Slacks::GateCheck::enable); it != out_.gate_checks_.end() && it->enable == v; ++it)
+                if (clock(it->clock).valid)
+                    for (int edge : {rise, fall})
+                        capture(it->clock, edge);
             for (auto it = std::ranges::lower_bound(out_.outputs_, v, {}, &Slacks::Output::vertex); it != out_.outputs_.end() && it->vertex == v; ++it)
                 if (it->clock >= 0)
                     capture(it->clock, it->edge);
@@ -1219,11 +1408,6 @@ namespace sta::search
         void report_left_out()
         {
             count_clockless_latches();
-            auto constraints = [&](le::ChangeKlass klass, std::string_view name)
-            {
-                if (const std::size_t n = sdc_.of(klass).size())
-                    left_out_.push_back(std::format("{} ({})", name, n));
-            };
             std::set<std::pair<VertexId, VertexId>> unmet;
             for (const Slacks::DataCheck &c : out_.data_checks_)
             {
@@ -1236,9 +1420,10 @@ namespace sta::search
             }
             if (!unmet.empty())
                 left_out_.push_back(std::format("data checks between pins without data from a clock ({})", unmet.size()));
-            constraints(le::ChangeKlass::StaClockGatingCheck, "set_clock_gating_check");
-            if (!network_.gates().empty())
-                left_out_.push_back(std::format("clock gating by plain cells ({})", network_.gates().size()));
+            const auto unclear = std::ranges::count_if(unclear_gates_, [&](VertexId v)
+                                                       { return std::ranges::any_of(data_.at(v), [](const Arrival &a) { return Arrivals::tag(a.tag).clock >= 0; }); });
+            if (unclear)
+                left_out_.push_back(std::format("clock gating by cells whose function doesn't say when, without -high or -low ({})", unclear));
             std::size_t others = 0;
             for (std::uint32_t c = 0; c < graph_.checks().size(); ++c)
             {

@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -35,6 +35,9 @@ Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Sla
 group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
 wrong number, when something STA doesn't apply yet would change it: whoever adds a check takes it out of
 `report_left_out()`. Edge arithmetic is only in `relations.hpp`.
+
+Clock gates (STA-065): `ClockNetwork::gates()` finds plain cells where data gates a clock; `Slacks::GateCheck` has
+their margins and opening edge, one per clock. The enable is a path's end, so `Exceptions` knows it too.
 
 Data checks (STA-065): a check against data has `Check::against` and no `clock_vertex`. Its required time follows the
 arrivals at another data pin, so `update()` queues the checked pin when those change.
