@@ -3,9 +3,8 @@
 #include "model/analysis.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "report/common.hpp"
 #include "report/table.hpp"
-#include "report/version.hpp"
-#include "sdc/args.hpp"
 #include "search/paths.hpp"
 #include "util/tcl_list.hpp"
 
@@ -79,28 +78,6 @@ namespace sta::report
             std::optional<double> below, above;
         };
 
-        // Which of `names` a list option has.
-        template <std::size_t N>
-        Result<std::array<bool, N>> chosen(const sdc::ParsedArgs &args, const char *flag, const std::array<const char *, N> &names)
-        {
-            std::array<bool, N> out{};
-            if (!args.has(flag))
-                return out;
-            std::string all;
-            for (const char *name : names)
-                all += (all.empty() ? "" : ", ") + std::string(name);
-            if (args.list(flag).empty())
-                return fail("STA-RPT-001", std::format("{} is empty: expected any of {}", flag, all));
-            for (const std::string &word : args.list(flag))
-            {
-                const auto at = std::ranges::find(names, word);
-                if (at == names.end())
-                    return fail("STA-RPT-001", std::format("{} {}: expected any of {}", flag, word, all));
-                out[static_cast<std::size_t>(at - names.begin())] = true;
-            }
-            return out;
-        }
-
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
             Settings out;
@@ -121,15 +98,18 @@ namespace sta::report
             out.load = (*columns)[1];
             out.derate = (*columns)[2];
             out.crosstalk = (*columns)[3];
-            for (const char *flag : {"-count", "-per_endpoint"})
-                if (args.has(flag) && args.integer(flag) < 1)
-                    return fail("STA-RPT-001", std::format("{} {}: expected 1 or more", flag, args.integer(flag)));
-            out.per_endpoint = static_cast<std::size_t>(args.integer("-per_endpoint", 1));
-            out.count = static_cast<std::size_t>(args.integer("-count", args.integer("-per_endpoint", 1)));
-            const std::int64_t digits = args.integer("-digits", options.report_significant_digits);
-            if (digits < 0 || digits > 15)
-                return fail("STA-RPT-001", std::format("-digits {}: expected 0 to 15", digits));
-            out.digits = static_cast<int>(digits);
+            const auto per_endpoint = report::count(args, "-per_endpoint", 1);
+            if (!per_endpoint)
+                return std::unexpected(per_endpoint.error());
+            out.per_endpoint = *per_endpoint;
+            const auto count = report::count(args, "-count", static_cast<std::int64_t>(*per_endpoint));
+            if (!count)
+                return std::unexpected(count.error());
+            out.count = *count;
+            const auto digits = report::digits(args, options);
+            if (!digits)
+                return std::unexpected(digits.error());
+            out.digits = *digits;
             out.distinct_routes = args.has("-distinct_routes");
             out.list = args.has("-list");
             out.master_clocks = args.has("-with_master_clocks");
@@ -734,27 +714,15 @@ namespace sta::report
                 return out;
             }
         };
-
-        std::string joined(const std::vector<std::string> &names)
-        {
-            std::string out;
-            for (const std::string &n : names)
-                out += (out.empty() ? "" : ", ") + n;
-            return out;
-        }
     }
 
     Result<std::string> report_paths(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)
     {
         const le::Root &root = view.root();
-        std::vector<std::string> words{"sta_paths"};
-        words.insert(words.end(), args.begin(), args.end());
-        const auto parsed = sdc::parse(spec(), words, util::UserUnits());
+        const auto parsed = parse(spec(), "sta_paths", args);
         if (!parsed)
             return std::unexpected(parsed.error());
-        if (parsed->has("-scenarios") && parsed->list("-scenarios").empty())
-            return fail("STA-RPT-001", "-scenarios is empty");
-        const auto ids = model::timed_scenarios(root, parsed->list("-scenarios"));
+        const auto ids = report::scenarios(root, *parsed);
         if (!ids)
             return std::unexpected(ids.error());
 
@@ -874,11 +842,8 @@ namespace sta::report
         util::UserUnits units;
         units.set_scale(Quantity::time, time);
         units.set_scale(Quantity::capacitance, capacitance);
-        std::string out = "sta_paths";
-        if (!args.empty())
-            out += " " + util::join_tcl_list({args.begin(), args.end()});
-        out += std::format("\nDesign {}, scenario{} {}, times in {}, loads in {}\nsta {}, {}\n\n", (*netlist)->top_name(), names.size() > 1 ? "s" : "", joined(names),
-                           units.name(Quantity::time), units.name(Quantity::capacitance), version, date);
+        std::string out = header("sta_paths", args, (*netlist)->top_name(), names,
+                                 std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date) + "\n";
         if (sections.empty())
             return out + "No path found.\n";
         const Printer printer(*s, time, units.name(Quantity::time), capacitance, (options.transition_upper_pct - options.transition_lower_pct) / 100, scenarios.size() > 1);

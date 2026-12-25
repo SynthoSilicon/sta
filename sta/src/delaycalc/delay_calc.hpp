@@ -366,4 +366,14 @@ namespace sta::delaycalc
         std::vector<std::uint8_t> poor_;
         friend class Calculator;
     };
+
+    /// @brief The output pin a set_driving_cell drives its ports from, in the first
+    /// of `libraries` that has the cell; none when it can't be used.
+    struct DrivingPin
+    {
+        const liberty::CompiledCell *cell = nullptr;
+        const liberty::CompiledLibrary *library = nullptr;
+        int pin = -1;
+    };
+    std::optional<DrivingPin> driving_pin(const le::StaDrivingCellData &data, std::span<const liberty::CompiledLibrary *const> libraries);
 }

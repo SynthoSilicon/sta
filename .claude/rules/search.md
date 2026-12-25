@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,latches,mode_arcs,paths,relations,slacks,incremental}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,latches,mode_arcs,paths,relations,slacks,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -78,3 +78,7 @@ what `run()` gives. A new input to a step is compared there, or makes it run in 
 be in its changes. Compare with `util::same_bits`, never `==`, which takes 0 for -0 and NaN for different. A result
 others may hold is changed only through `util::reuse()`. `Engine::worked()` says how much each step worked out.
 Every such change goes in `incremental_test.cpp`'s random edits and `FollowsEachDependency`.
+
+Limits and audit (STA-068, plan §5.8.9): `check_limits()` (`limits.hpp`) and `audit()` (`audit.hpp`) read a
+finished `Slacks` or `ClockNetwork` and save nothing. A new `AuditKind` needs its row in `audit_kinds`, `audit_possible()` if it
+needs slacks or delays, a fixture in `audit_test.cpp` and its row in `COMMANDS.md`.

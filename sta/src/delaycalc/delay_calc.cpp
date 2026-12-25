@@ -905,29 +905,10 @@ namespace sta::delaycalc
         // the port's load, for each output transition.
         bool driving_cell(const le::StaDrivingCellData &d, Index port, PortDrive &drive, int mm, int rf)
         {
-            const liberty::CompiledCell *cell = nullptr;
-            const liberty::CompiledLibrary *library = nullptr;
-            for (const liberty::CompiledLibrary *lib : in_.libraries)
-                if ((d.library.empty() || lib->name() == d.library) && (cell = lib->cell(d.lib_cell)))
-                {
-                    library = lib;
-                    break;
-                }
-            if (!cell)
+            const std::optional<DrivingPin> found = driving_pin(d, in_.libraries);
+            if (!found)
                 return false;
-            int to = -1;
-            if (!d.pin.empty())
-                to = cell->pin(d.pin);
-            else
-                for (std::size_t i = 0; i < cell->pins.size(); ++i)
-                    if (cell->pins[i].direction == le::LibertyPinDirection::OUTPUT || cell->pins[i].direction == le::LibertyPinDirection::INOUT)
-                    {
-                        if (to >= 0)
-                            return false; // more than one output: -pin is needed
-                        to = static_cast<int>(i);
-                    }
-            if (to < 0)
-                return false;
+            const auto &[cell, library, to] = *found;
             const int from = d.from_pin.empty() ? -1 : cell->pin(d.from_pin);
             const Thresholds t = Thresholds::of(library);
             const parasitics::PiModel load = out_.driver_load(graph_.vertex(port, true), mm, rf);
@@ -1399,6 +1380,29 @@ namespace sta::delaycalc
                     }
                 s[mm][rf] = worst == worst ? worst : general;
             }
+    }
+
+    std::optional<DrivingPin> driving_pin(const le::StaDrivingCellData &data, std::span<const liberty::CompiledLibrary *const> libraries)
+    {
+        for (const liberty::CompiledLibrary *library : libraries)
+        {
+            const liberty::CompiledCell *cell = data.library.empty() || library->name() == data.library ? library->cell(data.lib_cell) : nullptr;
+            if (!cell)
+                continue;
+            int to = -1;
+            if (!data.pin.empty())
+                to = cell->pin(data.pin);
+            else
+                for (std::size_t i = 0; i < cell->pins.size(); ++i)
+                    if (cell->pins[i].direction == le::LibertyPinDirection::OUTPUT || cell->pins[i].direction == le::LibertyPinDirection::INOUT)
+                    {
+                        if (to >= 0)
+                            return std::nullopt; // more than one output: -pin is needed
+                        to = static_cast<int>(i);
+                    }
+            return to < 0 ? std::nullopt : std::optional(DrivingPin{cell, library, to});
+        }
+        return std::nullopt;
     }
 
     double DelayCalc::load(graph::VertexId driver, int mm, int rf) const

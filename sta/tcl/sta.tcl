@@ -568,6 +568,47 @@ register_command_help sta_crosstalk_nets \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_limits {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_limits \[-help\] \[options\] - Prints the pins whose transition, load or fanout is over its limit"
+    }
+    sta::_text_report sta_limits sta_limits_cmd $args
+    return
+}
+register_command_help sta_limits \
+    "sta_limits \[-help\] \[-kinds list\] \[-scenarios list\] \[-count n\] \[-with_passing\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Checks every pin's transition and every driver's load and fanout against the tightest limit that its library and the constraints (set_max_transition, set_max_capacitance, set_min_capacitance, set_max_fanout) give it, after bringing timing up to date, and prints those that fail, worst first. A pin is listed once for each kind of limit, with its worst scenario. Docs: COMMANDS.md." \
+    {
+        {-kinds {type str required 0 description {Only these limits: any of max_transition, max_capacitance, min_capacitance and max_fanout}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
+        {-with_passing {type flag required 0 description {Also list pins that meet their limit}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_audit {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_audit \[-help\] \[options\] - Prints what is missing from the constraints"
+    }
+    sta::_text_report sta_audit sta_audit_cmd $args
+    return
+}
+register_command_help sta_audit \
+    "sta_audit \[-help\] \[-only list | -skip list\] \[-scenarios list\] \[-count n\] \[-file value\] \[-append\]" \
+    "Looks for what keeps STA from timing the whole design: registers no clock gets to, ports without delays, endpoints where nothing is checked, loops, nets without parasitics and so on, and prints how many of each there are and the first ones. When a scenario can't be timed it says why, and still looks for what it can. Docs: COMMANDS.md lists what it looks for." \
+    {
+        {-only {type str required 0 description {Look only for these, by the names in the report's summary}}}
+        {-skip {type str required 0 description {Look for everything but these}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most to list of each (default 10; 0: only the summary)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_report_delay_calculation {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_report_delay_calculation \[-help\] -from pin -to pin \[-scenario scenario\] \[-min\] - Prints how a cell or net arc's delay was worked out"
