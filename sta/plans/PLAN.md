@@ -2027,7 +2027,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- Liberty checks with a clock pin and output delays only; data, gating, skew and
+- Liberty checks with a clock pin, output delays and data checks (§5.8.7) only; gating, skew and
   no-change checks (STA-065) are listed in a warning.
 
 #### 5.8.5 Exceptions engine (STA-063)
@@ -2103,7 +2103,9 @@ How STA-064 builds it:
 - **Clock gating:** inferred gates (§5.8.2) and `set_clock_gating_check -setup -hold
   -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs.
 - **Data checks:** `set_data_check -from -to -setup|-hold ?-clock?` (the related pin
-  acts as the clock).
+  acts as the clock). Done, with Liberty's non-sequential checks: one more capture in `Slacks`, whose
+  clock edge is that of the data at the related pin (`Slacks::each_reference()`). Setup is between data of the
+  same edge, hold one period before. No CRPR credit: the related data's own way to its clock isn't known there.
 - **Min pulse width:** Liberty `min_pulse_width_high/low` or `min_pulse_width` arcs,
   and `set_min_pulse_width`. The pulse at a clock pin is the late opening arrival vs the
   early closing arrival, with CRPR. Done with the period, in `search/pulses.hpp` and

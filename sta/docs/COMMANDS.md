@@ -144,8 +144,8 @@ apply something yet:
   `set_max_delay` or `set_min_delay` STA can't honour: one with `-probe`, or whose `-from` or
   `-to` names a pin where paths don't start or end.
 
-Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): `set_data_check`,
-clock gating by plain cells and `set_clock_gating_check`, skew and no-change checks (STA-065).
+Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): clock gating by plain cells and
+`set_clock_gating_check`, skew and no-change checks (STA-065).
 Minimum pulse widths and periods have no part in the slack: `sta_clock_pulses` checks them.
 
 ## Netlist
@@ -428,21 +428,33 @@ SDC leaves some of this to the tool; these are STA's choices.
   data must arrive `-max` before it, and no earlier than `-min` before it. Only the
   cases given are checked. One without `-clock` checks nothing (`STA-SRC-022`).
   `-level_sensitive` is recorded, not used yet.
+- **Data against data.** `set_data_check` checks when data gets to its `-to` pin against when
+  other data gets to its `-from` pin, which stands for the clock pin; Liberty's
+  `non_seq_setup_...` and `non_seq_hold_...` do the same between two pins of a cell. Setup: the
+  latest data must come the value before the earliest other data that the same clock edge
+  launches (between clocks, the last of the other clock's edges up to that one). Hold: the
+  earliest data must come the value after the latest other data of one period before that.
+  `set_multicycle_path -hold -1 -to` the pin makes it the same edge's. Without `-setup` or
+  `-hold` it is for both. `-clock` counts only what that clock launches at the `-from` pin; a
+  clock that itself gets there counts too. On the same pins and transitions, with the same
+  `-clock` or none, the later command counts. A clock path that both ways share still counts as
+  early and late: these checks get no credit for it. A check where no data of a clock gets to
+  one of the pins is left out (`STA-SRC-022`).
 - **`set_clock_uncertainty`** makes both checks tighter. Between two clocks (`-from`, `-to`)
   it wins over one on a pin, and that over one on the capturing clock; among equals the later
   command counts. One on a pin holds for the clock pins after it (the largest where
   several ways meet), but not past a generated clock. `-rise` and `-fall` mean the capturing
   clock's own edge. Generated clocks don't take their master's.
 - **`set_clock_jitter`** adds to that between edges of the one clock: `-cycle` for
-  edges of the same kind whole cycles apart (so not to the hold check of an edge against
+  edges of the same kind whole cycles apart (so not to a check of an edge against
   itself), `-duty_cycle` for a rising edge against a falling one.
 - **`set_timing_derate`** scales delays and checks: see "Timing derates".
 - **`set_clock_groups`**: clocks in different groups aren't timed against each other, unless
   `-asynchronous` with `-allow_paths`. A single `-group` is apart from every other clock. A
   generated clock isn't in its master's group unless you name it.
 - **Latches** are checked at the edge that closes them: see "Latches".
-- **Path groups.** A path is in its capturing clock's group; recovery and removal checks
-  are in `auto_async`, and integrated clock-gating cells' checks in
+- **Path groups.** A path is in its capturing clock's group (of data against data, the clock
+  that launches the other data); recovery and removal checks are in `auto_async`, and integrated clock-gating cells' checks in
   `auto_clock_gating`. `group_path` moves the paths it matches to its own group, also
   out of those two; `-name` with a clock's name is that clock's group, and `-default` is
   `auto_default`, where paths without a capturing clock are. No clock or `group_path` group

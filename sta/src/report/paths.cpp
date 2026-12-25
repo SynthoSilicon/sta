@@ -380,6 +380,10 @@ namespace sta::report
                     return "recovery";
                 case CheckKind::removal:
                     return "removal";
+                case CheckKind::data_setup:
+                    return "data setup";
+                case CheckKind::data_hold:
+                    return "data hold";
                 case CheckKind::output:
                     break;
                 }
@@ -430,7 +434,7 @@ namespace sta::report
                 field("Start:", t.name(p.points.front().vertex));
                 field("End:", t.name(c.endpoint));
                 field("Clocks:", t.clock_edge(tag.clock, tag.edge) + " to " + t.clock_edge(c.clock, c.clock_edge));
-                field("Check:", t.check_name(c));
+                field("Check:", t.check_name(c) + (c.against == graph::none ? "" : " against " + t.name(c.against) + " " + edge_name(c.against_rf)));
                 if (some(c.borrowed()))
                     field("Borrows:", std::format("{} of at most {} {} from the next path", value(c.borrowed()), value(c.required - c.opens), unit_));
                 field("Slack:", value(p.slack()) + " " + unit_);
@@ -707,7 +711,9 @@ namespace sta::report
                 if (p.start == Fanin::Kind::borrow)
                     lines.emplace_back(-sign * outside, "time borrowed before the start");
                 if (((tag.clock >= 0 || c.clock >= 0) && !c.no_latency) || some(launch) || some(c.clock_arrival))
-                    lines.emplace_back(sign * (c.clock_arrival - launch), std::format("clock skew: {} at end, {} at start", value(c.clock_arrival), value(launch)));
+                    lines.emplace_back(sign * (c.clock_arrival - launch),
+                                       c.against == graph::none ? std::format("clock skew: {} at end, {} at start", value(c.clock_arrival), value(launch))
+                                                                : std::format("{} at {} {}, less the clock's {} at start", value(c.clock_arrival), t.name(c.against), edge_name(c.against_rf), value(launch)));
                 if (some(c.credit))
                     lines.emplace_back(c.credit, "credit for the shared clock path");
                 if (some(c.uncertainty))

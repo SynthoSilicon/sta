@@ -540,7 +540,7 @@ namespace
             }
             return;
         }
-        switch (pick(37))
+        switch (pick(39))
         {
         case 0:
         case 1:
@@ -661,6 +661,10 @@ namespace
             break;
         case 28:
             sdc(std::format("set_max_time_borrow {} [get_clocks clk]", x));
+            break;
+        case 37:
+        case 38:
+            sdc(std::format("set_data_check {} -from [get_pins {}/{}] -to [get_pins {}/A]", pick(2) ? x : -x, pick(3) ? gate() : flop(), pick(3) ? "Z" : "A", gate()));
             break;
         case 29:
             sdc(std::format("group_path -name g{} -to [get_ports {}]", pick(3), output()));
@@ -915,6 +919,7 @@ TEST(Incremental, FollowsEachDependency)
     follows("a maximum delay", sdc("set_max_delay 0.1 -to [get_ports y0]"));
     follows("a constant", sdc("set_case_analysis 0 [get_ports e]"));
     follows("a disabled cell", sdc("set_disable_timing [get_cells g3_3]"));
+    follows("a data check", sdc("set_data_check 0.1 -from [get_pins g1_3/A] -to [get_pins g2_1/A]"));
     follows("crpr_enabled", option("crpr_enabled", "false"));
     follows("crpr_refine_threshold", option("crpr_refine_threshold", "0"));
     follows("the wire model", option("wire_delay_model", "elmore"));
