@@ -1427,6 +1427,16 @@ TEST(Incremental, ReadByThreads)
     for (int i = 0; i < 20; ++i)
     {
         f.wire(std::format("a{}_{}", i % 12, i % 5), 100 + 50 * i, (3 + i) * ff);
+        if (i % 2)
+        {
+            const std::string net = std::format("a{}_5", i % 12);
+            const auto loads = f.loads(net);
+            {
+                le::ext::WriteView view = f.session.write("buffer");
+                f.buffer(view, std::format("b{}", i), net, loads);
+            }
+            f.relink();
+        }
         std::shared_ptr<const Slacks> got[4];
         {
             std::vector<std::jthread> threads;
@@ -1497,6 +1507,11 @@ TEST(Incremental, CrosstalkByThreads)
     for (int i = 0; i < 6; ++i)
     {
         f.wire(std::format("a{}_{}", i % 12, i % 4), 100 + 50 * i, (3 + i) * ff, 2 * ff, std::format("a{}_{}", (i + 5) % 12, i % 4));
+        if (i % 2)
+        {
+            le::ext::WriteView view = f.session.write("connect");
+            f.connect(view, std::format("e{}", i), "D", std::format("a{}_5", i + 1));
+        }
         std::shared_ptr<const Slacks> got[4];
         {
             std::vector<std::jthread> threads;
