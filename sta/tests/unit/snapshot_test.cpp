@@ -338,9 +338,9 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(d.check, le::StaPathCheck::BOTH);
     EXPECT_EQ(d.count, 10);
     EXPECT_EQ(d.per_endpoint, 1);
-    f.option("path_max_paths", "2");
-    f.option("path_nworst", "5");
-    f.option("path_delay_type", "min");
+    f.option("keep_paths_per_group", "2");
+    f.option("keep_paths_per_endpoint", "5");
+    f.option("keep_checks", "hold");
     const le::StaSnapshotId id = f.update();
     d = f.data(id);
     EXPECT_EQ(d.check, le::StaPathCheck::HOLD);
@@ -348,7 +348,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(d.per_endpoint, 5);
     for (const le::StaPathData &p : f.paths(id))
         EXPECT_EQ(p.check, le::StaPathCheck::HOLD);
-    f.option("path_delay_type", "max");
+    f.option("keep_checks", "setup");
     EXPECT_EQ(f.data(f.update({"-count", "1"})).check, le::StaPathCheck::SETUP);
 
     const le::StaSnapshotId none = f.update({"-no_paths"});
@@ -361,7 +361,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(f.refused({"-check", "late"}), "STA-RPT-001");
     EXPECT_EQ(f.refused({"-in_group", "nope"}), "STA-RPT-004");
     EXPECT_EQ(f.refused({"-to", "nope"}), "STA-RPT-003");
-    EXPECT_EQ(f.refused({"-pba", "path"}), "STA-SDC-002");
+    EXPECT_EQ(f.refused({"-path_recalc", "listed"}), "STA-SDC-002");
     // What was there stays when an update fails.
     EXPECT_EQ(f.names(), std::vector<std::string>{"update_4"});
 }
@@ -440,7 +440,7 @@ TEST(Snapshot, IsStaleAfterAChange)
              le::ext::WriteView view = f.session.write("period");
              ASSERT_TRUE(view.update_sta_clock(view.root().get_sta_mode_clocks(f.mode).front(), {.period = 0.9 * ns}));
          }},
-        {"an option", [](Snapshots &f) { f.option("crpr_enabled", "0"); }},
+        {"an option", [](Snapshots &f) { f.option("shared_clock_credit", "0"); }},
         {"the scenario", [](Snapshots &f) { ASSERT_TRUE(f.session.write("hold").update_sta_scenario(f.scenario, {.hold = false})); }},
         {"the corner",
          [](Snapshots &f)

@@ -281,7 +281,7 @@ namespace sta
             std::shared_ptr<const sdc::CompiledSdc> sdc;
             // Null for arcs that don't depend on the leaves' cells.
             std::shared_ptr<const netlist::LeafCells> leaves;
-            bool preset_clear; // timing_enable_preset_clear_arcs
+            bool preset_clear; // async_pin_to_output_paths
             search::ModeGraph result;
         };
         std::map<std::uint32_t, ModeCache> modes_;

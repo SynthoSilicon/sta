@@ -421,7 +421,7 @@ TEST(DelayCalc, WireLoadSettingsAreIgnored)
     EXPECT_EQ(f.engine_count("STA-DLY-003"), 1u);
 }
 
-// Three-state arcs are timed unless timing_disable_tristate_arcs.
+// Three-state arcs are timed unless ignore_tristate_enables.
 TEST(DelayCalc, ThreeStateArcs)
 {
     Timing f("tristate");
@@ -444,7 +444,7 @@ TEST(DelayCalc, ThreeStateArcs)
     EXPECT_EQ(timed(*dc), 4);  // enable: negative unate; disable: positive
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_disable_tristate_arcs", "1"));
+        ASSERT_TRUE(sta::model::set_option(view, "ignore_tristate_enables", "1"));
     }
     dc = f.calc();
     EXPECT_EQ(timed(*dc), 0);

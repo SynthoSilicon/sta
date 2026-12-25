@@ -22,7 +22,7 @@ namespace sta::search
     class Crpr
     {
     public:
-        /// @brief `any_transition`: crpr_mode any. Null when no clock gets
+        /// @brief `any_transition`: shared_clock_credit_edges either. Null when no clock gets
         /// anywhere earlier than it may be late, so that no path has a credit.
         static std::shared_ptr<Crpr> build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor);
 

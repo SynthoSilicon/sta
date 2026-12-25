@@ -148,7 +148,7 @@ namespace sta::search
         bool hold = true;
         /// @brief clock_lcm_limit.
         int edge_limit = 1000;
-        /// @brief crpr_enabled, crpr_mode any and crpr_refine_threshold.
+        /// @brief shared_clock_credit, shared_clock_credit_edges either and shared_clock_credit_below.
         bool crpr = false;
         bool crpr_any_transition = false;
         double crpr_threshold = 0;
@@ -311,7 +311,7 @@ namespace sta::search
         void each_check(graph::VertexId v, Fn fn) const;
 
         SlackInputs in_;
-        // Null with crpr_enabled off, or when there is nothing to give back.
+        // Null with shared_clock_credit off, or when there is nothing to give back.
         std::shared_ptr<Crpr> crpr_;
         // What it was made from, for update().
         std::shared_ptr<const ClockNetwork> network_;

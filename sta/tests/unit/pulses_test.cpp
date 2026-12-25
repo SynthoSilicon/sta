@@ -190,11 +190,11 @@ TEST(Pulses, PropagatedWithCredit)
             const double starts = f.arrival(pin, late, from, open), ends = f.arrival(pin, early, 1 - from, 1 - open);
             const double spread = std::min(starts - f.arrival(pin, early, from, open), f.arrival(pin, late, 1 - from, 1 - open) - ends);
             EXPECT_GT(spread, 0);
-            f.option("crpr_enabled", "true");
+            f.option("shared_clock_credit", "true");
             const PulseCheck with = f.at(pin, kind);
             expect_near(with.credit, spread);
             expect_near(with.actual(), ideal + ends - starts + spread);
-            f.option("crpr_enabled", "false");
+            f.option("shared_clock_credit", "false");
             const PulseCheck without = f.at(pin, kind);
             EXPECT_EQ(without.credit, 0);
             expect_near(without.actual(), ideal + ends - starts);
@@ -202,15 +202,15 @@ TEST(Pulses, PropagatedWithCredit)
         }
 }
 
-// The credit doesn't depend on crpr_mode: a pulse's two edges never are alike.
+// The credit doesn't depend on shared_clock_credit_edges: a pulse's two edges never are alike.
 TEST(Pulses, CreditInBothModes)
 {
     Pulses f;
     f.sdc({uneven, propagated, "set_timing_derate -late -clock 1.2", "set_timing_derate -early -clock 0.7"});
-    f.option("crpr_enabled", "true");
-    f.option("crpr_mode", "same_transition");
+    f.option("shared_clock_credit", "true");
+    f.option("shared_clock_credit_edges", "same");
     const double same = f.at("r1/CK", PulseKind::high).credit;
-    f.option("crpr_mode", "any");
+    f.option("shared_clock_credit_edges", "either");
     EXPECT_GT(same, 0);
     EXPECT_EQ(f.at("r1/CK", PulseKind::high).credit, same);
 }
@@ -223,11 +223,11 @@ TEST(Pulses, IdealLatency)
     expect_near(f.at("r1/CK", PulseKind::high).actual(), 0.7 * ns);
     expect_near(f.at("r1/CK", PulseKind::low).actual(), 3.3 * ns);
     f.sdc({"set_clock_latency -max -rise 0.6 clk", "set_clock_latency -max -fall 0.5 clk"});
-    f.option("crpr_enabled", "true");
+    f.option("shared_clock_credit", "true");
     PulseCheck c = f.at("r1/CK", PulseKind::high);
     expect_near(c.credit, 0.1 * ns);
     expect_near(c.actual(), (1 + 0.2 - 0.6 + 0.1) * ns);
-    f.option("crpr_enabled", "false");
+    f.option("shared_clock_credit", "false");
     expect_near(f.at("r1/CK", PulseKind::high).actual(), (1 + 0.2 - 0.6) * ns);
 }
 
@@ -488,7 +488,7 @@ TEST(Pulses, Skew)
 {
     Pulses f("skewed", skew_design, std::vector<std::string>{skew_library});
     f.sdc({uneven, propagated, "create_clock -name other -period 4 [get_ports other]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"});
-    f.option("crpr_enabled", "0");
+    f.option("shared_clock_credit", "0");
     const PulseCheck late_one = f.at("t/C2", PulseKind::skew);
     EXPECT_EQ(late_one.from, f.netlist->find_pin("t/C1"));
     expect_near(late_one.actual(), f.arrival("t/C2", late, rise, rise) - f.arrival("t/C1", early, rise, rise));
@@ -507,7 +507,7 @@ TEST(Pulses, Skew)
     EXPECT_FALSE(f.check("o/C2", PulseKind::skew));
     EXPECT_EQ(f.checks().unchecked[f.netlist->find_pin("o/C2")], 1);
     // What the buffer both ways go through differs by is given back.
-    f.option("crpr_enabled", "1");
+    f.option("shared_clock_credit", "1");
     const double shared = f.arrival("c0/Z", late, rise, rise) - f.arrival("c0/Z", early, rise, rise);
     expect_near(f.at("t/C2", PulseKind::skew).credit, shared);
     expect_near(f.at("t/C2", PulseKind::skew).slack(), late_one.slack() + shared);

@@ -180,7 +180,7 @@ TEST(ModeArcs, TiesAndClears)
     auto option = [&](const char *value)
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", value));
+        ASSERT_TRUE(sta::model::set_option(view, "async_pin_to_output_paths", value));
     };
     auto clears = [&] { return passes(f.arcs(), "r1/RN", "r1/Q"); };
     option("true");
@@ -217,7 +217,7 @@ endmodule
     EXPECT_EQ(f.reported("STA-GRF-005"), 0u);
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", "true"));
+        ASSERT_TRUE(sta::model::set_option(view, "async_pin_to_output_paths", "true"));
     }
     EXPECT_EQ(f.arcs().graph->loop_breaks().size(), 1u);
     EXPECT_EQ(f.reported("STA-GRF-005"), 1u);

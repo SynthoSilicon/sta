@@ -99,7 +99,7 @@ int sta_explain_delay_cmd(const char *from, const char *to, const char *scenario
                 **delays, *u, *v,
                 {.min_max = min ? sta::delaycalc::early : sta::delaycalc::late,
                  .units = view.user_units(),
-                 .digits = sta::model::options(view.root()).report_significant_digits + 3,
+                 .digits = sta::model::options(view.root()).report_digits + 3,
                  .crosstalk = std::move(*crosstalk)});
             if (!body)
                 return body;

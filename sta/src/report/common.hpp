@@ -35,7 +35,7 @@ namespace sta::report
     Result<std::vector<le::StaScenarioId>> scenarios(const le::Root &root, const sdc::ParsedArgs &args);
     /// @brief An integer option of at least `least` (STA-RPT-001).
     Result<std::size_t> count(const sdc::ParsedArgs &args, const char *flag, std::int64_t fallback, std::int64_t least = 1);
-    /// @brief -digits, or the option report_significant_digits.
+    /// @brief -digits, or the option report_digits.
     Result<int> digits(const sdc::ParsedArgs &args, const le::StaAnalysisData &options);
 
     /// @brief A check with where its scenario is among the report's.

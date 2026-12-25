@@ -139,13 +139,13 @@ namespace sta::results
             if (!ids)
                 return std::unexpected(ids.error());
             const le::StaAnalysisData options = model::options(root);
-            const auto check = report::checks(args, {.setup = options.path_delay_type != le::StaPathDelayType::MIN, .hold = options.path_delay_type != le::StaPathDelayType::MAX});
+            const auto check = report::checks(args, {.setup = options.keep_checks != le::StaKeptChecks::HOLD, .hold = options.keep_checks != le::StaKeptChecks::SETUP});
             if (!check)
                 return std::unexpected(check.error());
-            const auto per_endpoint = report::count(args, "-per_endpoint", options.path_nworst);
+            const auto per_endpoint = report::count(args, "-per_endpoint", options.keep_paths_per_endpoint);
             if (!per_endpoint)
                 return std::unexpected(per_endpoint.error());
-            const auto count = report::count(args, "-count", std::max<std::int64_t>(options.path_max_paths, static_cast<std::int64_t>(*per_endpoint)));
+            const auto count = report::count(args, "-count", std::max<std::int64_t>(options.keep_paths_per_group, static_cast<std::int64_t>(*per_endpoint)));
             if (!count)
                 return std::unexpected(count.error());
 

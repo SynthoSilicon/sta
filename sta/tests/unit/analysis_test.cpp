@@ -38,9 +38,9 @@ namespace
         le::ext::WriteView view = session.write("golden options");
         ASSERT_TRUE(set_option(view, "crosstalk", "true"));
         ASSERT_TRUE(set_option(view, "pocv_sigma", "4.5"));
-        ASSERT_TRUE(set_option(view, "crpr_mode", "any"));
-        ASSERT_TRUE(set_option(view, "crpr_refine_threshold", "0.25"));  // ns
-        ASSERT_TRUE(set_option(view, "path_max_paths", "7"));
+        ASSERT_TRUE(set_option(view, "shared_clock_credit_edges", "either"));
+        ASSERT_TRUE(set_option(view, "shared_clock_credit_below", "0.25"));  // ns
+        ASSERT_TRUE(set_option(view, "keep_paths_per_group", "7"));
 
         le::StaSpiceSetupData setup{};
         setup.name = "golden";
@@ -65,9 +65,9 @@ namespace
         const le::StaAnalysisData data = options(root);
         EXPECT_TRUE(data.crosstalk) << where;
         EXPECT_DOUBLE_EQ(data.pocv_sigma, 4.5) << where;
-        EXPECT_EQ(data.crpr_mode, le::StaCrprMode::ANY) << where;
-        EXPECT_DOUBLE_EQ(data.crpr_refine_threshold, 0.25e-9) << where;
-        EXPECT_EQ(data.path_max_paths, 7) << where;
+        EXPECT_EQ(data.shared_clock_credit_edges, le::StaSharedClockEdges::EITHER) << where;
+        EXPECT_DOUBLE_EQ(data.shared_clock_credit_below, 0.25e-9) << where;
+        EXPECT_EQ(data.keep_paths_per_group, 7) << where;
         EXPECT_EQ(data.result_retention, 1) << where << ": untouched options keep their defaults";
 
         const le::StaSpiceSetupId id = root.get_sta_spice_setup_by_name("golden");
@@ -108,7 +108,7 @@ TEST(Analysis, NoObjectUntilAnOptionIsSet)
     const le::StaAnalysisData data = options(view.root());
     EXPECT_EQ(data.name, "sta");
     EXPECT_EQ(data.delay_calc_model, le::StaDelayCalcModel::NLDM);
-    EXPECT_TRUE(data.crpr_enabled);
+    EXPECT_TRUE(data.shared_clock_credit);
     EXPECT_DOUBLE_EQ(data.pocv_sigma, 3.0);
     EXPECT_EQ(data.max_violations, 10000);
 }
@@ -167,10 +167,10 @@ TEST(Analysis, ParsesEachKindOfValue)
         EXPECT_TRUE(options(session.read().root()).aocv_enabled) << yes;
         ASSERT_TRUE(set(session, "aocv_enabled", "off"));
     }
-    ASSERT_TRUE(set(session, "pba_mode", "Exhaustive"));
-    EXPECT_EQ(options(session.read().root()).pba_mode, le::StaPbaMode::EXHAUSTIVE);
-    ASSERT_TRUE(set(session, "path_delay_type", "max"));
-    EXPECT_EQ(options(session.read().root()).path_delay_type, le::StaPathDelayType::MAX);
+    ASSERT_TRUE(set(session, "path_recalc", "Worst"));
+    EXPECT_EQ(options(session.read().root()).path_recalc, le::StaPathRecalc::WORST);
+    ASSERT_TRUE(set(session, "keep_checks", "setup"));
+    EXPECT_EQ(options(session.read().root()).keep_checks, le::StaKeptChecks::SETUP);
     ASSERT_TRUE(set(session, "crosstalk_min_share", "0.125"));
     EXPECT_DOUBLE_EQ(options(session.read().root()).crosstalk_min_share, 0.125);
     ASSERT_TRUE(set(session, "clock_lcm_limit", "64"));
@@ -180,17 +180,17 @@ TEST(Analysis, ParsesEachKindOfValue)
 TEST(Analysis, TimesAreInTheSessionsUserUnits)
 {
     le::Session session;
-    ASSERT_TRUE(set(session, "crpr_refine_threshold", "0.1"));
-    EXPECT_DOUBLE_EQ(options(session.read().root()).crpr_refine_threshold, 0.1e-9);
+    ASSERT_TRUE(set(session, "shared_clock_credit_below", "0.1"));
+    EXPECT_DOUBLE_EQ(options(session.read().root()).shared_clock_credit_below, 0.1e-9);
     {
         le::ext::WriteView view = session.write();
         le::UserUnits units = view.user_units();
         units.time = 1e-12;
         ASSERT_TRUE(view.set_user_units(units));
     }
-    ASSERT_TRUE(set(session, "crpr_refine_threshold", "-20"));
-    EXPECT_DOUBLE_EQ(options(session.read().root()).crpr_refine_threshold, -20e-12);
-    const sta::model::Option *option = find_option("crpr_refine_threshold");
+    ASSERT_TRUE(set(session, "shared_clock_credit_below", "-20"));
+    EXPECT_DOUBLE_EQ(options(session.read().root()).shared_clock_credit_below, -20e-12);
+    const sta::model::Option *option = find_option("shared_clock_credit_below");
     EXPECT_EQ(sta::model::format_option_value(*option, options(session.read().root()), 1e-12), "-20");
 }
 
@@ -203,13 +203,13 @@ TEST(Analysis, RefusesUnknownOptionsAndBadValues)
 
     for (const auto &[name, value] : std::vector<std::pair<const char *, const char *>>{
              {"crosstalk", "maybe"},
-             {"pba_mode", "fast"},
+             {"path_recalc", "fast"},
              {"clock_lcm_limit", "1.5"},
              {"clock_lcm_limit", "0"},
              {"pocv_sigma", "0"},
              {"pocv_sigma", "nan"},
              {"crosstalk_min_share", "1.5"},
-             {"report_significant_digits", "16"},
+             {"report_digits", "16"},
              {"inc_full_threshold", ""},
          })
     {

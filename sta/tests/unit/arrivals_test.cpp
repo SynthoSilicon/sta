@@ -459,7 +459,7 @@ TEST(Arrivals, Latches)
     EXPECT_NE(at(*a, "clk", "la/D", late, rise, rise), -1);
 }
 
-// timing_report_unconstrained starts inputs with no input delay, and black
+// time_unconstrained_data starts inputs with no input delay, and black
 // boxes' outputs.
 TEST(Arrivals, Unconstrained)
 {
@@ -481,7 +481,7 @@ endmodule
     EXPECT_EQ(tags(*f.data(), "z"), 1u);
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_report_unconstrained", "true"));
+        ASSERT_TRUE(sta::model::set_option(view, "time_unconstrained_data", "true"));
     }
     const auto a = f.data();
     EXPECT_EQ(at(*a, "", "a", late, rise), 0.0);
@@ -492,7 +492,7 @@ endmodule
     EXPECT_EQ(tags(*f.data(), "a"), 0u);
 }
 
-// timing_enable_preset_clear_arcs: off, a reset counts neither in when Q
+// async_pin_to_output_paths: off, a reset counts neither in when Q
 // arrives nor in its slew; on, in both.
 TEST(Arrivals, PresetAndClearArcs)
 {
@@ -503,7 +503,7 @@ TEST(Arrivals, PresetAndClearArcs)
     auto option = [&](const char *value)
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", value));
+        ASSERT_TRUE(sta::model::set_option(view, "async_pin_to_output_paths", value));
     };
     // Q's arrival, and its slew in the library's terms.
     auto q = [&](int mm, int rf)
@@ -562,7 +562,7 @@ TEST(Arrivals, PresetAndClearArcs)
     const auto read = view.read_db(path.string());
     std::filesystem::remove(path);
     ASSERT_TRUE(read) << read.error();
-    EXPECT_TRUE(sta::model::options(view.root()).timing_enable_preset_clear_arcs);
+    EXPECT_TRUE(sta::model::options(view.root()).async_pin_to_output_paths);
 }
 
 // A preset arc makes Q rise.
@@ -600,7 +600,7 @@ endmodule
     expect_near(at(*f.data(), "clk", "q", late, rise), 0.1 * ns);
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", "true"));
+        ASSERT_TRUE(sta::model::set_option(view, "async_pin_to_output_paths", "true"));
     }
     expect_near(at(*f.data(), "clk", "q", late, rise), 1.4 * ns);
     expect_near(at(*f.data(), "clk", "q", early, rise), 0.1 * ns);
@@ -866,7 +866,7 @@ TEST(Arrivals, FollowsDelaySettings)
     EXPECT_EQ(tags(*t.data(), "out"), 1u);
     {
         le::ext::WriteView view = t.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_disable_tristate_arcs", "true"));
+        ASSERT_TRUE(sta::model::set_option(view, "ignore_tristate_enables", "true"));
     }
     EXPECT_EQ(tags(*t.data(), "out"), 0u);
     ASSERT_TRUE(t.session.write().undo());
