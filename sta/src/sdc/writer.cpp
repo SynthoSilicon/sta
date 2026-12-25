@@ -63,11 +63,20 @@ namespace sta::sdc
                 return std::format("[{} {{{}}}]", command, list(names));
             }
 
+            // The name SDC's get_* find. A token has a backslash before each '/' and
+            // '\' that is part of an object's own name; names in SDC have none.
             std::string name(const le::ObjectId &id, const le::Occurrence &occurrence = {}) const
             {
                 const std::string token = token_(id, occurrence);
                 const std::size_t colon = token.find(':');
-                return colon == std::string::npos ? token : token.substr(colon + 1);
+                std::string out;
+                for (std::size_t i = colon == std::string::npos ? 0 : colon + 1; i < token.size(); ++i)
+                {
+                    if (token[i] == '\\' && i + 1 < token.size() && (token[i + 1] == '/' || token[i + 1] == '\\'))
+                        ++i;
+                    out += token[i];
+                }
+                return out;
             }
 
             template <typename T>
