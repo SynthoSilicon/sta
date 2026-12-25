@@ -406,6 +406,33 @@ TEST(Overrides, TimingFollowsThem)
     follows("the first delay taken away", update([&](auto &view) { return view.delete_sta_delay_override(cell); }));
 }
 
+// What else their use depends on: the thresholds a transition is given between, the
+// derates, and the cell that has the arc.
+TEST(Overrides, TimingFollowsWhatTheyAreUsedWith)
+{
+    Overriding f;
+    ASSERT_TRUE(f.transition("g2/A1", 0.3 * ns));
+    ASSERT_TRUE(f.delay(Kind::CELL, "g1/A", "g1/Z", 0.2 * ns));
+    ASSERT_TRUE(f.check(Library::SETUP, "r3/CK", "r3/D", 0.1 * ns));
+    const auto option = [&](const char *name, const char *value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, name, value));
+    };
+    const double before = f.edge("g2/A1", "g2/Z").calculated;
+    option("transition_lower_pct", "30");
+    EXPECT_GT(f.edge("g2/A1", "g2/Z").calculated, before); // as slow over less of the swing
+    expect_near(f.slew("g2/A1"), 0.3 * ns);
+    f.same_as_new();
+    f.undo();
+    EXPECT_EQ(f.edge("g2/A1", "g2/Z").calculated, before);
+    f.sdc({"set_timing_derate -late 1.1"});
+    expect_near(f.edge("g1/A", "g1/Z").on_path, 0.22 * ns);
+    f.sdc({"set_timing_derate -late -cell_check 1.3"});
+    expect_near(f.worst("r3/D", CheckKind::setup).value, 0.13 * ns);
+    f.same_as_new();
+}
+
 // Taking the first of two away and putting it back keeps which one is the last.
 TEST(Overrides, DeleteAndUndoGiveTheSameTiming)
 {
@@ -512,7 +539,7 @@ TEST(Overrides, Reports)
         std::vector<std::string> out;
         std::istringstream in(text ? *text : "");
         for (std::string line; std::getline(in, line);)
-            if (line.find("averride") != std::string::npos)
+            if (line.find("override") != std::string::npos)
                 out.push_back(line);
         return out;
     };

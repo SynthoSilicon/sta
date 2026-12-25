@@ -51,7 +51,7 @@ create_sta_check_override -scenario $s -check SETUP -from pin:r3/CK -to pin:r3/D
 expect "delays" [llength [get_sta_delay_overrides -of $s]] 3
 expect "transitions" [llength [get_sta_transition_overrides -of $s]] 2
 expect "checks" [llength [get_sta_check_overrides -of $s]] 1
-expect "in the session's units" [expr {abs([get_properties $d value] - 2) < 1e-9}] 1
+expect "in the session's units" [expr {abs([get_properties $d .value] - 2) < 1e-9}] 1
 set overridden [report sta_paths -to r3/D]
 expect_match "a cell" $overridden {2\.0+[^\n]*override}
 expect_match "a net" $overridden {0\.50+[^\n]*override}

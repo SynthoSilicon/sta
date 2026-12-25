@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "53514aefdcbb5612",
+  "fingerprint": "50c0cf6d4bffdbe2",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -3430,21 +3430,21 @@
             "list": true
           },
           {
-            "name": "annotated_delays",
+            "name": "delay_overrides",
             "kind": "child",
-            "type": "StaAnnotatedDelay",
+            "type": "StaDelayOverride",
             "list": true
           },
           {
-            "name": "annotated_transitions",
+            "name": "transition_overrides",
             "kind": "child",
-            "type": "StaAnnotatedTransition",
+            "type": "StaTransitionOverride",
             "list": true
           },
           {
-            "name": "annotated_checks",
+            "name": "check_overrides",
             "kind": "child",
-            "type": "StaAnnotatedCheck",
+            "type": "StaCheckOverride",
             "list": true
           }
         ]
@@ -3518,14 +3518,14 @@
         ]
       },
       {
-        "name": "StaAnnotatedDelay",
+        "name": "StaDelayOverride",
         "kind": "pooled",
         "fields": [
           {
             "name": "scenario",
             "kind": "parent",
             "type": "StaScenario",
-            "parent_field": "annotated_delays"
+            "parent_field": "delay_overrides"
           },
           {
             "name": "kind",
@@ -3559,15 +3559,17 @@
           {
             "name": "rf",
             "kind": "enum",
-            "type": "StaRiseFall"
+            "type": "StaRiseFall",
+            "default": "BOTH"
           },
           {
             "name": "min_max",
             "kind": "enum",
-            "type": "StaMinMax"
+            "type": "StaMinMax",
+            "default": "BOTH"
           },
           {
-            "name": "incremental",
+            "name": "add",
             "kind": "scalar",
             "type": "bool"
           },
@@ -3579,14 +3581,14 @@
         ]
       },
       {
-        "name": "StaAnnotatedTransition",
+        "name": "StaTransitionOverride",
         "kind": "pooled",
         "fields": [
           {
             "name": "scenario",
             "kind": "parent",
             "type": "StaScenario",
-            "parent_field": "annotated_transitions"
+            "parent_field": "transition_overrides"
           },
           {
             "name": "pin",
@@ -3603,12 +3605,14 @@
           {
             "name": "rf",
             "kind": "enum",
-            "type": "StaRiseFall"
+            "type": "StaRiseFall",
+            "default": "BOTH"
           },
           {
             "name": "min_max",
             "kind": "enum",
-            "type": "StaMinMax"
+            "type": "StaMinMax",
+            "default": "BOTH"
           },
           {
             "name": "value",
@@ -3618,14 +3622,14 @@
         ]
       },
       {
-        "name": "StaAnnotatedCheck",
+        "name": "StaCheckOverride",
         "kind": "pooled",
         "fields": [
           {
             "name": "scenario",
             "kind": "parent",
             "type": "StaScenario",
-            "parent_field": "annotated_checks"
+            "parent_field": "check_overrides"
           },
           {
             "name": "check",
@@ -3647,10 +3651,11 @@
           {
             "name": "rf",
             "kind": "enum",
-            "type": "StaRiseFall"
+            "type": "StaRiseFall",
+            "default": "BOTH"
           },
           {
-            "name": "incremental",
+            "name": "add",
             "kind": "scalar",
             "type": "bool"
           },
