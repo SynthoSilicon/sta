@@ -3,10 +3,12 @@
 // another were worked out, step by step.
 
 #include "delaycalc/delay_calc.hpp"
+#include "si/crosstalk.hpp"
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
 
+#include <functional>
 #include <string>
 
 namespace sta::report
@@ -18,6 +20,9 @@ namespace sta::report
         le::UserUnits units;
         /// @brief Digits after the decimal point.
         int digits = 6;
+        /// @brief What is behind the crosstalk in `delays` (Engine::crosstalk_details());
+        /// null without any.
+        std::function<Result<si::CaseDetail>(graph::EdgeId edge, int mm, int rf)> crosstalk;
     };
 
     /// @brief The report for every arc from flat pin `from` to flat pin `to`:

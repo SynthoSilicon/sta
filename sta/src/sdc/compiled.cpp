@@ -213,9 +213,11 @@ namespace sta::sdc
         auto key(const CompiledConstraint &c) { return std::tie(c.klass, c.sequence, c.targets, c.points); }
     }
 
-    CompiledSdc CompiledSdc::compile(const le::Root &root, le::StaModeId mode, std::shared_ptr<const netlist::FlatNetlist> netlist)
+    CompiledSdc CompiledSdc::compile(const le::Root &root, le::StaModeId mode, std::shared_ptr<const netlist::FlatNetlist> netlist, const CompiledSdc *unchanged)
     {
         CompiledSdc out;
+        if (unchanged)
+            out.objects_ = unchanged->objects_;
         out.mode_ = mode;
         out.netlist_ = std::move(netlist);
 #define STA_COMPILE_LIST(list, Klass)                                                                                            \
@@ -374,6 +376,7 @@ namespace sta::sdc
 
     void CompiledSdc::patch(const le::Root &root, std::span<const le::ChangeLogEntry> changes)
     {
+        objects_ = std::make_shared<const int>(0);
         bool clocks = false;
         for (const le::ChangeLogEntry &change : changes)
         {

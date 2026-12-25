@@ -7,6 +7,8 @@
 
 #include "model/analysis.hpp"
 
+#include <le/parasitics.hpp>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -72,6 +74,25 @@ namespace
                     out = std::min(out, e.slack);
             return out;
         }
+        // RC on a net: without resistance, and with a coupling to nobody knows what.
+        void couple(const char *net, double farads)
+        {
+            le::ext::WriteView view = session.write("extract");
+            if (!view.root().get_rc_corner(corner))
+                corner = *view.create_rc_corner({.name = "typ"});
+            le::ext::ParasiticsBuilder rc;
+            const std::uint32_t node = rc.add_node();
+            const sta::netlist::Index flat = netlist->find_net(net);
+            for (const sta::netlist::Index pin : netlist->nets()[flat].pins)
+                if (netlist->pins()[pin].is_port())
+                    rc.add_port(node, le::OccurrenceOf<le::PortId>{netlist->pins()[pin].port, {}});
+                else
+                    rc.add_pin(node, netlist->pin_occurrence(pin));
+            rc.add_capacitor(node, 0.001 * pf);
+            rc.add_coupling(node, le::NetParasiticsId{}, 0, farads);
+            ASSERT_TRUE(rc.create(view, corner, netlist->net_occurrence(flat), "mock"));
+        }
+        le::RcCornerId corner;
     };
 
     // Two flops with a clock buffer each, after one they share.
@@ -86,6 +107,23 @@ module tree (clk, d, q);
   DFF_X1 r1 (.D(d), .CK(k1), .Q(a));
   INV_X1 u (.A(a), .Z(b));
   DFF_X1 r2 (.D(b), .CK(k2), .Q(q));
+endmodule
+)";
+    // A register clock divided by two, and paths between the two clocks.
+    const char *const divided = R"(
+module divided (clk, d, q, p);
+  input clk, d;
+  output q, p;
+  wire k, n, h, hb, a, b, c;
+  CKBUF_X1 c0 (.A(clk), .Z(k));
+  DFF_X1 div (.D(n), .CK(k), .Q(h));
+  INV_X1 i (.A(h), .Z(n));
+  CKBUF_X1 c1 (.A(h), .Z(hb));
+  DFF_X1 r1 (.D(d), .CK(k), .Q(a));
+  DFF_X1 r2 (.D(a), .CK(hb), .Q(b));
+  DFF_X1 r3 (.D(b), .CK(hb), .Q(c));
+  DFF_X1 r4 (.D(c), .CK(k), .Q(q));
+  BUF_X1 o (.A(b), .Z(p));
 endmodule
 )";
     const char *const clk2 = "create_clock -name clk -period 2 [get_ports clk]";
@@ -297,22 +335,7 @@ TEST(Crpr, OppositeTransitions)
 // branches off; and between two divided ones.
 TEST(Crpr, GeneratedClocks)
 {
-    Crprs f("divided", R"(
-module divided (clk, d, q, p);
-  input clk, d;
-  output q, p;
-  wire k, n, h, hb, a, b, c;
-  CKBUF_X1 c0 (.A(clk), .Z(k));
-  DFF_X1 div (.D(n), .CK(k), .Q(h));
-  INV_X1 i (.A(h), .Z(n));
-  CKBUF_X1 c1 (.A(h), .Z(hb));
-  DFF_X1 r1 (.D(d), .CK(k), .Q(a));
-  DFF_X1 r2 (.D(a), .CK(hb), .Q(b));
-  DFF_X1 r3 (.D(b), .CK(hb), .Q(c));
-  DFF_X1 r4 (.D(c), .CK(k), .Q(q));
-  BUF_X1 o (.A(b), .Z(p));
-endmodule
-)");
+    Crprs f("divided", divided);
     f.sdc({clk2, "create_generated_clock -name half -source [get_ports clk] -divide_by 2 [get_pins div/Q]", propagated, late_derate, early_derate,
            "set_clock_latency -source -early 0.1 clk", "set_clock_latency -source -late 0.2 clk"});
     const double shared = f.spread("c0/Z", "clk");
@@ -334,6 +357,63 @@ endmodule
         EXPECT_EQ(f.credit("r2/D", mm), 0);
         expect_near(f.credit("r3/D", mm), f.spread("c1/Z", "half"));
     }
+}
+
+// Neighbours of the shared part may do something else in the next cycle: their part of
+// the difference is given back only to a check between one and the same edge.
+TEST(Crpr, Crosstalk)
+{
+    std::string deep = tree;
+    deep.replace(deep.find("  CKBUF_X1 c0 (.A(clk), .Z(k));"), 31, "  wire k0;\n  CKBUF_X1 c (.A(clk), .Z(k0));\n  CKBUF_X1 c0 (.A(k0), .Z(k));");
+    deep.replace(deep.find("module tree"), 11, "module deep");
+    Crprs f("deep", deep);
+    f.sdc({clk2, propagated, "set_input_transition 0.05 [get_ports clk]"});
+    f.couple("k0", 0.01 * pf);
+    for (int mm : {early, late})
+        EXPECT_EQ(f.credit("r2/D", mm), 0);
+    f.option("crosstalk", "true");
+    const double shared = f.spread("c0/Z", "clk");
+    EXPECT_GT(shared, 1e-12);
+    EXPECT_NEAR(f.credit("r2/D", early), shared, 1e-18);
+    // The slew the noise makes is in the cell's delay behind it, which is given back.
+    const double noise = [&]
+    {
+        const auto a = f.arrivals();
+        const auto &d = *a->delays_ptr();
+        const auto &graph = d.graph();
+        const auto *delta = d.crosstalk(graph.in_edges(graph.vertex(f.netlist->find_pin("c0/A"), false)).front());
+        EXPECT_TRUE(delta);
+        return delta ? delta->delay[late][rise] - delta->delay[early][rise] : 0.0;
+    }();
+    EXPECT_GT(noise, 1e-12);
+    EXPECT_NEAR(f.credit("r2/D", late), std::max(0.0, shared - noise), 1e-18);
+    matches_listing(f, "crosstalk");
+    f.sdc({"set_multicycle_path -hold 1 -to [get_pins r2/D]"});
+    EXPECT_NEAR(f.credit("r2/D", early), std::max(0.0, shared - noise), 1e-18);
+    f.undo();
+    // With its own derate, and beside others.
+    f.sdc({"set_timing_derate -late -dynamic 2", "set_timing_derate -early -static 0.8"});
+    matches_listing(f, "derated crosstalk");
+    f.option("crpr_mode", "any");
+    f.any_transition = true;
+    matches_listing(f, "any transition");
+}
+
+// Through a master's way to its divided clock too.
+TEST(Crpr, CrosstalkThroughADivider)
+{
+    Crprs f("divided", divided);
+    f.sdc({clk2, "create_generated_clock -name half -source [get_ports clk] -divide_by 2 [get_pins div/Q]", propagated, late_derate, early_derate,
+           "set_input_transition 0.05 [get_ports clk]"});
+    f.couple("k", 0.01 * pf);
+    f.couple("h", 0.01 * pf);
+    const double quiet = f.credit("r3/D", late);
+    f.option("crosstalk", "true");
+    const double both = f.spread("c1/Z", "half");
+    EXPECT_NEAR(f.credit("r3/D", early), both, 1e-18);
+    EXPECT_LT(f.credit("r3/D", late), both - 1e-12);
+    EXPECT_GE(f.credit("r3/D", late), quiet);
+    matches_listing(f, "divided");
 }
 
 // Two clocks divided from one, which part after the divider.
@@ -686,6 +766,7 @@ module follow (clk, s, d, q);
 endmodule
 )");
     f.sdc({clk2, propagated, late_derate, early_derate, "set_clock_latency -source -early 0.1 -dynamic -0.01 clk", "set_clock_latency -source -late 0.2 -dynamic 0.02 clk"});
+    f.couple("k", 0.01 * pf);
     // The credit of each path and the endpoints' slack.
     const auto see = [&]
     {
@@ -723,6 +804,14 @@ endmodule
     follows("a delay without latency", sdc("set_max_delay 1 -ignore_clock_latency -to [get_pins r2/D]"));
     follows("the clock's way", sdc("set_clock_sense -stop_propagation [get_pins c1/Z]"));
     follows("a generated clock", sdc("create_generated_clock -name gen -source [get_ports clk] -divide_by 1 [get_pins c1/Z]"));
+    follows("crosstalk", [&] { f.option("crosstalk", "true"); });
+    f.option("crosstalk", "true");
+    const std::vector<double> noisy = see();
+    f.sdc({"set_timing_derate -late -dynamic 2 [get_nets k]"});
+    EXPECT_FALSE(see() == noisy);
+    f.undo();
+    EXPECT_TRUE(see() == noisy);
+    f.undo();
     follows("the netlist",
             [&]
             {

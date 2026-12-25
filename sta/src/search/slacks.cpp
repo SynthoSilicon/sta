@@ -1,5 +1,8 @@
 #include "search/slacks.hpp"
 
+#include "util/reuse.hpp"
+#include "util/same_bits.hpp"
+
 #include "model/path_groups.hpp"
 #include "search/clock_groups.hpp"
 
@@ -125,10 +128,10 @@ namespace sta::search
             for (int mm : {early, late})
             {
                 const graph::CornerBinding &binding = *in_.binding[mm];
-                if (!(mm == late ? in_.setup : in_.hold) || binding.check_arcs[c] < 0)
+                if (!(mm == late ? in_.setup : in_.hold) || binding.check_arc(c) < 0)
                     continue;
                 const liberty::CompiledCell &cell = *binding.cells[arc.instance];
-                const liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arcs[c])];
+                const liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arc(c))];
                 const auto type = type_of(timing.timing_type);
                 if (!type || type->mm() != mm)
                     continue;
@@ -330,8 +333,8 @@ namespace sta::search
     class SlackBuilder
     {
     public:
-        SlackBuilder(const le::Root &root, util::MessageLog *messages, Slacks &out)
-            : root_(root), messages_(messages), out_(out), data_(*out.in_.arrivals), clocks_(data_.clocks()), network_(clocks_.network()), graph_(network_.graph()),
+        SlackBuilder(const le::Root &root, Slacks &out)
+            : root_(root), out_(out), data_(*out.in_.arrivals), clocks_(data_.clocks()), network_(clocks_.network()), graph_(network_.graph()),
               n_(graph_.netlist()), sdc_(*network_.sdc_ptr())
         {
         }
@@ -348,15 +351,136 @@ namespace sta::search
                 need_pairs(v);
             report_unexpanded();
             propagate(executor);
+            for (const EndpointSlack &e : out_.endpoints_)
+                out_.plain_.push_back(e.slack);
+            out_.exact_.assign(out_.endpoints_.size(), unset);
             if (out_.in_.crpr && (out_.crpr_ = Crpr::build(data_.clocks_ptr(), out_.in_.crpr_any_transition, executor)))
                 refine(executor);
             report_left_out();
             return {};
         }
 
+        // Brings out_, the last result, up to date with its inputs, which it already
+        // has. False when it has to be made anew: out_ is then good for nothing.
+        // `swapped`: the leaves with another cell.
+        Result<bool> update(const ClockNetwork &before, const std::vector<Index> &swapped, const delaycalc::DelayChanges &delays, const ClockChanges &clocks, const ArrivalChanges &arrivals,
+                            std::size_t full_above, util::Executor *executor, SlackChanges &changes)
+        {
+            const graph::GraphChanges &other = delays.graph;
+            const auto vertices = static_cast<VertexId>(graph_.vertices().size());
+            // Endpoints that are gone, or other ones: these are in order.
+            if (!out_.endpoints_.empty() && out_.endpoints_.back().endpoint >= other.vertices)
+                return false;
+            // (Other tags may need clock edges paired that never met.)
+            const bool same_sdc = !other.any() && arrivals.other_tags.empty() && before.sdc_ptr() == network_.sdc_ptr();
+            const auto outputs = std::exchange(out_.outputs_, {});
+            if (same_sdc)
+            {
+                // Only the clocks' arrivals may have changed them.
+                const util::HeldMessages said = out_.said_;
+                if (auto read = read_outputs(); !read)
+                    return std::unexpected(read.error());
+                out_.said_ = said;
+            }
+            else if (auto same = same_constraints(); !same || !*same)
+                return same;
+
+            start_queue();
+            out_.required_.resize(data_.size(), {{{unset, unset}, {unset, unset}}});
+            forced_.assign(vertices, 0);
+            const auto force = [&](VertexId v)
+            {
+                forced_[v] = 1;
+                queue(v);
+            };
+            for (VertexId v = other.vertices; v < vertices; ++v)
+                force(v);
+            for (VertexId v : other.drivers)
+                queue(v);
+            for (VertexId v : arrivals.other_tags)
+                force(v);
+            // The checks at `v` are another's, or compare other values.
+            const auto check = [&](VertexId v)
+            {
+                if (graph_.checks_at(v).empty() && !std::ranges::binary_search(out_.outputs_, v, {}, &Slacks::Output::vertex) &&
+                    !(data_.exceptions().has_delays() && n_.pins()[graph_.vertices()[v].pin].is_port()))
+                    return;
+                queue(v);
+            };
+            if (!std::ranges::equal(outputs, out_.outputs_, [](const auto &a, const auto &b) { return a.vertex == b.vertex && a.clock == b.clock && a.edge == b.edge; }))
+                return false;
+            for (std::size_t i = 0; i < outputs.size(); ++i)
+                if (!util::same_bits(outputs[i].reference, out_.outputs_[i].reference) || !util::same_bits(outputs[i].value.v, out_.outputs_[i].value.v))
+                    queue(outputs[i].vertex);
+            // The checks against a clock pin are its own cell's.
+            const auto checked_against = [&](VertexId related)
+            {
+                const Index instance = n_.pins()[graph_.vertices()[related].pin].instance;
+                if (instance == netlist::none)
+                    return;
+                const netlist::FlatInstance &cell = n_.instances()[instance];
+                for (Index pin = cell.first_pin; pin < cell.first_pin + cell.pin_count; ++pin)
+                    for (const bool driver : {false, true})
+                    {
+                        const VertexId v = graph_.vertex(pin, driver);
+                        if (std::ranges::any_of(graph_.checks_at(v), [&](std::uint32_t c) { return graph_.checks()[c].related == related; }))
+                            queue(v);
+                    }
+            };
+            for (VertexId v : delays.slews)
+            {
+                check(v);
+                checked_against(v);
+            }
+            for (VertexId v : clocks.vertices)
+                checked_against(v);
+            // Another cell's checks have other values.
+            for (const Index leaf : swapped)
+            {
+                const netlist::FlatInstance &cell = n_.instances()[leaf];
+                for (Index pin = cell.first_pin; pin < cell.first_pin + cell.pin_count; ++pin)
+                    for (const bool driver : {false, true})
+                        if (const VertexId v = graph_.vertex(pin, driver); !graph_.checks_at(v).empty())
+                            queue(v);
+            }
+            // A required time is kept where there is an arrival, which may come or go.
+            for (VertexId v : arrivals.vertices)
+                queue(v);
+            for (EdgeId e : delays.edges)
+                queue(graph_.edges()[e].from);
+            for (VertexId v : arrivals.ideal)
+                graph_.for_each_in(v, [&](EdgeId e) { queue(graph_.edges()[e].from); });
+            std::vector<VertexId> ends;
+            for (EdgeId e : other.other_edges)
+                ends.push_back(graph_.edges()[e].to);
+            if (!repropagate(full_above, ends, executor, changes))
+                return false;
+
+            // The credits' ways are the clocks'.
+            if (!out_.in_.crpr)
+                out_.crpr_ = nullptr;
+            else if (clocks.ways)
+            {
+                out_.crpr_ = Crpr::build(data_.clocks_ptr(), out_.in_.crpr_any_transition, executor);
+                std::ranges::fill(out_.exact_, unset);
+            }
+            else if (out_.crpr_)
+            {
+                out_.crpr_->rebind(data_.clocks_ptr());
+                forget_exact(delays, arrivals, ends);
+            }
+            for (std::size_t i = 0; i < out_.endpoints_.size(); ++i)
+                out_.endpoints_[i].slack = out_.plain_[i];
+            if (out_.crpr_)
+                refine(executor);
+            changes.refined = refined_;
+            if (!same_sdc)
+                report_left_out();
+            return true;
+        }
+
     private:
         const le::Root &root_;
-        util::MessageLog *messages_;
         Slacks &out_;
         const Arrivals &data_;
         const ClockArrivals &clocks_;
@@ -383,11 +507,174 @@ namespace sta::search
         const Clock &clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)]; }
         std::string pin_name(VertexId v) const { return n_.pin_name(graph_.vertices()[v].pin); }
 
-        void report(std::string_view id, util::Severity severity, const std::string &text) const
+        void report(std::string_view id, util::Severity severity, const std::string &text) const { out_.said_.report(id, severity, text); }
+
+        // Reads the constraints again; whether everything but output delays' values
+        // is as before.
+        Result<bool> same_constraints()
         {
-            if (messages_)
-                messages_->report(id, severity, text);
+            const auto pair_of = std::exchange(out_.pair_of_, {});
+            const auto pairs = std::exchange(out_.pairs_, {});
+            const auto clock_uncertainty = std::exchange(out_.clock_uncertainty_, {});
+            const auto pin_uncertainty = std::exchange(out_.pin_uncertainty_, {});
+            const auto pin_borrow = std::exchange(out_.pin_borrow_, {});
+            const auto cell_borrow = std::exchange(out_.cell_borrow_, {});
+            const auto clock_borrow = std::exchange(out_.clock_borrow_, {});
+            out_.said_.clear();
+            if (auto applied = check_applied(); !applied)
+                return std::unexpected(applied.error());
+            if (auto read = read_outputs(); !read)
+                return std::unexpected(read.error());
+            make_pairs();
+            read_borrow_limits();
+            for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+                need_pairs(v);
+            report_unexpanded();
+            const auto same_value = [](const Slacks::Value &a, const Slacks::Value &b) { return util::same_bits(a.v, b.v); };
+            const auto same_pair = [](const Slacks::Pair &a, const Slacks::Pair &b)
+            {
+                return a.exceptions == b.exceptions && a.timed == b.timed && a.relation == b.relation && util::same_bits(a.between, b.between) &&
+                       util::same_bits(a.jitter, b.jitter);
+            };
+            // Edges that never met, or don't any more, change nothing where neither
+            // the arrivals nor the checks did.
+            for (std::size_t i = 0; i < pair_of.size() && i < out_.pair_of_.size(); ++i)
+                if (const std::uint32_t a = pair_of[i], b = out_.pair_of_[i]; a != graph::none && b != graph::none && !same_pair(pairs[a], out_.pairs_[b]))
+                    return false;
+            return pair_of.size() == out_.pair_of_.size() &&
+                   std::ranges::equal(clock_uncertainty, out_.clock_uncertainty_, same_value) &&
+                   std::ranges::equal(pin_uncertainty, out_.pin_uncertainty_, [&](const auto &a, const auto &b) { return std::ranges::equal(a, b, same_value); }) &&
+                   pin_borrow == out_.pin_borrow_ && cell_borrow == out_.cell_borrow_ &&
+                   std::ranges::equal(clock_borrow, out_.clock_borrow_, [](double a, double b) { return util::same_bits(a, b); });
         }
+
+        // Vertices to work out again, by level.
+        std::vector<std::vector<VertexId>> pending_;
+        std::vector<std::uint8_t> queued_;
+        // Vertices whose old required times say nothing about the new ones.
+        std::vector<std::uint8_t> forced_;
+        void start_queue()
+        {
+            pending_.assign(graph_.level_count(), {});
+            queued_.assign(graph_.vertices().size(), 0);
+        }
+        void queue(VertexId v)
+        {
+            if (std::exchange(queued_[v], std::uint8_t(1)) == 0)
+                pending_[graph_.level(v)].push_back(v);
+        }
+
+        static auto endpoint_key(const EndpointSlack &e) { return std::tuple(e.endpoint, e.mm, e.group); }
+
+        // Works the queued vertices out, and those before them while something
+        // changes. `ends`: the endpoints among them. False when they are more than
+        // `full_above`, or an endpoint has checks in other groups than before.
+        bool repropagate(std::size_t full_above, std::vector<VertexId> &ends, util::Executor *executor, SlackChanges &changes)
+        {
+            constexpr std::size_t grain = 64;
+            for (std::uint32_t level = graph_.level_count(); level-- > 0;)
+            {
+                const std::vector<VertexId> vs = std::move(pending_[level]);
+                if (vs.empty())
+                    continue;
+                if ((changes.worked_out += vs.size()) > full_above)
+                    return false;
+                struct Part
+                {
+                    std::vector<VertexId> changed, ends;
+                    bool other_groups = false;
+                };
+                std::vector<Part> parts(util::Executor::chunk_count(vs.size(), grain));
+                auto body = [&](std::size_t begin, std::size_t end)
+                {
+                    Part &part = parts[begin / grain];
+                    std::vector<Slacks::Value> old;
+                    std::vector<EndpointSlack> endpoints;
+                    for (std::size_t i = begin; i < end; ++i)
+                    {
+                        const VertexId v = vs[i];
+                        const auto required = std::span(out_.required_).subspan(data_.first(v), data_.at(v).size());
+                        old.assign(required.begin(), required.end());
+                        std::ranges::fill(required, Slacks::Value{{{unset, unset}, {unset, unset}}});
+                        endpoints.clear();
+                        vertex(v, endpoints);
+                        if (forced_[v] || !std::ranges::equal(old, required, [](const auto &a, const auto &b) { return util::same_bits(a.v, b.v); }))
+                            part.changed.push_back(v);
+                        std::ranges::sort(endpoints, {}, endpoint_key);
+                        const auto here = std::ranges::equal_range(out_.endpoints_, v, {}, &EndpointSlack::endpoint);
+                        if (!std::ranges::equal(here, endpoints, {}, endpoint_key, endpoint_key))
+                        {
+                            part.other_groups = true;
+                            return;
+                        }
+                        const auto first = static_cast<std::size_t>(here.begin() - out_.endpoints_.begin());
+                        for (std::size_t k = 0; k < endpoints.size(); ++k)
+                            out_.plain_[first + k] = endpoints[k].slack;
+                        if (!endpoints.empty())
+                            part.ends.push_back(v);
+                    }
+                };
+                if (executor && vs.size() > grain)
+                    executor->parallel_for(vs.size(), grain, body);
+                else
+                    for (std::size_t begin = 0; begin < vs.size(); begin += grain)
+                        body(begin, std::min(vs.size(), begin + grain));
+                for (const Part &part : parts)
+                {
+                    if (part.other_groups)
+                        return false;
+                    ends.insert(ends.end(), part.ends.begin(), part.ends.end());
+                    for (VertexId v : part.changed)
+                        graph_.for_each_in(v,
+                                           [&](EdgeId e)
+                                           {
+                                               if (passes_data(e))
+                                                   queue(graph_.edges()[e].from);
+                                           });
+                }
+            }
+            return true;
+        }
+
+        bool passes_data(EdgeId e) const
+        {
+            const ClockEdge kind = network_.edge_kind(e);
+            return kind == ClockEdge::combinational || kind == ClockEdge::preset_clear;
+        }
+
+        // An endpoint's slack without pessimism depends on every path to it, not
+        // only on the worst: forgets it wherever a changed arc, arrival or check
+        // leads to.
+        void forget_exact(const delaycalc::DelayChanges &delays, const ArrivalChanges &arrivals, std::span<const VertexId> ends)
+        {
+            std::vector<std::uint8_t> seen(graph_.vertices().size(), 0);
+            std::vector<VertexId> work;
+            const auto reach = [&](VertexId v)
+            {
+                if (std::exchange(seen[v], std::uint8_t(1)) == 0)
+                    work.push_back(v);
+            };
+            for (EdgeId e : delays.edges)
+                reach(graph_.edges()[e].to);
+            for (const auto &list : {std::span<const VertexId>(arrivals.vertices), std::span<const VertexId>(arrivals.ideal), ends})
+                for (VertexId v : list)
+                    reach(v);
+            while (!work.empty())
+            {
+                const VertexId v = work.back();
+                work.pop_back();
+                graph_.for_each_out(v,
+                                    [&](EdgeId e)
+                                    {
+                                        if (passes_data(e))
+                                            reach(graph_.edges()[e].to);
+                                    });
+            }
+            for (std::size_t i = 0; i < out_.endpoints_.size(); ++i)
+                if (seen[out_.endpoints_[i].endpoint])
+                    out_.exact_[i] = unset;
+        }
+        std::size_t refined_ = 0;
 
         template <typename Get, typename Fn>
         void each(le::ChangeKlass klass, Get get, Fn fn) const
@@ -792,9 +1079,9 @@ namespace sta::search
             {
                 const graph::CheckArc &arc = graph_.checks()[c];
                 const graph::CornerBinding &binding = *out_.in_.binding[late];
-                if (arc.related == graph::none || binding.check_arcs[c] < 0 || network_.arcs_ptr()->check_disabled(c))
+                if (arc.related == graph::none || binding.check_arc(c) < 0 || network_.arcs_ptr()->check_disabled(c))
                     continue;
-                const auto type = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arcs[c])].timing_type;
+                const auto type = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))].timing_type;
                 others += !type_of(type) && type != le::LibertyTimingType::MIN_PULSE_WIDTH && type != le::LibertyTimingType::MINIMUM_PERIOD;
             }
             if (others)
@@ -834,13 +1121,23 @@ namespace sta::search
             auto body = [&](std::size_t begin, std::size_t end)
             {
                 for (std::size_t i = begin; i < end; ++i)
-                    all[below[i]].slack = exact(all[below[i]]);
+                    out_.exact_[below[i]] = exact(all[below[i]]);
             };
+            // Those known from before are only looked up.
+            const auto known = std::ranges::stable_partition(below, [&](std::size_t i) { return !is_set(out_.exact_[i]); });
+            const std::vector<std::size_t> kept(known.begin(), known.end());
+            below.erase(known.begin(), known.end());
+            refined_ += below.size();
             constexpr std::size_t grain = 8;
             if (executor && below.size() > grain)
                 executor->parallel_for(below.size(), grain, body);
             else
                 body(0, below.size());
+            for (const std::size_t i : below)
+                all[i].slack = out_.exact_[i];
+            for (const std::size_t i : kept)
+                all[i].slack = out_.exact_[i];
+            below.insert(below.end(), kept.begin(), kept.end());
             for (const std::size_t i : below)
             {
                 const auto it = worst.try_emplace({all[i].mm, all[i].group}, all[i].slack).first;
@@ -854,9 +1151,15 @@ namespace sta::search
                 while (!list.empty() && all[list.front()].slack < least)
                 {
                     std::ranges::pop_heap(list, later);
-                    EndpointSlack &e = all[list.back()];
+                    const std::size_t i = list.back();
+                    EndpointSlack &e = all[i];
                     list.pop_back();
-                    e.slack = exact(e);
+                    if (!is_set(out_.exact_[i]))
+                    {
+                        out_.exact_[i] = exact(e);
+                        ++refined_;
+                    }
+                    e.slack = out_.exact_[i];
                     least = std::min(least, e.slack);
                 }
             }
@@ -928,9 +1231,70 @@ namespace sta::search
     {
         auto out = std::make_shared<Slacks>();
         out->in_ = std::move(inputs);
-        if (auto done = SlackBuilder(root, messages, *out).run(executor); !done)
+        out->network_ = out->in_.arrivals->clocks().network_ptr();
+        const auto done = SlackBuilder(root, *out).run(executor);
+        out->said_.send(messages);
+        if (!done)
             return std::unexpected(done.error());
         return out;
+    }
+
+    void Slacks::release(const std::shared_ptr<const Slacks> &result)
+    {
+        if (Slacks *own = util::sole_owner(result))
+        {
+            own->in_.arrivals.reset();
+            // (Shared with the copy an update once made of this result, if any.)
+            if (own->crpr_ && own->crpr_.use_count() == 1)
+                own->crpr_->rebind(nullptr);
+        }
+    }
+
+    Result<std::shared_ptr<const Slacks>> Slacks::update(const le::Root &root, std::shared_ptr<const Slacks> previous, SlackInputs inputs,
+                                                         const delaycalc::DelayChanges &delays, const ClockChanges &clocks, const ArrivalChanges &arrivals,
+                                                         std::size_t full_above, util::Executor *executor, util::MessageLog *messages, SlackChanges &changes)
+    {
+        changes = {};
+        // Whatever arrivals and cells it had.
+        const auto same_inputs = [](SlackInputs a, const SlackInputs &b)
+        {
+            a.arrivals = b.arrivals;
+            for (int mm : {early, late})
+                a.binding[mm] = b.binding[mm];
+            return a == b;
+        };
+        std::vector<Index> swapped;
+        const auto same_arcs = [&](const SlackInputs &a, const SlackInputs &b)
+        {
+            for (int mm : {early, late})
+                if (a.binding[mm] != b.binding[mm])
+                {
+                    const auto leaves = graph::rebound_leaves(*a.binding[mm], *b.binding[mm], delays.graph);
+                    if (!leaves)
+                        return false;
+                    swapped.insert(swapped.end(), leaves->begin(), leaves->end());
+                }
+            return true;
+        };
+        if (previous && !delays.full && !clocks.full && !arrivals.full && previous->network_->same_content(inputs.arrivals->clocks().network()) &&
+            same_inputs(previous->in_, inputs) && same_arcs(previous->in_, inputs))
+        {
+            std::shared_ptr<Slacks> out = util::reuse(std::move(previous));
+            // Not changed under another result that has it too.
+            if (out->crpr_ && out->crpr_.use_count() != 1)
+                out->crpr_ = std::make_shared<Crpr>(*out->crpr_);
+            out->in_ = inputs;
+            const auto before = std::exchange(out->network_, inputs.arrivals->clocks().network_ptr());
+            const auto done = SlackBuilder(root, *out).update(*before, swapped, delays, clocks, arrivals, full_above, executor, changes);
+            if (!done || *done)
+                out->said_.send(messages);
+            if (!done)
+                return std::unexpected(done.error());
+            if (*done)
+                return out;
+        }
+        changes = {.full = true, .worked_out = inputs.arrivals->graph().vertices().size(), .refined = 0};
+        return run(root, std::move(inputs), executor, messages);
     }
 
     Slacks::Credits::Credits(const Slacks &slacks, const Check &check)

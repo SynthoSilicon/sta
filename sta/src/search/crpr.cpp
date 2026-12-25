@@ -13,7 +13,7 @@ namespace sta::search
         using delaycalc::rise;
     }
 
-    std::shared_ptr<const Crpr> Crpr::build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor)
+    std::shared_ptr<Crpr> Crpr::build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor)
     {
         const ClockNetwork &network = clocks->network();
         const int count = static_cast<int>(network.clocks().size());
@@ -42,6 +42,13 @@ namespace sta::search
         out->any_transition_ = any_transition;
         out->before_.resize(static_cast<std::size_t>(count));
         out->master_.resize(static_cast<std::size_t>(count));
+        // Of a way's last step, with its derate.
+        const delaycalc::DelayCalc &delays = *clocks->delays_ptr();
+        const auto edge_noise = [&](graph::EdgeId e, int mm, int rf)
+        { return e == graph::none ? 0.0 : clocks->derates().crosstalk(delays, e, mm, rf, PathUse::clock); };
+        const bool noisy = delays.crosstalk_ptr() != nullptr;
+        if (noisy)
+            out->source_noise_.resize(static_cast<std::size_t>(count));
         for (int c = 0; c < count; ++c)
         {
             std::vector<std::uint32_t> &before = out->before_[static_cast<std::size_t>(c)];
@@ -62,21 +69,66 @@ namespace sta::search
                 continue;
             auto &master = out->master_[static_cast<std::size_t>(c)];
             master.resize(clock.sources.size() * 4);
+            if (noisy)
+                out->source_noise_[static_cast<std::size_t>(c)].assign(clock.sources.size() * 4, 0.0);
             for (std::size_t k = 0; k < clock.sources.size(); ++k)
                 for (int mm : {early, late})
                     for (int edge : {rise, fall})
                     {
                         const auto way = clocks->source_way(c, k, mm, edge);
                         std::vector<Place> &places = master[slot(static_cast<int>(k), mm, edge, 0) / 2];
+                        double noise = 0;
                         // The last step is the clock's own source, which its own way starts at.
-                        for (std::size_t i = way.steps.empty() ? 0 : way.steps.size() - 1; i-- > 0;)
+                        for (std::size_t i = 0; i < way.steps.size(); ++i)
                         {
                             const ClockArrivals::SourceStep &s = way.steps[i];
-                            places.push_back({s.vertex, s.clock, s.point, s.clock_edge, s.rf, s.arrival});
+                            noise += edge_noise(s.edge, mm, s.rf);
+                            if (i + 1 < way.steps.size())
+                                places.push_back({s.vertex, s.clock, s.point, s.clock_edge, s.rf, s.arrival, noise});
                         }
+                        std::ranges::reverse(places);
+                        if (noisy)
+                            out->source_noise_[static_cast<std::size_t>(c)][slot(static_cast<int>(k), mm, edge, 0) / 2] = noise;
                     }
         }
+        if (noisy)
+        {
+            out->clocks_ = clocks;
+            out->noise_.resize(static_cast<std::size_t>(count));
+            for (int c = 0; c < count; ++c)
+            {
+                const auto points = network.points(c);
+                const std::vector<std::uint32_t> &before = out->before_[static_cast<std::size_t>(c)];
+                std::vector<double> &noise = out->noise_[static_cast<std::size_t>(c)];
+                noise.assign(points.size() * 8, 0.0);
+                // The point before is on a lower level, so it comes first.
+                for (int p = 0; p < static_cast<int>(points.size()); ++p)
+                    for (int mm : {early, late})
+                        for (int edge : {rise, fall})
+                            for (int rf : {rise, fall})
+                                if (const std::uint32_t from = before[slot(p, mm, edge, rf)]; from != none)
+                                    noise[slot(p, mm, edge, rf)] = noise[slot(static_cast<int>(from / 2), mm, edge, static_cast<int>(from % 2))] +
+                                                                   edge_noise(clocks->before(c, p, mm, edge, rf).edge, mm, rf);
+                                else
+                                    noise[slot(p, mm, edge, rf)] = out->source_noise(c, points[static_cast<std::size_t>(p)].vertex, mm, edge);
+            }
+        }
         out->clocks_ = std::move(clocks);
+        return out;
+    }
+
+    double Crpr::source_noise(int clock, graph::VertexId v, int mm, int edge) const
+    {
+        const std::vector<double> &all = source_noise_[static_cast<std::size_t>(clock)];
+        const int source = clocks_->source_index(clock, v);
+        double out = 0;
+        // A way that starts where a pin's network latency starts again has the worst source's.
+        for (std::size_t k = 0; k < all.size() / 4; ++k)
+            if (source < 0 || static_cast<std::size_t>(source) == k)
+            {
+                const double x = all[slot(static_cast<int>(k), mm, edge, 0) / 2];
+                out = mm == late ? std::max(out, x) : std::min(out, x);
+            }
         return out;
     }
 
@@ -92,7 +144,7 @@ namespace sta::search
         out.latency = clocks_->arrival(pin.clock, point, mm, pin.edge, rf) - arrival;
         while (true)
         {
-            out.places.push_back({points[static_cast<std::size_t>(point)].vertex, pin.clock, point, pin.edge, rf, arrival});
+            out.places.push_back({points[static_cast<std::size_t>(point)].vertex, pin.clock, point, pin.edge, rf, arrival, noise(pin.clock, point, mm, pin.edge, rf)});
             const std::uint32_t from = before[slot(point, mm, pin.edge, rf)];
             if (from == none)
                 break;
@@ -117,10 +169,11 @@ namespace sta::search
             }
     }
 
-    // How much later than early the edge may be late at a point.
-    double Crpr::spread(const Place &p) const
+    // How much later than early the edge may be late at a point, crosstalk apart if asked.
+    double Crpr::spread(const Place &p, bool noisy) const
     {
-        return clocks_->raw(p.clock, p.point, late, p.edge, p.rf) - clocks_->raw(p.clock, p.point, early, p.edge, p.rf);
+        const double all = clocks_->raw(p.clock, p.point, late, p.edge, p.rf) - clocks_->raw(p.clock, p.point, early, p.edge, p.rf);
+        return noisy ? all : all - (noise(p.clock, p.point, late, p.edge, p.rf) - noise(p.clock, p.point, early, p.edge, p.rf));
     }
 
     double Crpr::credit(const Way &late_way, const Way &early_way, bool same_edge) const
@@ -131,17 +184,20 @@ namespace sta::search
                 if (!a.same(b) || (a.rf != b.rf && !any_transition_))
                     continue;
                 double out;
+                const bool alike = same_edge && a.edge == b.edge;
                 if (a.rf == b.rf && a.edge == b.edge)
                 {
                     out = a.arrival - b.arrival;
+                    if (!alike)
+                        out -= a.noise - b.noise;
                     if (&a == &late_way.places.front() && &b == &early_way.places.front())
                         out += late_way.latency - early_way.latency;
                 }
                 else if (a.point >= 0)
-                    out = std::min(spread(a), spread(b));
+                    out = std::min(spread(a, alike), spread(b, alike));
                 else
                     continue;
-                if (!same_edge || a.edge != b.edge)
+                if (!alike)
                     out -= std::max(0.0, late_way.dynamic - early_way.dynamic);
                 return std::max(out, 0.0);
             }

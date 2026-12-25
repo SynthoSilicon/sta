@@ -13,6 +13,7 @@
 // Immutable once run: share it.
 
 #include "search/clock_arrivals.hpp"
+#include "search/clock_groups.hpp"
 #include "search/exceptions.hpp"
 #include "search/latches.hpp"
 #include "search/relations.hpp"
@@ -111,6 +112,23 @@ namespace sta::search
         /// @brief latch_max_iterations: passes around loops of latches before the
         /// data still getting later there counts as coming when they close.
         int latch_passes = 10;
+
+        bool operator==(const ArrivalOptions &) const = default;
+    };
+
+    /// @brief What an update changed, for what is worked out from the arrivals.
+    struct ArrivalChanges
+    {
+        /// @brief Everything may have, the tags and their places too.
+        bool full = false;
+        /// @brief The vertices some of whose arrivals changed.
+        std::vector<graph::VertexId> vertices;
+        /// @brief Of those, the ones with arrivals of other tags or in another place.
+        std::vector<graph::VertexId> other_tags;
+        /// @brief The vertices whose ideal_latency() changed.
+        std::vector<graph::VertexId> ideal;
+        /// @brief How many vertices were worked out.
+        std::size_t worked_out = 0;
     };
 
     /// @brief A launching clock edge against a latch's opening and closing ones.
@@ -133,6 +151,21 @@ namespace sta::search
         static Result<std::shared_ptr<const Arrivals>> run(const le::Root &root, std::shared_ptr<const ClockArrivals> clocks,
                                                            const ArrivalOptions &options, util::Executor *executor, util::MessageLog *messages);
 
+        /// @brief run(), from the `previous` result, of delays and clock arrivals
+        /// that changed since as given. Works everything out again when the
+        /// exceptions, clocks or starts are others, when paths match exceptions in a
+        /// way none did before, when a change
+        /// gets to a latch that passes data on, or when more than `full_above`
+        /// vertices would be worked out. Uses up `previous` when nobody else
+        /// holds it.
+        static Result<std::shared_ptr<const Arrivals>> update(const le::Root &root, std::shared_ptr<const Arrivals> previous, std::shared_ptr<const ClockArrivals> clocks,
+                                                              const ArrivalOptions &options, const delaycalc::DelayChanges &delays, const ClockChanges &clock_changes,
+                                                              std::size_t full_above, util::Executor *executor, util::MessageLog *messages, ArrivalChanges &changes);
+        /// @brief Lets go of the clock arrivals when nobody else holds `result`, so
+        /// that they can be updated in place; it is then only good for update().
+        static void release(const std::shared_ptr<const Arrivals> &result);
+
+        const ArrivalOptions &options() const { return options_; }
         const ClockArrivals &clocks() const { return *clocks_; }
         const std::shared_ptr<const ClockArrivals> &clocks_ptr() const { return clocks_; }
         const graph::TimingGraph &graph() const { return clocks_->network().graph(); }
@@ -143,7 +176,7 @@ namespace sta::search
         const Arrival *find(graph::VertexId v, TagId tag) const;
 
         /// @brief Where at(v) starts in the list of every arrival, for values
-        /// kept beside them; and the length of that list.
+        /// kept beside them; and the length of that list, which may have unused places.
         std::size_t first(graph::VertexId v) const { return first_[v]; }
         std::size_t size() const { return arrivals_.size(); }
 
@@ -198,6 +231,21 @@ namespace sta::search
         std::uint32_t find_state(const PathState &state) const;
 
         std::shared_ptr<const ClockArrivals> clocks_;
+        // What it was made from, for update().
+        std::shared_ptr<const ClockNetwork> network_;
+        ArrivalOptions options_;
+        ClocksApart apart_;
+        // set_sense -type data -stop_propagation at a vertex.
+        struct Stop
+        {
+            graph::VertexId vertex;
+            std::vector<std::string> clocks; // empty: every clock
+            bool used = false;
+        };
+        std::vector<Stop> stops_;
+        // By vertex: a latch that passes data on, or somewhere its data gets to.
+        // Empty with no such latch.
+        std::vector<std::uint8_t> through_latch_;
         std::vector<std::size_t> first_;
         std::vector<std::uint32_t> count_;
         std::vector<Arrival> arrivals_;
@@ -211,11 +259,14 @@ namespace sta::search
             double bare[2][2], bare_external[2][2];
         };
         std::shared_ptr<const Exceptions> exceptions_;
-        // Every state some arrival had; [0] is empty.
+        // Every state some arrival had, in order, so that arrivals are in the same
+        // order whatever they were worked out from; [0] is empty.
         std::vector<PathState> states_{PathState{}};
         std::map<PathState, std::uint32_t> state_numbers_{{PathState{}, 0u}};
         std::unordered_map<graph::VertexId, std::vector<Start>> starts_;
         std::size_t reached_ = 0;
+        // Places in arrivals_ no vertex uses any more, since an update.
+        std::size_t unused_ = 0;
 
         // A latch's data to output arc that isn't disabled, and an enable of it.
         struct LatchArc

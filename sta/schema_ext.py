@@ -209,14 +209,14 @@ def _analysis():
         o("pba_max_paths_per_endpoint", "int", 10000, 100,
           "Most paths exhaustive path-based analysis re-times per endpoint"),
         # Signal integrity (§5.10)
-        o("si_enabled", "bool", False, True, "Crosstalk delta delay and slew"),
-        o("si_max_iterations", "int", 2, 3, "Most passes of timing windows and crosstalk deltas"),
-        o("si_min_coupling_ratio", "double", 0.03, 0.1,
-          "Ignore an aggressor whose coupling is less than this fraction of the victim's total capacitance"),
-        o("si_max_aggressors", "int", 10, 5, "Most aggressors kept per victim net"),
-        o("si_infinite_windows", "bool", False, True, "Treat every aggressor as switching at any time"),
-        o("si_noise_enabled", "bool", False, True, "Glitch analysis"),
-        o("si_noise_threshold", "double", 0.3, 0.4,
+        o("crosstalk", "bool", False, True, "Crosstalk delta delay and slew"),
+        o("crosstalk_passes", "int", 2, 3, "Most passes of timing windows and crosstalk deltas"),
+        o("crosstalk_min_share", "double", 0.03, 0.1,
+          "Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance"),
+        o("crosstalk_max_neighbours", "int", 10, 5, "Most neighbours kept per net"),
+        o("crosstalk_any_time", "bool", False, True, "Treat every neighbour as switching at any time"),
+        o("glitches", "bool", False, True, "Glitch analysis"),
+        o("glitch_min_height", "double", 0.3, 0.4,
           "Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data"),
         # Multi-voltage (§5.11.4)
         o("voltage_scaling", "StaVoltageScaling", "EXACT", "INTERPOLATE",
@@ -726,11 +726,18 @@ def _scenario_classes():
         Field(name="setup", description="Setup (max) analysis", type="bool", example=False, default=True),
         Field(name="hold", description="Hold (min) analysis", type="bool", example=False, default=True),
         Field(name="drv", description="Design-rule (transition, capacitance, fanout) checks", type="bool", example=False, default=True),
-        Field(name="si", description="Crosstalk delay analysis", type="bool", example=True),
+        Field(name="crosstalk", description="Crosstalk delay analysis", type="bool", example=True),
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
         Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
+        _children("crosstalk_ignores", "StaCrosstalkIgnore", "Nets that don't disturb each other"),
     ], has_current_access=True)
-    return [corner, supply, scenario]
+    exclusion = input_class("StaCrosstalkIgnore", "Nets whose switching a scenario's crosstalk leaves out: their coupling to the nets "
+                            "counts as capacitance to ground", [
+        Field(name="scenario", description="The scenario", type="StaScenario", parent="crosstalk_ignores"),
+        Field(name="nets", description="The nets not disturbed", type="Net", is_list=True, occurrence=True),
+        Field(name="neighbours", description="The nets that don't disturb them", type="Net", is_list=True, occurrence=True),
+    ])
+    return [corner, supply, scenario, exclusion]
 
 
 # ---------------------------------------------------------------------------

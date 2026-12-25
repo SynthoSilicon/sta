@@ -3,9 +3,8 @@
 #include "model/analysis.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "report/common.hpp"
 #include "report/table.hpp"
-#include "report/version.hpp"
-#include "sdc/args.hpp"
 #include "search/paths.hpp"
 #include "util/tcl_list.hpp"
 
@@ -75,31 +74,9 @@ namespace sta::report
             int digits = 3;
             bool list = false;
             bool clocks = false, master_clocks = false;
-            bool split_nets = false, slew = false, load = false, derate = false;
+            bool split_nets = false, slew = false, load = false, derate = false, crosstalk = false;
             std::optional<double> below, above;
         };
-
-        // Which of `names` a list option has.
-        template <std::size_t N>
-        Result<std::array<bool, N>> chosen(const sdc::ParsedArgs &args, const char *flag, const std::array<const char *, N> &names)
-        {
-            std::array<bool, N> out{};
-            if (!args.has(flag))
-                return out;
-            std::string all;
-            for (const char *name : names)
-                all += (all.empty() ? "" : ", ") + std::string(name);
-            if (args.list(flag).empty())
-                return fail("STA-RPT-001", std::format("{} is empty: expected any of {}", flag, all));
-            for (const std::string &word : args.list(flag))
-            {
-                const auto at = std::ranges::find(names, word);
-                if (at == names.end())
-                    return fail("STA-RPT-001", std::format("{} {}: expected any of {}", flag, word, all));
-                out[static_cast<std::size_t>(at - names.begin())] = true;
-            }
-            return out;
-        }
 
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
@@ -114,21 +91,25 @@ namespace sta::report
                 return std::unexpected(split.error());
             out.by_group = (*split)[0];
             out.by_scenario = (*split)[1];
-            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate"});
+            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate", "crosstalk"});
             if (!columns)
                 return std::unexpected(columns.error());
             out.slew = (*columns)[0];
             out.load = (*columns)[1];
             out.derate = (*columns)[2];
-            for (const char *flag : {"-count", "-per_endpoint"})
-                if (args.has(flag) && args.integer(flag) < 1)
-                    return fail("STA-RPT-001", std::format("{} {}: expected 1 or more", flag, args.integer(flag)));
-            out.per_endpoint = static_cast<std::size_t>(args.integer("-per_endpoint", 1));
-            out.count = static_cast<std::size_t>(args.integer("-count", args.integer("-per_endpoint", 1)));
-            const std::int64_t digits = args.integer("-digits", options.report_significant_digits);
-            if (digits < 0 || digits > 15)
-                return fail("STA-RPT-001", std::format("-digits {}: expected 0 to 15", digits));
-            out.digits = static_cast<int>(digits);
+            out.crosstalk = (*columns)[3];
+            const auto per_endpoint = report::count(args, "-per_endpoint", 1);
+            if (!per_endpoint)
+                return std::unexpected(per_endpoint.error());
+            out.per_endpoint = *per_endpoint;
+            const auto count = report::count(args, "-count", static_cast<std::int64_t>(*per_endpoint));
+            if (!count)
+                return std::unexpected(count.error());
+            out.count = *count;
+            const auto digits = report::digits(args, options);
+            if (!digits)
+                return std::unexpected(digits.error());
+            out.digits = *digits;
             out.distinct_routes = args.has("-distinct_routes");
             out.list = args.has("-list");
             out.master_clocks = args.has("-with_master_clocks");
@@ -349,7 +330,7 @@ namespace sta::report
         class Text
         {
         public:
-            explicit Text(const search::Slacks &slacks) : network_(slacks.arrivals().clocks().network()), graph_(network_.graph()), n_(graph_.netlist()) {}
+            explicit Text(const search::Slacks &slacks) : leaves_(*slacks.inputs().binding[late]->leaves), network_(slacks.arrivals().clocks().network()), graph_(network_.graph()), n_(graph_.netlist()) {}
 
             const netlist::FlatPin &flat(VertexId v) const { return n_.pins()[graph_.vertices()[v].pin]; }
             std::string name(VertexId v) const { return n_.pin_name(graph_.vertices()[v].pin); }
@@ -367,7 +348,7 @@ namespace sta::report
                 const netlist::FlatPin &p = flat(v);
                 if (p.is_port())
                     return "";
-                const liberty::CompiledCell *c = n_.instances()[p.instance].cell;
+                const liberty::CompiledCell *c = leaves_.leaves[p.instance].cell;
                 return c ? c->name : "black box";
             }
             std::string net(VertexId v) const
@@ -382,7 +363,7 @@ namespace sta::report
             bool gates_clock(VertexId v) const
             {
                 const netlist::FlatPin &p = flat(v);
-                const liberty::CompiledCell *c = p.is_port() ? nullptr : n_.instances()[p.instance].cell;
+                const liberty::CompiledCell *c = p.is_port() ? nullptr : n_.instances()[p.instance].shape;
                 return c && c->is_clock_gate;
             }
             std::string check_name(const search::Check &c) const
@@ -404,6 +385,7 @@ namespace sta::report
             }
 
         private:
+            const netlist::LeafCells &leaves_;
             const search::ClockNetwork &network_;
             const graph::TimingGraph &graph_;
             const FlatNetlist &n_;
@@ -507,6 +489,8 @@ namespace sta::report
                 numbers("Wire");
                 if (s_.derate)
                     numbers("Derate");
+                if (s_.crosstalk)
+                    numbers("Crosstalk");
                 if (s_.slew)
                     numbers("Slew");
                 if (s_.load)
@@ -520,7 +504,7 @@ namespace sta::report
 
             struct Row
             {
-                std::optional<double> cell, wire, derate, slew, load;
+                std::optional<double> cell, wire, derate, crosstalk, slew, load;
                 double total;
                 std::string properties, reference, name;
             };
@@ -530,6 +514,8 @@ namespace sta::report
                 std::vector<std::string> cells{shown(r.cell), shown(r.wire)};
                 if (s_.derate)
                     cells.push_back(r.derate ? number(*r.derate, s_.digits) : "");
+                if (s_.crosstalk)
+                    cells.push_back(shown(r.crosstalk));
                 if (s_.slew)
                     cells.push_back(r.slew ? value(*r.slew * transition_) : "");
                 if (s_.load)
@@ -554,15 +540,16 @@ namespace sta::report
 
                 void pin(const PathPoint &p, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
-                    printer.add(table, {.cell = cell, .wire = wire, .slew = p.slew, .load = load(p), .total = p.arrival - zero,
+                    printer.add(table, {.cell = cell, .wire = wire, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
+                                        .load = load(p), .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
 
                 void walk(const std::vector<PathPoint> &points, bool first_printed) const
                 {
                     const bool split = printer.s_.split_nets;
-                    // The wire to the pin before, for that pin's cell's row.
-                    std::optional<double> wire;
+                    // The wire to the pin before, for that pin's cell's row, and its crosstalk.
+                    std::optional<double> wire, crosstalk;
                     for (std::size_t i = 0; i < points.size(); ++i)
                     {
                         const PathPoint &p = points[i];
@@ -576,27 +563,33 @@ namespace sta::report
                             if (!enters || some(drive))
                                 pin(p, some(drive) ? std::optional(drive) : std::nullopt, std::nullopt);
                             else if (!split)
-                                wire = 0;
+                                wire = crosstalk = 0;
                         }
                         else if (t.through_cell(p))
                         {
-                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .slew = p.slew, .load = load(p), .total = p.arrival - zero,
+                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
+                                                .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : ""), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
                             wire.reset();
+                            crosstalk.reset();
                         }
                         else
                         {
                             const bool ideal = some(p.network_latency);
                             const double delay = p.incr - p.network_latency;
                             if (split)
-                                printer.add(table, {.wire = delay, .derate = p.derate, .slew = p.slew, .total = p.arrival - p.network_latency - zero,
+                                printer.add(table, {.wire = delay, .derate = p.derate, .crosstalk = p.crosstalk, .slew = p.slew,
+                                                    .total = p.arrival - p.network_latency - zero,
                                                     .properties = std::format("{}, fanout {}{}", edge_name(p.rf), points[i - 1].fanout, p.rc ? ", RC" : ""),
                                                     .name = t.net(points[i - 1].vertex)});
                             if (!enters || ideal)
                                 pin(p, std::nullopt, split ? std::nullopt : std::optional(delay), ideal ? printer.ideal_latency(p.network_latency) : "");
                             else if (!split)
+                            {
                                 wire = delay;
+                                crosstalk = p.crosstalk;
+                            }
                         }
                     }
                 }
@@ -721,27 +714,15 @@ namespace sta::report
                 return out;
             }
         };
-
-        std::string joined(const std::vector<std::string> &names)
-        {
-            std::string out;
-            for (const std::string &n : names)
-                out += (out.empty() ? "" : ", ") + n;
-            return out;
-        }
     }
 
     Result<std::string> report_paths(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)
     {
         const le::Root &root = view.root();
-        std::vector<std::string> words{"sta_paths"};
-        words.insert(words.end(), args.begin(), args.end());
-        const auto parsed = sdc::parse(spec(), words, util::UserUnits());
+        const auto parsed = parse(spec(), "sta_paths", args);
         if (!parsed)
             return std::unexpected(parsed.error());
-        if (parsed->has("-scenarios") && parsed->list("-scenarios").empty())
-            return fail("STA-RPT-001", "-scenarios is empty");
-        const auto ids = model::timed_scenarios(root, parsed->list("-scenarios"));
+        const auto ids = report::scenarios(root, *parsed);
         if (!ids)
             return std::unexpected(ids.error());
 
@@ -861,11 +842,8 @@ namespace sta::report
         util::UserUnits units;
         units.set_scale(Quantity::time, time);
         units.set_scale(Quantity::capacitance, capacitance);
-        std::string out = "sta_paths";
-        if (!args.empty())
-            out += " " + util::join_tcl_list({args.begin(), args.end()});
-        out += std::format("\nDesign {}, scenario{} {}, times in {}, loads in {}\nsta {}, {}\n\n", (*netlist)->top_name(), names.size() > 1 ? "s" : "", joined(names),
-                           units.name(Quantity::time), units.name(Quantity::capacitance), version, date);
+        std::string out = header("sta_paths", args, (*netlist)->top_name(), names,
+                                 std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date) + "\n";
         if (sections.empty())
             return out + "No path found.\n";
         const Printer printer(*s, time, units.name(Quantity::time), capacitance, (options.transition_upper_pct - options.transition_lower_pct) / 100, scenarios.size() > 1);

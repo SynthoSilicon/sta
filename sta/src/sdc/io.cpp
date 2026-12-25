@@ -2,7 +2,8 @@
 // or replaces constraint objects (schema_ext.py _io_classes). A setting on the
 // same objects replaces only the rise/fall and min/max cases it covers
 // (STA_PUT_SPLIT), so `-max` then `-min` keeps both, and a plain value
-// replaces all four. What they mean for timing is §5.7's and STA-110's.
+// replaces all four. I/O delays are replaced object by object
+// (STA_PUT_EACH). What they mean for timing is §5.7's and STA-110's.
 
 #include "liberty/compiled.hpp"
 #include "sdc/command_table.hpp"
@@ -70,11 +71,11 @@ namespace sta::sdc
             // Without -add_delay, a delay replaces the objects' delays relative
             // to any clock; with it, only those relative to the same clock edge.
             auto same = [](const le::StaIoDelayData &old, const le::StaIoDelayData &now) {
-                if (old.output != now.output || !same_targets(old, now))
+                if (old.output != now.output)
                     return false;
                 return !now.add_delay || (old.clock == now.clock && old.clock_fall == now.clock_fall && old.level_sensitive == now.level_sensitive);
             };
-            return STA_PUT_SPLIT(io_delay, io_delays, d, same);
+            return STA_PUT_EACH(io_delay, io_delays, d, same);
         }
 
         // ------------------------------------------------------------------
@@ -362,7 +363,7 @@ namespace sta::sdc
                     // -from/-to name pins of each cell's library cell.
                     const liberty::CompiledCell *cell = nullptr;
                     if (ref.kind == K::cell)
-                        cell = context.netlist()->instances()[ref.a].cell;
+                        cell = context.netlist()->instances()[ref.a].shape;
                     else if (ref.kind == K::lib_cell)
                         cell = &context.libraries()->libraries()[ref.a]->cells()[ref.b];
                     else
@@ -372,7 +373,7 @@ namespace sta::sdc
                         return fail("STA-SDC-043", std::format("set_disable_timing: {} has no library cell", full_name(context, ref)));
                     for (const std::string &name : {from, to})
                         if (!name.empty() && cell->pin(name) < 0)
-                            return fail("STA-SDC-043", std::format("set_disable_timing: {} has no pin {}", cell->name, name));
+                            return fail("STA-SDC-043", std::format("set_disable_timing: {} has no pin {}", full_name(context, ref), name));
                 }
             le::StaDisableTimingData d{};
             set_targets(d, targets(context, *refs));
@@ -469,10 +470,11 @@ namespace sta::sdc
                                "set_timing_derate -pocvm_subtract_sigma_factor_from_nominal is recorded but not applied");
             if (auto s = stamp(context, d); !s)
                 return std::unexpected(s.error());
+            // Increments add up, on the same objects too, so none replaces another.
             auto same = [](const le::StaDerateData &a, const le::StaDerateData &b) {
-                return same_targets(a, b) && a.early_late == b.early_late && a.rf == b.rf && a.cell_delay == b.cell_delay && a.net_delay == b.net_delay &&
-                       a.cell_check == b.cell_check && a.clock == b.clock && a.data == b.data && a.static_delay == b.static_delay &&
-                       a.dynamic_delay == b.dynamic_delay && a.increment == b.increment && a.min_period == b.min_period &&
+                return !a.increment && !b.increment && same_targets(a, b) && a.early_late == b.early_late && a.rf == b.rf &&
+                       a.cell_delay == b.cell_delay && a.net_delay == b.net_delay && a.cell_check == b.cell_check && a.clock == b.clock &&
+                       a.data == b.data && a.static_delay == b.static_delay && a.dynamic_delay == b.dynamic_delay && a.min_period == b.min_period &&
                        a.min_pulse_width == b.min_pulse_width && a.aocvm_guardband == b.aocvm_guardband && a.pocvm_guardband == b.pocvm_guardband &&
                        a.pocvm_coefficient_scale_factor == b.pocvm_coefficient_scale_factor &&
                        a.pocvm_subtract_sigma_factor_from_nominal == b.pocvm_subtract_sigma_factor_from_nominal;

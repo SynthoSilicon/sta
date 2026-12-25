@@ -29,9 +29,9 @@ namespace sta::search
     class ModeArcsBuilder
     {
     public:
-        ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, util::MessageLog *messages, bool preset_clear,
-                        ModeArcs &out)
-            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), messages_(messages), preset_clear_(preset_clear), out_(out)
+        ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves,
+                        util::MessageLog *messages, bool preset_clear, ModeArcs &out)
+            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), leaves_(leaves), messages_(messages), preset_clear_(preset_clear), out_(out)
         {
         }
 
@@ -56,6 +56,7 @@ namespace sta::search
         const sdc::CompiledSdc *sdc_;
         const graph::TimingGraph &graph_;
         const netlist::FlatNetlist &n_;
+        const netlist::LeafCells &leaves_;
         util::MessageLog *messages_;
         const bool preset_clear_;
         ModeArcs &out_;
@@ -127,7 +128,7 @@ namespace sta::search
         void find_ties()
         {
             for (Index i = 0; i < n_.instances().size(); ++i)
-                if (const liberty::CompiledCell *cell = n_.instances()[i].cell)
+                if (const liberty::CompiledCell *cell = n_.instances()[i].shape)
                     if (std::ranges::any_of(cell->pins, [](const liberty::CompiledPin &p) { return p.function && p.function->variables().empty(); }))
                         evaluate(i);
         }
@@ -137,7 +138,7 @@ namespace sta::search
         std::optional<bool> pin_value(Index instance, const std::string &name) const
         {
             const netlist::FlatInstance &inst = n_.instances()[instance];
-            const int lib_pin = inst.cell->pin(name);
+            const int lib_pin = inst.shape->pin(name);
             if (lib_pin >= 0)
                 for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
                     if (n_.pins()[p].lib_pin == lib_pin)
@@ -162,7 +163,7 @@ namespace sta::search
                 const VertexId v = graph_.vertex(p, true);
                 if (forced_[v] || out_.values_[v] >= 0 || floating_[v])
                     continue;
-                const liberty::CompiledPin &lp = inst.cell->pins[static_cast<std::size_t>(pin.lib_pin)];
+                const liberty::CompiledPin &lp = inst.shape->pins[static_cast<std::size_t>(pin.lib_pin)];
                 if (lp.three_state)
                 {
                     const auto off = value(*lp.three_state, i);
@@ -220,7 +221,7 @@ namespace sta::search
                 if (vertex.loads && !pin.is_port())
                 {
                     touched_[pin.instance] = 1;
-                    if (n_.instances()[pin.instance].cell)
+                    if (n_.instances()[pin.instance].shape)
                         evaluate(pin.instance);
                 }
             }
@@ -228,7 +229,7 @@ namespace sta::search
 
         const liberty::CompiledArc &arc(Index instance, int index) const
         {
-            return n_.instances()[instance].cell->arcs[static_cast<std::size_t>(index)];
+            return n_.instances()[instance].shape->arcs[static_cast<std::size_t>(index)];
         }
 
         bool when_false(const liberty::CompiledArc &a, Index instance)
@@ -254,7 +255,7 @@ namespace sta::search
                 return 0;
             if (!is_combinational(a.timing_type) || a.from_pin < 0 || a.to_pin < 0)
                 return pass_all;
-            const liberty::CompiledCell &cell = *n_.instances()[instance].cell;
+            const liberty::CompiledCell &cell = *n_.instances()[instance].shape;
             const liberty::CompiledPin &to = cell.pins[static_cast<std::size_t>(a.to_pin)];
             if (to.three_state)
                 if (const auto off = value(*to.three_state, instance); off && *off)
@@ -349,7 +350,7 @@ namespace sta::search
         void disable_arcs(Index instance, Fn disables)
         {
             const netlist::FlatInstance &inst = n_.instances()[instance];
-            if (!inst.cell)
+            if (!inst.shape)
                 return;
             for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
             {
@@ -381,6 +382,7 @@ namespace sta::search
                 if (!d)
                     continue;
                 lost(*c, "set_disable_timing", d->objects);
+                out_.by_library_cell_ |= !d->lib_cells.empty() || !d->lib_pins.empty();
                 for (Index pin : c->targets.pins)
                     each_vertex(pin, [&](VertexId v) { pins.insert(v); });
                 for (Index i : c->targets.instances)
@@ -407,7 +409,7 @@ namespace sta::search
                         out_.checks_[i] = 1;
             if (!lib.empty())
                 for (Index i = 0; i < n_.instances().size(); ++i)
-                    if (const liberty::CompiledCell *cell = n_.instances()[i].cell)
+                    if (const liberty::CompiledCell *cell = leaves_.leaves[i].cell)
                         if (const auto found = lib.find(cell->name); found != lib.end())
                             for (const Named &l : found->second)
                                 disable_arcs(i, [&](const liberty::CompiledArc &a) { return names(a, i, l); });
@@ -415,7 +417,7 @@ namespace sta::search
 
         bool names(const liberty::CompiledArc &a, Index instance, const Named &l) const
         {
-            const auto &pins = n_.instances()[instance].cell->pins;
+            const auto &pins = n_.instances()[instance].shape->pins;
             auto is = [&](int pin, const std::string &name) { return pin >= 0 && pins[static_cast<std::size_t>(pin)].name == name; };
             if (!l.pin.empty())
                 return is(a.from_pin, l.pin) || is(a.to_pin, l.pin);
@@ -424,10 +426,10 @@ namespace sta::search
     };
 
     std::shared_ptr<const ModeArcs> ModeArcs::build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
-                                                    util::MessageLog *messages, bool preset_clear)
+                                                    const netlist::LeafCells &leaves, util::MessageLog *messages, bool preset_clear)
     {
         auto out = std::make_shared<ModeArcs>();
-        ModeArcsBuilder(root, sdc, graph, messages, preset_clear, *out).run();
+        ModeArcsBuilder(root, sdc, graph, leaves, messages, preset_clear, *out).run();
         return out;
     }
 

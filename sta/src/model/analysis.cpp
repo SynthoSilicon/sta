@@ -121,13 +121,13 @@ namespace sta::model
                 choice(field<STA_FIELD(pba_mode)>("pba_mode", K::choice, "\"NONE\""), le::all_sta_pba_mode_values),
                 range(field<STA_FIELD(pba_max_paths_per_endpoint)>("pba_max_paths_per_endpoint", K::integer, "10000"), 1),
                 // Signal integrity (§5.10)
-                boolean(field<STA_FIELD(si_enabled)>("si_enabled", K::boolean, "False")),
-                range(field<STA_FIELD(si_max_iterations)>("si_max_iterations", K::integer, "2"), 1),
-                range(field<STA_FIELD(si_min_coupling_ratio)>("si_min_coupling_ratio", K::number, "0.03"), 0, 1),
-                range(field<STA_FIELD(si_max_aggressors)>("si_max_aggressors", K::integer, "10"), 1),
-                boolean(field<STA_FIELD(si_infinite_windows)>("si_infinite_windows", K::boolean, "False")),
-                boolean(field<STA_FIELD(si_noise_enabled)>("si_noise_enabled", K::boolean, "False")),
-                range(field<STA_FIELD(si_noise_threshold)>("si_noise_threshold", K::number, "0.3"), 0, 1, true),
+                boolean(field<STA_FIELD(crosstalk)>("crosstalk", K::boolean, "False")),
+                range(field<STA_FIELD(crosstalk_passes)>("crosstalk_passes", K::integer, "2"), 1),
+                range(field<STA_FIELD(crosstalk_min_share)>("crosstalk_min_share", K::number, "0.03"), 0, 1),
+                range(field<STA_FIELD(crosstalk_max_neighbours)>("crosstalk_max_neighbours", K::integer, "10"), 1),
+                boolean(field<STA_FIELD(crosstalk_any_time)>("crosstalk_any_time", K::boolean, "False")),
+                boolean(field<STA_FIELD(glitches)>("glitches", K::boolean, "False")),
+                range(field<STA_FIELD(glitch_min_height)>("glitch_min_height", K::number, "0.3"), 0, 1, true),
                 // Multi-voltage (§5.11.4)
                 choice(field<STA_FIELD(voltage_scaling)>("voltage_scaling", K::choice, "\"EXACT\""), le::all_sta_voltage_scaling_values),
                 // Incremental (§5.12)

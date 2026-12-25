@@ -30,7 +30,7 @@ namespace sta::incremental
 
     /// @brief Whether a change of this class is a change of a library.
     bool is_library_class(le::ChangeKlass klass);
-    /// @brief StaCorner, StaSupplyVoltage or StaScenario.
+    /// @brief StaCorner, StaSupplyVoltage, StaScenario or StaCrosstalkIgnore.
     bool is_scenario_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class is a change of a mode's
     /// constraints: StaMode and every constraint class (plan §5.4.4). Each
@@ -39,8 +39,7 @@ namespace sta::incremental
     /// @brief RcCorner or NetParasitics (the core parasitics classes, §5.6).
     bool is_parasitics_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class can change the linked netlist:
-    /// the logical netlist, Placements, or StaAnalysis (the top design and
-    /// link options).
+    /// the logical netlist or Placements. (Its options are compared instead.)
     bool is_netlist_class(le::ChangeKlass klass);
 
     /// @brief Collects database changes between updates. Thread-safe: the

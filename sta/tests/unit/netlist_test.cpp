@@ -3,6 +3,7 @@
 // mapping, the connectivity checks and the engine's lazy relink.
 
 #include "engine/engine.hpp"
+#include "graph/timing_graph.hpp"
 #include "liberty/store.hpp"
 #include "model/analysis.hpp"
 #include "netlist/flat_netlist.hpp"
@@ -13,6 +14,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <random>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -56,12 +59,15 @@ TEST(Netlist, HierFlattens)
     EXPECT_EQ(names, (std::vector<std::string>{"u_mid1/u_leaf/u_inv", "u_mid1/u_leaf/u_ff", "u_mid1/u_buf", "u_mid2/u_leaf/u_inv",
                                                "u_mid2/u_leaf/u_ff", "u_mid2/u_buf", "u_out"}));
     // Every leaf is bound, with one pin per Liberty signal pin.
-    for (const auto &instance : n.instances())
+    for (Index i = 0; i < n.instances().size(); ++i)
     {
-        ASSERT_NE(instance.cell, nullptr) << instance.name;
-        EXPECT_EQ(instance.library, 0);
+        const auto &instance = n.instances()[i];
+        ASSERT_NE(instance.shape, nullptr) << instance.name;
+        const auto &leaf = n.linked_cells()->leaves[i];
+        EXPECT_EQ(leaf.cell, instance.shape);
+        EXPECT_EQ(leaf.library, n.libraries().libraries()[0].get());
         std::size_t signal = 0;
-        for (const auto &pin : instance.cell->pins)
+        for (const auto &pin : instance.shape->pins)
             signal += pin.direction != le::LibertyPinDirection::INTERNAL;
         EXPECT_EQ(instance.pin_count, signal) << instance.name;
     }
@@ -86,7 +92,7 @@ TEST(Netlist, HierFlattens)
     pins.clear();
     for (Index p : n.nets()[clk].pins)
         pins.push_back(n.pin_name(p));
-    EXPECT_EQ(pins, (std::vector<std::string>{"u_mid1/u_leaf/u_ff/CK", "u_mid2/u_leaf/u_ff/CK", "clk"}));
+    EXPECT_EQ(pins, (std::vector<std::string>{"clk", "u_mid1/u_leaf/u_ff/CK", "u_mid2/u_leaf/u_ff/CK"}));
     // No connectivity problems in the fixture.
     for (const char *id : {"STA-LNK-003", "STA-LNK-004", "STA-LNK-005", "STA-LNK-006", "STA-LNK-007", "STA-LNK-008"})
         EXPECT_EQ(f.count(id), 0u) << id;
@@ -101,7 +107,7 @@ TEST(Netlist, NameLookups)
     const FlatNetlist &n = **linked;
     const Index ff2 = n.find_instance("u_mid2/u_leaf/u_ff");
     ASSERT_NE(ff2, none);
-    EXPECT_EQ(n.instances()[ff2].cell->name, "DFF_X1");
+    EXPECT_EQ(n.instances()[ff2].shape->name, "DFF_X1");
     EXPECT_EQ(n.find_instance("u_mid2/u_leaf"), none);
     EXPECT_NE(n.find_hier_instance("u_mid2/u_leaf"), none);
     EXPECT_EQ(n.find_instance("nope"), none);
@@ -281,11 +287,16 @@ TEST(Netlist, Placements)
     const FlatNetlist &n = **linked;
     EXPECT_EQ(n.stats().placed, 2u);
     const auto &inv = n.instances()[n.find_instance("u_mid2/u_leaf/u_inv")];
-    ASSERT_TRUE(inv.location);
-    EXPECT_EQ(inv.location->x, 100);
+    const auto x = [&](const char *name)
+    {
+        le::ext::ReadView view = f.session.read();
+        const le::PlacementData *placement = view.root().get_placement(n.instances()[n.find_instance(name)].placement);
+        return placement ? std::optional(placement->location->x) : std::nullopt;
+    };
+    EXPECT_EQ(x("u_mid2/u_leaf/u_inv"), 100);
     EXPECT_EQ(n.placement_instance(inv.placement), n.find_instance("u_mid2/u_leaf/u_inv"));
-    EXPECT_EQ(n.instances()[n.find_instance("u_out")].location->x, 200);
-    EXPECT_FALSE(n.instances()[n.find_instance("u_mid1/u_leaf/u_inv")].location);
+    EXPECT_EQ(x("u_out"), 200);
+    EXPECT_FALSE(x("u_mid1/u_leaf/u_inv"));
 }
 
 // The engine links lazily: once, then again only after a change, and its
@@ -318,6 +329,566 @@ TEST(Netlist, EngineRelinksAfterChanges)
     EXPECT_EQ((*relinked)->find_instance("u_out"), none);
 }
 
+// Two cells are alike when only their names and numbers differ.
+TEST(Netlist, AlikeCells)
+{
+    using sta::netlist::alike;
+    using Cell = liberty::CompiledCell;
+    using le::LibertyTableKind;
+    Fixture f("hier", {}, {sta::test::sized_library("big", "X4", 0.6, 30)});
+    const liberty::CompiledLibrary &small = *f.libraries->libraries()[0], &big = *f.libraries->libraries()[1];
+    for (const std::string name : {"INV", "NAND2", "MUX2", "TBUF", "DFF", "DFFR", "LATCH", "ICG", "TIEHI"})
+        EXPECT_TRUE(alike(*small.cell(name + "_X1"), *big.cell(name + "_X4"))) << name;
+    for (const auto &[a, b] : {std::pair{"INV_X1", "BUF_X1"}, {"NAND2_X1", "NOR2_X1"}, {"DFF_X1", "LATCH_X1"}, {"DFF_X1", "DFFR_X1"}, {"TIEHI_X1", "TIELO_X1"}})
+        EXPECT_FALSE(alike(*small.cell(a), *small.cell(b))) << a << " " << b;
+    // Each thing the graph, a mode's arcs or the clocks are worked out from.
+    const auto parse = [](const char *text) { return std::make_shared<const liberty::Function>(liberty::Function::parse(text).value()); };
+    const auto alike_after = [&](const std::function<void(Cell &)> &change)
+    {
+        Cell other = *big.cell("NAND2_X4");
+        change(other);
+        const bool out = alike(*big.cell("NAND2_X4"), other);
+        EXPECT_EQ(out, alike(other, *big.cell("NAND2_X4")));
+        return out;
+    };
+    EXPECT_TRUE(alike_after(
+        [](Cell &c)
+        {
+            c.area *= 2;
+            c.pins[0].rise_capacitance = 1;
+            c.pins[0].max_transition = 1;
+            c.arcs[0].ocv_arc_depth = 9;
+        }));
+    const std::pair<const char *, std::function<void(Cell &)>> changes[] = {
+        {"a pin's name", [](Cell &c) { c.pins[0].name = "other"; }},
+        {"the pins' order", [](Cell &c) { std::swap(c.pins[0], c.pins[1]); }},
+        {"a pin less", [](Cell &c) { c.pins.pop_back(); }},
+        {"a pin's direction", [](Cell &c) { c.pins[0].direction = le::LibertyPinDirection::INOUT; }},
+        {"a clock pin", [](Cell &c) { c.pins[0].is_clock = true; }},
+        {"no function", [](Cell &c) { c.pins.back().function = nullptr; }},
+        {"another function", [&](Cell &c) { c.pins.back().function = parse("!(A | B)"); }},
+        {"a function of other pins", [&](Cell &c) { c.pins.back().function = parse("!(A & C)"); }},
+        {"a three-state condition", [&](Cell &c) { c.pins.back().three_state = parse("A"); }},
+        {"the kind of register", [](Cell &c) { c.register_class = le::LibertyRegisterClass::LATCH; }},
+        {"a clock gate", [](Cell &c) { c.is_clock_gate = true; }},
+        {"a supply pin", [](Cell &c) { c.pg_pins[0].name = "VDDX"; }},
+        {"an arc less", [](Cell &c) { c.arcs.pop_back(); }},
+        {"an arc's start", [](Cell &c) { c.arcs[0].from_pin = 1 - c.arcs[0].from_pin; }},
+        {"an arc's end", [](Cell &c) { c.arcs[0].to_pin = 0; }},
+        {"an arc's type", [](Cell &c) { c.arcs[0].timing_type = le::LibertyTimingType::THREE_STATE_ENABLE; }},
+        {"an arc's sense", [](Cell &c) { c.arcs[0].timing_sense = le::LibertyTimingSense::NON_UNATE; }},
+        {"an arc's condition", [](Cell &c) { c.arcs[0].when = "B"; }},
+        {"an arc that only rises", [](Cell &c) { std::erase_if(c.arcs[0].tables, [](const auto &t) { return t.kind() == LibertyTableKind::CELL_FALL; }); }},
+        {"an arc that only falls", [](Cell &c) { std::erase_if(c.arcs[0].tables, [](const auto &t) { return t.kind() == LibertyTableKind::CELL_RISE; }); }},
+    };
+    for (const auto &[what, change] : changes)
+        EXPECT_FALSE(alike_after(change)) << what;
+}
+
+// An instance that gets another cell alike keeps the netlist, and so do a
+// placement that moves and an option the link doesn't read. Other changes link again.
+TEST(Netlist, EngineFollowsSwappedCells)
+{
+    Fixture f("hier", {}, {sta::test::sized_library("big", "X4", 0.6)});
+    le::PlacementId placed;
+    {
+        le::ext::WriteView view = f.session.write("place");
+        const auto layout = view.create_layout(le::LayoutData{.design = f.top}).value();
+        // (Undoing one that makes a cell's design as well would link again.)
+        ASSERT_TRUE(view.create_design({.library = view.root().get_design(f.top)->library, .name = "INV_X4"}));
+        placed = view.create_placement({.layout = layout,
+                                        .name = "u_out",
+                                        .reference_design = view.root().get_design_by_name(view.root().get_library_by_name("d_hier"), "INV_X1"),
+                                        .physical_only = false,
+                                        .placement_status = le::PlacementStatus::PLACED,
+                                        .location = le::Point{100, 0}})
+                     .value();
+    }
+    le::ext::ExtensionContext ctx(f.session.handle(), "sta");
+    auto engine = sta::engine(ctx);
+    std::shared_ptr<const FlatNetlist> netlist;
+    std::shared_ptr<const sta::netlist::LeafCells> cells;
+    // Whether the netlist was kept. Either way it is what a new link gives.
+    const auto kept = [&]
+    {
+        le::ext::ReadView view = f.session.read();
+        const auto now = engine->netlist(view);
+        const auto leaves = engine->leaf_cells(view);
+        sta::Engine fresh(ctx.other("liberty").value());
+        const auto linked = fresh.netlist(view);
+        const auto other = fresh.leaf_cells(view);
+        EXPECT_TRUE(now && leaves && linked && other);
+        const bool same = now->get() == netlist.get();
+        netlist = *now;
+        cells = *leaves;
+        EXPECT_EQ((*linked)->instances().size(), netlist->instances().size());
+        for (std::size_t i = 0; i < netlist->instances().size(); ++i)
+        {
+            const auto &a = cells->leaves[i], &b = (*other)->leaves[i];
+            EXPECT_TRUE(a.cell == b.cell && a.library == b.library && a.design == b.design) << netlist->instances()[i].name;
+            EXPECT_EQ(netlist->instances()[i].placement, (*linked)->instances()[i].placement);
+        }
+        return same;
+    };
+    const auto cell = [&](const std::string &name) { return cells->leaves[netlist->find_instance(name)].cell->name; };
+    EXPECT_FALSE(kept());
+    EXPECT_TRUE(kept());
+    const auto before = cells;
+    f.swap("u_out", "INV_X4");
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cell("u_out"), "INV_X4");
+    EXPECT_EQ(cell("u_mid1/u_leaf/u_inv"), "INV_X1");
+    EXPECT_EQ(before->leaves[netlist->find_instance("u_out")].cell->name, "INV_X1") << "what was given out stays";
+    ASSERT_TRUE(*f.session.write().undo());
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cell("u_out"), "INV_X1");
+    ASSERT_TRUE(*f.session.write().redo());
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cell("u_out"), "INV_X4");
+    // In a block used twice.
+    {
+        le::ext::WriteView view = f.session.write("leaf");
+        const le::Root &root = view.root();
+        const auto leaf = root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_hier"), "leaf"));
+        f.swap(view, "u_inv", "INV_X2", leaf);
+        f.swap(view, "u_ff", "DFF_X4", leaf);
+    }
+    EXPECT_TRUE(kept());
+    for (const std::string mid : {"u_mid1", "u_mid2"})
+    {
+        EXPECT_EQ(cell(mid + "/u_leaf/u_inv"), "INV_X2");
+        EXPECT_EQ(cell(mid + "/u_leaf/u_ff"), "DFF_X4");
+    }
+    // Something else about the instance.
+    {
+        le::ext::WriteView view = f.session.write("move");
+        ASSERT_TRUE(view.update_instance(view.root().get_instance_by_name(f.schematic, "u_out"), {.location = le::Point{5, 5}}));
+    }
+    const auto same_cells = cells;
+    EXPECT_TRUE(kept());
+    EXPECT_EQ(cells, same_cells);
+    // A placement: where it is, then which instance it is of.
+    const auto place = [&](const le::PlacementChanges &changes)
+    {
+        le::ext::WriteView view = f.session.write("placement");
+        ASSERT_TRUE(view.update_placement(placed, changes));
+    };
+    place({.location = le::Point{300, 0}});
+    EXPECT_TRUE(kept());
+    place({.name = "u_mid1/u_buf"});
+    EXPECT_FALSE(kept());
+    EXPECT_EQ(netlist->placement_instance(placed), netlist->find_instance("u_mid1/u_buf"));
+    place({.physical_only = true});
+    EXPECT_FALSE(kept());
+    place({.location = le::Point{400, 0}});
+    EXPECT_TRUE(kept());
+    const auto option = [&](const char *name, const char *value)
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, name, value));
+    };
+    option("crpr_enabled", "false");
+    EXPECT_TRUE(kept());
+    option("link_allow_black_boxes", "true");
+    EXPECT_FALSE(kept());
+    // Another function, and a cell no library has.
+    f.swap("u_out", "BUF_X1");
+    EXPECT_FALSE(kept());
+    f.swap("u_out", "TOP_SECRET");
+    EXPECT_FALSE(kept());
+    EXPECT_EQ(cells->leaves[netlist->find_instance("u_out")].cell, nullptr);
+    f.swap("u_out", "INV_X1");
+    EXPECT_FALSE(kept());
+}
+
+namespace
+{
+    // Everything two netlists say.
+    void same_netlist(const FlatNetlist &a, const FlatNetlist &b)
+    {
+        ASSERT_EQ(a.instances().size(), b.instances().size());
+        for (Index i = 0; i < a.instances().size(); ++i)
+        {
+            const auto &x = a.instances()[i], &y = b.instances()[i];
+            ASSERT_TRUE(x.name == y.name && x.instance == y.instance && x.hier_parent == y.hier_parent) << x.name << " " << y.name;
+            ASSERT_TRUE(x.first_pin == y.first_pin && x.pin_count == y.pin_count && x.placement == y.placement) << x.name;
+            ASSERT_TRUE(!x.shape == !y.shape && (!x.shape || sta::netlist::alike(*x.shape, *y.shape))) << x.name;
+            ASSERT_EQ(a.instances_of(x.instance), b.instances_of(x.instance));
+            ASSERT_EQ(a.instance(a.occurrence(i)), i);
+            ASSERT_EQ(a.find_instance(x.name), i);
+        }
+        ASSERT_EQ(a.pins().size(), b.pins().size());
+        for (Index p = 0; p < a.pins().size(); ++p)
+        {
+            const auto &x = a.pins()[p], &y = b.pins()[p];
+            ASSERT_TRUE(x.instance == y.instance && x.pin == y.pin && x.port == y.port && x.lib_pin == y.lib_pin && x.net == y.net && x.name == y.name &&
+                        x.direction == y.direction && x.three_state == y.three_state)
+                << a.pin_name(p) << " " << b.pin_name(p);
+            ASSERT_EQ(a.find_pin(a.pin_name(p)), p);
+            if (x.pin.valid())
+                ASSERT_EQ(a.pin(a.pin_occurrence(p)), p);
+        }
+        ASSERT_EQ(a.nets().size(), b.nets().size());
+        for (Index i = 0; i < a.nets().size(); ++i)
+        {
+            const auto &x = a.nets()[i], &y = b.nets()[i];
+            ASSERT_TRUE(x.name == y.name && x.aliases == y.aliases && x.hier == y.hier && x.net == y.net && x.segments == y.segments) << x.name << " " << y.name;
+            ASSERT_EQ(x.pins, y.pins) << x.name;
+            ASSERT_EQ(a.net(a.net_occurrence(i)), i);
+            ASSERT_EQ(a.find_net(x.name), i);
+        }
+        ASSERT_EQ(a.pg_connections().size(), b.pg_connections().size());
+        for (std::size_t i = 0; i < a.pg_connections().size(); ++i)
+        {
+            const auto &x = a.pg_connections()[i], &y = b.pg_connections()[i];
+            ASSERT_TRUE(x.instance == y.instance && x.pin == y.pin && x.pg_pin == y.pg_pin && x.net == y.net);
+        }
+        ASSERT_EQ(a.hier_pins().size(), b.hier_pins().size());
+        for (std::size_t i = 0; i < a.hier_pins().size(); ++i)
+            ASSERT_TRUE(a.hier_pins()[i].name == b.hier_pins()[i].name && a.hier_pins()[i].net == b.hier_pins()[i].net);
+        for (const char *glob : {"*", "u*", "b*", "u1/*", "*_z", "b1"})
+        {
+            const auto pattern = sta::util::Pattern::make(glob).value();
+            ASSERT_EQ(a.match_instances(pattern), b.match_instances(pattern)) << glob;
+            ASSERT_EQ(a.match_pins(pattern), b.match_pins(pattern)) << glob;
+            ASSERT_EQ(a.match_nets(pattern), b.match_nets(pattern)) << glob;
+        }
+        const auto s = a.stats(), t = b.stats();
+        ASSERT_TRUE(s.instances == t.instances && s.placed == t.placed && s.pins == t.pins && s.nets == t.nets && s.black_boxes == t.black_boxes);
+    }
+
+    const char *const edited_text = "module inner (input i, output o);\n  wire m;\n  INV_X1 u (.A(i), .Z(m));\n  INV_X1 v (.A(m), .Z(o));\nendmodule\n"
+                                    "module edited (input clk, input a, input b, output x);\n  wire n, p, q, r, s;\n  inner u1 (.i(a), .o(n));\n  inner u2 (.i(n), .o(p));\n"
+                                    "  NAND2_X1 g1 (.A(n), .B(p), .Z(q));\n  NAND2_X1 g2 (.A(q), .B(b), .Z(r));\n  DFF_X1 f1 (.D(r), .CK(clk), .Q(s));\n"
+                                    "  INV_X1 g3 (.A(s), .Z(x));\nendmodule\n";
+
+    // An engine kept over edits, beside a new link after each.
+    // Everything two graphs say, their levels too.
+    void same_graph(const sta::graph::TimingGraph &a, const sta::graph::TimingGraph &b)
+    {
+        const auto vertex = [](const auto &x, const auto &y) { return x.pin == y.pin && x.driver_side == y.driver_side && x.drives == y.drives && x.loads == y.loads; };
+        ASSERT_TRUE(std::ranges::equal(a.vertices(), b.vertices(), vertex));
+        const auto edge = [](const auto &x, const auto &y)
+        {
+            return x.from == y.from && x.to == y.to && x.kind == y.kind && x.arc == y.arc && x.latch_d_q == y.latch_d_q && x.loop_break == y.loop_break;
+        };
+        ASSERT_TRUE(std::ranges::equal(a.edges(), b.edges(), edge));
+        const auto check = [](const auto &x, const auto &y)
+        { return x.constrained == y.constrained && x.related == y.related && x.instance == y.instance && x.arc == y.arc; };
+        ASSERT_TRUE(std::ranges::equal(a.checks(), b.checks(), check));
+        for (sta::graph::VertexId v = 0; v < a.vertices().size(); ++v)
+        {
+            ASSERT_EQ(a.in_edges(v), b.in_edges(v));
+            ASSERT_EQ(a.out_edges(v), b.out_edges(v));
+            ASSERT_TRUE(std::ranges::equal(a.checks_at(v), b.checks_at(v)));
+            ASSERT_EQ(a.level(v), b.level(v));
+        }
+        for (Index p = 0; p < a.netlist().pins().size(); ++p)
+            for (const bool driver : {false, true})
+                ASSERT_EQ(a.vertex(p, driver), b.vertex(p, driver));
+        ASSERT_EQ(a.level_count(), b.level_count());
+        for (std::uint32_t l = 0; l < a.level_count(); ++l)
+            ASSERT_TRUE(std::ranges::equal(a.level_vertices(l), b.level_vertices(l)));
+        ASSERT_EQ(a.loop_breaks().size(), b.loop_breaks().size());
+    }
+
+    // That what `changes` calls the same in both graphs is.
+    void only_differ(const sta::graph::TimingGraph &a, const sta::graph::TimingGraph &b, const sta::graph::GraphChanges &changes)
+    {
+        using sta::graph::EdgeId;
+        using sta::graph::VertexId;
+        const auto kept = [](std::uint32_t kept, std::size_t x, std::size_t y) { return std::min<std::size_t>({kept, x, y}); };
+        const auto in = [](const auto &list, std::uint32_t i) { return std::ranges::find(list, i) != list.end(); };
+        const std::size_t vertices = kept(changes.vertices, a.vertices().size(), b.vertices().size());
+        const std::size_t edges = kept(changes.edges, a.edges().size(), b.edges().size());
+        const FlatNetlist &m = a.netlist(), &n = b.netlist();
+        for (VertexId v = 0; v < vertices; ++v)
+        {
+            ASSERT_EQ(m.pin_name(a.vertices()[v].pin), n.pin_name(b.vertices()[v].pin));
+            ASSERT_EQ(a.in_edges(v), b.in_edges(v));
+            if (!in(changes.drivers, v))
+            {
+                ASSERT_EQ(a.out_edges(v), b.out_edges(v));
+                ASSERT_TRUE(std::ranges::all_of(a.out_edges(v), [&](EdgeId e) { return e < edges; }));
+            }
+        }
+        for (EdgeId e = 0; e < edges; ++e)
+        {
+            ASSERT_LT(a.edges()[e].to, vertices);
+            ASSERT_EQ(a.edges()[e].to, b.edges()[e].to);
+            if (!in(changes.other_edges, e))
+            {
+                ASSERT_EQ(a.edges()[e].from, b.edges()[e].from);
+                ASSERT_LT(a.edges()[e].from, vertices);
+            }
+        }
+        for (Index net = 0; net < kept(changes.nets, m.nets().size(), n.nets().size()); ++net)
+        {
+            ASSERT_EQ(m.nets()[net].net, n.nets()[net].net);
+            if (in(changes.other_nets, net))
+                continue;
+            ASSERT_EQ(m.nets()[net].pins, n.nets()[net].pins);
+            for (const Index p : m.nets()[net].pins)
+                ASSERT_TRUE(p < changes.pins && m.pins()[p].pin == n.pins()[p].pin);
+        }
+        for (std::size_t c = 0; c < kept(changes.checks, a.checks().size(), b.checks().size()); ++c)
+            ASSERT_TRUE(a.checks()[c].constrained == b.checks()[c].constrained && a.checks()[c].instance == b.checks()[c].instance && a.checks()[c].arc == b.checks()[c].arc);
+    }
+
+    struct Followed : Fixture
+    {
+        le::ext::ExtensionContext ctx{session.handle(), "sta"};
+        std::shared_ptr<sta::Engine> engine = sta::engine(ctx);
+        std::shared_ptr<const FlatNetlist> last;
+        // And its graph, the changes since an earlier one, and the leaves' cells bound
+        // in every library and in the last one only.
+        std::shared_ptr<const sta::graph::TimingGraph> graph, earlier;
+        sta::graph::GraphChanges since;
+        int followed_graphs = 0;
+        std::vector<sta::graph::CornerBinding> bound;
+
+        void check_graph(le::ext::ReadView &view, sta::Engine &fresh, const std::shared_ptr<const sta::netlist::LeafCells> &cells)
+        {
+            const auto now = engine->graph(view), built = fresh.graph(view);
+            ASSERT_TRUE(now && built);
+            same_graph(**now, **built);
+            std::vector<const liberty::CompiledLibrary *> all;
+            const auto libs = engine->libraries(view.root());
+            for (const auto &library : libs->libraries())
+                all.push_back(library.get());
+            const std::vector<std::vector<const liberty::CompiledLibrary *>> corners{all, {all.back()}};
+            auto bindings = sta::graph::bind_corners(**now, cells, corners);
+            const auto changes = graph ? sta::graph::difference(*graph, **now) : std::nullopt;
+            if (changes)
+            {
+                ++followed_graphs;
+                only_differ(*graph, **now, *changes);
+                since.add(*changes);
+                only_differ(*earlier, **now, since);
+                if (random_() % 4 == 0)
+                {
+                    earlier = *now;
+                    since = {};
+                }
+                for (std::size_t c = 0; c < corners.size(); ++c)
+                {
+                    const auto again = sta::graph::rebind(bound[c], **now, cells, corners[c], nullptr, *changes);
+                    ASSERT_TRUE(again.cells == bindings[c].cells && again.libraries == bindings[c].libraries && again.leaves == cells);
+                    ASSERT_TRUE(*again.edge_arcs == *bindings[c].edge_arcs && *again.check_arcs == *bindings[c].check_arcs);
+                    const auto swapped = sta::graph::rebound_leaves(bound[c], again, *changes);
+                    for (Index i = 0; swapped && i < std::min<std::size_t>({changes->instances, again.cells.size(), bound[c].cells.size()}); ++i)
+                        ASSERT_EQ(std::ranges::find(*swapped, i) != swapped->end(), again.cells[i] != bound[c].cells[i]);
+                }
+            }
+            else
+            {
+                earlier = *now;
+                since = {};
+            }
+            graph = *now;
+            bound = std::move(bindings);
+        }
+        std::mt19937 random_{1};
+
+        explicit Followed(const std::string &name = "edited", const std::string &text = edited_text)
+            : Fixture(name, text, {sta::test::sized_library("big", "X4", 0.6)})
+        {
+            {
+                le::ext::WriteView view = session.write("setup");
+                // (Undoing a swap that makes its cell's design as well would link again.)
+                EXPECT_TRUE(view.create_design({.library = view.root().get_design(top)->library, .name = "BUF_X4"}));
+                EXPECT_TRUE(view.create_net({.schematic = schematic, .name = "VDD"}));
+                connect(view, "g3", "VDD", "VDD");
+            }
+            check();
+        }
+        // Whether the netlist followed the last edit.
+        bool check()
+        {
+            le::ext::ReadView view = session.read();
+            sta::Engine fresh(ctx.other("liberty").value());
+            const auto now = engine->netlist(view), linked = fresh.netlist(view);
+            EXPECT_EQ(now.has_value(), linked.has_value());
+            if (!now || !linked)
+            {
+                last = nullptr;
+                return false;
+            }
+            const auto cells = engine->leaf_cells(view), others = fresh.leaf_cells(view);
+            same_netlist(**now, **linked);
+            EXPECT_EQ((*cells)->leaves.size(), (*others)->leaves.size());
+            for (std::size_t i = 0; i < (*cells)->leaves.size(); ++i)
+                EXPECT_TRUE((*cells)->leaves[i].cell == (*others)->leaves[i].cell && (*cells)->leaves[i].design == (*others)->leaves[i].design);
+            const bool followed = last && last->same_link(**now);
+            last = *now;
+            check_graph(view, fresh, *cells);
+            return followed;
+        }
+        bool edit(const std::function<void(le::ext::WriteView &)> &change)
+        {
+            {
+                le::ext::WriteView view = session.write("edit");
+                change(view);
+            }
+            return check();
+        }
+        bool undo()
+        {
+            EXPECT_TRUE(session.write().undo());
+            return check();
+        }
+        bool redo()
+        {
+            EXPECT_TRUE(session.write().redo());
+            return check();
+        }
+    };
+}
+
+// The netlist follows pins that connect elsewhere and what is added to the top,
+// and is what a new link gives.
+TEST(Netlist, FollowsEdits)
+{
+    Followed f;
+    const auto old = f.last;
+    const auto inner = [&](le::ext::WriteView &view)
+    {
+        const le::Root &root = view.root();
+        return root.get_design_schematic(root.get_design_by_name(root.get_design(f.top)->library, "inner"));
+    };
+    // Reconnected: a load, a driver, to nothing, and in a block used twice.
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "g1", "A", "p"); }));
+    EXPECT_FALSE(f.engine->messages().count("STA-LNK-004"));
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "g1", "B", ""); }));
+    EXPECT_EQ(f.engine->messages().count("STA-LNK-004")->count, 1u);
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "g1", "B", "n"); }));
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "g1", "Z", "r"); }));
+    EXPECT_EQ(f.engine->messages().count("STA-LNK-005")->count, 1u);
+    EXPECT_EQ(f.engine->messages().count("STA-LNK-006")->count, 1u);
+    EXPECT_TRUE(f.undo());
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "v", "A", "i", inner(view)); }));
+    EXPECT_TRUE(f.undo());
+    // What was given out stays.
+    EXPECT_EQ(old->nets()[old->pins()[old->find_pin("g1/A")].net].name, "n");
+    // Buffers, one on the other, then taken out and put back.
+    EXPECT_TRUE(f.edit([&](auto &view) { f.buffer(view, "b1", "q", {{"g2", "A"}}); }));
+    EXPECT_TRUE(f.edit([&](auto &view) { f.buffer(view, "b0", "b1_z", {{"g2", "A"}}, "BUF_X1"); }));
+    EXPECT_NE(f.last->find_instance("b0"), none);
+    EXPECT_TRUE(f.edit([&](auto &view) { f.swap(view, "b1", "BUF_X4"); }));
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "b1", "A", "b0_z"); }));
+    for (int i = 0; i < 4; ++i)
+        EXPECT_TRUE(f.undo()) << i;
+    EXPECT_EQ(f.last->find_instance("b1"), none);
+    for (int i = 0; i < 4; ++i)
+        EXPECT_TRUE(f.redo()) << i;
+    // Two undone and others added before anyone looks.
+    ASSERT_TRUE(*f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
+    ASSERT_TRUE(*f.session.write().undo());
+    EXPECT_TRUE(f.edit([&](auto &view) { f.buffer(view, "b2", "r", {{"f1", "D"}}); }));
+    // Its supply is connected too, and its pin made later.
+    EXPECT_TRUE(f.edit([&](auto &view) { f.add(view, "b3", "INV_X1", {{"A", "q"}, {"VDD", "VDD"}}); }));
+    EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "b3", "Z", "p"); }));
+    EXPECT_TRUE(f.edit([&](auto &view) { ASSERT_TRUE(view.create_net({.schematic = f.schematic, .name = "alone"})); }));
+    EXPECT_TRUE(f.undo());
+}
+
+// Each edit it doesn't follow links again.
+TEST(Netlist, LinksAgainAfterOtherEdits)
+{
+    using View = le::ext::WriteView;
+    Followed f;
+    const auto instance = [&](const View &view, const char *name) { return view.root().get_instance_by_name(f.schematic, name); };
+    const auto net = [&](const View &view, const char *name) { return view.root().get_net_by_name(f.schematic, name); };
+    const auto pin = [&](const View &view, const char *of, const char *name) { return view.root().get_pin_by_name(instance(view, of), name); };
+    const std::pair<const char *, std::function<void(View &)>> edits[] = {
+        {"an earlier instance deleted", [&](View &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g2"))); }},
+        {"a block's pin", [&](View &v) { ASSERT_TRUE(v.update_pin(pin(v, "u2", "i"), {.net = net(v, "b")})); }},
+        {"a block deleted", [&](View &v) { ASSERT_TRUE(v.delete_instance(instance(v, "u2"))); }},
+        {"a block added", [&](View &v) { f.add(v, "u3", "inner", {{"i", "q"}}); }},
+        {"an instance in a block",
+         [&](View &v)
+         {
+             const le::Root &root = v.root();
+             const auto library = root.get_design(f.top)->library;
+             const auto inner = root.get_design_schematic(root.get_design_by_name(library, "inner"));
+             ASSERT_TRUE(v.create_instance({.schematic = inner, .name = "w", .reference_design = root.get_design_by_name(library, "INV_X1")}));
+         }},
+        {"an earlier net's name", [&](View &v) { ASSERT_TRUE(v.update_net(net(v, "q"), {.name = "q2"})); }},
+        {"an instance's name", [&](View &v) { ASSERT_TRUE(v.update_instance(instance(v, "g2"), {.name = "g9"})); }},
+        {"a net joined to another", [&](View &v) { ASSERT_TRUE(v.update_net(net(v, "q"), {.joined_to = net(v, "r")})); }},
+        {"a supply", [&](View &v) { ASSERT_TRUE(v.update_pin(pin(v, "g3", "VDD"), {.net = net(v, "b")})); }},
+        {"a port", [&](View &v) { ASSERT_TRUE(v.create_port({.schematic = f.schematic, .name = "y", .direction = le::SignalDirection::OUTPUT, .net = net(v, "q")})); }},
+        {"another function", [&](View &v) { f.swap(v, "g1", "NOR2_X1"); }},
+    };
+    for (const auto &[what, edit] : edits)
+    {
+        SCOPED_TRACE(what);
+        EXPECT_FALSE(f.edit(edit));
+        EXPECT_FALSE(f.undo());
+        // And it follows again from there.
+        EXPECT_TRUE(f.edit([&](auto &view) { f.connect(view, "g1", "A", "b"); }));
+        EXPECT_TRUE(f.undo());
+        if (HasFailure())
+            return;
+    }
+}
+
+// Random edits, undone and redone, several at once.
+TEST(Netlist, FollowsRandomEdits)
+{
+    const char *const more = std::getenv("STA_SEEDS");
+    int followed = 0, graphs = 0, all = 0;
+    for (int seed = 0, seeds = more ? std::atoi(more) : 10; seed < seeds; ++seed)
+    {
+        SCOPED_TRACE(seed);
+        std::mt19937 random(static_cast<unsigned>(seed));
+        const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
+        Followed f;
+        int made = 0;
+        for (int step = 0; step < 40; ++step)
+        {
+            for (std::size_t i = 0, n = 1 + pick(3); i < n; ++i)
+            {
+                const std::size_t kind = pick(12);
+                if (kind >= 8)
+                {
+                    if (kind == 11 || !*f.session.write().undo())
+                        (void)f.session.write().redo();
+                    // But not the design's own making.
+                    else if (!f.session.read().root().get_net_by_name(f.schematic, "VDD").valid())
+                        ASSERT_TRUE(*f.session.write().redo());
+                    continue;
+                }
+                le::ext::WriteView view = f.session.write("random");
+                const le::Root &root = view.root();
+                const auto &instances = root.get_schematic_instances(f.schematic);
+                const auto &nets = root.get_schematic_nets(f.schematic);
+                const std::string net = root.get_net(nets[pick(nets.size())])->name;
+                const le::InstanceId at = instances[pick(instances.size())];
+                const std::string name = root.get_instance(at)->name;
+                const auto &pins = root.get_instance_pins(at);
+                const std::string pin = pins.empty() ? "" : root.get_pin(pins[pick(pins.size())])->name;
+                if (kind < 4 && !pin.empty() && (name[0] != 'u' || pick(8) == 0))
+                    f.connect(view, name, pin, pick(8) ? net : "");
+                else if (kind < 6 && !pin.empty() && name[0] != 'u')
+                    f.buffer(view, std::format("b{}", ++made), net, {{name, pin}});
+                else if (kind < 7 && name[0] != 'u')
+                    ASSERT_TRUE(view.delete_instance(pick(4) ? instances.back() : at));
+                else if (name[0] == 'b')
+                    f.swap(view, name, pick(2) ? "BUF_X4" : "BUF_X1");
+            }
+            followed += f.check();
+            ++all;
+            if (HasFatalFailure() || HasFailure())
+                return;
+        }
+        graphs += f.followed_graphs;
+    }
+    EXPECT_GT(followed, all / 2);
+    EXPECT_GT(graphs, all / 4);
+}
+
 // A net an assign joins to another is one flat net with it, found by either
 // name and named by its port; the engine relinks when the join changes.
 TEST(Netlist, AssignedNetsAreOneNet)
@@ -336,7 +907,7 @@ TEST(Netlist, AssignedNetsAreOneNet)
     std::vector<std::string> pins;
     for (Index p : n.nets()[net].pins)
         pins.push_back(n.pin_name(p));
-    EXPECT_EQ(pins, (std::vector<std::string>{"u1/u/Z", "x", "y"}));
+    EXPECT_EQ(pins, (std::vector<std::string>{"x", "y", "u1/u/Z"}));
 
     le::ext::ExtensionContext ctx(f.session.handle(), "sta");
     auto engine = sta::engine(ctx);

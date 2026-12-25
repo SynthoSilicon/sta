@@ -236,7 +236,7 @@ sta/
     parasitics/         reading NetParasitics, moments/reduction
     delaycalc/          NLDM, Ceff, wire delay, CCS, port drive, annotations
     search/             tags, clocks, arrivals, required, checks, exceptions, latches,
-                        CRPR, path enumeration, DRV, check_timing
+                        CRPR, path enumeration, electrical limits, audit
     variation/          derates, AOCV, POCV/LVF, moments, PBA
     si/                 coupling, timing windows, victim solver, delta delay, glitch
     incremental/        change tracker, invalidation
@@ -317,7 +317,7 @@ class Engine {                       // internally synchronized
 | 11 | Publish: bump `timing_version` and update `StaMessage` counts; for `sta_update_timing` only, write the new `StaSnapshot` and its results (§5.8.10), then apply `result_retention` | WriteView (session-managed, no undo) |
 
 Noise (glitch) analysis runs on demand (`sta_report_noise`) or when
-`si_noise_enabled` is set.
+`glitches` is set.
 
 ### 3.5 Database object model
 
@@ -407,7 +407,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `StaAnalysis` | root (one object, `sta`, made by the first `sta_set_option`) | one field per `sta_set_option` key (§5.15), including the path-selection defaults of `sta_update_timing` and `result_retention`; `top` (Design) |
 | `StaCorner` | root | `name`; `library_names`, `early_library_names`, `late_library_names` (names of LibertyLibrary objects, which aren't saved); `process`, `voltage`, `temperature`; `rc_corner`, or `rc_corner_early` and `rc_corner_late` (names of core RcCorner objects, which aren't saved, LE-9); child list `supply_voltages`: `StaSupplyVoltage` (`supply`, `voltage`) |
 | `StaMode` | root | `name`; `power_state`; `sdc_files`; user units (from `set_units`); child lists: every constraint class below |
-| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `si`, `noise`, `active` (bools); child lists: annotation classes |
+| `StaScenario` | root | `name`; `mode`; `corner`; `setup`, `hold`, `drv`, `crosstalk`, `noise`, `active` (bools); child lists: annotation classes |
 
 **Libraries (imported, STA-011…017)**
 
@@ -447,7 +447,7 @@ with child lists of `StaPowerDomain`, `StaSupplyPort`, `StaSupplyNet`, `StaSuppl
 but doesn't use, kept with its text so nothing is lost silently).
 
 **Annotations (inputs, children of StaScenario, STA-053, STA-120)**:
-`StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaSiExclusion`.
+`StaAnnotatedDelay`, `StaAnnotatedTransition`, `StaAnnotatedCheck`, `StaCrosstalkIgnore`.
 
 **SPICE setup (simple inputs, STA-080)**: `StaSpiceSetup` (root; simulator, cell
 netlists, command, options, step, time limit, criteria) with child lists `models`
@@ -725,6 +725,9 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
 | 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
+| 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
+| 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
+| 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 
 ### 4.9 Tcl conventions
 
@@ -1124,7 +1127,7 @@ occurrence is the one `NetParasitics` uses.
   1. D's name matches a Liberty cell → leaf, even if D has a stub Schematic;
   2. else D has a Schematic with ≥ 1 Instance → hierarchical, descend;
   3. else → black box (`STA-LNK-003` warning). Its pins get no arcs and are reported by
-     `check_timing`.
+     `sta_audit`.
   A placeholder instance (`rtl_text`, no `reference_design`) is an error unless
   `-allow_black_boxes` is given.
 - **Flattening.**
@@ -1149,8 +1152,8 @@ occurrence is the one `NetParasitics` uses.
 - **Mapping back.** Flat instance → (path of `le::InstanceId`s); `le::InstanceId` →
   flat instances (a uniquified netlist gives one; otherwise several). A Placement maps to
   its flat instance through `Placement.name` (a hierarchical path) in the name index,
-  falling back to `Placement.instance` at the top level. Placement locations are kept
-  per flat instance for AOCV distance.
+  falling back to `Placement.instance` at the top level. Where it is, for AOCV
+  distance, is read from the Placement, so that a move doesn't link again.
 - **Occurrence references.** Objects store netlist references as LE-4 occurrence
   references (the instance path of `le::InstanceId`s plus the object id). The flat
   netlist converts between them and flat ids in O(path depth) through a hash of
@@ -1167,8 +1170,20 @@ How STA-020 builds it:
 - `sta_link -top` and `-allow_black_boxes` are user inputs, saved with the design:
   StaAnalysis's `top` and the option `link_allow_black_boxes`. The engine relinks
   lazily (`Engine::netlist(view)`) when a netlist class, Placement, library or
-  StaAnalysis changed, or the default top (the current Layout's or Schematic's
-  design) changed. Relinking is full; patching the netlist in place is §5.12's.
+  link option changed, or the default top (the current Layout's or Schematic's
+  design) changed. Relinking is full, but for changes at the top (next).
+- Pins connected elsewhere, and cells, nets and Pins added at or deleted from the end of
+  the top Schematic, are followed: `FlatNetlist::follow()` gives a netlist equal to a new
+  link that shares what didn't change with the last one. It gives none for anything else
+  (another block's inside, a port, a name taken twice, a deletion in the middle), which
+  links again.
+- Numbers are in one order: the top's ports, then leaves as the walk meets them; blocks'
+  nets first and the top's own last. So what is added at the end of the top gets the last
+  numbers and nothing else gets another one.
+- An instance that gets another cell `alike()` (the same pins, functions and arcs,
+  other numbers) doesn't link again: the netlist keeps the cell it was linked with
+  as the leaf's `shape`, and `netlist::LeafCells` beside it has each leaf's cell now
+  (`FlatNetlist::follow()`, `Engine::leaf_cells()`).
 - Black boxes are leaves with no cell: their pins come from the database Pins,
   with the Pin's direction or the design's Port's.
 - A hierarchical instance's Pins are `HierPin`s: each is on a flat net and has a
@@ -1204,7 +1219,7 @@ How STA-020 builds it:
   overflow exceeds 5 % of edges.
 How STA-021 builds it:
 - `graph::TimingGraph` (`src/graph/`), built from a linked netlist; the engine
-  rebuilds it when the netlist is relinked (patching it is §5.12's).
+  patches it for a netlist that follows the last one, and else builds it again (§5.12.2).
 - A bidirectional pin's two vertices are its load side (net edges in, arcs out)
   and its driver side (arcs in, net edges out); an inout top port the same.
 - Every Liberty timing group with a related pin is one edge (`TBUF`'s
@@ -1223,7 +1238,7 @@ How STA-022 builds it:
 - `TimingGraph::levelize(disabled, messages)`. Loops are broken in passes: each
   pass finds the strongly connected components left and breaks one edge in each,
   until none is left (two loops through one vertex take two passes). The breaks
-  are `loop_breaks()` and STA-GRF-005, for `check_timing -include loops` (STA-062).
+  are `loop_breaks()` and STA-GRF-005, for `sta_audit` (`loop`).
 - The user's disabled edges come in as a per-edge mask, so a `set_disable_timing`
   that breaks a loop is respected; until STA-033 the tests pass the mask
   themselves. Relevelizing (after a change of disables) clears the old breaks.
@@ -1233,7 +1248,7 @@ How STA-022 builds it:
   lists are bucketed per level for parallel propagation.
 - **Loops.** Iterative Tarjan SCC on the combinational graph. Each SCC is broken by
   disabling a deterministic edge (the lowest-id edge entering the lowest-id vertex of the
-  cycle), recorded and reported by `check_timing -include loops`. A user's
+  cycle), recorded and reported by `sta_audit`. A user's
   `set_disable_timing` that already breaks the loop takes precedence.
 
 ### 5.4 SDC (STA-030…036)
@@ -1356,6 +1371,13 @@ How STA-033 builds the I/O and environment group (`src/sdc/io.cpp`,
 - `set_input_delay`/`set_output_delay` without `-add_delay` replace the objects'
   delays relative to every clock; with it, only those relative to the same clock
   edge (`-clock`, `-clock_fall`, `-level_sensitive`).
+- I/O delays and `set_ideal_network`, which would add up where they overlap,
+  are replaced object by object (`STA_PUT_EACH`): an older one
+  loses the objects the new one names and keeps the others, in constraints of at most 128
+  objects, so that undo doesn't keep a copy of a long list for every command. For the other classes
+  overlapping lists stay as they were given, and the later one wins on each object.
+- What is kept of a replaced constraint loses objects that are gone (STA-SDC-060): the
+  database makes no object that refers to one.
 - `set_load -pin_load` and `-wire_load` are separate settings (neither flag: the
   port's total external load).
 - `set_driving_cell` checks the cell and pins against the loaded libraries when it
@@ -1366,7 +1388,7 @@ How STA-033 builds the I/O and environment group (`src/sdc/io.cpp`,
 - `set_case_analysis` on objects that already have a case replaces it;
   `set_logic_*` are cases marked `logic`.
 - `set_timing_derate` with the same options and objects replaces the earlier derate;
-  `-increment` derates are a separate setting (§5.9.1 adds them to the base).
+  an `-increment` replaces nothing: each adds to the base (§5.9.1).
 
 #### 5.4.4 Per-mode constraint model
 
@@ -1491,7 +1513,7 @@ How STA-036 builds it:
   too) and the clock table. `Engine::compiled_sdc(view, mode)` patches it from the
   constraint changes the listener saw since (re-compiling only the objects named, a
   point's exception, or everything for a change to the mode) and compiles again when
-  the netlist is relinked. STA-060 onwards read it.
+  the netlist is another. STA-060 onwards read it.
 - **Invalidation** (`src/incremental/invalidation.{hpp,cpp}`): `invalidation(klass)`
   gives every STA class's scope (clock network, port fanout, edge enables, exception
   cones, checks, delays, rebind, everything, none); a test walks every STA ChangeKlass.
@@ -1511,7 +1533,7 @@ sets the whole active list at once.
   early and late; OCV files (§5.9).
 - **Mode**: name; SDC files (constraint objects and one interpreter); UPF power state
   (§5.11.3).
-- **Scenario**: mode × corner, with its analyses (`-setup`, `-hold`, `-drv`, `-si`,
+- **Scenario**: mode × corner, with its analyses (`-setup`, `-hold`, `-drv`, `-crosstalk`,
   `-noise`) and an active flag.
 - With no scenario defined, `default` mode, corner and scenario are created on first
   use, so a single-corner flow needs none of these commands.
@@ -1550,7 +1572,7 @@ How STA-040 builds it:
   corner's early and late RC corners, and which are defaults, ambiguous or missing.
 - Defaults are the schema's (`default=`, applied by the generated `create_` and data
   structs since layout_engine #463): process 1, temperature 25 C, every analysis on
-  but `si`/`noise`, active. A corner's `voltage` is optional, unset meaning the
+  but `crosstalk`/`noise`, active. A corner's `voltage` is optional, unset meaning the
   libraries' own (`update_sta_corner -voltage {}` unsets it); the `rc_corner` fields
   likewise. `create_sta_mode` makes a mode with SDC's default units.
 - StaMode and StaScenario have `has_current_access` (layout_engine #464):
@@ -1597,7 +1619,7 @@ consumers (IR drop, EM, a GUI view of RC) can read them too.
   read wins. The listener's NetParasitics changes are applied per object (a bulk batch
   or an RcCorner change reads everything again); a net is dirty only when its network
   really changed (same object, same arrays by identity, same couplings, same scales),
-  and `take_dirty()` hands the dirty nets to the incremental update (§5.12). A NetRc
+  and `changed_since()` gives each scenario's delays the nets it has not seen (§5.12). A NetRc
   taken earlier stays valid.
 - **Moments.** For an RC tree, path-resistance recursions from the driver: downstream
   capacitance, then `μ1(k) = Σᵢ R(k,i)·Cᵢ` (Elmore), `μ2(k) = Σᵢ R(k,i)·Cᵢ·μ1(i)` and
@@ -1726,7 +1748,7 @@ net, so wire delays to every load come from one reduction.
 - **Parallel.** Level by level: each vertex's incoming edges and its slew are one task,
   so the result is the same for any thread count. Latch D→Q edges are timed after every
   slew is known and add nothing to Q's slew. A scenario's result is kept until the
-  database changes (`Engine::delay_calc`); incremental updates are STA-090's.
+  database changes (`Engine::delay_calc`), then updated (§5.12.2).
 - **Three-state.** `three_state_enable` arcs use the cell_rise/fall tables.
   `three_state_disable` arcs are timed (the `timing_disable_tristate_arcs` option turns
   them off).
@@ -1821,8 +1843,8 @@ clocks (`set_propagated_clock`) use computed delays.
 
 #### 5.7.7 DRV quantities
 
-Each vertex's slew, each net's total capacitance and each driver's fanout are cached for
-DRV checks (§5.8.9).
+Each vertex's slew, each driver's load and each net's fanout, for the limits (§5.8.9), come from
+the delay calculation when they are asked for: nothing more is saved.
 
 #### 5.7.8 Annotations (STA-053)
 
@@ -1880,6 +1902,11 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   data. It comes first because delay calculation takes the ideal networks' slews from it
   (`delaycalc::Inputs::clock_slews`). `search::ClockArrivals` then adds a scenario's
   delays. `Engine::clock_network(view, mode)` and `clock_arrivals(view, scenario)` cache them.
+  After an edit to the connections `ClockNetwork::build()` takes the last network's points
+  when no clock gets to what the edit changed (`followed()`): the constraint objects are the
+  same and name the same pins, the arcs pass the same, no point has other edges out or
+  another level. Only the ways to generated clocks are traced again, since they go through
+  registers.
 - Arrivals are kept relative to the clock's own edge, per (early/late, clock edge,
   transition), so a multiplied or multi-pulse waveform needs no more storage. No predecessors
   are kept here (§5.8.8 has them).
@@ -2093,7 +2120,7 @@ How STA-064 builds it:
   the two rfs is used when they differ.
   - SI deltas on the clock network are excluded from the credit when launch and capture
     edges differ (cycle-to-cycle effects need not repeat), and included for same-edge
-    (hold) checks.
+    (hold) checks. That is the net delays' deltas; what the changed slews do to the cells behind them stays in.
   - Statistical credit with POCV: §5.9.3.
 - **GBA endpoint slack with CRPR, exactly** (credit ≥ 0, so it only helps):
   1. Compute GBA slacks without CRPR.
@@ -2121,18 +2148,17 @@ reconvergence pessimism"):
   different credits.
 - SDC says nothing about any of this: the rules in `COMMANDS.md` are STA's choices.
 
-#### 5.8.9 DRV and `check_timing` (STA-068)
+#### 5.8.9 Electrical limits and the audit (STA-068)
 
-- **DRV:** max transition (the smallest of Liberty pin `max_transition`,
-  `default_max_transition`, and SDC `set_max_transition` on design, port, or clock with
-  `-clock_path`/`-data_path`), max/min capacitance, max fanout (by `fanout_load`).
-  Reported with limit, actual and slack.
-- **check_timing:** `no_clock` (register clock pins with no clock), `unconstrained_endpoints`,
-  `no_input_delay`, `no_output_delay`, `loops`, `generated_clocks` (unexpandable,
-  master not reaching the source), `multiple_clock` (several clocks at a register
-  without exclusivity), `latch_fanout`, `ideal_clocks`, `partial_input_delay`,
-  `unexpanded_clocks`, `black_boxes`, `unannotated_nets`, `mv` (§5.11.5),
-  `signal_level` (driver/receiver voltage mismatch).
+- **Limits** (`search/limits.hpp`, `sta_limits`): max transition, max and min capacitance and max
+  fanout, each against the tightest of the library pin's limit (or, for outputs, the library's default),
+  the driving cell's, and those SDC sets on the design, clocks, cells, pins and ports. On one object the
+  last command wins for the cases it names. SDC doesn't say which limit wins: these are STA's choices.
+- **Audit** (`search/audit.hpp`, `sta_audit`): what is missing from the constraints or stands in the way of timing.
+  `search::audit_kinds` lists the kinds. It still works, for the kinds that don't need slacks or delays,
+  when a scenario can't be timed.
+- Both work everything out when asked and save nothing.
+- To come: multi-voltage kinds (§5.11.5) and drivers and receivers at different signal levels.
 
 #### 5.8.10 Path enumeration (STA-067)
 
@@ -2307,20 +2333,24 @@ derates"):
 #### 5.10.1 Coupling and aggressor selection (STA-120)
 
 - From the store, per victim net: coupling caps grouped by aggressor net, total `Cc_a`.
-- Aggressor filter: `Cc_a / C_total(victim) ≥ si_min_coupling_ratio` (default 0.03), at
-  most `si_max_aggressors` per victim (default 10, largest first). The others stay
+- Aggressor filter: `Cc_a / C_total(victim) ≥ crosstalk_min_share` (default 0.03), at
+  most `crosstalk_max_neighbours` per victim (default 10, largest first). The others stay
   grounded.
-- Exclusions: aggressors in a different, `-logically_exclusive` or
-  `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
-  `StaSiExclusion` objects (`create_sta_si_exclusion -scenario s -victims nets
-  -aggressors nets`).
-- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival +
-  slew]` from the previous iteration, mapped onto the common base period of the clocks.
-  Nets of asynchronous clock groups get infinite windows. `si_infinite_windows` is an
+- Exclusions: aggressors in a different `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
+  `StaCrosstalkIgnore` objects (`create_sta_crosstalk_ignore -scenario s -nets nets
+  -neighbours nets`). Clocks in `-logically_exclusive` groups are both there and do disturb
+  each other; only paths between them aren't real.
+- **Unknown neighbours** (a coupling with no net, as RC estimates before routing make): one
+  aggressor for all of them, at any time, with the victim's own slew.
+- **Timing windows:** per net, scenario and rf, `[earliest arrival, latest arrival]`
+  of the driver from the previous iteration, for the start of its ramp, repeated every common step of the two
+  clocks' periods (`si/windows.hpp`). Nets of asynchronous clock groups get infinite windows. `crosstalk_any_time` is an
   option.
 - **Iteration:** pass 0 without deltas (coupling grounded) → windows → pass 1 computes
   deltas → re-time what changed → pass 2 recomputes windows and deltas. Stop at
-  `si_max_iterations` (default 2) or when the largest delta change is < 1 ps.
+  `crosstalk_passes` (default 2) or when the largest delta change is < 1 ps. Every update starts from
+  pass 0, so that a result depends on the design alone; each pass keeps its own timing
+  (`Engine::timing_`), so that an update works out only what changed in it, at the cost of memory for each.
 
 #### 5.10.2 Victim network solver (STA-121)
 
@@ -2356,15 +2386,16 @@ derates"):
   each aggressor's noise pulse `n_a(t)` (§5.10.2, victim driver switching through
   `R_d`). Late analysis uses opposite-direction aggressors; early uses same-direction.
 - The composite is `w(t) = v(t) ∓ Σ n_a(t − δ_a)`. Choose the alignments δ_a, within each
-  aggressor's window relative to the victim's window, that maximize (late) or minimize
-  (early) the last threshold crossing of w. Use a grid search over the joint peak time
-  (all aggressors aligned to their worst offsets, limited by windows), then a golden-section
-  refinement.
+  aggressor's window relative to the victim's, that maximize (late) or minimize (early) the threshold crossing
+  of w. At a given crossing time each aggressor's best alignment doesn't depend on the others', so
+  they are chosen one by one there (`si/delta.hpp`). Noise counts only while the victim's own transition is
+  between 5 % and 95 %; what comes later is a glitch (§5.10.4).
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
-  `sta_paths` shows them; `sta_report_si_bottleneck` ranks nets by delta;
-  `sta_report_delay_calculation -si` shows the aggressors, alignment and pulses.
+  `sta_paths` shows them; `sta_crosstalk_nets` ranks nets by delta;
+  `sta_report_delay_calculation` shows the aggressors, their alignment and noise.
+- With crosstalk on, `coupling_cap_factor` counts as 1: it stands in for what is worked out.
 
 #### 5.10.4 Glitch analysis (STA-123)
 
@@ -2376,7 +2407,7 @@ derates"):
   With infinite windows, the sum of all. Logically exclusive aggressors are never summed.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
-  receiver's rail, `si_noise_threshold` (default 0.3·V; RES-11).
+  receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints_only` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
@@ -2488,7 +2519,7 @@ connectivity snapshot (LE-13).
 
 #### 5.11.5 MV checks and report (STA-133)
 
-`check_timing -include mv` and `sta_report_mv ?-verbose?` report:
+The audit's multi-voltage kinds and `sta_report_mv ?-verbose?` report:
 
 - domains, supplies, voltages per scenario, and power states;
 - missing level shifters: the voltage difference across a net exceeds
@@ -2567,12 +2598,12 @@ shows each model's `source` and `made_by`, so its origin is visible.
 
 | Source | Detected by | Effect |
 |---|---|---|
-| Instance create/delete | listener (Instance) | add/remove flat instance, pins, arcs; nets touched dirty |
-| Instance reference change (resize) | listener UPDATE + compare cached `reference_design` | rebind arcs; driver delays and fanin net loads dirty |
+| Instance create/delete | listener (Instance) | at the end of the top: add/remove flat instance, pins, arcs; nets touched dirty; else a full re-link |
+| Instance reference change (resize) | listener UPDATE + compare the leaf's cell | a cell alike: that leaf bound again, its delays, checks and its nets' loads dirty; else a full re-link |
 | Instance rename | UPDATE, same reference | names only (index update) |
-| Pin create/delete/net change | listener (Pin) + compare cached net | reconnect: nets on both sides dirty, edges added/removed |
-| Net/Port create/delete/update | listener | connectivity rebuild for those nets |
-| Placement move | listener (Placement) | location cache (RC is the extractor's or the RC estimation extension's job; STA sees their `NetParasitics` changes) |
+| Pin create/delete/net change | listener (Pin) + compare cached net | in the top: nets on both sides dirty, the load's edges come from other drivers; else a full re-link |
+| Net/Port create/delete/update | listener | a net at the end of the top: followed; else a full re-link |
+| Placement move | listener (Placement) | none, unless it places another leaf (RC is the extractor's or the RC estimation extension's job; STA sees their `NetParasitics` changes) |
 | Hierarchical Schematic edit | listener (parent chain) | every occurrence of that Schematic |
 | `everything` (read_db, read_verilog, …) | listener | full re-link at the next update |
 | `NetParasitics` create/update/delete | listener | that net in that RC corner: π model, delays of its driver and loads |
@@ -2598,30 +2629,54 @@ test checks every input class has one):
 
 #### 5.12.2 Algorithm (STA-091)
 
-- **Graph patch:** add/remove vertices and edges (CSR overflow and tombstones, §5.3).
-  Adding u → v with `level(v) ≤ level(u)` raises `level(v)` and pushes the increase
-  forward (bounded BFS). Deletions leave levels as valid upper bounds. A new loop
-  triggers SCC re-detection on the affected component only.
-- **Dirty seeds:** `delay_dirty` edges, `arrival_dirty` vertices (sources of change),
-  `required_dirty` vertices.
-- **Forward:** a bucket queue by level. At each vertex, recompute its fanin delays (if
-  dirty) and its arrivals and slews. If they are bitwise unchanged (values and tags),
-  stop: exact comparison is what keeps incremental results identical to a full run
-  (§5.12.3). Otherwise mark the fanout edges' delays dirty
-  (their input slew changed) and enqueue fanout vertices. Each level's batch runs in
+- **Graph patch:** `TimingGraph::follow()` gives the graph of a netlist that follows
+  the last one, equal to a new one, levels included. Edges are numbered by the pin they
+  lead to, so a reconnected load keeps its edge's number and only where that comes from
+  changes. Levels are worked out again from the vertices whose edges changed. The graph
+  is built anew when a load gets another number of drivers, and when there is a loop.
+- **Values over a patch:** `graph::difference()` gives how many vertices, edges, nets and
+  instances two graphs of one link share, and which edges and nets differ among those.
+  Values of the shared part are kept, the rest is worked out, and so is what the edges
+  that differ lead to and what drives their nets. With none (`nullopt`), all is worked
+  out. Clocks are worked out in full when a cell with a clock is added or deleted.
+- **Resize:** another cell alike changes neither the netlist nor the graph, only the
+  leaf's cell (`LeafCells`) and its corner bindings (`graph::rebind()`). Delays and
+  slacks compare the bindings they last used with the new ones (`rebound_leaves()`), and
+  start from the leaves that differ. A mode's arcs and derates count on the leaves'
+  cells only where a setting names a library cell, and are then worked out again and
+  compared.
+- **Each step updates its last result.** `DelayCalc`, `ClockArrivals`, `Arrivals` and
+  `Slacks` each have an `update()` beside `run()`. It takes the last result and what
+  changed in the steps before it, gives the next result, and says what changed in it.
+  It is equal to `run()` bit for bit.
+- **Dirty seeds come from comparing.** A step reads its constraints again and compares
+  them with what its last result read; that costs O(constraints), not O(design), and
+  needs no rule per command, so a new way to change an input can't be missed. Changed
+  RC networks come from the parasitic cache's list of dirty nets.
+- **Forward:** a queue by level. A vertex worked out again is compared bitwise with
+  what it was; only a difference goes on to its fanout. Exact comparison is what keeps
+  incremental results identical to a full run (§5.12.3). Each level's batch runs in
   parallel.
-- **Backward:** required times from changed endpoints (check value, clock arrival or
-  constraint changed) and from the fanin cones of edges whose delay changed, in reverse
+- **Backward:** required times from changed checks, arrivals and delays, in reverse
   level order, with the same early termination.
-- **Summaries:** WNS is kept per path group in a min-heap of endpoint slacks, updated
-  for the endpoints that changed. TNS is recomputed every update by the deterministic
-  reduction of §4.3 (O(endpoints), cheap), never as a running sum, whose rounding would
-  differ from a full run.
+- **In full:** a step runs in full when what it compares isn't local: a graph that
+  doesn't follow the last one; another option or derate; other clocks; other exceptions or
+  input delays, or a way to match exceptions that no path had; a change that gets to a latch that
+  passes data on, whose loops are solved together; another check or clock pair. So does
+  one that would work out more than `inc_full_threshold` (default 30 %) of the vertices.
+- **CRPR:** an endpoint's slack without pessimism is kept beside the one with it, and
+  forgotten wherever a change leads to. Which endpoints are gone back from is decided
+  anew each time, so the outcome is a full run's.
+- **Results stay immutable.** A result nobody else holds is moved into the next one and
+  changed there; one that someone holds is copied first, so a reader never sees it
+  change. The engine lets go of the later steps' hold on the earlier ones before it
+  updates them.
+- **Summaries:** WNS and TNS are worked out from the endpoints when asked for
+  (O(endpoints), cheap), never as a running sum, whose rounding would differ from a
+  full run.
 - **Lazy:** nothing propagates until a query or `sta_update_timing`. A query that needs
   only a local value (a pin's arrival) still runs the whole pending update, because
   correctness comes first.
-- A full rebuild happens on `everything`, a re-link, or more than `inc_full_threshold`
-  (default 30 %) of vertices dirty.
 
 #### 5.12.3 Proof by test (STA-092)
 
@@ -2631,6 +2686,15 @@ analysis, exception, clock latency). Constraint edits are made in three ways at 
 the SDC command, the generated `update_sta_*`/`delete_sta_*s`, and `undo`/`redo` of an
 earlier edit. After each, the incremental results (every vertex's arrivals, slews,
 required and slack, in every scenario) must equal a from-scratch run bit for bit. A benchmark measures single-edit latency on the large designs (§4.8).
+
+How STA-092 builds it:
+- `IncrementalEdits.SameAsAFullRun` (`tests/unit/incremental_test.cpp`): two seeds of 200
+  edits on each of three generated designs, one with registers, one with latches too and one with
+  a block used twice, without and with crosstalk. Each read is of one of two scenarios. A new engine
+  gives what to compare with. `STA_SEEDS=60` for a longer search.
+- The designs are generated, so that a seed also varies the logic; `edit()` names every kind
+  of edit.
+- `Incremental.FollowsEachDependency` and those after it change one input at a time.
 
 ### 5.13 Reports (STA-070…072)
 
@@ -2683,18 +2747,17 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 
 #### 5.13.3 Other reports (STA-071)
 
-`sta_report_constraint ?-all_violators? ?-max_delay -min_delay -max_transition
--max_capacitance -max_fanout -min_pulse_width -min_period -clock_gating_setup
--clock_gating_hold -recovery -removal -noise? ?-verbose?`, `sta_report_qor` (per scenario
+A summary of all failing checks by kind (setup, hold, pulse width, period, clock gating, recovery,
+removal, noise; its name and options to be chosen), `sta_report_qor` (per scenario
 and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
-`sta_check_timing ?-verbose? ?-include? ?-exclude?`, `sta_report_clock ?-skew?
+`sta_limits` and `sta_audit` (§5.8.9, done), `sta_report_clock ?-skew?
 ?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
-`sta_report_delay_calculation -from -to ?-si?`, `sta_report_net net`,
+`sta_report_delay_calculation -from -to`, `sta_report_net net`,
 `sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,
 `sta_report_disable_timing`, `sta_report_annotated_parasitics ?-list_not_annotated?`,
 `sta_report_analysis_coverage` (checked vs unchecked, untested reasons),
 `sta_report_units`, `sta_report_scenarios`, `sta_report_crpr -from -to`,
-`sta_report_aocv`, `sta_report_noise`, `sta_report_si_bottleneck`, `sta_report_mv`,
+`sta_report_aocv`, `sta_report_noise`, `sta_crosstalk_nets`, `sta_report_mv`,
 `liberty_report`, `sta_report_messages`.
 
 #### 5.13.4 LE integration (STA-072)
@@ -2811,7 +2874,7 @@ generated commands make simple inputs and read everything.
 
 | Commands | Used for |
 |---|---|
-| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_si_exclusion`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
+| `create_sta_corner`, `create_sta_mode`, `create_sta_scenario`, `create_sta_supply_voltage`, `create_sta_annotated_delay`, `create_sta_annotated_transition`, `create_sta_annotated_check`, `create_sta_crosstalk_ignore`, `create_sta_spice_setup` (and its `create_sta_spice_*` children) | Making simple inputs, validated by STA's create checks (LE-6) |
 | `current_sta_scenario`, `current_sta_mode` (LE-8) | The scenario computed properties read; the mode that short tokens (`sta_clock:CLK`) resolve in |
 | `get_sta_<type>s` for every class (`get_sta_timing_paths`, `get_sta_summaries`, `get_sta_violations`, `get_liberty_cells`, `get_sta_clocks`, …), `get_properties`, `report_properties` | Reading anything, including the results of the last `sta_update_timing` |
 | `update_sta_<type>` (input classes, editable fields only) | Editing an input; `update_sta_snapshot -keep` |
@@ -2819,7 +2882,7 @@ generated commands make simple inputs and read everything.
 | `delete_net_parasitics` (LE-9) | Removing RC |
 
 `sta_set_option` keys and defaults (fields of `StaAnalysis`, so also readable as
-`get_properties sta_analysis:sta .si_enabled`; documented in `docs/COMMANDS.md`):
+`get_properties sta_analysis:sta .crosstalk`; documented in `docs/COMMANDS.md`):
 
 - Linking: `link_allow_black_boxes false` (`sta_link -allow_black_boxes`, STA-020).
 - Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
@@ -2832,9 +2895,9 @@ generated commands make simple inputs and read everything.
 - Variation: `aocv_enabled false`, `aocv_default_distance 0`, `pocv_enabled false`,
   `pocv_sigma 3.0`, `pocv_slew_variation false`, `lvf_moments false`, `pba_mode none`,
   `pba_max_paths_per_endpoint 10000`.
-- SI: `si_enabled false`, `si_max_iterations 2`, `si_min_coupling_ratio 0.03`,
-  `si_max_aggressors 10`, `si_infinite_windows false`, `si_noise_enabled false`,
-  `si_noise_threshold 0.3`.
+- SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
+  `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
+  `glitch_min_height 0.3`.
 - Multi-voltage: `voltage_scaling exact` (`interpolate` needs voltage models, §5.11.6;
   margins and limits have no defaults).
 - Incremental: `inc_full_threshold 0.3`.
@@ -2951,7 +3014,7 @@ delay-calc error is separated from upstream slew error.
 
 - **Delta delay:** the victim stage with its full coupled RC; each aggressor net's RC
   and its driver cell (or a Thevenin PWL source through `R_d`) switching at STA's chosen
-  alignment (from `report_delay_calculation -si`). Measure the victim delay, then run
+  alignment (from `sta_report_delay_calculation`). Measure the victim delay, then run
   again with aggressors quiet: delta = difference.
 - **Glitch:** the victim's driver input tied (victim held), aggressors switching at their
   worst alignment; measure the peak and the half-height width at each receiver.
@@ -2959,7 +3022,7 @@ delay-calc error is separated from upstream slew error.
 #### 5.16.7 Runner and report (STA-084)
 
 - `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
-  ?-si?` writes decks for path objects (typically
+  ?-crosstalk?` writes decks for path objects (typically
   `[get_sta_timing_paths -filter {.slack < 0}]` after `sta_update_timing`),
   `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
   startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
@@ -3752,7 +3815,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Acceptance: on small designs, the k-worst list equals brute-force enumeration; filters;
   distinct routes; deterministic order.
 
-**STA-068 · DRV checks and `check_timing`** · M6 · area:search · depends STA-062
+**STA-068 · Electrical limits and the audit of the constraints** · M6 · area:search · depends STA-062
 - Scope: §5.8.9.
 - Acceptance: each check category triggered by a fixture; limit precedence.
 
@@ -3785,7 +3848,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   `-delay_calculation` in `sta_update_timing`'s snapshot; `StaMessage` objects (§4.5);
   §5.13.4.
 - Acceptance: Tcl tests; `get_sta_violations` after `sta_update_timing` matches
-  `sta_report_constraint -all_violators`; a point's `.delay_calculation` matches
+  the text reports of failing checks; a point's `.delay_calculation` matches
   `sta_report_delay_calculation`; report tables appear in LE's `get_report_tables` and
   are not written by `write_db`.
 
@@ -3912,8 +3975,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 #### M12 Signal integrity
 
 **STA-120 · SI infrastructure: aggressors, windows, iterations** · M12 · area:si · depends STA-091, STA-042
-- Scope: §5.10.1, including `StaSiExclusion` objects (generated
-  `create_sta_si_exclusion`).
+- Scope: §5.10.1, including `StaCrosstalkIgnore` objects (generated
+  `create_sta_crosstalk_ignore`).
 - Acceptance: filtering by ratio, count and exclusivity; windows across clocks;
   iterations stop as specified.
 
@@ -3923,8 +3986,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   networks with loops match a dense solution; R_h from CCSN vs NLDM.
 
 **STA-122 · Crosstalk delta delay and delta slew** · M12 · area:si · depends STA-121
-- Scope: §5.10.3; the Delta column; `sta_report_si_bottleneck`;
-  `report_delay_calculation -si`.
+- Scope: §5.10.3; the Delta column; `sta_crosstalk_nets`;
+  the neighbours in `sta_report_delay_calculation`.
 - Acceptance: deltas positive for opposite-direction aggressors (late) and negative for
   same-direction (early); alignment honours windows; dynamic derates applied.
 
