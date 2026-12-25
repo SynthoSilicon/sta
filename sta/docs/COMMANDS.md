@@ -1016,7 +1016,13 @@ steady-state resistance, else its transition tables. The neighbours are chosen a
 (`crosstalk_min_share`, `crosstalk_max_neighbours`, `sta_crosstalk_ignore` objects), and each swings by its own supply, with
 its fastest transition. Their noise is added up as far as they may switch at the same time: their
 switching windows count (unless `crosstalk_any_time` is on), and clocks that are never both there are not added
-up. A neighbour that isn't known, as before routing, may switch at any time.
+up.
+
+**Only real couplings count**: capacitances between two nets of the design, as an extractor
+writes them. What an estimate gives before routing, to neighbours nobody knows, counts for delays
+(`crosstalk`) but not here, where it is capacitance to ground. The report says how many of the design's
+nets have real ones (`Nets with coupling capacitances: 1234 of 5000`). When no net has, the command warns
+(`STA-SI-003`), prints no report and writes no file.
 
 **The limit** is from, in this order (`Limit from`):
 
@@ -1030,7 +1036,7 @@ up. A neighbour that isn't known, as before routing, may switch at any time.
 | `Slack` | `Limit` minus `Height`: negative fails. |
 | `Height` | Volts from the level the net is held at. |
 | `Width` | How long it is above half its height. |
-| `Neighbours` | How many were counted; `Strongest neighbour` adds the most, `(unknown)` for an estimate's. |
+| `Neighbours` | How many were counted; `Strongest neighbour` adds the most. |
 
 | Option | |
 |---|---|

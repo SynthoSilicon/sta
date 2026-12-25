@@ -35,21 +35,30 @@ sta_sdc_eval {
     set_output_delay 1 -clock c [get_ports out]
 }
 
-# n1 has most of its capacitance to neighbours that aren't known, as before routing.
+# Before routing: n1's couplings are to neighbours nobody knows. A warning, and no report or file.
+set file [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_glitches_[pid].rpt"]
 create_rc_corner -name typ
-create_net_parasitics -rc_corner rc_corner:typ -net net:n1 -source mock -node_count 2 \
-    -node_pins {pin:u1/Z pin:u2/A} -node_pin_index {0 1} -res_a {0} -res_b {1} -res_ohms {0.4} \
-    -cap_node {0 1} -cap_farads {0.003 0.003} -cc_node {1} -cc_other {{}} -cc_other_node {0} -cc_farads {0.006}
+proc rc {net from to coupling other} {
+    return [create_net_parasitics -rc_corner rc_corner:typ -net $net -source mock -node_count 2 \
+        -node_pins [list $from $to] -node_pin_index {0 1} -res_a {0} -res_b {1} -res_ohms {0.4} \
+        -cap_node {0 1} -cap_farads {0.003 0.003} -cc_node {1} -cc_other [list $other] -cc_other_node {0} -cc_farads [list $coupling]]
+}
+rc net:n1 pin:u1/Z pin:u2/A 0.006 {}
+if {[report sta_glitches -file $file] ne "" || [file exists $file]} { error "a report without couplings" }
+undo
 
-expect_match "summary" [report sta_glitches] {Summary: receivers with a glitch.*\n *0 +1 +[0-9.]+ +low_up *\n}
+# n1 has most of its capacitance to n2.
+set n2 [rc net:n2 pin:u2/Z pin:u3/A 0.0001 {}]
+rc net:n1 pin:u1/Z pin:u2/A 0.006 $n2
+expect_match "how many nets" [report sta_glitches] {Nets with coupling capacitances: 2 of [0-9]+\n}
+expect_match "summary" [report sta_glitches] {Summary: receivers with a glitch.*\n *0 +2 +[0-9.]+ +low_up *\n}
 sta_set_option glitch_min_height 0.001
-expect_match "fails" [report sta_glitches] {Glitches: 1 receiver fails.*-[0-9.]+ +[0-9.]+ +0.001 .*glitch_min_height +1 +n1 +u2/A +\(unknown\)}
+expect_match "fails" [report sta_glitches] {Glitches: 2 receivers fail.*-[0-9.]+ +[0-9.]+ +0.001 .*glitch_min_height +1 +n1 +u2/A +n2}
 expect_match "neighbours" [report sta_glitches -neighbours -types {low_up high_down}] {u2/A: held through [0-9]+ ohm, from its transition times}
 undo
-expect_match "undone" [report sta_glitches] {\n *0 +1 +[0-9.]+ +low_up *\n}
+expect_match "undone" [report sta_glitches] {\n *0 +2 +[0-9.]+ +low_up *\n}
 expect_match "passing" [report sta_glitches -with_passing] {Glitches: 0 receivers fail.*u2/A}
 
-set file [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_glitches_[pid].rpt"]
 sta_glitches -with_passing -digits 6 -file $file
 sta_glitches -count 0 -file $file -append
 set in [open $file]

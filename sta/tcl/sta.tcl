@@ -504,7 +504,10 @@ proc sta::_text_report {command cmd arguments} {
     set status [$cmd $rest [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]]
     sta::_print_messages
     sta::_check $command $status
-    sta::_put_report $command [sta_last_result_cmd] $file $append
+    # Nothing to report: a warning said why.
+    if {[sta_last_result_cmd] ne ""} {
+        sta::_put_report $command [sta_last_result_cmd] $file $append
+    }
 }
 
 proc sta_paths {args} {
@@ -577,7 +580,7 @@ proc sta_glitches {args} {
 }
 register_command_help sta_glitches \
     "sta_glitches \[-help\] \[-types list\] \[-endpoints\] \[-scenarios list\] \[-count n\] \[-with_passing\] \[-neighbours\] \[-digits n\] \[-file value\] \[-append\]" \
-    "Works out the glitches that neighbouring nets make on nets that don't switch, after bringing timing up to date, and prints the receivers that get a higher one than they bear, worst first. A receiver is listed once, with its worst type and scenario. Docs: COMMANDS.md." \
+    "Works out the glitches that neighbouring nets make on nets that don't switch, after bringing timing up to date, and prints the receivers that get a higher one than they bear, worst first. A receiver is listed once, with its worst type and scenario. Only coupling capacitances between nets of the design count, not an estimate's to unknown neighbours; without any it prints a warning and no report. Docs: COMMANDS.md." \
     {
         {-types {type str required 0 description {Only these glitches: any of low_up, high_down, high_up and low_down (the level the net has, and where the glitch goes from it)}}}
         {-endpoints {type flag required 0 description {Only receivers that are data, asynchronous or clock pins of registers}}}
