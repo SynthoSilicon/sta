@@ -30,7 +30,7 @@ namespace sta::incremental
 
     /// @brief Whether a change of this class is a change of a library.
     bool is_library_class(le::ChangeKlass klass);
-    /// @brief StaCorner, StaSupplyVoltage or StaScenario.
+    /// @brief StaCorner, StaSupplyVoltage, StaScenario or StaCrosstalkIgnore.
     bool is_scenario_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class is a change of a mode's
     /// constraints: StaMode and every constraint class (plan §5.4.4). Each

@@ -25,17 +25,18 @@ namespace sta::search
             cell,
             net,
             check,
+            crosstalk, // the nets' deltas
         };
 
         // The settings that count for an object: each case's closest base, and
         // the sum of its increments.
         struct Layer
         {
-            double base[3][2][2][2], increment[3][2][2][2]; // [Kind][early/late][transition][PathUse]
+            double base[4][2][2][2], increment[4][2][2][2]; // [Kind][early/late][transition][PathUse]
             Layer()
             {
-                std::ranges::fill(std::span(&base[0][0][0][0], 24), unset);
-                std::ranges::fill(std::span(&increment[0][0][0][0], 24), 0.0);
+                std::ranges::fill(std::span(&base[0][0][0][0], 32), unset);
+                std::ranges::fill(std::span(&increment[0][0][0][0], 32), 0.0);
             }
             double total(Kind k, int mm, int rf, int use) const
             {
@@ -49,13 +50,12 @@ namespace sta::search
         // Puts a derate over what `layer` has, for early or late analysis only.
         void apply(const le::StaDerateData &d, int mm, Layer &layer)
         {
-            // Crosstalk deltas alone, which no delay has yet.
-            if (d.dynamic_delay && !d.static_delay)
-                return;
             if (d.early_late != le::StaEarlyLate::BOTH && (d.early_late == le::StaEarlyLate::LATE) != (mm == late))
                 return;
-            const bool wanted[3] = {d.cell_delay || !any_kind(d), d.net_delay || !any_kind(d), d.cell_check};
-            for (int k : {cell, net, check})
+            // Neither -static nor -dynamic: both.
+            const bool still = d.static_delay || !d.dynamic_delay, moving = d.dynamic_delay || !d.static_delay, nets = d.net_delay || !any_kind(d);
+            const bool wanted[4] = {still && (d.cell_delay || !any_kind(d)), still && nets, still && d.cell_check, moving && nets};
+            for (int k : {cell, net, check, crosstalk})
                 for (int rf : {rise, fall})
                     for (int use : {0, 1})
                     {
@@ -70,15 +70,29 @@ namespace sta::search
         }
     }
 
-    double Derates::arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const
+    const Derates::Factors &Derates::factors(graph::EdgeId e) const
     {
         const graph::Edge &edge = graph_->edges()[e];
         const netlist::FlatPin &pin = graph_->netlist().pins()[graph_->vertices()[edge.to].pin];
         const std::uint32_t set = edge.kind == graph::EdgeKind::cell ? cells_[pin.instance] : nets_[pin.net];
-        return sets_[set].arc[mm][rf][static_cast<int>(use)];
+        return sets_[set];
     }
 
-    double Derates::derated(double delay, graph::EdgeId e, int mm, int rf, PathUse use) const { return delay * arc_factor(e, mm, rf, use); }
+    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        const Factors &f = factors(e);
+        const double still = f.arc[mm][rf][static_cast<int>(use)], moving = f.crosstalk[mm][rf][static_cast<int>(use)];
+        if (still != moving && graph_->edges()[e].kind == graph::EdgeKind::net)
+            if (const delaycalc::CrosstalkDelta *noise = delays.crosstalk(e))
+                return (delay - noise->delay[mm][rf]) * still + noise->delay[mm][rf] * moving;
+        return delay * still;
+    }
+
+    double Derates::crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        const delaycalc::CrosstalkDelta *noise = graph_->edges()[e].kind == graph::EdgeKind::net ? delays.crosstalk(e) : nullptr;
+        return !noise ? 0.0 : noise->delay[mm][rf] * (plain_ ? 1.0 : factors(e).crosstalk[mm][rf][static_cast<int>(use)]);
+    }
 
     class DerateBuilder
     {
@@ -277,7 +291,11 @@ namespace sta::search
                 for (int rf : {rise, fall})
                 {
                     for (int use : {0, 1})
+                    {
                         positive &= (out.arc[mm][rf][use] = layer.total(kind, mm, rf, use)) > 0;
+                        out.crosstalk[mm][rf][use] = kind == net ? layer.total(crosstalk, mm, rf, use) : 1.0;
+                        positive &= out.crosstalk[mm][rf][use] > 0;
+                    }
                     out.check[mm][rf] = kind == cell ? layer.total(check, mm, rf, 0) : 1.0;
                     positive &= out.check[mm][rf] > 0;
                 }

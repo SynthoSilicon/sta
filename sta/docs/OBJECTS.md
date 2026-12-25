@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario` |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore` |
 | Results | no: recomputed by `sta_update_timing` | no | (none yet) |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -84,11 +84,27 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `name` | string | Its name (`sta_scenario:NAME`) |
 | `mode`, `corner` | StaMode, StaCorner | What it times, and where; both must exist (`STA-SCN-001`) |
 | `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
-| `si`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
+| `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis; off by default |
 | `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
+| `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
 
 `current_sta_scenario` is the scenario computed properties read (STA-090);
 `get_sta_scenarios` lists every one whichever is current.
+
+### StaCrosstalkIgnore
+
+Nets that don't disturb each other in one scenario's crosstalk, whatever their timing says:
+`create_sta_crosstalk_ignore -scenario s -nets nets -neighbours nets`. It holds one way
+round: make another for the other way. The coupling stays, as capacitance to ground.
+
+| Field | Type | |
+|---|---|---|
+| `scenario` | StaScenario | Its scenario; deleting that deletes it |
+| `nets` | Net list | The nets not disturbed |
+| `neighbours` | Net list | The nets that don't disturb them |
+
+Both lists need a net (`STA-SCN-012`). A net that is gone, or isn't in the linked design, is
+left out with a warning (`STA-SI-002`).
 
 ## Modes and constraints
 

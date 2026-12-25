@@ -156,4 +156,10 @@ namespace sta::search
         out.hold += later - m.hold * (m.hold_end ? capture_period : launch_period);
         return out;
     }
+
+    double common_step(double period, double other, int limit)
+    {
+        long long p = 1, q = 1;
+        return period > 0 && other > 0 && ratio(period / other, limit, p, q) ? period / static_cast<double>(p) : 0;
+    }
 }

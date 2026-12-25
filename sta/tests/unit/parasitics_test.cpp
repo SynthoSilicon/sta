@@ -593,6 +593,46 @@ TEST(Parasitics, TheNewestOfTwoObjects)
     EXPECT_EQ(counts(), second);
 }
 
+// Both nets of a coupling are each other's neighbours, also through an older object
+// of one, and each is dirty when the other's object goes or comes back.
+TEST(Parasitics, Neighbours)
+{
+    ParasiticsFixture p;
+    auto cache = p.cache();
+    const Index n1 = p.net("n1"), n2 = p.net("n2"), n3 = p.net("n3");
+    {
+        le::ext::WriteView view = p.f.session.write("couple");
+        le::NetParasiticsChanges changes;
+        changes.cc_node = le::SharedArray<unsigned int>{1};
+        changes.cc_other = std::vector<le::NetParasiticsId>{p.objects.at(n3)};
+        changes.cc_other_node = le::SharedArray<unsigned int>{2};
+        changes.cc_farads = le::SharedArray<double>{0.5 * fF};
+        ASSERT_TRUE(view.update_net_parasitics(p.objects.at(n1), changes));
+    }
+    cache = p.cache();
+    EXPECT_EQ(cache->neighbours(n1, p.corner), std::vector<Index>{n3});
+    EXPECT_EQ(cache->neighbours(n3, p.corner), std::vector<Index>{n1});
+    EXPECT_TRUE(cache->neighbours(n2, p.corner).empty());
+    {
+        le::ext::WriteView view = p.f.session.write("again");
+        const auto id = Extractor{*p.netlist, 30}.build(n3)->create(view, p.corner, p.netlist->net_occurrence(n3), "mock");
+        ASSERT_TRUE(id) << id.error();
+    }
+    cache = p.cache();
+    EXPECT_EQ(cache->neighbours(n3, p.corner), std::vector<Index>{n1});
+    EXPECT_EQ(cache->neighbours(n1, p.corner), std::vector<Index>{n3});
+    ASSERT_TRUE(p.f.session.write().undo());
+    {
+        le::ext::WriteView view = p.f.session.write("delete");
+        ASSERT_TRUE(view.delete_net_parasitics(p.objects.at(n3)));
+    }
+    cache = p.cache();
+    EXPECT_TRUE(cache->neighbours(n1, p.corner).empty());
+    EXPECT_TRUE(cache->neighbours(n3, p.corner).empty());
+    ASSERT_TRUE(p.f.session.write().undo());
+    EXPECT_EQ(p.cache()->neighbours(n3, p.corner), std::vector<Index>{n1});
+}
+
 // A coupling to neighbours that aren't known, as an estimate before routing
 // gives: scaled as coupling, never taken for another's other side, and its
 // net's alone.

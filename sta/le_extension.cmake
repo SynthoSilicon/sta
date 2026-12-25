@@ -22,8 +22,14 @@ le_add_extension(sta
         src/parasitics/elimination.cpp
         src/parasitics/network.cpp
         src/parasitics/topology.cpp
+        src/si/aggressors.cpp
+        src/si/crosstalk.cpp
+        src/si/delta.cpp
+        src/si/exclusions.cpp
         src/si/holding.cpp
         src/si/victim.cpp
+        src/si/windows.cpp
+        src/report/crosstalk.cpp
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
         src/search/clock_arrivals.cpp
@@ -67,8 +73,13 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
         tests/unit/rc_delay_test.cpp
+        tests/unit/si_aggressors_test.cpp
+        tests/unit/si_crosstalk_test.cpp
+        tests/unit/si_delta_test.cpp
+        tests/unit/si_exclusions_test.cpp
         tests/unit/si_holding_test.cpp
         tests/unit/si_victim_test.cpp
+        tests/unit/si_windows_test.cpp
         tests/unit/arrivals_test.cpp
         tests/unit/clock_network_test.cpp
         tests/unit/mode_arcs_test.cpp

@@ -110,6 +110,15 @@ namespace sta::delaycalc
         double transition[2][2];
     };
 
+    /// @brief What neighbours switching with a net add to one net edge
+    /// ([min_max][rf]): 0 or more late, 0 or less early.
+    struct CrosstalkDelta
+    {
+        graph::EdgeId edge = graph::none;
+        double delay[2][2] = {};
+        double slew[2][2] = {};
+    };
+
     struct Inputs
     {
         std::shared_ptr<const graph::TimingGraph> graph;
@@ -133,6 +142,8 @@ namespace sta::delaycalc
         /// @brief Where arrivals start inside the design (clock sources, pins
         /// with input delays): both transitions happen there.
         std::vector<graph::VertexId> starts;
+        /// @brief Crosstalk, by edge, each once; null: none.
+        std::shared_ptr<const std::vector<CrosstalkDelta>> crosstalk;
         Options options;
     };
 
@@ -158,6 +169,8 @@ namespace sta::delaycalc
         std::vector<graph::VertexId> slews;
         /// @brief Top ports (flat pins) whose drive_delay() changed.
         std::vector<netlist::Index> ports;
+        /// @brief Nets whose wire or loads may have changed.
+        std::vector<netlist::Index> nets;
         /// @brief How many vertices were worked out.
         std::size_t vertices = 0;
     };
@@ -193,6 +206,9 @@ namespace sta::delaycalc
         /// ideal clock network set_clock_transition's. 0 when nothing reaches it.
         double slew(graph::VertexId v, int mm, int rf) const { return slews_[v].v[mm][rf]; }
         const EdgeTiming &edge(graph::EdgeId e) const { return edges_[e]; }
+        /// @brief The part of a net edge's delay and slew that is crosstalk, or null.
+        const CrosstalkDelta *crosstalk(graph::EdgeId e) const;
+        const std::shared_ptr<const std::vector<CrosstalkDelta>> &crosstalk_ptr() const { return crosstalk_; }
         /// @brief The capacitance a driver vertex sees: the net's wire, and every
         /// other pin and port on it.
         double load(graph::VertexId driver, int mm, int rf) const;
@@ -202,6 +218,8 @@ namespace sta::delaycalc
         /// @brief The moments at a net edge's load, or null for a net timed
         /// without resistance (or ideal).
         const WireMoments *wire(graph::EdgeId e, int mm, int rf) const;
+        /// @brief How a net edge's load follows its driver (wire_delay_model).
+        WireModel wire_model(graph::EdgeId e, int mm, int rf) const;
         /// @brief The thresholds of a leaf's library in the early or late
         /// binding; a top port's (`netlist::none`) are 50% for delays and the
         /// transition_*_pct options for slews.
@@ -222,6 +240,16 @@ namespace sta::delaycalc
         /// @brief Load pins on a net plus set_port_fanout_number on its output ports (DRV).
         std::uint32_t fanout(netlist::Index net) const { return nets_[net].fanout; }
         bool ideal(netlist::Index net) const { return nets_[net].ideal; }
+        /// @brief A leaf pin's library pin in the early or late binding, or null.
+        const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
+        /// @brief A pin's or port's own capacitance (set_load -pin_load for a port).
+        double pin_capacitance(netlist::Index pin, int mm, int rf) const;
+        /// @brief set_load -wire_load on a port: 0 for a pin.
+        double port_wire_capacitance(netlist::Index port, int mm, int rf) const;
+        /// @brief Whether a set_load on the net replaces its wire.
+        bool wire_given(netlist::Index net, int mm, int rf) const;
+        const graph::CornerBinding &binding(int mm) const { return *binding_[mm]; }
+        std::optional<le::RcCornerId> rc_corner(int mm) const { return rc_corner_[mm]; }
         /// @brief A top input port's drive (by flat pin), or null.
         const PortDrive *drive(netlist::Index port) const;
         const std::vector<ClockDrive> &clock_drives() const { return clock_drives_; }
@@ -327,6 +355,7 @@ namespace sta::delaycalc
         // Inputs::starts, sorted.
         std::vector<IdealSlew> clock_slews_;
         std::vector<graph::VertexId> starts_;
+        std::shared_ptr<const std::vector<CrosstalkDelta>> crosstalk_;
         // Which transitions happen at each vertex: bit `2 * mm + rf`. Case
         // analysis can leave only one, and the other's slew isn't merged.
         std::vector<std::uint8_t> happens_;

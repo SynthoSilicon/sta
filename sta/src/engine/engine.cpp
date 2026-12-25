@@ -29,6 +29,7 @@ namespace sta
             add(to.edges, more.edges, most, to.full);
             add(to.slews, more.slews, most, to.full);
             add(to.ports, more.ports, most, to.full);
+            add(to.nets, more.nets, most, to.full);
         }
         void add(search::ClockChanges &to, const search::ClockChanges &more, std::size_t most)
         {
@@ -50,10 +51,10 @@ namespace sta
         }
     }
 
-    Engine::Timing Engine::take_timing(le::StaScenarioId scenario)
+    Engine::Timing Engine::take_timing(le::StaScenarioId scenario, int pass)
     {
         std::lock_guard lock(timing_mutex_);
-        const auto it = timing_.find(scenario.index);
+        const auto it = timing_.find({scenario.index, pass});
         if (it == timing_.end())
             return {.generation = scenario.generation};
         Timing out = std::move(it->second);
@@ -61,17 +62,21 @@ namespace sta
         return out.generation == scenario.generation ? std::move(out) : Timing{.generation = scenario.generation};
     }
 
-    void Engine::keep_timing(le::StaScenarioId scenario, Timing timing)
+    void Engine::keep_timing(le::StaScenarioId scenario, int pass, Timing timing)
     {
         std::lock_guard lock(timing_mutex_);
-        timing_[scenario.index] = std::move(timing);
+        timing_[{scenario.index, pass}] = std::move(timing);
     }
 
     Engine::Worked Engine::worked(le::StaScenarioId scenario)
     {
         std::lock_guard lock(timing_mutex_);
-        const auto it = timing_.find(scenario.index);
-        return it == timing_.end() ? Worked{} : it->second.worked;
+        const auto last = last_pass_.find(scenario.index);
+        const int pass = last == last_pass_.end() ? 0 : last->second;
+        const auto it = timing_.find({scenario.index, pass});
+        Worked out = it == timing_.end() ? Worked{} : it->second.worked;
+        out.passes = pass;
+        return out;
     }
 
     void Engine::note_changes(const le::ext::MutationEvent &event)
@@ -150,10 +155,214 @@ namespace sta
 
     Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario)
     {
+        auto pass = crosstalk_pass(view, scenario);
+        if (!pass)
+            return std::unexpected(pass.error());
+        return delay_calc(view, scenario, *pass);
+    }
+
+    Result<std::shared_ptr<const search::ClockArrivals>> Engine::clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto pass = crosstalk_pass(view, scenario);
+        if (!pass)
+            return std::unexpected(pass.error());
+        return clock_arrivals(view, scenario, *pass);
+    }
+
+    Result<std::shared_ptr<const search::Arrivals>> Engine::arrivals(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto pass = crosstalk_pass(view, scenario);
+        if (!pass)
+            return std::unexpected(pass.error());
+        return arrivals(view, scenario, *pass);
+    }
+
+    namespace
+    {
+        // Less than this changes no delay worth another pass (seconds).
+        constexpr double settled_delta = 1e-12;
+
+        bool with_crosstalk(const le::StaAnalysisData &options, const le::StaScenarioData &scenario) { return options.crosstalk || scenario.crosstalk; }
+
+        si::CrosstalkOptions crosstalk_options(const le::StaAnalysisData &options)
+        {
+            return {.limits = {.min_ratio = options.crosstalk_min_share, .most = static_cast<int>(options.crosstalk_max_neighbours)},
+                    .windows = {.infinite = options.crosstalk_any_time, .edge_limit = static_cast<int>(options.clock_lcm_limit)}};
+        }
+
+        // The nets whose crosstalk may differ after these changes: those whose own
+        // transitions, times or network changed, and their neighbours.
+        std::vector<netlist::Index> disturbed(const delaycalc::DelayChanges &delays, const search::ClockChanges &clocks, const search::ArrivalChanges &arrivals,
+                                              const search::Arrivals &now, const parasitics::ParasiticCache &parasitics)
+        {
+            const graph::TimingGraph &graph = now.graph();
+            const netlist::FlatNetlist &n = graph.netlist();
+            const delaycalc::DelayCalc &calc = *now.clocks().delays_ptr();
+            std::vector<std::uint8_t> marked(n.nets().size(), 0);
+            std::vector<netlist::Index> out;
+            const auto mark = [&](netlist::Index net)
+            {
+                if (net != netlist::none && !std::exchange(marked[net], std::uint8_t(1)))
+                    out.push_back(net);
+            };
+            const auto at = [&](graph::VertexId v) { mark(n.pins()[graph.vertices()[v].pin].net); };
+            for (const netlist::Index net : delays.nets)
+                mark(net);
+            for (const graph::EdgeId e : delays.edges)
+                at(graph.edges()[e].to);
+            for (const graph::VertexId v : delays.slews)
+            {
+                at(v);
+                // A driver's resistance is read at its input's slew.
+                graph.for_each_out(v, [&](graph::EdgeId e) { at(graph.edges()[e].to); });
+            }
+            for (const auto *list : {&clocks.vertices, &arrivals.vertices, &arrivals.ideal})
+                for (const graph::VertexId v : *list)
+                    at(v);
+            for (std::size_t i = 0, own = out.size(); i < own; ++i)
+                for (int mm : {0, 1})
+                    if (const auto corner = calc.rc_corner(mm))
+                        for (const netlist::Index net : parasitics.neighbours(out[i], *corner))
+                            mark(net);
+            std::ranges::sort(out);
+            return out;
+        }
+    }
+
+    Result<int> Engine::crosstalk_pass(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const le::StaScenarioData *s = view.root().get_sta_scenario(scenario);
+        const le::StaAnalysisData options = model::options(view.root());
+        int last = 0;
+        if (s && with_crosstalk(options, *s))
+        {
+            std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>> before;
+            // Always from timing without crosstalk, so that the result depends on
+            // the design alone and not on what was timed before.
+            for (int pass = 1; pass <= options.crosstalk_passes; ++pass)
+            {
+                auto deltas = crosstalk(view, scenario, pass - 1);
+                if (!deltas)
+                    return std::unexpected(deltas.error());
+                {
+                    std::lock_guard lock(timing_mutex_);
+                    crosstalk_[{scenario.index, pass}] = *deltas;
+                }
+                last = pass;
+                if (si::largest_change(before ? std::span(*before) : std::span<const delaycalc::CrosstalkDelta>(), **deltas) < settled_delta)
+                    break;
+                before = *deltas;
+            }
+        }
+        std::lock_guard lock(timing_mutex_);
+        last_pass_[scenario.index] = last;
+        if (last == 0)
+        {
+            // Off: the other passes' results go.
+            const auto from = std::pair(scenario.index, 1), to = std::pair(scenario.index + 1, 0);
+            timing_.erase(timing_.lower_bound(from), timing_.lower_bound(to));
+            crosstalk_.erase(crosstalk_.lower_bound(from), crosstalk_.lower_bound(to));
+        }
+        return last;
+    }
+
+    Result<std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>>> Engine::crosstalk(const le::ReadView &view, le::StaScenarioId scenario, int pass)
+    {
+        auto data = arrivals(view, scenario, pass);
+        if (!data)
+            return std::unexpected(data.error());
+        std::uint64_t seen = 0;
+        {
+            std::scoped_lock lock(delay_mutex_, timing_mutex_);
+            seen = changes_seen_;
+            if (const auto it = timing_.find({scenario.index, pass}); it != timing_.end())
+                if (const Timing &t = it->second; t.crosstalk && t.arrivals == *data && !t.crosstalk_old && t.crosstalk_changes == seen)
+                    return t.crosstalk->deltas();
+        }
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        const si::CrosstalkOptions options = crosstalk_options(model::options(view.root()));
+        const graph::TimingGraph &graph = (*data)->graph();
+        Timing timing = take_timing(scenario, pass);
+        const bool own = timing.arrivals == *data;
+        // Each pass has the same exclusions: the first says what is wrong with them.
+        si::Exclusions exclusions(view.root(), scenario, graph.netlist());
+        const bool other_exclusions = !(exclusions == timing.exclusions);
+        if (pass == 0 && other_exclusions)
+            exclusions = si::Exclusions(view.root(), scenario, graph.netlist(), &messages_);
+        const Timing::Unseen &unseen = timing.for_crosstalk;
+        const bool full = !own || !timing.crosstalk || other_exclusions || timing.crosstalk_options != options || unseen.delays.full || unseen.clocks.full ||
+                          unseen.arrivals.full;
+        Result<std::shared_ptr<const si::Crosstalk>> made = std::unexpected(Error{});
+        si::Windows::Pairs clock_pairs;
+        {
+            const si::CrosstalkCalculator calculator(view.root(), *data, **rc, exclusions, options);
+            clock_pairs = calculator.clock_pairs();
+            if (full || !(clock_pairs == timing.clock_pairs))
+                made = si::Crosstalk::run(calculator, graph.netlist().nets().size(), &executor_);
+            else
+                made = si::Crosstalk::update(std::move(timing.crosstalk), calculator,
+                                             disturbed(unseen.delays, unseen.clocks, unseen.arrivals, **data, **rc), &executor_);
+        }
+        if (own)
+        {
+            timing.for_crosstalk = {};
+            timing.crosstalk = made ? *made : nullptr;
+            timing.crosstalk_old = false;
+            timing.crosstalk_changes = seen;
+            timing.crosstalk_options = options;
+            timing.exclusions = std::move(exclusions);
+            timing.clock_pairs = std::move(clock_pairs);
+            keep_timing(scenario, pass, std::move(timing));
+        }
+        if (!made)
+            return std::unexpected(made.error());
+        return (*made)->deltas();
+    }
+
+    Result<Engine::CrosstalkDetails> Engine::crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        const auto pass = crosstalk_pass(view, scenario);
+        if (!pass)
+            return std::unexpected(pass.error());
+        if (*pass == 0)
+            return CrosstalkDetails();
+        auto data = arrivals(view, scenario, *pass - 1);
+        if (!data)
+            return std::unexpected(data.error());
+        auto rc = parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        struct Behind
+        {
+            std::shared_ptr<const parasitics::ParasiticCache> rc;
+            si::Exclusions exclusions;
+            si::CrosstalkCalculator calculator;
+            Behind(const le::ReadView &view, le::StaScenarioId scenario, std::shared_ptr<const search::Arrivals> data, std::shared_ptr<const parasitics::ParasiticCache> parasitics)
+                : rc(std::move(parasitics)), exclusions(view.root(), scenario, data->graph().netlist()),
+                  calculator(view.root(), std::move(data), *rc, exclusions, crosstalk_options(model::options(view.root())))
+            {
+            }
+        };
+        const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
+        return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+    }
+
+    Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass)
+    {
         const le::Root &root = view.root();
         const le::StaScenarioData *s = root.get_sta_scenario(scenario);
         if (!s)
             return fail("STA-SCN-007", "the scenario doesn't exist");
+        std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>> deltas;
+        if (pass > 0)
+        {
+            std::lock_guard lock(timing_mutex_);
+            deltas = crosstalk_[{scenario.index, pass}];
+        }
+        // The first pass says what is wrong with the design; the others would again.
+        util::MessageLog *const messages = pass == 0 ? &messages_ : nullptr;
         const le::StaCornerData *corner = root.get_sta_corner(s->corner);
         if (!corner)
             return fail("STA-SCN-007", std::format("scenario {} has no corner", s->name));
@@ -166,9 +375,9 @@ namespace sta
             // The graph too: a forced link or another current design makes a
             // new one without a database change.
             std::scoped_lock lock(delay_mutex_, timing_mutex_);
-            const auto it = timing_.find(scenario.index);
+            const auto it = timing_.find({scenario.index, pass});
             if (it != timing_.end() && it->second.delays && it->second.changes == changes_seen_ && it->second.generation == scenario.generation
-                && &it->second.delays->graph() == mode->graph.get())
+                && &it->second.delays->graph() == mode->graph.get() && it->second.delays->crosstalk_ptr() == deltas)
                 return it->second.delays;
         }
         delaycalc::Inputs in;
@@ -208,7 +417,9 @@ namespace sta
         if (auto chosen = model::corner_libraries(*corner, *libs, true))
             in.libraries = *chosen;
         const le::StaAnalysisData options = model::options(root);
-        in.options.coupling_factor = options.coupling_cap_factor;
+        in.crosstalk = std::move(deltas);
+        // With crosstalk the neighbours are worked out: their coupling is itself.
+        in.options.coupling_factor = with_crosstalk(options, *s) ? 1.0 : options.coupling_cap_factor;
         in.options.extrapolation_warn = options.table_extrapolation_warn;
         in.options.disable_tristate = options.timing_disable_tristate_arcs;
         in.options.transition_lower = options.transition_lower_pct / 100.0;
@@ -225,7 +436,7 @@ namespace sta
                                                  "so they don't affect timing",
                                                  mode->name));
         }
-        Timing timing = take_timing(scenario);
+        Timing timing = take_timing(scenario, pass);
         std::vector<netlist::Index> nets;
         if (timing.rc != in.parasitics)
             timing.rc_position = {};
@@ -239,17 +450,17 @@ namespace sta
         search::Arrivals::release(timing.arrivals);
         search::ClockArrivals::release(timing.clocks);
         delaycalc::DelayChanges changes;
-        auto result = delaycalc::DelayCalc::update(root, std::move(timing.delays), in, nets, full_above(root, *in.graph), &executor_, &messages_, changes);
+        auto result = delaycalc::DelayCalc::update(root, std::move(timing.delays), in, nets, full_above(root, *in.graph), &executor_, messages, changes);
         if (!result)
             return result;
         const std::size_t most = in.graph->vertices().size();
-        for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks})
+        for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks, &timing.for_crosstalk})
             add(unseen->delays, changes, most);
         timing.worked.delays_full = changes.full;
         timing.worked.delays = changes.vertices;
         timing.changes = seen;
         timing.delays = *result;
-        keep_timing(scenario, std::move(timing));
+        keep_timing(scenario, pass, std::move(timing));
         return result;
     }
 
@@ -444,9 +655,9 @@ namespace sta
         return clock_networks_[mode.index] = std::move(built);
     }
 
-    Result<std::shared_ptr<const search::ClockArrivals>> Engine::clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario)
+    Result<std::shared_ptr<const search::ClockArrivals>> Engine::clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario, int pass)
     {
-        auto delays = delay_calc(view, scenario);
+        auto delays = delay_calc(view, scenario, pass);
         if (!delays)
             return std::unexpected(delays.error());
         auto network = clock_network(view, view.root().get_sta_scenario(scenario)->mode);
@@ -472,11 +683,11 @@ namespace sta
         };
         {
             std::lock_guard lock(timing_mutex_);
-            if (const auto it = timing_.find(scenario.index); it != timing_.end())
+            if (const auto it = timing_.find({scenario.index, pass}); it != timing_.end())
                 if (const Timing &t = it->second; t.clocks && t.clocks->delays_ptr() == *delays && t.clocks->network_ptr() == *network && same_derates(t))
                     return t.clocks;
         }
-        Timing timing = take_timing(scenario);
+        Timing timing = take_timing(scenario, pass);
         if (!same_derates(timing))
         {
             auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_);
@@ -496,17 +707,17 @@ namespace sta
             return built;
         timing.for_clocks = {};
         const std::size_t most = graph->vertices().size();
-        for (Timing::Unseen *unseen : {&timing.for_arrivals, &timing.for_slacks})
+        for (Timing::Unseen *unseen : {&timing.for_arrivals, &timing.for_slacks, &timing.for_crosstalk})
             add(unseen->clocks, changes, most);
         timing.worked.clocks_full = changes.full;
         timing.clocks = built;
-        keep_timing(scenario, std::move(timing));
+        keep_timing(scenario, pass, std::move(timing));
         return built;
     }
 
-    Result<std::shared_ptr<const search::Arrivals>> Engine::arrivals(const le::ReadView &view, le::StaScenarioId scenario)
+    Result<std::shared_ptr<const search::Arrivals>> Engine::arrivals(const le::ReadView &view, le::StaScenarioId scenario, int pass)
     {
-        auto clocks = clock_arrivals(view, scenario);
+        auto clocks = clock_arrivals(view, scenario, pass);
         if (!clocks)
             return std::unexpected(clocks.error());
         const le::StaAnalysisData analysis = model::options(view.root());
@@ -516,17 +727,17 @@ namespace sta
         {
             // The clock arrivals are new after a change of the delays or of any constraint.
             std::lock_guard lock(timing_mutex_);
-            if (const auto it = timing_.find(scenario.index); it != timing_.end())
+            if (const auto it = timing_.find({scenario.index, pass}); it != timing_.end())
                 if (const Timing &t = it->second; t.arrivals && t.arrivals->clocks_ptr() == *clocks && t.arrivals->options() == options)
                     return t.arrivals;
         }
-        Timing timing = take_timing(scenario);
+        Timing timing = take_timing(scenario, pass);
         const bool own = timing.clocks == *clocks;
         search::Slacks::release(timing.slacks);
         const std::size_t most = (*clocks)->network().graph().vertices().size();
         search::ArrivalChanges changes;
         auto built = search::Arrivals::update(view.root(), own ? std::move(timing.arrivals) : nullptr, *clocks, options, timing.for_arrivals.delays, timing.for_arrivals.clocks,
-                                              full_above(view.root(), (*clocks)->network().graph()), &executor_, &messages_, changes);
+                                              full_above(view.root(), (*clocks)->network().graph()), &executor_, pass == 0 ? &messages_ : nullptr, changes);
         if (!own)
             return built; // another thread's timing
         if (!built)
@@ -534,21 +745,28 @@ namespace sta
             timing.arrivals = nullptr;
             timing.for_arrivals = {};
             timing.for_slacks.arrivals.full = true;
-            keep_timing(scenario, std::move(timing));
+            timing.for_crosstalk.arrivals.full = true;
+            keep_timing(scenario, pass, std::move(timing));
             return std::unexpected(built.error());
         }
         timing.for_arrivals = {};
         add(timing.for_slacks.arrivals, changes, most);
+        add(timing.for_crosstalk.arrivals, changes, most);
+        timing.crosstalk_old = true;
         timing.worked.arrivals_full = changes.full;
         timing.worked.arrivals = changes.worked_out;
         timing.arrivals = *built;
-        keep_timing(scenario, std::move(timing));
+        keep_timing(scenario, pass, std::move(timing));
         return *built;
     }
 
     Result<std::shared_ptr<const search::Slacks>> Engine::slacks(const le::ReadView &view, le::StaScenarioId scenario)
     {
-        auto data = arrivals(view, scenario);
+        auto pass_made = crosstalk_pass(view, scenario);
+        if (!pass_made)
+            return std::unexpected(pass_made.error());
+        const int pass = *pass_made;
+        auto data = arrivals(view, scenario, pass);
         if (!data)
             return std::unexpected(data.error());
         const le::Root &root = view.root();
@@ -572,10 +790,10 @@ namespace sta
         {
             // The arrivals are new after a change of the delays or of any constraint.
             std::lock_guard lock(timing_mutex_);
-            if (const auto it = timing_.find(scenario.index); it != timing_.end() && it->second.slacks && it->second.slacks->inputs() == in)
+            if (const auto it = timing_.find({scenario.index, pass}); it != timing_.end() && it->second.slacks && it->second.slacks->inputs() == in)
                 return it->second.slacks;
         }
-        Timing timing = take_timing(scenario);
+        Timing timing = take_timing(scenario, pass);
         const bool own = timing.arrivals == *data;
         const Timing::Unseen &unseen = timing.for_slacks;
         search::SlackChanges changes;
@@ -588,7 +806,7 @@ namespace sta
         timing.worked.slacks_full = changes.full;
         timing.worked.required = changes.worked_out;
         timing.worked.refined = changes.refined;
-        keep_timing(scenario, std::move(timing));
+        keep_timing(scenario, pass, std::move(timing));
         return built;
     }
 

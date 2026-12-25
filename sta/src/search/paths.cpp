@@ -549,7 +549,10 @@ namespace sta::search
                     out.fanout = delays_.fanout(net);
                 }
                 if (edge != graph::none)
+                {
                     out.derate = clocks_.derates().factor(edge, mm, rf, use);
+                    out.crosstalk = clocks_.derates().crosstalk(delays_, edge, mm, rf, use);
+                }
                 if (edge != graph::none && graph_.edges()[edge].kind == graph::EdgeKind::net)
                     out.rc = delays_.has_rc(graph_.netlist().pins()[vertex.pin].net, mm);
                 return out;

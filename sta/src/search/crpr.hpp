@@ -50,6 +50,8 @@ namespace sta::search
             int edge;
             int rf;
             double arrival;
+            /// @brief The crosstalk in `arrival`, with its derate.
+            double noise;
 
             bool same(const Place &o) const { return vertex == o.vertex && clock == o.clock && (point < 0) == (o.point < 0); }
         };
@@ -68,13 +70,17 @@ namespace sta::search
         void way(const Pin &pin, int mm, Way &out) const;
 
         /// @brief The credit of a late and an early way, never negative. `same_edge`:
-        /// they are ways of the very same edge, not of two in different cycles.
+        /// they are ways of the very same edge, not of two in different cycles, whose
+        /// neighbours need not switch alike: the credit then leaves crosstalk out.
         double credit(const Way &late_way, const Way &early_way, bool same_edge) const;
 
     private:
         static constexpr std::uint32_t none = ~std::uint32_t{0};
         static std::size_t slot(int point, int mm, int edge, int rf) { return static_cast<std::size_t>(point) * 8 + static_cast<std::size_t>(4 * mm + 2 * edge + rf); }
-        double spread(const Place &p) const;
+        double spread(const Place &p, bool noise) const;
+        // The crosstalk at a point, where a way starts there.
+        double source_noise(int clock, graph::VertexId v, int mm, int edge) const;
+        double noise(int clock, int point, int mm, int edge, int rf) const { return noise_.empty() ? 0.0 : noise_[static_cast<std::size_t>(clock)][slot(point, mm, edge, rf)]; }
 
         std::shared_ptr<const ClockArrivals> clocks_;
         bool any_transition_ = false;
@@ -83,5 +89,8 @@ namespace sta::search
         // Per clock and slot(source, ...) without rf: a generated clock's way from its
         // master to the pin before its own source, from there back.
         std::vector<std::vector<std::vector<Place>>> master_;
+        // Per clock and slot(): the crosstalk in the arrival; empty without any. And
+        // per clock and slot(source, ...) without rf: in its latency there.
+        std::vector<std::vector<double>> noise_, source_noise_;
     };
 }

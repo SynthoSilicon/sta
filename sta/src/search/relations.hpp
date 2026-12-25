@@ -70,4 +70,9 @@ namespace sta::search
         double open_for = 0;
     };
     LatchRelation relate_latch(const EdgeTrain &launch, const EdgeTrain &opening, const EdgeTrain &closing, int edge_limit);
+
+    /// @brief The longest time both periods are a whole number of: every distance
+    /// between edges of the two clocks repeats after it. 0 when their common period
+    /// is more than `limit` of either.
+    double common_step(double period, double other, int limit);
 }
