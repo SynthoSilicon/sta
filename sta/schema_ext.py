@@ -721,7 +721,7 @@ def _annotation_classes():
 
     incremental = Field(name="incremental", description="Added to the calculated value, after derates, instead of replacing it", type="bool",
                         example=True)
-    min_max = Field(name="min_max", description="Which analysis it is for", type="StaMinMax", example="MAX")
+    min_max = Field(name="min_max", description="Which analysis it is for", type="StaMinMax", example="MAX", default="BOTH")
     return [
         input_class("StaAnnotatedDelay", "The delay between two pins in a scenario, given instead of calculated", [
             scenario("annotated_delays"),
@@ -730,7 +730,7 @@ def _annotation_classes():
             port("from_port", "The top port it starts at, for a net"),
             pin("to", "The pin it ends at: a cell's output, or a net's load"),
             port("to_port", "The top port it ends at, for a net"),
-            Field(name="rf", description="The transition at its end", type="StaRiseFall", example="RISE"),
+            Field(name="rf", description="The transition at its end", type="StaRiseFall", example="RISE", default="BOTH"),
             min_max,
             incremental,
             Field(name="value", description="The delay, or what is added to it", type="time", example=2e-11),
@@ -739,7 +739,7 @@ def _annotation_classes():
             scenario("annotated_transitions"),
             pin("pin", "The pin"),
             port("port", "The top port"),
-            Field(name="rf", description="The transition", type="StaRiseFall", example="RISE"),
+            Field(name="rf", description="The transition", type="StaRiseFall", example="RISE", default="BOTH"),
             min_max,
             Field(name="value", description="The transition time, measured between transition_lower_pct and transition_upper_pct", type="time",
                   example=2e-11),
@@ -749,7 +749,7 @@ def _annotation_classes():
             Field(name="check", description="Which check", type="StaLibraryCheck", example="HOLD", read_only=True),
             pin("from", "The clock pin, or the pin it is checked against"),
             pin("to", "The data pin"),
-            Field(name="rf", description="The data's transition", type="StaRiseFall", example="RISE"),
+            Field(name="rf", description="The data's transition", type="StaRiseFall", example="RISE", default="BOTH"),
             incremental,
             Field(name="value", description="The time, or what is added to it", type="time", example=2e-11),
         ]),

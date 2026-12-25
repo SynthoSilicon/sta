@@ -128,6 +128,9 @@ namespace
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
                         out.push_back(slew(at, mm, rf));
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    out.push_back(edge("g1/A", "g1/Z", mm, rf).on_path);
             return out;
         }
     };
@@ -513,15 +516,15 @@ TEST(Annotations, Reports)
                 out.push_back(line);
         return out;
     };
-    const auto rows = lines({});
+    const auto rows = lines({"-check", "setup"});
     ASSERT_EQ(rows.size(), 3u);
     EXPECT_NE(rows[0].find("-> Z"), std::string::npos) << rows[0];
     EXPECT_NE(rows[1].find("r3/D"), std::string::npos) << rows[1];
     EXPECT_NE(rows[2].find("setup time of end, annotated"), std::string::npos) << rows[2];
-    const auto split = lines({"-split_nets"});
+    const auto split = lines({"-check", "setup", "-split_nets"});
     ASSERT_EQ(split.size(), 3u);
     EXPECT_NE(split[1].find("n2"), std::string::npos) << split[1];
-    EXPECT_TRUE(lines({"-check", "hold"}).size() == 2u);
+    EXPECT_TRUE(lines({"-check", "hold", "-through", "g1/Z"}).size() == 2u);
 
     sta::report::DelayCalculationOptions options;
     options.min_max = late;
