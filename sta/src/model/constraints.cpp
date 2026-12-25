@@ -226,14 +226,11 @@ namespace sta::model
         registry.add_create_check<le::StaPathGroupData>([](const le::Root &, const le::StaPathGroupData &d) {
             if (auto taken = check_group_name(d.name, "path group"))
                 return message(taken);
-            return d.weight >= 0 && d.critical_range >= 0 ? std::nullopt
-                                                          : message(Error{"STA-SDC-038", "a path group's weight and critical range can't be negative"});
+            return d.weight >= 0 ? std::nullopt : message(Error{"STA-SDC-038", "a path group's weight can't be negative"});
         });
         registry.add_update_check<le::StaPathGroupData, le::StaPathGroupChanges>(
             [](const le::Root &, const le::StaPathGroupData &d, const le::StaPathGroupChanges &x) {
-                return x.weight.value_or(d.weight) >= 0 && x.critical_range.value_or(d.critical_range) >= 0
-                           ? std::nullopt
-                           : message(Error{"STA-SDC-038", "a path group's weight and critical range can't be negative"});
+                return x.weight.value_or(d.weight) >= 0 ? std::nullopt : message(Error{"STA-SDC-038", "a path group's weight can't be negative"});
             });
         registry.add_create_check<le::StaDerateData>([](const le::Root &, const le::StaDerateData &d) {
             return valid_derate(d.value, d.increment) ? std::nullopt : message(Error{"STA-SDC-038", "a derate must be positive"});

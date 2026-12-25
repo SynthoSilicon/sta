@@ -432,7 +432,7 @@ endmodule
          [](Reports &f)
          {
              constrain_wires(f);
-             f.option("timing_enable_preset_clear_arcs", "true");
+             f.option("async_pin_to_output_paths", "true");
          }},
         // Delays and multicycles between launch edges that aren't at 0.
         {"multiclock", "",
@@ -871,7 +871,7 @@ TEST(ReportPaths, UnitsAndDigits)
     EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_below", std::format("{}", ps + 1)})).size(), 1u);
     EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_below", std::format("{}", ps - 1)})).size(), 0u);
     EXPECT_EQ(parse(f.setup({"-to", "out", "-slack_above", std::format("{}", ps - 1)})).size(), 1u);
-    f.option("report_significant_digits", "5");
+    f.option("report_digits", "5");
     EXPECT_TRUE(std::regex_match(one(f.setup({"-to", "out"})).fields.at("Slack"), std::regex(R"(-?\d+\.\d{5} ps)")));
     // Slews are between the option's thresholds: 10 to 90 % of 0.05.
     f.sdc({"set_units -time ns"});

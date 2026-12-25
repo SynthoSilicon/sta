@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "50c0cf6d4bffdbe2",
+  "fingerprint": "b580a6a4cee32cfd",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -36,51 +36,51 @@
         ]
       },
       {
-        "name": "StaCrprMode",
+        "name": "StaSharedClockEdges",
         "kind": "enum",
         "values": [
           {
-            "name": "SAME_TRANSITION",
+            "name": "SAME",
             "value": 0
           },
           {
-            "name": "ANY",
+            "name": "EITHER",
             "value": 1
           }
         ]
       },
       {
-        "name": "StaPbaMode",
+        "name": "StaPathRecalc",
         "kind": "enum",
         "values": [
           {
-            "name": "NONE",
+            "name": "OFF",
             "value": 0
           },
           {
-            "name": "PATH",
+            "name": "LISTED",
             "value": 1
           },
           {
-            "name": "EXHAUSTIVE",
+            "name": "WORST",
             "value": 2
           }
         ]
       },
       {
-        "name": "StaPathDelayType",
+        "name": "StaKeptChecks",
         "kind": "enum",
         "values": [
           {
-            "name": "MIN_MAX",
+            "name": "BOTH",
             "value": 0
           },
           {
-            "name": "MIN",
+            "name": "HOLD",
             "value": 1
           },
           {
-            "name": "MAX",
+            "name": "SETUP",
             "value": 2
           }
         ]
@@ -146,13 +146,13 @@
             "default": 1.0
           },
           {
-            "name": "timing_disable_tristate_arcs",
+            "name": "ignore_tristate_enables",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "timing_enable_preset_clear_arcs",
+            "name": "async_pin_to_output_paths",
             "kind": "scalar",
             "type": "bool",
             "default": false
@@ -188,25 +188,25 @@
             "default": 10
           },
           {
-            "name": "timing_report_unconstrained",
+            "name": "time_unconstrained_data",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "crpr_enabled",
+            "name": "shared_clock_credit",
             "kind": "scalar",
             "type": "bool",
             "default": true
           },
           {
-            "name": "crpr_mode",
+            "name": "shared_clock_credit_edges",
             "kind": "enum",
-            "type": "StaCrprMode",
-            "default": "SAME_TRANSITION"
+            "type": "StaSharedClockEdges",
+            "default": "SAME"
           },
           {
-            "name": "crpr_refine_threshold",
+            "name": "shared_clock_credit_below",
             "kind": "scalar",
             "type": "time",
             "default": 0.0
@@ -248,13 +248,13 @@
             "default": false
           },
           {
-            "name": "pba_mode",
+            "name": "path_recalc",
             "kind": "enum",
-            "type": "StaPbaMode",
-            "default": "NONE"
+            "type": "StaPathRecalc",
+            "default": "OFF"
           },
           {
-            "name": "pba_max_paths_per_endpoint",
+            "name": "path_recalc_limit",
             "kind": "scalar",
             "type": "int",
             "default": 10000
@@ -314,7 +314,7 @@
             "default": 0.3
           },
           {
-            "name": "report_significant_digits",
+            "name": "report_digits",
             "kind": "scalar",
             "type": "int",
             "default": 3
@@ -326,22 +326,22 @@
             "default": 1
           },
           {
-            "name": "path_max_paths",
+            "name": "keep_paths_per_group",
             "kind": "scalar",
             "type": "int",
             "default": 10
           },
           {
-            "name": "path_nworst",
+            "name": "keep_paths_per_endpoint",
             "kind": "scalar",
             "type": "int",
             "default": 1
           },
           {
-            "name": "path_delay_type",
+            "name": "keep_checks",
             "kind": "enum",
-            "type": "StaPathDelayType",
-            "default": "MIN_MAX"
+            "type": "StaKeptChecks",
+            "default": "BOTH"
           },
           {
             "name": "max_violations",
@@ -2834,11 +2834,6 @@
             "type": "bool"
           },
           {
-            "name": "reset_path",
-            "kind": "scalar",
-            "type": "bool"
-          },
-          {
             "name": "comment",
             "kind": "scalar",
             "type": "str"
@@ -2893,11 +2888,6 @@
             "kind": "scalar",
             "type": "double",
             "default": 1.0
-          },
-          {
-            "name": "critical_range",
-            "kind": "scalar",
-            "type": "time"
           }
         ]
       },

@@ -9,7 +9,7 @@ paths:
 # Search: disabled arcs, clocks, arrivals, slack
 
 Mode arcs (STA-061, plan §5.8.3): `engine->mode_graph(view, mode)` is what a mode's constants,
-`set_disable_timing` and the option `timing_enable_preset_clear_arcs` leave of the timing graph (`src/search/mode_arcs.hpp`):
+`set_disable_timing` and the option `async_pin_to_output_paths` leave of the timing graph (`src/search/mode_arcs.hpp`):
 `passes(edge)`, `disabled`, `check_disabled`, `value(vertex)`. Per-mode code walks its
 `graph`, not `engine->graph(view)`: a mode that breaks a loop itself has its own copy, with
 the same ids.

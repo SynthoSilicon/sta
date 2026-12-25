@@ -32,14 +32,14 @@ expect "the first set makes sta_analysis:sta" [get_sta_analyses] "sta_analysis:s
 expect "crosstalk round-trips" [string is true [get_properties sta_analysis:sta .crosstalk]] 1
 expect "untouched options keep their defaults" [get_properties sta_analysis:sta .crosstalk_passes] 2
 
-sta_set_option crpr_mode ANY
-expect "a choice is stored" [string tolower [get_properties sta_analysis:sta .crpr_mode]] "any"
+sta_set_option shared_clock_credit_edges EITHER
+expect "a choice is stored" [string tolower [get_properties sta_analysis:sta .shared_clock_credit_edges]] "either"
 sta_set_option pocv_sigma 4.5
 expect_number "a number is stored" [get_properties sta_analysis:sta .pocv_sigma] 4.5
 
 # Times are in the user units: ns by default.
-sta_set_option crpr_refine_threshold 0.5
-expect_number "a time reads in user units" [get_properties sta_analysis:sta .crpr_refine_threshold] 0.5
+sta_set_option shared_clock_credit_below 0.5
+expect_number "a time reads in user units" [get_properties sta_analysis:sta .shared_clock_credit_below] 0.5
 
 # undo reverts one sta_set_option at a time.
 sta_set_option crosstalk_passes 5

@@ -47,7 +47,7 @@ There is no `create_sta_analysis`.
 |---|---|---|
 | `name` | string | Always `sta` |
 | `top` | Design | The design being timed (`sta_bind -top`); empty means the current Layout's design, else the current Schematic's |
-| every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `SAME_TRANSITION`); `sta_set_option` takes any case. `crpr_refine_threshold` is a time. |
+| every option | | One field per option in `COMMANDS.md` (`sta_set_option`), with the same name, default and range. Choices read in upper case (`NLDM`, `EITHER`); `sta_set_option` takes any case. `shared_clock_credit_below` is a time. |
 
 ## Corners and scenarios
 
@@ -255,9 +255,9 @@ Made by the I/O and environment commands (`COMMANDS.md`); targets as above, plus
 | `StaCaseAnalysis` (`get_sta_case_analyses`) | `value` (`StaCaseValue`: ZERO, ONE, RISING, FALLING, DONT_CARE), `logic` (made by `set_logic_*`) |
 | `StaDisableTiming` | `from_pin`, `to_pin` |
 | `StaDataCheck` | `from_pins`, `from_ports`, `from_objects`, `from_rf`, `to_pins`, `to_ports`, `to_objects`, `to_rf`, `setup_hold`, `clock`, `value` |
-| `StaException` | `kind` (`StaExceptionKind`: FALSE_PATH, MULTICYCLE, MAX_DELAY, MIN_DELAY, GROUP_PATH), `setup_hold`, `rf`, `start`, `end`, `multiplier`, `value` (time), `ignore_clock_latency`, `probe`, `reset_path`, `comment`, `group`, `default_group`; child list `points` |
+| `StaException` | `kind` (`StaExceptionKind`: FALSE_PATH, MULTICYCLE, MAX_DELAY, MIN_DELAY, GROUP_PATH), `setup_hold`, `rf`, `start`, `end`, `multiplier`, `value` (time), `ignore_clock_latency`, `probe`, `comment`, `group`, `default_group`; child list `points` |
 | `StaExceptionPoint` (child of `StaException`) | `role` (`StaPointRole`: FROM, THROUGH, TO), `through_index` (order among the throughs, from 0), `rf`, `clocks`, `pins`, `ports`, `cells`, `nets`, `objects`. `get_properties $e .points.pins` lists an exception's pins |
-| `StaPathGroup` | `name` (unique in its mode), `weight`, `critical_range` |
+| `StaPathGroup` | `name` (unique in its mode), `weight` |
 | `StaOperatingConditions` (`get_sta_operating_conditions`) | `condition`, `max_condition`, `min_condition`, `library`, `max_library`, `min_library`, `analysis_type` (`StaAnalysisType`: NONE, SINGLE, BC_WC, ON_CHIP_VARIATION), `cells` |
 | `StaWireLoadSetting` | `kind` (`StaWireLoadKind`: MODEL, MODE, MIN_BLOCK_SIZE, SELECTION_GROUP), `name`, `library`, `min_max`, `wire_load_mode` (`StaWireLoadMode`: TOP, ENCLOSED, SEGMENTED), `block_size`, `cells`, `ports` |
 | `StaVoltage` | `supplies` (names), `value`, `min_value` (optional) |

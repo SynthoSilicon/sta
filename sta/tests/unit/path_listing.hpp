@@ -47,7 +47,7 @@ namespace sta::test
     {
         using Clocks::Clocks;
         std::shared_ptr<const Slacks> timed;
-        // crpr_enabled, and crpr_mode any: what the listing's slack has.
+        // shared_clock_credit, and shared_clock_credit_edges either: what the listing's slack has.
         bool crpr = true, any_transition = false;
 
         const Slacks &slacks()

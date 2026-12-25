@@ -104,7 +104,7 @@ namespace sta::search
     {
         /// @brief Also start, with no clock and at time 0, from inputs without
         /// an input delay and from black boxes' outputs
-        /// (timing_report_unconstrained). Always done with a set_max_delay or
+        /// (time_unconstrained_data). Always done with a set_max_delay or
         /// set_min_delay, which need no clock.
         bool unconstrained = false;
         /// @brief clock_lcm_limit.

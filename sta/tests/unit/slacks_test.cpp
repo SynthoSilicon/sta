@@ -1061,7 +1061,7 @@ TEST(Slacks, FollowsTheRest)
     Timed t("tristate");
     t.sdc({"create_clock -name v -period 10", "set_input_delay 1 -clock v [get_ports en_a]", "set_output_delay 1 -clock v [get_ports out]"});
     EXPECT_NE(slack(*t.slacks(), "out", late), none);
-    t.option("timing_disable_tristate_arcs", "true");
+    t.option("ignore_tristate_enables", "true");
     EXPECT_EQ(slack(*t.slacks(), "out", late), none);
     t.undo();
     EXPECT_NE(slack(*t.slacks(), "out", late), none);
@@ -1071,7 +1071,7 @@ TEST(Slacks, FollowsTheRest)
     c.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_input_delay 0.6 -clock clk [get_ports rst_n]"});
     auto through = [](const Slacks &s, std::string_view pin) { return s.slack(load(s, pin), late); };
     const double d = slack(*c.slacks(), "r3/D", late), reset = through(*c.slacks(), "r1/RN");
-    c.option("timing_enable_preset_clear_arcs", "true");
+    c.option("async_pin_to_output_paths", "true");
     const auto cleared = c.slacks();
     EXPECT_LT(slack(*cleared, "r3/D", late), d);
     EXPECT_LT(through(*cleared, "r1/RN"), reset);

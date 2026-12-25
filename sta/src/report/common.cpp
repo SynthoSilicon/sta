@@ -48,7 +48,7 @@ namespace sta::report
 
     Result<int> digits(const sdc::ParsedArgs &args, const le::StaAnalysisData &options)
     {
-        const std::int64_t n = args.integer("-digits", options.report_significant_digits);
+        const std::int64_t n = args.integer("-digits", options.report_digits);
         if (n < 0 || n > 15)
             return fail("STA-RPT-001", std::format("-digits {}: expected 0 to 15", n));
         return static_cast<int>(n);

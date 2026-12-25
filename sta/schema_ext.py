@@ -132,19 +132,19 @@ def _analysis_enums():
             ("TWO_POLE", "Two-pole (D2M-style) delay and slew"),
             ("ELMORE", "Elmore delay (one pole)"),
         ]),
-        enum("StaCrprMode", "Which clock edges clock reconvergence pessimism removal compares", [
-            ("SAME_TRANSITION", "Only when launch and capture share the transition at the common pin"),
-            ("ANY", "Either transition; the smaller credit is taken"),
+        enum("StaSharedClockEdges", "Which clock edges get credit for the clock path they share", [
+            ("SAME", "Only those with the same transition at the last shared pin"),
+            ("EITHER", "Either transition; the smaller credit is taken"),
         ]),
-        enum("StaPbaMode", "Path-based analysis", [
-            ("NONE", "Graph-based timing only"),
-            ("PATH", "Re-time the reported paths"),
-            ("EXHAUSTIVE", "Re-time until the worst path of each endpoint is found"),
+        enum("StaPathRecalc", "Timing a path again with its own transitions", [
+            ("OFF", "Every path keeps the worst transition at each pin"),
+            ("LISTED", "Time the reported paths again"),
+            ("WORST", "Time paths again until the worst one of each endpoint is found"),
         ]),
-        enum("StaPathDelayType", "Which checks sta_run reports by default", [
-            ("MIN_MAX", "Setup and hold"),
-            ("MIN", "Hold"),
-            ("MAX", "Setup"),
+        enum("StaKeptChecks", "Which checks sta_run stores paths for by default", [
+            ("BOTH", "Setup and hold"),
+            ("HOLD", "Hold"),
+            ("SETUP", "Setup"),
         ]),
         enum("StaVoltageScaling", "Timing at voltages no library was characterized at", [
             ("EXACT", "Only libraries characterized at the scenario's voltages"),
@@ -179,8 +179,8 @@ def _analysis():
           "Warn when a table lookup extrapolates beyond its axis by more than this fraction of the axis range"),
         o("coupling_cap_factor", "double", 1.0, 2.0,
           "Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off"),
-        o("timing_disable_tristate_arcs", "bool", False, True, "Ignore three-state enable and disable arcs"),
-        o("timing_enable_preset_clear_arcs", "bool", False, True,
+        o("ignore_tristate_enables", "bool", False, True, "Ignore three-state enable and disable arcs"),
+        o("async_pin_to_output_paths", "bool", False, True,
           "Time data through registers' preset and clear arcs (asynchronous set or reset pin to output)"),
         o("transition_lower_pct", "double", 10.0, 20.0,
           "Lower threshold (% of the swing) that SDC transitions and reported transitions are measured from"),
@@ -192,11 +192,11 @@ def _analysis():
         o("clock_lcm_limit", "int", 1000, 500,
           "Most edges expanded to find a common period of two clocks; beyond it the nearest edges are used"),
         o("latch_max_iterations", "int", 10, 20, "Most passes of time borrowing through latch loops"),
-        o("timing_report_unconstrained", "bool", False, True, "Report unconstrained paths"),
+        o("time_unconstrained_data", "bool", False, True, "Time data that no clock or input delay constrains"),
         # CRPR (§5.8.8)
-        o("crpr_enabled", "bool", True, False, "Remove clock reconvergence pessimism"),
-        o("crpr_mode", "StaCrprMode", "SAME_TRANSITION", "ANY", "Which transitions CRPR credits"),
-        o("crpr_refine_threshold", "time", 0.0, 1e-10, "Refine CRPR exactly for endpoints with slack below this"),
+        o("shared_clock_credit", "bool", True, False, "Give back what timing a shared clock path both late and early costs (CRPR)"),
+        o("shared_clock_credit_edges", "StaSharedClockEdges", "SAME", "EITHER", "Which transitions at the last shared pin get the credit"),
+        o("shared_clock_credit_below", "time", 0.0, 1e-10, "Work the credit out exactly for endpoints with slack below this"),
         # Variation (§5.9)
         o("aocv_enabled", "bool", False, True, "Apply AOCV derates"),
         o("aocv_default_distance", "double", 0.0, 100.0,
@@ -205,9 +205,9 @@ def _analysis():
         o("pocv_sigma", "double", 3.0, 4.0, "How many standard deviations statistical slack is taken at"),
         o("pocv_slew_variation", "bool", False, True, "Use the variation of transitions as well as of delays"),
         o("lvf_moments", "bool", False, True, "Use LVF mean shift and skewness"),
-        o("pba_mode", "StaPbaMode", "NONE", "PATH", "Path-based analysis"),
-        o("pba_max_paths_per_endpoint", "int", 10000, 100,
-          "Most paths exhaustive path-based analysis re-times per endpoint"),
+        o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again with their own transitions"),
+        o("path_recalc_limit", "int", 10000, 100,
+          "Most paths timed again per endpoint with path_recalc worst"),
         # Signal integrity (§5.10)
         o("crosstalk", "bool", False, True, "Crosstalk delta delay and slew"),
         o("crosstalk_passes", "int", 2, 3, "Most passes of timing windows and crosstalk deltas"),
@@ -225,12 +225,12 @@ def _analysis():
         o("inc_full_threshold", "double", 0.3, 0.5,
           "Re-time everything when more than this fraction of the graph changed"),
         # Reports (§5.13)
-        o("report_significant_digits", "int", 3, 4, "Digits after the decimal point in reports"),
+        o("report_digits", "int", 3, 4, "Digits after the decimal point in reports"),
         # Results (§5.8.10): the defaults of sta_run
         o("result_retention", "int", 1, 3, "How many snapshots are kept, apart from those marked keep"),
-        o("path_max_paths", "int", 10, 5, "Paths sta_run keeps per path group"),
-        o("path_nworst", "int", 1, 2, "Paths sta_run keeps per endpoint"),
-        o("path_delay_type", "StaPathDelayType", "MIN_MAX", "MAX", "Checks sta_run reports"),
+        o("keep_paths_per_group", "int", 10, 5, "Paths sta_run keeps per path group"),
+        o("keep_paths_per_endpoint", "int", 1, 2, "Paths sta_run keeps per endpoint"),
+        o("keep_checks", "StaKeptChecks", "BOTH", "SETUP", "Checks sta_run stores paths for"),
         o("max_violations", "int", 10000, 100, "Most violations sta_run keeps per kind"),
     ]
     return input_class(
@@ -630,8 +630,6 @@ def _exception_classes():
         Field(name="value", description="set_max_delay / set_min_delay's delay", type="time", example=2e-9),
         Field(name="ignore_clock_latency", description="-ignore_clock_latency", type="bool", example=True),
         Field(name="probe", description="-probe (SDC 2.2; recorded, not applied)", type="bool", example=True),
-        Field(name="reset_path", description="-reset_path (an extension): it replaced the paths' earlier exceptions", type="bool",
-              example=True),
         Field(name="comment", description="-comment", type="str", example="async reset"),
         Field(name="group", description="group_path -name: the StaPathGroup's name", type="str", example="inputs"),
         Field(name="default_group", description="group_path -default: back to the default group", type="bool", example=True),
@@ -647,7 +645,6 @@ def _exception_classes():
     constraint_class("StaPathGroup", "group_path -name: a path group", "path_groups", [
         Field(name="name", description="Its name", type="str", example="inputs", index=True, unique_per_parent=True, read_only=True),
         Field(name="weight", description="-weight (default 1)", type="double", example=2.0, default=1.0),
-        Field(name="critical_range", description="-critical_range (default 0)", type="time", example=1e-10),
     ])
 
 

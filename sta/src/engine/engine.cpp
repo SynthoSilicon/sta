@@ -537,7 +537,7 @@ namespace sta
         // With crosstalk the neighbours are worked out: their coupling is itself.
         in.options.coupling_factor = with_crosstalk(options, *s) ? 1.0 : options.coupling_cap_factor;
         in.options.extrapolation_warn = options.table_extrapolation_warn;
-        in.options.disable_tristate = options.timing_disable_tristate_arcs;
+        in.options.disable_tristate = options.ignore_tristate_enables;
         in.options.transition_lower = options.transition_lower_pct / 100.0;
         in.options.transition_upper = options.transition_upper_pct / 100.0;
         in.options.elmore = options.wire_delay_model == le::StaWireDelayModel::ELMORE;
@@ -730,7 +730,7 @@ namespace sta
         auto leaves = leaf_cells(view);
         if (!leaves)
             return std::unexpected(leaves.error());
-        const bool preset_clear = model::options(view.root()).timing_enable_preset_clear_arcs;
+        const bool preset_clear = model::options(view.root()).async_pin_to_output_paths;
         {
             std::lock_guard lock(clock_mutex_);
             if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc &&
@@ -850,7 +850,7 @@ namespace sta
         if (!clocks)
             return std::unexpected(clocks.error());
         const le::StaAnalysisData analysis = model::options(view.root());
-        const search::ArrivalOptions options{.unconstrained = analysis.timing_report_unconstrained,
+        const search::ArrivalOptions options{.unconstrained = analysis.time_unconstrained_data,
                                              .edge_limit = static_cast<int>(analysis.clock_lcm_limit),
                                              .latch_passes = static_cast<int>(analysis.latch_max_iterations)};
         {
@@ -906,9 +906,9 @@ namespace sta
                                .setup = s.setup,
                                .hold = s.hold,
                                .edge_limit = static_cast<int>(options.clock_lcm_limit),
-                               .crpr = options.crpr_enabled,
-                               .crpr_any_transition = options.crpr_mode == le::StaCrprMode::ANY,
-                               .crpr_threshold = options.crpr_refine_threshold};
+                               .crpr = options.shared_clock_credit,
+                               .crpr_any_transition = options.shared_clock_credit_edges == le::StaSharedClockEdges::EITHER,
+                               .crpr_threshold = options.shared_clock_credit_below};
         for (bool late : {false, true})
         {
             auto binding = corner_binding(view, s.corner, late);

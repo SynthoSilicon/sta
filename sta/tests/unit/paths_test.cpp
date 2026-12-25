@@ -231,7 +231,7 @@ TEST(Paths, OtherDesigns)
     }
 }
 
-// timing_enable_preset_clear_arcs: resets from an input, another register and
+// async_pin_to_output_paths: resets from an input, another register and
 // a clock go on to the output, and paths through them are listed.
 TEST(Paths, ThroughResets)
 {
@@ -255,7 +255,7 @@ endmodule
     EXPECT_TRUE(through("r3/RN").empty());
     {
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "timing_enable_preset_clear_arcs", "true"));
+        ASSERT_TRUE(sta::model::set_option(view, "async_pin_to_output_paths", "true"));
     }
     f.slacks();
     const auto all = f.all();
@@ -684,7 +684,7 @@ endmodule
     {
         {
             le::ext::WriteView view = f.session.write("option");
-            EXPECT_TRUE(sta::model::set_option(view, "timing_report_unconstrained", value));
+            EXPECT_TRUE(sta::model::set_option(view, "time_unconstrained_data", value));
         }
         int n = 0;
         const Slacks &s = f.slacks();

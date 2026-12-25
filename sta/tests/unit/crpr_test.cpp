@@ -209,7 +209,7 @@ TEST(Crpr, ByHand)
         EXPECT_EQ(p.check.same_edge, mm == early);
         expect_near(p.slack(), f.endpoint("r2/D", mm));
         const double with = p.slack();
-        f.option("crpr_enabled", "false");
+        f.option("shared_clock_credit", "false");
         const TimingPath plain = f.worst("r2/D", mm);
         EXPECT_EQ(plain.check.credit, 0);
         expect_near(with, plain.slack() + shared);
@@ -262,7 +262,7 @@ TEST(Crpr, SameTimeFromAnotherEdge)
     half.replace(half.find("module tree"), 11, "module half");
     Crprs g("half", half);
     g.sdc({clk2, "create_generated_clock -name gen -source [get_ports clk] -multiply_by 2 [get_pins c2/Z]", propagated, early_source, late_source});
-    g.option("crpr_mode", "any");
+    g.option("shared_clock_credit_edges", "either");
     EXPECT_EQ(g.worst("r2/D", early).check.relation, 0);
     expect_near(g.credit("r2/D", early), 0.23 * ns);
 }
@@ -321,14 +321,14 @@ TEST(Crpr, OppositeTransitions)
     f.sdc({clk2, propagated, late_derate, early_derate, "set_timing_derate -late -rise 1.5 [get_cells c0]"});
     for (int mm : {early, late})
         EXPECT_EQ(f.credit("r2/D", mm), 0);
-    matches_listing(f, "same_transition");
-    f.option("crpr_mode", "any");
+    matches_listing(f, "same");
+    f.option("shared_clock_credit_edges", "either");
     const double up = f.spread("c0/Z", "clk", rise, rise), down = f.spread("c0/Z", "clk", fall, fall);
     EXPECT_LT(down, up);
     for (int mm : {early, late})
         expect_near(f.credit("r2/D", mm), down);
     f.any_transition = true;
-    matches_listing(f, "any");
+    matches_listing(f, "either");
 }
 
 // Between a clock and one divided from it, up to where the divider's clock
@@ -394,7 +394,7 @@ TEST(Crpr, Crosstalk)
     // With its own derate, and beside others.
     f.sdc({"set_timing_derate -late -dynamic 2", "set_timing_derate -early -static 0.8"});
     matches_listing(f, "derated crosstalk");
-    f.option("crpr_mode", "any");
+    f.option("shared_clock_credit_edges", "either");
     f.any_transition = true;
     matches_listing(f, "any transition");
 }
@@ -445,8 +445,8 @@ endmodule
     for (int mm : {early, late})
         expect_near(f.credit("r2/D", mm), at[late] - at[early]);
     f.any_transition = true;
-    f.option("crpr_mode", "any");
-    matches_listing(f, "any");
+    f.option("shared_clock_credit_edges", "either");
+    matches_listing(f, "either");
 }
 
 // The late way goes through one of a mux's inputs and the early one through the
@@ -521,7 +521,7 @@ module two (clk, d, q);
 endmodule
 )");
     f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", propagated, "set_timing_derate -late -clock 1.5", "set_timing_derate -early -clock 0.5"});
-    f.option("crpr_enabled", "false");
+    f.option("shared_clock_credit", "false");
     EXPECT_EQ(f.name(f.worst("r3/D", late).points.front().vertex), "r1/CK");
     f.undo();
     const TimingPath p = f.worst("r3/D", late);
@@ -555,7 +555,7 @@ endmodule
     expect_near(f.endpoint("r2/D", late), f.worst("r2/D", late).slack());
     EXPECT_LT(f.slacks().summary(late).worst, f.worst("r3/D", late).slack() - credit); // so r3's isn't looked at
     expect_near(f.endpoint("r3/D", late), f.worst("r3/D", late).slack() - credit);
-    f.option("crpr_refine_threshold", "5");
+    f.option("shared_clock_credit_below", "5");
     expect_near(f.endpoint("r3/D", late), f.worst("r3/D", late).slack());
 }
 
@@ -612,7 +612,7 @@ endmodule
     EXPECT_EQ(f.name(p.capture_clock.back().vertex), "r2/CB");
     expect_near(f.endpoint("r2/D", late), least);
     // Without credit the other pin's check is the tighter.
-    f.option("crpr_enabled", "false");
+    f.option("shared_clock_credit", "false");
     EXPECT_EQ(f.name(f.worst("r2/D", late).check.clock_vertex), "r2/CA");
 }
 
@@ -669,7 +669,7 @@ TEST(Crpr, RandomDesigns)
             f.sdc({"create_generated_clock -name gen -source [get_ports clk] -divide_by 1 [get_pins c3/Z]", propagated});
         f.any_transition = seed % 3 == 0;
         if (f.any_transition)
-            f.option("crpr_mode", "any");
+            f.option("shared_clock_credit_edges", "either");
         matches_listing(f, "all");
         const auto all = f.all();
         for (const Whole &w : all)
@@ -793,9 +793,9 @@ endmodule
         EXPECT_TRUE(see() == base);
     };
     const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
-    follows("crpr_enabled", [&] { f.option("crpr_enabled", "false"); });
-    follows("crpr_mode", [&] { f.option("crpr_mode", "any"); });
-    follows("crpr_refine_threshold", [&] { f.option("crpr_refine_threshold", "9"); });
+    follows("shared_clock_credit", [&] { f.option("shared_clock_credit", "false"); });
+    follows("shared_clock_credit_edges", [&] { f.option("shared_clock_credit_edges", "either"); });
+    follows("shared_clock_credit_below", [&] { f.option("shared_clock_credit_below", "9"); });
     follows("the clock's delays", sdc("set_timing_derate -late 1.4 [get_cells c0]"));
     follows("a source latency", sdc("set_clock_latency -source -late 0.3 -dynamic 0.02 clk"));
     follows("its dynamic part", sdc("set_clock_latency -source -late 0.2 -dynamic 0.05 clk"));

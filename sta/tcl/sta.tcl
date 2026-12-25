@@ -455,11 +455,11 @@ register_command_help sta_run \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {setup, hold or both (default: the option path_delay_type)}}}
+        {-check {type str required 0 description {setup, hold or both (default: the option keep_checks)}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-count {type int required 0 description {The most paths of each scenario, kind of check and path group (default: the option path_max_paths)}}}
-        {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option path_nworst)}}}
+        {-count {type int required 0 description {The most paths of each scenario, kind of check and path group (default: the option keep_paths_per_group)}}}
+        {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option keep_paths_per_endpoint)}}}
         {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_below {type double required 0 description {Only slack below this}}}
         {-keep {type flag required 0 description {Keep this snapshot when later ones are made}}}
@@ -545,7 +545,7 @@ register_command_help sta_paths \
         {-columns {type str required 0 description {More columns: any of slew, load, derate (which splits the nets too) and crosstalk}}}
         {-list {type flag required 0 description {One line per path}}}
         {-stored {type str required 0 description {Print these paths of a snapshot ([get_sta_paths]) as they were stored, instead of looking for paths}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -565,7 +565,7 @@ register_command_help sta_crosstalk_nets \
         {-check {type str required 0 description {setup (the default), hold or both}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most nets for each check (default 10)}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -588,7 +588,7 @@ register_command_help sta_glitches \
         {-count {type int required 0 description {The most receivers (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list receivers that bear their glitch}}}
         {-neighbours {type flag required 0 description {For each receiver listed, also list the neighbours behind its glitch}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -609,7 +609,7 @@ register_command_help sta_limits \
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list pins that meet their limit}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -630,7 +630,7 @@ register_command_help sta_clock_pulses \
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list pins that meet their minimum}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}

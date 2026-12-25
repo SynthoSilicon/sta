@@ -158,9 +158,9 @@ receivers bear are `StaGlitch` objects (`get_sta_glitches`), whatever paths were
 | Option | |
 |---|---|
 | `-from`, `-through`, `-to`, `-in_group`, `-distinct_routes`, `-slack_below` | Which paths to store, as in `sta_paths`. The summaries cover every path group whatever these say. |
-| `-check` | Paths for `setup`, `hold` or `both`; by default what the option `path_delay_type` says. |
-| `-count` | The most paths for each scenario, kind of check (setup, recovery, clock gating setup and so on, as `sta_paths` lists them) and path group. By default the option `path_max_paths`, or `-per_endpoint` where that is more. |
-| `-per_endpoint` | The most of those to one endpoint; by default the option `path_nworst`. |
+| `-check` | Paths for `setup`, `hold` or `both`; by default what the option `keep_checks` says. |
+| `-count` | The most paths for each scenario, kind of check (setup, recovery, clock gating setup and so on, as `sta_paths` lists them) and path group. By default the option `keep_paths_per_group`, or `-per_endpoint` where that is more. |
+| `-per_endpoint` | The most of those to one endpoint; by default the option `keep_paths_per_endpoint`. |
 | `-no_paths` | Store no paths, only the summaries and glitches. Not with the options above. |
 | `-keep` | Later updates don't delete this snapshot. |
 
@@ -429,7 +429,7 @@ SDC leaves some of this to the tool; these are STA's choices.
 
 - **Starts.** Data starts at registers' and latches' outputs, when the clock gets to their
   clock pin (a latch: when it opens); at ports and pins with an input delay; and where a
-  clock turns into data. With `timing_report_unconstrained`, inputs without an input delay
+  clock turns into data. With `time_unconstrained_data`, inputs without an input delay
   and black boxes' outputs start too, at 0 and with no clock.
 - **What merges.** At each pin STA keeps the earliest and latest rise and fall for each
   clock edge data was launched by, apart from the clock itself used as data. Slews
@@ -448,7 +448,7 @@ SDC leaves some of this to the tool; these are STA's choices.
   -stop_propagation` ends it at a pin; other data goes on (`STA-SRC-016` when there is no such
   clock there). Only the clocks leave a pin where a clock is defined.
 - **Preset and clear arcs** (a register's asynchronous set or reset pin to its output) aren't
-  timed unless the option `timing_enable_preset_clear_arcs` is on. Off, a reset counts neither in
+  timed unless the option `async_pin_to_output_paths` is on. Off, a reset counts neither in
   when data arrives at the output nor in the output's slew. On, it counts in both: data goes on
   through the pin, and a slow reset worsens the output's slew, even one with no input delay.
   Recovery and removal are checked either way. No clock goes on through them as a clock. A
@@ -565,7 +565,7 @@ borrows time from the paths that start there: they start as late as the data cam
 A check takes the launching clock late and the capturing one early (hold: the other way round).
 Pins that both clocks' paths go through can't be both at once, so the path gets back
 the difference between the late and the early arrival at the last pin the two share.
-`crpr_enabled` turns this off.
+`shared_clock_credit` turns this off.
 
 - **Where.** Between registers, on propagated clocks, and for hold checks as well as setup. The shared part goes back through
   a generated clock's master, unless the generated clock has a source latency of its own.
@@ -573,8 +573,8 @@ the difference between the late and the early arrival at the last pin the two sh
   `-dynamic` says of it is given back only when launch and capture are the very same edge, as in a
   hold check with no multicycle: it differs from one cycle to the next.
 - **An ideal clock's network latency** is given back only when both ends are the same clock pin.
-- **`crpr_mode`.** `same_transition`: the last shared pin where both clocks have the same
-  transition. `any`: the last shared pin; where the transitions there differ, the smaller of the two
+- **`shared_clock_credit_edges`.** `same`: the last shared pin where both clocks have the same
+  transition. `either`: the last shared pin; where the transitions there differ, the smaller of the two
   differences.
 - **Not given back:** paths from input ports and to output ports, clocks used as data, paths that start
   with time borrowed at a latch, what a borrowing limit doesn't leave, paths
@@ -582,7 +582,7 @@ the difference between the late and the early arrival at the last pin the two sh
   that only share a port.
 - **Which slacks.** What a path gets back depends on its startpoint, so an endpoint's worst path can
   change. Every path `sta_paths` lists is exact, and so are each path group's worst slack and
-  every endpoint with slack below `crpr_refine_threshold` before anything is given back (default 0:
+  every endpoint with slack below `shared_clock_credit_below` before anything is given back (default 0:
   all violations). Other endpoints' slack may keep some pessimism; it is never better than it should be.
 
 #### Crosstalk
@@ -1011,7 +1011,7 @@ whole report.
 | `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire` or `Fanout`. A net without a row, as after an ideal clock's source, has its fanout on its driver's row. |
 | `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
-| `-digits` | 0 to 15; by default the option `report_significant_digits`. |
+| `-digits` | 0 to 15; by default the option `report_digits`. |
 
 Delays are shown with their derates in them. A net and a cell can have different ones, so
 `-columns derate` splits the nets too, and it adds the check's derate to its line of the slack. A
@@ -1281,8 +1281,8 @@ A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`
   several pulses. 0 where a pulse generator (`set_sense -pulse`) makes both from one edge.
 - `Starts`: the late arrival, after its own edge, of the edge that starts the pulse. `Ends`: the early
   arrival of the one that ends it. Both include latencies and derates.
-- `Credit`: with `crpr_enabled`, the part of that difference between late and early that can't be real, since both
-  edges take the same way: the smaller of the two edges' own differences, whatever `crpr_mode` is.
+- `Credit`: with `shared_clock_credit`, the part of that difference between late and early that can't be real, since both
+  edges take the same way: the smaller of the two edges' own differences, whatever `shared_clock_credit_edges` is.
 - `Jitter`: `set_clock_jitter -duty_cycle`. For a period, and between two pulses of a generator, `-cycle`.
 
 `set_clock_uncertainty` doesn't count: it is between two registers. A period is that of the clock,
@@ -1291,7 +1291,7 @@ the same at every pin, less its jitter.
 **A skew** is `Ideal` plus `Ends` less `Starts`, less `Credit`, plus `Jitter`. `Ideal` is 0 where one clock
 edge gets to both pins, else the time from its edge there to the next one here, the longest where its waveform has
 several pulses. `Starts` is the early
-arrival at the other pin and `Ends` the late one here. `Credit` is what `crpr_mode` gives back. Pins
+arrival at the other pin and `Ends` the late one here. `Credit` is what `shared_clock_credit_edges` gives back. Pins
 that share no clock aren't checked.
 
 **Not checked:** pins with a minimum that no clock gets to, such as an asynchronous reset driven by
@@ -1372,7 +1372,7 @@ around it, and the driver's resistance. For a net's arc it shows the load's Elmo
 and the poles its wire response was fitted with; with crosstalk also the driver's
 resistance, each neighbour's coupling, the height of its noise and when it does most, and what they add to
 the delay and the transition. Values have three more digits than
-`report_significant_digits`. Unknown pins and pins no arc joins are errors
+`report_digits`. Unknown pins and pins no arc joins are errors
 (`STA-DLY-008`).
 
 ```
@@ -1410,24 +1410,24 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `wire_delay_model` | `two_pole` | `two_pole`, `elmore` | Wire delay model: two poles (and a zero) fitted to each load's moments, or one pole at its Elmore delay |
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
 | `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off, also where the neighbour isn't known, as before routing |
-| `timing_disable_tristate_arcs` | `false` | switch | Ignore three-state enable and disable arcs |
-| `timing_enable_preset_clear_arcs` | `false` | switch | Time data through registers' preset and clear arcs, and count them in slews ("Where data goes") |
+| `ignore_tristate_enables` | `false` | switch | Ignore three-state enable and disable arcs |
+| `async_pin_to_output_paths` | `false` | switch | Time data through registers' preset and clear arcs, and count them in slews ("Where data goes") |
 | `transition_lower_pct`, `transition_upper_pct` | `10`, `90` | 0 to below 100, lower below upper | The thresholds (% of the swing) that transitions you give and transitions STA reports are measured between: SDC's `set_input_transition`, `set_ideal_transition`, `set_clock_transition`, `set_driving_cell -input_transition_*`, `set_max_transition`; a library's own tables keep their own thresholds |
 | `liberty_k_factor_scaling` | `false` | switch | Scale library values by their k-factors when a corner's conditions differ from the library's |
 | `clock_lcm_limit` | `1000` | ≥ 1 | Most edges expanded to find a common period of two clocks |
 | `latch_max_iterations` | `10` | ≥ 1 | Most passes of time borrowing through latch loops |
-| `timing_report_unconstrained` | `false` | switch | Report unconstrained paths |
-| `crpr_enabled` | `true` | switch | Remove clock reconvergence pessimism |
-| `crpr_mode` | `same_transition` | `same_transition`, `any` | Which transitions CRPR credits |
-| `crpr_refine_threshold` | `0` | time | Refine CRPR exactly for endpoints with slack below this |
+| `time_unconstrained_data` | `false` | switch | Time data that no clock or input delay constrains |
+| `shared_clock_credit` | `true` | switch | Give back what timing a shared clock path both late and early costs ("Clock reconvergence pessimism") |
+| `shared_clock_credit_edges` | `same` | `same`, `either` | Which transitions at the last shared pin get the credit |
+| `shared_clock_credit_below` | `0` | time | Work the credit out exactly for endpoints with slack below this |
 | `aocv_enabled` | `false` | switch | Apply AOCV derates |
 | `aocv_default_distance` | `0` | ≥ 0 (microns) | AOCV distance when there is no placement (0: the table's first distance) |
 | `pocv_enabled` | `false` | switch | Statistical (POCV/LVF) timing |
 | `pocv_sigma` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
 | `pocv_slew_variation` | `false` | switch | Use the variation of transitions as well as of delays |
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
-| `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
-| `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
+| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again with their own transitions: those listed, or until the worst one of each endpoint is found |
+| `path_recalc_limit` | `10000` | ≥ 1 | Most paths timed again per endpoint with `path_recalc worst` |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
 | `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
 | `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
@@ -1437,11 +1437,11 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
-| `report_significant_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |
+| `report_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |
 | `result_retention` | `1` | ≥ 0 | How many snapshots are kept, apart from those marked keep |
-| `path_max_paths` | `10` | ≥ 1 | Paths `sta_run` keeps per path group |
-| `path_nworst` | `1` | ≥ 1 | Paths `sta_run` keeps per endpoint |
-| `path_delay_type` | `min_max` | `min_max`, `min`, `max` | Checks `sta_run` reports |
+| `keep_paths_per_group` | `10` | ≥ 1 | Paths `sta_run` keeps per path group |
+| `keep_paths_per_endpoint` | `1` | ≥ 1 | Paths `sta_run` keeps per endpoint |
+| `keep_checks` | `both` | `both`, `setup`, `hold` | Checks `sta_run` stores paths for |
 | `max_violations` | `10000` | ≥ 0 | Most violations `sta_run` keeps per kind |
 
 ## Messages

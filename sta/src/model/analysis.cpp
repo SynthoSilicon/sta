@@ -98,19 +98,19 @@ namespace sta::model
                 choice(field<STA_FIELD(wire_delay_model)>("wire_delay_model", K::choice, "\"TWO_POLE\""), le::all_sta_wire_delay_model_values),
                 range(field<STA_FIELD(table_extrapolation_warn)>("table_extrapolation_warn", K::number, "0.25"), 0),
                 range(field<STA_FIELD(coupling_cap_factor)>("coupling_cap_factor", K::number, "1.0"), 0),
-                boolean(field<STA_FIELD(timing_disable_tristate_arcs)>("timing_disable_tristate_arcs", K::boolean, "False")),
-                boolean(field<STA_FIELD(timing_enable_preset_clear_arcs)>("timing_enable_preset_clear_arcs", K::boolean, "False")),
+                boolean(field<STA_FIELD(ignore_tristate_enables)>("ignore_tristate_enables", K::boolean, "False")),
+                boolean(field<STA_FIELD(async_pin_to_output_paths)>("async_pin_to_output_paths", K::boolean, "False")),
                 range(field<STA_FIELD(transition_lower_pct)>("transition_lower_pct", K::number, "10.0"), 0, 100, true),
                 range(field<STA_FIELD(transition_upper_pct)>("transition_upper_pct", K::number, "90.0"), 0, 100),
                 boolean(field<STA_FIELD(liberty_k_factor_scaling)>("liberty_k_factor_scaling", K::boolean, "False")),
                 // Clocks and checks (§5.8)
                 range(field<STA_FIELD(clock_lcm_limit)>("clock_lcm_limit", K::integer, "1000"), 1),
                 range(field<STA_FIELD(latch_max_iterations)>("latch_max_iterations", K::integer, "10"), 1),
-                boolean(field<STA_FIELD(timing_report_unconstrained)>("timing_report_unconstrained", K::boolean, "False")),
+                boolean(field<STA_FIELD(time_unconstrained_data)>("time_unconstrained_data", K::boolean, "False")),
                 // CRPR (§5.8.8)
-                boolean(field<STA_FIELD(crpr_enabled)>("crpr_enabled", K::boolean, "True")),
-                choice(field<STA_FIELD(crpr_mode)>("crpr_mode", K::choice, "\"SAME_TRANSITION\""), le::all_sta_crpr_mode_values),
-                field<STA_FIELD(crpr_refine_threshold)>("crpr_refine_threshold", K::time, "0.0"),
+                boolean(field<STA_FIELD(shared_clock_credit)>("shared_clock_credit", K::boolean, "True")),
+                choice(field<STA_FIELD(shared_clock_credit_edges)>("shared_clock_credit_edges", K::choice, "\"SAME\""), le::all_sta_shared_clock_edges_values),
+                field<STA_FIELD(shared_clock_credit_below)>("shared_clock_credit_below", K::time, "0.0"),
                 // Variation (§5.9)
                 boolean(field<STA_FIELD(aocv_enabled)>("aocv_enabled", K::boolean, "False")),
                 range(field<STA_FIELD(aocv_default_distance)>("aocv_default_distance", K::number, "0.0"), 0),
@@ -118,8 +118,8 @@ namespace sta::model
                 range(field<STA_FIELD(pocv_sigma)>("pocv_sigma", K::number, "3.0"), 0, unbounded, true),
                 boolean(field<STA_FIELD(pocv_slew_variation)>("pocv_slew_variation", K::boolean, "False")),
                 boolean(field<STA_FIELD(lvf_moments)>("lvf_moments", K::boolean, "False")),
-                choice(field<STA_FIELD(pba_mode)>("pba_mode", K::choice, "\"NONE\""), le::all_sta_pba_mode_values),
-                range(field<STA_FIELD(pba_max_paths_per_endpoint)>("pba_max_paths_per_endpoint", K::integer, "10000"), 1),
+                choice(field<STA_FIELD(path_recalc)>("path_recalc", K::choice, "\"OFF\""), le::all_sta_path_recalc_values),
+                range(field<STA_FIELD(path_recalc_limit)>("path_recalc_limit", K::integer, "10000"), 1),
                 // Signal integrity (§5.10)
                 boolean(field<STA_FIELD(crosstalk)>("crosstalk", K::boolean, "False")),
                 range(field<STA_FIELD(crosstalk_passes)>("crosstalk_passes", K::integer, "2"), 1),
@@ -133,12 +133,12 @@ namespace sta::model
                 // Incremental (§5.12)
                 range(field<STA_FIELD(inc_full_threshold)>("inc_full_threshold", K::number, "0.3"), 0, 1),
                 // Reports (§5.13)
-                range(field<STA_FIELD(report_significant_digits)>("report_significant_digits", K::integer, "3"), 0, 15),
+                range(field<STA_FIELD(report_digits)>("report_digits", K::integer, "3"), 0, 15),
                 // Results (§5.8.10)
                 range(field<STA_FIELD(result_retention)>("result_retention", K::integer, "1"), 0),
-                range(field<STA_FIELD(path_max_paths)>("path_max_paths", K::integer, "10"), 1),
-                range(field<STA_FIELD(path_nworst)>("path_nworst", K::integer, "1"), 1),
-                choice(field<STA_FIELD(path_delay_type)>("path_delay_type", K::choice, "\"MIN_MAX\""), le::all_sta_path_delay_type_values),
+                range(field<STA_FIELD(keep_paths_per_group)>("keep_paths_per_group", K::integer, "10"), 1),
+                range(field<STA_FIELD(keep_paths_per_endpoint)>("keep_paths_per_endpoint", K::integer, "1"), 1),
+                choice(field<STA_FIELD(keep_checks)>("keep_checks", K::choice, "\"BOTH\""), le::all_sta_kept_checks_values),
                 range(field<STA_FIELD(max_violations)>("max_violations", K::integer, "10000"), 0),
             };
         }

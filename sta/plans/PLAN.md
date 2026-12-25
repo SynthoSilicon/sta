@@ -1483,9 +1483,7 @@ in `COMMANDS.md`, and compared with OpenSTA's results as an external program (§
   `probe`. Its `points` children keep each set's role, `through_index`
   and rf. An exception of the same kind, checks, rf and points replaces the earlier one;
   a group_path on the same points replaces any other (a path is in one group).
-  `group_path -name` makes a `StaPathGroup` (weight 1) on first use. The schema's
-  `reset_path` and `critical_range` fields are left from options SDC doesn't have; nothing
-  sets, uses or writes them, and the next schema version drops them. `kind_priority`, `specificity`, `overrides` and `shape` are the
+  `group_path -name` makes a `StaPathGroup` (weight 1) on first use. `kind_priority`, `specificity`, `overrides` and `shape` are the
   priority rule for STA-063.
 
 How STA-035 builds the conditions group (`src/sdc/conditions.cpp`): the six classes of
@@ -1755,7 +1753,7 @@ net, so wire delays to every load come from one reduction.
   slew is known and add nothing to Q's slew. A scenario's result is kept until the
   database changes (`Engine::delay_calc`), then updated (§5.12.2).
 - **Three-state.** `three_state_enable` arcs use the cell_rise/fall tables.
-  `three_state_disable` arcs are timed (the `timing_disable_tristate_arcs` option turns
+  `three_state_disable` arcs are timed (the `ignore_tristate_enables` option turns
   them off).
 
 #### 5.7.3 Effective capacitance and driver model (STA-051)
@@ -1950,7 +1948,7 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   `-network_latency_included`; `-source_latency_included` skips the source latency;
   `-reference_pin` uses that pin's clock arrival instead), register clock→output arcs
   (launch at the clock arrival at CK), latch D→Q (§5.8.5), and unclocked inputs
-  (none-clock tag, timed only if `timing_report_unconstrained` is on).
+  (none-clock tag, timed only if `time_unconstrained_data` is on).
 - **Propagation** is per level, in parallel: for each vertex v in level L and each
   active scenario, compute delays of v's fanin edges (§5.7) then arrivals
   `arr(v,tag′) = max/min over fanins (arr(u,tag) + delay(e))`, with `tag′` the tag
@@ -1979,7 +1977,7 @@ and "Constants and disabled arcs"):
   joined in chunk order, so storage and results don't depend on the thread count.
 - Delays are computed before arrivals, in their own pass (§5.7), not vertex by vertex with them.
 - Preset and clear arcs aren't timed, nor counted in slews, unless
-  `timing_enable_preset_clear_arcs` is on: then `ModeArcs` lets them pass, so arrivals,
+  `async_pin_to_output_paths` is on: then `ModeArcs` lets them pass, so arrivals,
   slews, slack, paths and loops all have them. Clocks never go through.
 - An input delay that can't be placed in time (no such clock, a reference pin its clock
   doesn't reach) is an error, not a delay from 0. `-reference_pin` doesn't add latencies.
@@ -2122,7 +2120,7 @@ How STA-064 builds it:
   early closing arrival, with CRPR. Done with the period, in `search/pulses.hpp` and
   `sta_clock_pulses`: each pin's worst clock against the longest minimum, less duty-cycle jitter but
   not uncertainty. The credit is the smaller of the two edges' spreads at the pin, whatever
-  `crpr_mode` is, since they are never the same transition.
+  `shared_clock_credit_edges` is, since they are never the same transition.
 - **Min period:** Liberty `min_period` and `minimum_period` arcs, against the clock's period less
   its cycle jitter. **No-change** checks from Liberty are captures in
   `Slacks`, each for one transition of the data; the hold one has the relation of a clock gate's. **Skew** checks from
@@ -2136,7 +2134,7 @@ How STA-064 builds it:
   For a check, walk the launch path (late for setup) and capture path (early for setup)
   up from the two clock pins using levels, to the last common vertex `cp`.
 - **Credit** = `arr_late(cp) − arr_early(cp)` at the rf both paths have there
-  (`crpr_mode same_transition`, the default). With `crpr_mode any`, the smaller credit of
+  (`shared_clock_credit_edges same`, the default). With `shared_clock_credit_edges either`, the smaller credit of
   the two rfs is used when they differ.
   - SI deltas on the clock network are excluded from the credit when launch and capture
     edges differ (cycle-to-cycle effects need not repeat), and included for same-edge
@@ -2144,7 +2142,7 @@ How STA-064 builds it:
   - Statistical credit with POCV: §5.9.3.
 - **GBA endpoint slack with CRPR, exactly** (credit ≥ 0, so it only helps):
   1. Compute GBA slacks without CRPR.
-  2. For endpoints with slack < `crpr_refine_threshold` (default 0, i.e. violators; or
+  2. For endpoints with slack < `shared_clock_credit_below` (default 0, i.e. violators; or
      on demand for a report), enumerate their paths in GBA order (§5.8.10) and compute
      `slack + credit` per path.
   3. Stop when the next path's GBA slack ≥ the best post-CRPR slack found.
@@ -2223,7 +2221,7 @@ reconvergence pessimism"):
       ?-count n? ?-per_endpoint n? ?-check setup|hold|both? ?-in_group names?
       ?-from|-rise_from|-fall_from objs? ?-through|-rise_through|-fall_through objs?...
       ?-to|-rise_to|-fall_to objs? ?-slack_below v? ?-distinct_routes?
-      ?-pba none|path|exhaustive? ?-delay_calculation? ?-max_violations n? ?-keep?
+      ?-path_recalc off|listed|worst? ?-delay_calculation? ?-max_violations n? ?-keep?
   ```
 
   The snapshot holds: a `StaSummary` per active scenario, path group and check;
@@ -2233,9 +2231,9 @@ reconvergence pessimism"):
   `StaViolation`, worst first, up to `-max_violations`; noise violations for scenarios
   with noise analysis (§5.10.4); and with `-delay_calculation`, a `StaDelayCalculation`
   on every cell-arc point. Missing options take their defaults from `StaAnalysis`
-  (`path_max_paths 10`, `path_nworst 1`, `path_delay_type min_max`,
+  (`keep_paths_per_group 10`, `keep_paths_per_endpoint 1`, `keep_checks both`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
-- How STA-069 builds it (`src/results/`): `-pba`, `-delay_calculation` and `-max_violations` come
+- How STA-069 builds it (`src/results/`): `-path_recalc`, `-delay_calculation` and `-max_violations` come
   with what they store. `stored_path.hpp` turns a `TimingPath` into objects and back, and
   `sta_paths -stored` prints the result with the same printer as a fresh path, so a value
   the report shows has to be a field. Paths are found under a read view and written under a
@@ -2347,13 +2345,13 @@ derates"):
 
 #### 5.9.5 PBA (STA-114)
 
-- `pba_mode none|path|exhaustive` (also `-pba_mode` on reports).
-- **path:** recalculate each reported path. Slews follow the path (not worst-merged), so
+- `path_recalc off|listed|worst` (also `-path_recalc` on reports).
+- **`listed`:** recalculate each reported path. Slews follow the path (not worst-merged), so
   each stage's delay and slew are recomputed. AOCV uses path depth and distance; POCV is
   summed along the path; CRPR is exact; SI deltas are kept from GBA (RES-10 covers
   path-specific windows).
-- **exhaustive:** per endpoint, enumerate GBA paths until the next GBA slack ≥ the best
-  PBA slack found (PBA slack ≥ GBA slack), with a cap `pba_max_paths_per_endpoint`
+- **`worst`:** per endpoint, enumerate GBA paths until the next GBA slack ≥ the best
+  PBA slack found (PBA slack ≥ GBA slack), with a cap `path_recalc_limit`
   (default 10 000; report endpoints that hit it).
 
 ### 5.10 Signal integrity (STA-120…124)
@@ -2736,7 +2734,7 @@ How STA-092 builds it:
 
 #### 5.13.1 Framework (STA-070)
 
-- `report::Table`: sections with the same columns, `significant_digits` (default 3), and names in
+- `report::Table`: sections with the same columns, `digits` (default 3), and names in
   the last column, so long ones never move the numbers or need wrapping. Output
   goes to the console, or `-file f ?-append?`.
 - Every report starts with the command as given, the design, scenarios and units, and STA's
@@ -2941,23 +2939,23 @@ generated commands make simple inputs and read everything.
 - Linking: `link_allow_black_boxes false` (`sta_bind -allow_black_boxes`, STA-020).
 - Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
   `table_extrapolation_warn 0.25`, `coupling_cap_factor 1.0`,
-  `timing_disable_tristate_arcs false`, `timing_enable_preset_clear_arcs false`,
+  `ignore_tristate_enables false`, `async_pin_to_output_paths false`,
   `liberty_k_factor_scaling false`.
 - Clocks and checks: `clock_lcm_limit 1000`, `latch_max_iterations 10`,
-  `timing_report_unconstrained false`.
-- CRPR: `crpr_enabled true`, `crpr_mode same_transition`, `crpr_refine_threshold 0`.
+  `time_unconstrained_data false`.
+- CRPR: `shared_clock_credit true`, `shared_clock_credit_edges same`, `shared_clock_credit_below 0`.
 - Variation: `aocv_enabled false`, `aocv_default_distance 0`, `pocv_enabled false`,
-  `pocv_sigma 3.0`, `pocv_slew_variation false`, `lvf_moments false`, `pba_mode none`,
-  `pba_max_paths_per_endpoint 10000`.
+  `pocv_sigma 3.0`, `pocv_slew_variation false`, `lvf_moments false`, `path_recalc off`,
+  `path_recalc_limit 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
   `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
   `glitch_min_height 0.3`.
 - Multi-voltage: `voltage_scaling exact` (`interpolate` needs voltage models, §5.11.6;
   margins and limits have no defaults).
 - Incremental: `inc_full_threshold 0.3`.
-- Reports: `report_significant_digits 3`.
-- Results: `result_retention 1`, `path_max_paths 10`, `path_nworst 1`,
-  `path_delay_type min_max`, `max_violations 10000` (defaults for `sta_run`).
+- Reports: `report_digits 3`.
+- Results: `result_retention 1`, `keep_paths_per_group 10`, `keep_paths_per_endpoint 1`,
+  `keep_checks both`, `max_violations 10000` (defaults for `sta_run`).
 
 ### 5.16 SPICE correlation (STA-080…085, STA-124)
 
@@ -3917,7 +3915,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 
 **STA-071 · Constraint, QoR, clock and diagnostic reports** · M7 · area:reports · depends STA-070, STA-068
 - Scope: §5.13.3 (variation, SI, MV reports are added by their issues), and unconstrained
-  paths in `sta_paths` (`timing_report_unconstrained`).
+  paths in `sta_paths` (`time_unconstrained_data`).
 - Acceptance: golden reports per command.
 
 **STA-069 · `sta_run` snapshots: summaries, timing paths and points** · M7 · area:reports, area:api · depends STA-070, STA-006

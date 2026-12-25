@@ -487,7 +487,7 @@ TEST(Netlist, EngineFollowsSwappedCells)
         le::ext::WriteView view = f.session.write("option");
         ASSERT_TRUE(sta::model::set_option(view, name, value));
     };
-    option("crpr_enabled", "false");
+    option("shared_clock_credit", "false");
     EXPECT_TRUE(kept());
     option("link_allow_black_boxes", "true");
     EXPECT_FALSE(kept());

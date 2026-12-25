@@ -104,7 +104,7 @@ endmodule
         f.sdc({"set_input_delay -fall 0.21 -clock slow -clock_fall [get_ports b]", "set_output_delay -min 0.05 -clock clk [get_ports z]"});
         // Every endpoint's slack exact.
         le::ext::WriteView view = f.session.write("option");
-        ASSERT_TRUE(sta::model::set_option(view, "crpr_refine_threshold", "1000"));
+        ASSERT_TRUE(sta::model::set_option(view, "shared_clock_credit_below", "1000"));
     }
 
     // An object named in an exception: how SDC says it, and what it is.
@@ -1169,9 +1169,9 @@ TEST(Exceptions, BenchManyExceptions)
         {
             {
                 le::ext::WriteView view = f.session.write("option");
-                ASSERT_TRUE(sta::model::set_option(view, "crpr_enabled", enabled));
+                ASSERT_TRUE(sta::model::set_option(view, "shared_clock_credit", enabled));
             }
-            time(std::format("period {}, crpr_enabled {}", period, enabled).c_str());
+            time(std::format("period {}, shared_clock_credit {}", period, enabled).c_str());
             const Slacks &s = f.slacks();
             const auto start = std::chrono::steady_clock::now();
             const std::size_t found = find_paths(s, {.max_paths = 1000, .nworst = 10}).size();
