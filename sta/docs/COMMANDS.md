@@ -589,7 +589,7 @@ the difference between the late and the early arrival at the last pin the two sh
 
 With the option `crosstalk`, or in the scenarios whose `crosstalk` is set (`update_sta_scenario`), STA works out what a
 net's neighbours do to its delay when they switch at the same time. It needs RC with
-coupling capacitances (`create_net_parasitics`, SPEF, or an estimate before routing).
+coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate before routing).
 
 - **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
   ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
@@ -655,6 +655,13 @@ all four. Values may not be negative (`STA-SDC-038`). Design-wide settings take
 | `set_disable_timing` | cells, pins, ports, library cells or pins; `-from pin`, `-to pin` (pin names of the cells' library cells; cells only, `STA-SDC-043`) |
 | `set_data_check` | value; `-from`/`-rise_from`/`-fall_from` and `-to`/`-rise_to`/`-fall_to` pins (both needed, `STA-SDC-044`), `-setup` or `-hold`, `-clock` |
 | `set_timing_derate` | positive factor, objects (none: the design; cells, library cells, nets, pins); `-early`, `-late`, `-rise`, `-fall`, `-cell_delay`, `-net_delay`, `-cell_check`, `-clock`, `-data`, `-static`, `-dynamic`, `-increment`; 2.2: `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`, `-pocvm_coefficient_scale_factor`, `-pocvm_subtract_sigma_factor_from_nominal` (`STA-SDC-045`). A derate with the same options and objects replaces the old. With `-increment` the factor may be any number, and it adds to the earlier ones instead of replacing them. An empty list of objects is an error (`STA-SDC-058`). See "Timing derates" |
+
+Wire RC comes from Layout Engine's own commands, and STA times whatever is there:
+- `read_spef -rc_corner <corner> <file>` reads a SPEF file into an RC corner, made if it doesn't
+  exist. `-path` reads a block's file below its instance.
+- `write_spef -rc_corner <corner> <file>` writes one.
+- `create_net_parasitics` and `update_net_parasitics` make or change one net's RC;
+  `get_net_parasitics` finds it.
 
 How delay calculation uses these (plan §5.7.2):
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on

@@ -12,8 +12,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
+#include <string>
+#include <tuple>
 #include <vector>
 
 namespace
@@ -674,4 +677,120 @@ TEST(Parasitics, CouplingsToUnknownNeighbours)
         ASSERT_TRUE(view.update_rc_corner(p.corner, {.coupling_scale = 3.0}));
     }
     expect_near_rel(p.cache()->find(n1, p.corner)->total_capacitance(1.0), 3 * fF + 3 * 1.375 * fF);
+}
+
+// A hand-written SPEF of the whole design read with Layout Engine's read_spef,
+// and the same networks written directly at another corner: every net has the
+// same pins, capacitance, couplings, moments and pi models at both.
+TEST(Parasitics, ASpefFileGivesTheSameAsNetworksWrittenDirectly)
+{
+    DesignFixture f{"chain"};
+    le::ext::ExtensionContext ctx{f.session.handle(), "sta"};
+    const auto engine = sta::engine(ctx);
+    std::shared_ptr<const sta::netlist::FlatNetlist> netlist;
+    {
+        le::ext::ReadView view = f.session.read();
+        netlist = *engine->netlist(view);
+    }
+
+    // Node 0 is the driver, the last one the load; those between are the
+    // wire's. A coupling is (node, other net, its node, fF).
+    struct Direct
+    {
+        std::string name, driver, load;
+        std::vector<double> caps;
+        std::vector<std::tuple<std::uint32_t, std::uint32_t, double>> resistors;
+        std::vector<std::tuple<std::uint32_t, std::string, std::uint32_t, double>> couplings;
+    };
+    const std::vector<Direct> nets{
+        {"in", "in", "u1/A", {0, 5, 1}, {{0, 1, 100}, {1, 2, 50}}, {}},
+        {"n1", "u1/Z", "u2/A", {0, 3, 2}, {{0, 1, 200}, {1, 2, 100}}, {{1, "n2", 1, 0.8}}},
+        {"n2", "u2/Z", "u3/A", {0, 4, 1}, {{0, 1, 150}, {1, 2, 75}}, {}},
+        {"n3", "u3/Z", "u4/A", {0, 2, 3, 1}, {{0, 1, 80}, {1, 2, 60}, {0, 2, 90}, {2, 3, 40}}, {{2, "n1", 1, 0.3}}},
+        {"out", "u4/Z", "out", {1, 6}, {{0, 1, 120}}, {}},
+    };
+    ASSERT_EQ(nets.size(), netlist->nets().size());
+    const auto pin_of = [&](const std::string &name)
+    { return name.contains('/') ? netlist->find_pin(name) : netlist->find_port(name); };
+
+    le::RcCornerId read, direct;
+    {
+        le::ext::WriteView view = f.session.write("parasitics");
+        const auto report = view.read_spef((sta::test::data_dir / "spef" / "chain.spef").string(), {.corner = "read"});
+        ASSERT_TRUE(report) << report.error();
+        read = view.root().get_rc_corner_by_name("read");
+        direct = *view.create_rc_corner({.name = "direct"});
+        std::map<std::string, le::NetParasiticsId> ids;
+        for (const Direct &net : nets)
+        {
+            le::ext::ParasiticsBuilder rc;
+            for (const double cap : net.caps)
+                if (const std::uint32_t node = rc.add_node(); cap > 0)
+                    rc.add_capacitor(node, cap * fF);
+            for (const auto &[node, name] : {std::pair{0u, net.driver}, {static_cast<std::uint32_t>(net.caps.size() - 1), net.load}})
+                if (name.contains('/'))
+                    rc.add_pin(node, netlist->pin_occurrence(pin_of(name)));
+                else
+                    rc.add_port(node, le::OccurrenceOf<le::PortId>{netlist->pins()[pin_of(name)].port, {}});
+            for (const auto &[a, b, ohms] : net.resistors)
+                rc.add_resistor(a, b, ohms);
+            const auto id = rc.create(view, direct, netlist->net_occurrence(netlist->find_net(net.name)), "direct");
+            ASSERT_TRUE(id) << id.error();
+            ids[net.name] = *id;
+        }
+        for (const Direct &net : nets)
+            for (const auto &[node, other, other_node, cap] : net.couplings)
+            {
+                le::NetParasiticsChanges changes;
+                changes.cc_node = le::SharedArray<unsigned int>{node};
+                changes.cc_other = std::vector<le::NetParasiticsId>{ids.at(other)};
+                changes.cc_other_node = le::SharedArray<unsigned int>{other_node};
+                changes.cc_farads = le::SharedArray<double>{cap * fF};
+                ASSERT_TRUE(view.update_net_parasitics(ids.at(net.name), changes));
+            }
+    }
+
+    le::ext::ReadView view = f.session.read();
+    const auto cache = *engine->parasitics(view);
+    EXPECT_EQ(cache->skipped(), 0u);
+    // By the other net and the capacitance.
+    const auto couplings = [&](const NetRc &rc)
+    {
+        std::vector<std::pair<Index, double>> list;
+        for (const Coupling &coupling : rc.couplings)
+            list.emplace_back(cache->net_of(coupling.other), std::round(coupling.farads / fF * 1e6) / 1e6);
+        std::ranges::sort(list);
+        return list;
+    };
+    const std::map<std::string, std::size_t> coupled{{"in", 0}, {"n1", 2}, {"n2", 1}, {"n3", 1}, {"out", 0}};
+    for (const Direct &net : nets)
+    {
+        SCOPED_TRACE(net.name);
+        const Index index = netlist->find_net(net.name);
+        const auto a = cache->find(index, read), b = cache->find(index, direct);
+        ASSERT_TRUE(a && b);
+        EXPECT_EQ(a->pin_nodes.size(), 2u);
+        EXPECT_EQ(couplings(*a), couplings(*b));
+        EXPECT_EQ(a->couplings.size(), coupled.at(net.name));
+        const auto a_driver = a->node_of(pin_of(net.driver)), b_driver = b->node_of(pin_of(net.driver));
+        const auto a_load = a->node_of(pin_of(net.load)), b_load = b->node_of(pin_of(net.load));
+        ASSERT_TRUE(a_driver && b_driver && a_load && b_load);
+        // The factor makes a coupling on another node show in the moments.
+        for (const double factor : {0.0, 1.0, 2.0})
+        {
+            expect_near_rel(a->total_capacitance(factor), b->total_capacitance(factor));
+            const auto from_a = a->moments(*a_driver, factor), from_b = b->moments(*b_driver, factor);
+            ASSERT_TRUE(from_a && from_b);
+            EXPECT_EQ(from_a->disconnected, 0u);
+            EXPECT_GT(from_b->m1[*b_load], 0);
+            expect_near_rel(from_a->m1[*a_load], from_b->m1[*b_load]);
+            expect_near_rel(from_a->m2[*a_load], from_b->m2[*b_load]);
+            expect_near_rel(from_a->m3[*a_load], from_b->m3[*b_load]);
+            const auto pi_a = a->pi(*a_driver, factor), pi_b = b->pi(*b_driver, factor);
+            ASSERT_TRUE(pi_a && pi_b);
+            expect_near_rel(pi_a->c_near, pi_b->c_near, 1e-6);
+            expect_near_rel(pi_a->r, pi_b->r, 1e-6);
+            expect_near_rel(pi_a->c_far, pi_b->c_far, 1e-6);
+        }
+    }
 }
