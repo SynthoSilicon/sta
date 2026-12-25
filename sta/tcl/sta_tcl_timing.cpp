@@ -1,5 +1,5 @@
 // SWIG-facing C functions for timing (plan §5.8.10, §5.13.2):
-// sta_update_timing, sta_paths, sta_crosstalk_nets, sta_glitches, sta_limits and sta_audit.
+// sta_update_timing, sta_paths, sta_crosstalk_nets, sta_limits and sta_audit.
 // Built into the le_tcl module only.
 
 #include "engine/engine.hpp"
