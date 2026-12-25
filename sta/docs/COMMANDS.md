@@ -836,7 +836,7 @@ whole report.
 |---|---|
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
-| `-split_nets` | A row for each net, with its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire`. A net's fanout stays on its driver's row, the one above. |
+| `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire` or `Fanout`. A net without a row, as after an ideal clock's source, has its fanout on its driver's row. |
 | `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_significant_digits`. |
