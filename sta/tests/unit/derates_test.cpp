@@ -274,9 +274,9 @@ TEST(Derates, Increments)
     f.sdc({"set_timing_derate -late 1.3 [get_cells u_out]"});
     EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.34, 1e-12);
     EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.12, 1e-12);
-    // The same setting again replaces the old; a cell named twice counts once.
-    f.sdc({"set_timing_derate -late -increment 0.04 [get_cells u_out]"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.35, 1e-12);
+    // The same command again adds to the old; a cell named twice in one counts once.
+    f.sdc({"set_timing_derate -late -increment 0.03 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.37, 1e-12);
     f.sdc({"set_timing_derate -late -increment 0.05 [get_cells {u_mid1/u_buf u_mid1/u_buf}]"});
     EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.17, 1e-12);
     EXPECT_EQ(f.refused(), "");
@@ -745,31 +745,48 @@ TEST(Derates, SavedAndWritten)
     EXPECT_TRUE(slacks_of(**after) == expected);
 }
 
-// An increment again on some of an earlier one's objects replaces it there.
-TEST(Derates, IncrementsOnPartOfAList)
+// Increments add up on the objects several of them name, however they are
+// listed, and still do after undo, writing and reading back.
+TEST(Derates, IncrementsAddUp)
 {
     Derated f("hier");
-    f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_timing_derate -late -increment 0.02 [get_cells {u_out u_mid1/u_buf}]",
-           "set_timing_derate -late -increment 0.05 [get_cells u_out]"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.05, 1e-12);
+    const char *const clk = "create_clock -name clk -period 2 [get_ports clk]";
+    f.sdc({clk, "set_timing_derate -late -increment 0.02 [get_cells {u_out u_mid1/u_buf}]", "set_timing_derate -late -increment 0.05 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.07, 1e-12);
     EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.02, 1e-12);
+    // The same command again.
+    f.sdc({"set_timing_derate -late -increment 0.05 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.12, 1e-12);
     f.undo();
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.02, 1e-12);
-    // Library cells and hierarchical cells, by their own names.
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.07, 1e-12);
+    // Library cells and hierarchical cells.
     f.sdc({"set_timing_derate -late -increment 0.1 [concat [get_lib_cells {INV_X1 BUF_X1}] [get_cells u_mid2]]",
            "set_timing_derate -late -increment 0.2 [get_lib_cells INV_X1]", "set_timing_derate -late -increment 0.3 [get_cells u_mid2]"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.22, 1e-12);
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.37, 1e-12);
     EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z"), 1.12, 1e-12);
-    EXPECT_NEAR(f.factor("u_mid2/u_buf/A", "u_mid2/u_buf/Z"), 1.4, 1e-12);
-    // The design's, with cells or alone, is one of the objects.
-    f.sdc({"set_timing_derate -early -increment -0.1 [concat [current_design] [get_cells u_out]]"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.8, 1e-12);
-    f.sdc({"set_timing_derate -early -increment -0.2"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.7, 1e-12);
-    EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z", early), 0.8, 1e-12);
-    f.sdc({"set_timing_derate -early -increment -0.3 [get_cells u_out]"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.5, 1e-12);
-    // Other options are another increment.
-    f.sdc({"set_timing_derate -early -rise -increment -0.1 [get_cells u_out]"});
-    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.4, 1e-12);
+    EXPECT_NEAR(f.factor("u_mid2/u_buf/A", "u_mid2/u_buf/Z"), 1.5, 1e-12);
+    // The design's, with cells or alone.
+    f.sdc({"set_timing_derate -early -increment -0.1 [concat [current_design] [get_cells u_out]]", "set_timing_derate -early -increment -0.2",
+           "set_timing_derate -early -increment -0.05"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z", early), 0.55, 1e-12);
+    EXPECT_NEAR(f.factor("u_mid1/u_buf/A", "u_mid1/u_buf/Z", early), 0.65, 1e-12);
+    // A later base derate replaces the base only.
+    f.sdc({"set_timing_derate -late 1.2 [get_cells u_out]", "set_timing_derate -late 1.1 [get_cells u_out]"});
+    EXPECT_NEAR(f.factor("u_out/A", "u_out/Z"), 1.47, 1e-12);
+
+    std::string text;
+    {
+        le::ext::ReadView view = f.session.read();
+        text = sta::sdc::write_sdc(view.root(), f.mode, sta::sdc::tokens_of(view));
+    }
+    Derated g("hier");
+    g.sdc({clk});
+    for (std::size_t at = text.find("set_timing_derate"); at != std::string::npos; at = text.find("set_timing_derate", at + 1))
+        g.sdc({text.substr(at, text.find('\n', at) - at).c_str()});
+    for (const char *cell : {"u_out", "u_mid1/u_buf", "u_mid2/u_buf"})
+        for (int mm : {early, late})
+        {
+            const std::string from = std::format("{}/A", cell), to = std::format("{}/Z", cell);
+            EXPECT_NEAR(g.factor(from, to, mm), f.factor(from, to, mm), 1e-12) << to << text;
+        }
 }

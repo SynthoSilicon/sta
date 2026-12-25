@@ -133,11 +133,10 @@ namespace sta::sdc
     }
 
     /// @brief Whether `objects` names each reference, in the fields' order, after
-    /// `first` names of the design. An update_sta_* can change only one of them.
+    /// `first` other names. An update_sta_* can change only one of them.
     template <typename Data>
-    bool names_match(const Data &d, std::size_t &first)
+    bool names_match(const Data &d, std::size_t first = 0)
     {
-        first = !d.objects.empty() && d.objects.front() == current_design ? 1 : 0;
         std::size_t count = first;
         each_target_field<Data>([&](auto field) { count += (d.*field).size(); });
         return d.objects.size() == count;
@@ -163,11 +162,12 @@ namespace sta::sdc
     /// @brief Splits older constraints' objects into those a new one names too
     /// and the rest. Objects are the same by reference, so a renamed one still
     /// is; one that is gone is known by its name, as it may have been made again.
+    /// For classes that always name objects, never the whole design.
     template <typename Data>
     class TargetSplit
     {
     public:
-        TargetSplit(const SdcContext &context, const Data &now) : root_(context.root()), now_(now), now_design_(is_design(now))
+        TargetSplit(const SdcContext &context, const Data &now) : root_(context.root()), now_(now)
         {
             each_target_field<Data>([&](auto field) { std::ranges::sort(now_.*field); });
             std::ranges::sort(now_.objects);
@@ -177,10 +177,8 @@ namespace sta::sdc
         /// false, leaving them alone, when it shares none.
         bool operator()(const Data &old, Data &shared, Data &rest) const
         {
-            std::size_t first = 0;
-            const bool named = names_match(old, first);
-            const bool design = now_design_ && is_design(old);
-            bool any = design;
+            const bool named = names_match(old);
+            bool any = false;
             std::vector<bool> hits;
             each_target_field<Data>(
                 [&](auto field)
@@ -188,7 +186,7 @@ namespace sta::sdc
                     for (const auto &ref : old.*field)
                     {
                         const bool hit = std::ranges::binary_search(now_.*field, ref) ||
-                                         (named && names(old.objects[first + hits.size()]) && !exists(root_, ref));
+                                         (named && names(old.objects[hits.size()]) && !exists(root_, ref));
                         hits.push_back(hit);
                         any = any || hit;
                     }
@@ -201,8 +199,6 @@ namespace sta::sdc
                 each_target_field<Data>([&](auto field) { (part->*field).clear(); });
                 part->objects.clear();
             }
-            if (first)
-                (design ? shared : rest).objects.emplace_back(current_design);
             std::size_t i = 0;
             each_target_field<Data>(
                 [&](auto field)
@@ -212,13 +208,13 @@ namespace sta::sdc
                         Data &part = hits[i] ? shared : rest;
                         (part.*field).push_back(ref);
                         if (named)
-                            part.objects.push_back(old.objects[first + i]);
+                            part.objects.push_back(old.objects[i]);
                         ++i;
                     }
                 });
             if (!named)
-                for (std::size_t k = first; k < old.objects.size(); ++k)
-                    (names(old.objects[k]) ? shared : rest).objects.push_back(old.objects[k]);
+                for (const std::string &name : old.objects)
+                    (names(name) ? shared : rest).objects.push_back(name);
             return true;
         }
 
@@ -233,11 +229,8 @@ namespace sta::sdc
     private:
         const le::Root &root_;
         Data now_; // its lists sorted
-        bool now_design_;
 
-        // No objects at all is the design too.
-        static bool is_design(const Data &d) { return empty(d) || std::ranges::find(d.objects, current_design) != d.objects.end(); }
-        bool names(const std::string &name) const { return name != current_design && std::ranges::binary_search(now_.objects, name); }
+        bool names(const std::string &name) const { return std::ranges::binary_search(now_.objects, name); }
     };
 
     /// @brief Takes the objects that are gone out of what is kept of an older
@@ -245,7 +238,7 @@ namespace sta::sdc
     template <typename Data>
     bool keep_existing(SdcContext &context, Data &part)
     {
-        std::size_t at = 0;
+        std::size_t at = !part.objects.empty() && part.objects.front() == current_design ? 1 : 0;
         const bool named = names_match(part, at);
         std::string gone;
         std::size_t count = 0;
@@ -295,9 +288,8 @@ namespace sta::sdc
     template <typename Data>
     std::vector<Data> pieces(Data rest)
     {
-        std::size_t first = 0;
         std::vector<Data> out;
-        if (!names_match(rest, first) || rest.objects.size() - first <= piece_size)
+        if (!names_match(rest) || rest.objects.size() <= piece_size)
         {
             out.push_back(std::move(rest));
             return out;
@@ -314,11 +306,9 @@ namespace sta::sdc
                     if (i % piece_size == 0)
                         out.push_back(rest);
                     (out.back().*field).push_back(ref);
-                    out.back().objects.push_back(all.objects[first + i++]);
+                    out.back().objects.push_back(all.objects[i++]);
                 }
             });
-        if (first)
-            out.front().objects.insert(out.front().objects.begin(), std::string(current_design));
         return out;
     }
 
@@ -472,8 +462,9 @@ namespace sta::sdc
 
 // As STA_PUT_SPLIT, object by object: an older constraint with the same options
 // (`same` compares no objects) loses the new one's cases on the objects both
-// name, and keeps its others. For the classes whose constraints add up when
-// they overlap; for the others the later one wins on each object anyway.
+// name, and keeps its others. For the classes whose constraints would add up
+// where they overlap but mustn't; for the others the later one wins on each
+// object anyway.
 #define STA_PUT_EACH(snake, list, data, same)                                                                                    \
     [&]() -> Result<std::string> {                                                                                               \
         const ::sta::sdc::TargetSplit split(context, data);                                                                      \
