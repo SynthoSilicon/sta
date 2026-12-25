@@ -864,11 +864,14 @@ namespace sta::report
             }
             if (!s->pulses)
                 continue;
-            const search::PulseChecks checks = search::check_pulses(root, slacks, s->pulses, !s->below || *s->below > 0, &engine.executor(), &engine.messages());
+            search::PulseChecks checks = search::check_pulses(root, slacks, s->pulses, !s->below || *s->below > 0, &engine.executor(), &engine.messages());
             unchecked.resize(checks.unchecked.size(), 0);
             for (std::size_t pin = 0; pin < unchecked.size(); ++pin)
                 unchecked[pin] |= checks.unchecked[pin];
             const graph::TimingGraph &graph = slacks.arrivals().graph();
+            // Groups come up in the order of their paths'.
+            if (s->by_group)
+                std::ranges::stable_sort(checks.checks, {}, &PulseCheck::clock);
             for (const PulseCheck &c : checks.checks)
             {
                 if (search::takes(q, graph, c))

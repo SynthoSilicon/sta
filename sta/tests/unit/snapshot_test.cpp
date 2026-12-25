@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <functional>
@@ -703,7 +704,7 @@ endmodule
     };
     const Case cases[] = {
         {"multiclock", "", with({"set_propagated_clock [all_clocks]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"}), {"div/CK -> Q", "port drive", "set on the design", "Group:    div2"}},
-        {"multiclock", "", with({"set_clock_latency 0.3 [all_clocks]", "set_min_pulse_width 0.2 [get_clocks div2]", "set_min_pulse_width 0.3 [get_cells ra]", "set_min_pulse_width 0.4 [get_pins rm/CK]"}),
+        {"multiclock", "", with({"set_clock_latency 0.3 [all_clocks]", "set_min_pulse_width 0.2 [get_clocks div2]", "set_min_pulse_width 0.3 [get_cells ra]", "set_min_pulse_width 0.4 [get_pins rb/CK]"}),
          {"ideal latency", "set on clock div2", "set on cell ra", "set on the pin"}},
         {"shaper", shaper,
          {"create_clock -name clk -period 4 -waveform {0 1} [get_ports clk]", "set_propagated_clock clk", "set_sense -pulse rise_triggered_high_pulse [get_pins x/Z]",
@@ -867,6 +868,86 @@ TEST(Snapshot, StoredClockChecksOnTheirOwn)
     EXPECT_EQ(f.objects(), (std::array<std::size_t, 5>{}));
 }
 
+// Each thing a clock's check depends on, changed on its own: the stored one stays and
+// is stale, and the next has the new value.
+TEST(Snapshot, ClockChecksFollowWhatTheyDependOn)
+{
+    using K = le::StaClockCheckKind;
+    struct Change
+    {
+        const char *what;
+        K kind;
+        std::function<void(EveryCheck &)> make;
+        bool undoable = true;
+    };
+    const auto sdc = [](const char *command) { return [command](EveryCheck &f) { f.sdc({command}); }; };
+    const Change changes[] = {
+        {"the clock", K::HIGH_PULSE_WIDTH,
+         [](EveryCheck &f)
+         {
+             le::ext::WriteView view = f.session.write("clock");
+             ASSERT_TRUE(view.update_sta_clock(view.root().get_sta_mode_clocks(f.mode).front(), {.waveform = std::vector{0.0, 0.4 * ns}}));
+         }},
+        {"set_min_pulse_width", K::HIGH_PULSE_WIDTH, sdc("set_min_pulse_width -high 0.36 [get_pins r2/CK]")},
+        {"a duty cycle's jitter", K::LOW_PULSE_WIDTH, sdc("set_clock_jitter -clock clk -cycle 0.01 -duty_cycle 0.03")},
+        {"a cycle's jitter", K::PERIOD, sdc("set_clock_jitter -clock clk -cycle 0.02 -duty_cycle 0.02")},
+        {"latency", K::HIGH_PULSE_WIDTH, sdc("set_clock_latency -source -late 0.06 clk")},
+        {"a derate", K::SKEW, sdc("set_timing_derate -late 1.2")},
+        {"pessimism's credit", K::HIGH_PULSE_WIDTH, [](EveryCheck &f) { f.option("crpr_enabled", "0"); }},
+        {"parasitics", K::SKEW, [](EveryCheck &f) { wire(f, "k1", "c1/Z", "c2/A"); }},
+        {"an override", K::SKEW,
+         [](EveryCheck &f)
+         {
+             const auto at = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+             ASSERT_TRUE(f.session.write("override").create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = at("c1/A"), .to = at("c1/Z"), .value = 0.2 * ns}));
+         }},
+        {"the library", K::PERIOD,
+         [](EveryCheck &f)
+         {
+             le::ext::WriteView view = f.session.write("library");
+             le::LibertyPinId pin;
+             view.root().for_each_liberty_pin_id([&](le::LibertyPinId id) { if (view.root().get_liberty_pin(id)->min_period) pin = id; });
+             ASSERT_TRUE(pin.valid());
+             ASSERT_TRUE(view.update_liberty_pin(pin, {.min_period = 0.7 * ns}));
+         },
+         false},
+        {"the netlist", K::SKEW,
+         [](EveryCheck &f)
+         {
+             le::ext::WriteView view = f.session.write("connect");
+             const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)).id; };
+             ASSERT_TRUE(view.update_pin(pin("two/C2"), {.net = view.root().get_pin(pin("c1/Z"))->net}));
+         }},
+    };
+    for (const Change &c : changes)
+    {
+        SCOPED_TRACE(c.what);
+        EveryCheck f;
+        // The pessimism's credit gives a source's latency back, so that alone shows in an arrival.
+        const auto found = [&](le::StaSnapshotId id)
+        {
+            for (const le::StaClockCheckData &check : clock_checks(f, id))
+                if (check.kind == c.kind)
+                    return std::pair(check.slack, check.start_clock_arrival);
+            ADD_FAILURE() << "not checked";
+            return std::pair(0.0, 0.0);
+        };
+        const le::StaSnapshotId id = f.update({"-keep", "-count", "1"});
+        const auto before = found(id);
+        EXPECT_FALSE(f.stale(id));
+        c.make(f);
+        EXPECT_TRUE(f.stale(id));
+        EXPECT_EQ(found(id), before);
+        const auto after = found(f.update({"-count", "1"}));
+        EXPECT_GT(std::abs(after.first - before.first) + (c.what == std::string("latency") ? std::abs(after.second - before.second) : 0), 1e-15);
+        if (c.undoable)
+        {
+            f.undo();
+            EXPECT_EQ(found(f.update({"-count", "1"})), before);
+        }
+    }
+}
+
 // Slews are what a report shows, whatever the thresholds are later.
 TEST(Snapshot, SlewsKeepTheirThresholds)
 {
@@ -924,9 +1005,10 @@ TEST(Snapshot, TheSameWithManyThreads)
     for (int threads : {1, 8})
     {
         Snapshots f("multiclock");
-        f.sdc({"create_clock -name clk_a -period 1 [get_ports clk_a]", "create_clock -name clk_b -period 1.5 [get_ports clk_b]"});
+        f.sdc({"create_clock -name clk_a -period 1 [get_ports clk_a]", "create_clock -name clk_b -period 1.5 [get_ports clk_b]", "set_min_pulse_width 0.1"});
         f.session.write().set_max_concurrency(threads);
-        texts[threads == 8] = f.body({"-stored", f.tokens(f.update({"-check", "both", "-per_endpoint", "5"})), "-with_clocks"});
+        texts[threads == 8] = f.body({"-stored", token(f, f.update({"-per_endpoint", "5"})), "-with_clocks"});
+        EXPECT_TRUE(texts[threads == 8].contains("low pulse width"));
     }
     EXPECT_EQ(texts[0], texts[1]);
 }

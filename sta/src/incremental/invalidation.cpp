@@ -65,6 +65,7 @@ namespace sta::incremental
         case K::StaSnapshot:
         case K::StaSummary:
         case K::StaPath:
+        case K::StaClockCheck:
         case K::StaPathStep:
         case K::StaGlitch:
         case K::StaNeighbour:
