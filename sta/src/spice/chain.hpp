@@ -26,6 +26,11 @@ namespace sta::spice
         std::string name;
     };
 
+    /// @brief Whether the output goes up and down with the from pin, the other inputs
+    /// staying as they start, however often it changes from its level `start`. Then a
+    /// source can make any changes through the cell; through a register it can't.
+    bool follows(const Link &link, bool start);
+
     /// @brief A change of the source (`link` -1), or of another input of a cell.
     struct Phase
     {

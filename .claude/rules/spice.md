@@ -8,7 +8,7 @@ paths:
 # SPICE correlation
 
 Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but for
-`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), and the decks (STA-082, §5.16.2-3); bisection and commands are later issues:
+`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), the decks (STA-082, §5.16.2-3), and the search for a check's limit (STA-083, §5.16.5); commands are a later issue:
 
 - `setup.hpp`: `setup_at(root, setup, corner)` is what a `StaSpiceSetup` means at a
   corner, with absolute file names (a simulator runs in another directory). Use it
@@ -45,6 +45,15 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   source and of the cells' other inputs, and checks them with `CellLogic`.
 - `circuit.hpp`: `Circuit` writes a deck's text. Every node and instance name goes through
   `name()`, which makes it one SPICE takes and that no other has in any case.
+- `bench.hpp`: what every deck has: a circuit whose cells are on their corner's supplies
+  (`Bench`), and the waveforms that drive it. A simulation must end at `run_end()`:
+  ngspice gives up when a run ends a whole or half step after a source's last corner.
+- `bisect.hpp`: `MarginSearch` finds the smallest margin that passes. A margin is how long
+  the edge that should be first comes before the other, for every kind of check, so more
+  is always safer.
+- `constraint.hpp`: `ConstraintDeck` has one text for all margins, which differ in
+  `.param sta_margin`; its result is the time measured between the edges at the pins, not
+  the parameter. `measure_constraints` runs the simulator until each margin is known.
 - `decks.hpp`: `DeckWriter` makes the decks of a path under one scenario, `arc_deck` one of
   a library cell. The STA values are nominal and worked out along the deck, so nothing in
   them comes from another path. A deck has the net's RC as `parasitics::Topology` gives

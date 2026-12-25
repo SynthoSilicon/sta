@@ -3085,19 +3085,30 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.5 Constraint decks (STA-083)
 
-- The capture register in situ: the clock path to it (ideal ramp or simulated) and the
-  data stage driving D (the last stage of the path, with its RC). The data edge offset
-  relative to the capture clock edge is a `.param`.
-- **Pass/fail criterion** (matching characterization): CK→Q delay pushout ≤
-  `-pushout 10%` vs the large-margin delay (setup/recovery); for hold/removal, the
-  captured value must stay correct and the Q glitch must stay below
-  `-glitch_threshold 10%` of VDD. Both are configurable, since libraries differ (RES-09).
-- **Bisection** on the offset in `[−T, +T]` to `-resolution 0.5ps` (about 12
-  simulations), run by STA's runner: each iteration rewrites the parameter, runs, and
-  parses. HSPICE's built-in optimizer (`.model opt`, bisection) is an optional faster
-  path (`-use_simulator_bisection`).
-- Result: the simulated constraint vs the library constraint at STA's slews, and the
-  recomposed path slack vs STA's.
+- The register in place, for setup, hold, recovery, removal and clock gating cells'
+  checks: the last cell of the data path with its RC drives the pin, and the clock comes
+  as a ramp at the clock pin with STA's slew, or with `-clock_tree simulate` through its
+  cells. What is simulated starts no further back than the output of a cell that doesn't
+  just follow its input, as a register; a clock gate that is on does. Also a library
+  cell's check on its own, at any slews and load, for STA-086. Checks without a library
+  arc (`set_data_check`, `set_clock_gating_check` on plain gates) have no deck.
+- The deck's `.param sta_margin` is how long the edge that should be first comes before
+  the other, by STA's nominal delays from the sources to the pins. The time between the
+  two edges at the pins is measured (`t_pair`), and that is the result.
+- **Pass or fail** (as cells are characterized): the output ends at the right level,
+  within 10 % of its swing; and where it switches, its delay is at most `pushout` (10 %)
+  more than with a large margin; where it stays, it moves by at most `glitch_threshold`
+  (10 %) of its swing. Which of the two follows from the output, not from the type of
+  the check. The setup object has both limits, since libraries differ (RES-09).
+- **Bisection** between a large margin on either side, from the cell's own delays and
+  slews, to `resolution` (0.5 ps; about 12 simulations), run by STA's runner: each try
+  has its own deck with its own `sta_margin`. A cell that fails at the large margin, or
+  passes on the wrong side, has no limit (`STA-SPC-015`). A simulator's own bisection
+  isn't used.
+- Result: the time found, the library's value at STA's slews without its derate, and the
+  path's slack with the one in place of the other.
+- The manifest has type `constraint`, the measure `t_pair` of kind `margin`, and
+  `-search` with the ends of the search and what passes.
 
 #### 5.16.6 SI decks (STA-124)
 
