@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,derates,exceptions,latches,mode_arcs,paths,relations,slacks,incremental,limits,audit}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -35,6 +35,12 @@ Slack (STA-062): `engine->slacks(view, scenario)` is the scenario's `search::Sla
 group, and `for_each_check(vertex)` for every number of each check. It is an error, never a
 wrong number, when something STA doesn't apply yet would change it: whoever adds a check takes it out of
 `report_left_out()`. Edge arithmetic is only in `relations.hpp`.
+
+Clock gates (STA-065): `ClockNetwork::gates()` finds plain cells where data gates a clock; `Slacks::GateCheck` has
+their margins and opening edge, one per clock. The enable is a path's end, so `Exceptions` knows it too.
+
+Data checks (STA-065): a check against data has `Check::against` and no `clock_vertex`. Its required time follows the
+arrivals at another data pin, so `update()` queues the checked pin when those change.
 
 Paths (STA-067): `find_paths(slacks, query)` in `src/search/paths.hpp` lists the worst paths per
 endpoint and path group. It walks back over `Arrivals::for_each_fanin()`: a new way for data to
@@ -78,6 +84,9 @@ what `run()` gives. A new input to a step is compared there, or makes it run in 
 be in its changes. Compare with `util::same_bits`, never `==`, which takes 0 for -0 and NaN for different. A result
 others may hold is changed only through `util::reuse()`. `Engine::worked()` says how much each step worked out.
 Every such change goes in `incremental_test.cpp`'s random edits and `FollowsEachDependency`.
+
+Pulse widths and periods (STA-065, plan §5.8.7): `check_pulses()` (`pulses.hpp`) reads a finished `Slacks`
+too, and saves nothing; it has no part in the slack.
 
 Limits and audit (STA-068, plan §5.8.9): `check_limits()` (`limits.hpp`) and `audit()` (`audit.hpp`) read a
 finished `Slacks` or `ClockNetwork` and save nothing. A new `AuditKind` needs its row in `audit_kinds`, `audit_possible()` if it

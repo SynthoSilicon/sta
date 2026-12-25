@@ -286,7 +286,10 @@ class Engine {                       // internally synchronized
 
 - The engine is reached only through `ctx.with_data<SessionHolder>()`, which returns
   the `shared_ptr`. All engine methods are thread-safe through `mutex_`. The mutation
-  listener only appends to the change tracker (cheap; it never updates timing).
+  listener only appends to the change tracker (cheap; it never updates timing). It is
+  called when a typed command or a Transaction ends, so an edit and a report in one typed
+  line have it too late: `Engine::catch_up()` reads the rest of the database's change log
+  before anything is answered.
 - **Lazy update.** Any query that needs timing calls `ensure_updated()`, which runs the
   incremental pipeline if anything is dirty. `sta_update_timing` forces it, and is the
   only command that writes result objects (§3.5.2, Snapshots).
@@ -1925,8 +1928,8 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   defined on the `-source` pin, else from propagation (a later command can change which clocks get
   there). A generated clock on the source of one with another master needs `-add`.
 - `gates()` lists combinational cells where a clock meets data, AND-type or OR-type
-  by whether the enable at 0 or at 1 holds the output for every value of the others;
-  the checks are STA-065's, which must drop enables that case analysis makes constant.
+  by the clock level at which the enable changes the output, over the values of the other
+  inputs that let the clock through (constants held). So `A & !B` is AND-type for both.
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
 - `all_registers -clock/-rise_clock/-fall_clock` builds a
   network from the constraints as they stand, on the engine's timing graph.
@@ -2027,7 +2030,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
+- Liberty checks with a clock pin, output delays and data checks (§5.8.7) only; gating, skew and
   no-change checks (STA-065) are listed in a warning.
 
 #### 5.8.5 Exceptions engine (STA-063)
@@ -2101,13 +2104,21 @@ How STA-064 builds it:
 #### 5.8.7 Other checks (STA-065)
 
 - **Clock gating:** inferred gates (§5.8.2) and `set_clock_gating_check -setup -hold
-  -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs.
+  -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs. Done: a
+  gate's checks are captures in `Slacks` like a register's, without a library check. Hold is
+  against the edge that closes the gate: the opening edge's relation, later by the clock's longest pulse of that kind.
 - **Data checks:** `set_data_check -from -to -setup|-hold ?-clock?` (the related pin
-  acts as the clock).
+  acts as the clock). Done, with Liberty's non-sequential checks: one more capture in `Slacks`, whose
+  clock edge is that of the data at the related pin (`Slacks::each_reference()`). Setup is between data of the
+  same edge, hold one period before. No CRPR credit: the related data's own way to its clock isn't known there.
 - **Min pulse width:** Liberty `min_pulse_width_high/low` or `min_pulse_width` arcs,
   and `set_min_pulse_width`. The pulse at a clock pin is the late opening arrival vs the
-  early closing arrival, with CRPR.
-- **Min period:** `minimum_period` arcs. **No-change** and **skew** checks from Liberty.
+  early closing arrival, with CRPR. Done with the period, in `search/pulses.hpp` and
+  `sta_clock_pulses`: each pin's worst clock against the longest minimum, less duty-cycle jitter but
+  not uncertainty. The credit is the smaller of the two edges' spreads at the pin, whatever
+  `crpr_mode` is, since they are never the same transition.
+- **Min period:** Liberty `min_period` and `minimum_period` arcs, against the clock's period less
+  its cycle jitter. **No-change** and **skew** checks from Liberty.
   **Recovery/removal** on async pins, as setup/hold.
 
 #### 5.8.8 CRPR (STA-066)
@@ -2751,7 +2762,7 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 A summary of all failing checks by kind (setup, hold, pulse width, period, clock gating, recovery,
 removal, noise; its name and options to be chosen), `sta_report_qor` (per scenario
 and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
-`sta_limits` and `sta_audit` (§5.8.9, done), `sta_report_clock ?-skew?
+`sta_limits` and `sta_audit` (§5.8.9, done), `sta_clock_pulses` (§5.8.7, done), `sta_report_clock ?-skew?
 ?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
 `sta_report_delay_calculation -from -to`, `sta_report_net net`,
 `sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,

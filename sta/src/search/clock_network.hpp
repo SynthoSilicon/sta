@@ -17,6 +17,7 @@
 
 #include <le/extension.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -133,8 +134,8 @@ namespace sta::search
     {
         enum class Active : std::uint8_t
         {
-            high,    ///< AND-type: the enable at 0 holds the output
-            low,     ///< OR-type: the enable at 1 holds it
+            high,    ///< AND-type: the enable matters only while the clock is high
+            low,     ///< OR-type: only while it is low
             unknown, ///< neither (a mux, an XOR, no function)
         };
         netlist::Index instance = netlist::none;
@@ -210,8 +211,14 @@ namespace sta::search
         /// @brief Whether a clock is defined at a vertex: others stop there.
         bool is_clock_source(graph::VertexId v) const { return is_source_[v]; }
 
-        /// @brief Cells that gate a clock with data.
+        /// @brief Cells that gate a clock with data, in the order of their enable pins.
         const std::vector<ClockGate> &gates() const { return gates_; }
+        /// @brief Those a pin enables.
+        std::span<const ClockGate> gates_at(graph::VertexId enable) const
+        {
+            const auto found = std::ranges::equal_range(gates_, enable, {}, &ClockGate::enable_pin);
+            return {found.begin(), found.end()};
+        }
 
         /// @brief The slews of the ideal clock network, for delay calculation:
         /// set_clock_transition at sinks, the ideal value elsewhere.

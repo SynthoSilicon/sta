@@ -323,18 +323,21 @@ namespace
     {
         const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
         std::string body = "  wire k0;\n  CKBUF_X1 c0 (.A(clk), .Z(k0));\n";
+        for (int i = 0; i < flops; ++i)
+            body += std::format("  wire q{0};\n", i);
         std::vector<std::string> clocks{"k0"}, nets{"d0", "d1", "d2"};
         for (int i = 1; i < 6; ++i)
         {
-            body += std::format("  wire k{0};\n  CKBUF_X1 c{0} (.A({1}), .Z(k{0}));\n", i, clocks[pick(clocks.size())]);
+            // Some of them gate the clock.
+            const std::string &from = clocks[pick(clocks.size())];
+            const std::string enable = pick(4) ? std::format("q{}", pick(static_cast<std::size_t>(flops))) : std::format("d{}", pick(3));
+            const char *cell = std::vector{"CKBUF_X1", "CKBUF_X1", "NAND2_X1", "NOR2_X1"}[pick(4)];
+            body += std::format("  wire k{0};\n  {1} c{0} (.A({2}), {3}.Z(k{0}));\n", i, cell, from, cell[0] == 'N' ? ".B(" + enable + "), " : "");
             clocks.push_back(std::format("k{}", i));
         }
         body += "  wire div, divn;\n  DFF_X1 rd (.D(divn), .CK(k0), .Q(div));\n  INV_X1 cd (.A(div), .Z(divn));\n";
         for (int i = 0; i < flops; ++i)
-        {
-            body += std::format("  wire q{0};\n", i);
             nets.push_back(std::format("q{}", i));
-        }
         std::string block;
         if (blocks)
         {
@@ -540,7 +543,7 @@ namespace
             }
             return;
         }
-        switch (pick(37))
+        switch (pick(41))
         {
         case 0:
         case 1:
@@ -661,6 +664,16 @@ namespace
             break;
         case 28:
             sdc(std::format("set_max_time_borrow {} [get_clocks clk]", x));
+            break;
+        case 39:
+            sdc(std::format("set_clock_gating_check -{} {}{}", pick(2) ? "setup" : "hold", x, pick(2) ? "" : " [get_clocks clk]"));
+            break;
+        case 40:
+            sdc(std::format("set_clock_gating_check -{} -setup {} [get_cells c{}]", pick(2) ? "high" : "low", x, 1 + pick(5)));
+            break;
+        case 37:
+        case 38:
+            sdc(std::format("set_data_check {} -from [get_pins {}/{}] -to [get_pins {}/A]", pick(2) ? x : -x, pick(3) ? gate() : flop(), pick(3) ? "Z" : "A", gate()));
             break;
         case 29:
             sdc(std::format("group_path -name g{} -to [get_ports {}]", pick(3), output()));
@@ -842,7 +855,9 @@ namespace
 }
 
 // A read after a change to one thing the kept results depend on, its undo and
-// its redo gives what a new engine gives, and not what was there before.
+// its redo gives what a new engine gives, and not what was there before. The same
+// inside a step that is still open, as in a typed line that edits and then
+// reports: the engine isn't told of the change before the step ends.
 TEST(Incremental, FollowsEachDependency)
 {
     Edited f("deps", rows("deps", 4), sizes());
@@ -882,6 +897,15 @@ TEST(Incremental, FollowsEachDependency)
         EXPECT_TRUE(see() == changed);
         ASSERT_TRUE(*f.session.write().undo());
         EXPECT_TRUE(see() == base);
+        {
+            const le::ext::Transaction line = f.ctx.transaction("line");
+            change();
+            EXPECT_TRUE(see() == changed);
+        }
+        EXPECT_TRUE(see() == changed);
+        f.same_as_new();
+        ASSERT_TRUE(*f.session.write().undo());
+        EXPECT_TRUE(see() == base);
     };
     const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
     const auto option = [&](const char *name, const char *value) { return [&f, name, value] { f.option(name, value); }; };
@@ -915,6 +939,7 @@ TEST(Incremental, FollowsEachDependency)
     follows("a maximum delay", sdc("set_max_delay 0.1 -to [get_ports y0]"));
     follows("a constant", sdc("set_case_analysis 0 [get_ports e]"));
     follows("a disabled cell", sdc("set_disable_timing [get_cells g3_3]"));
+    follows("a data check", sdc("set_data_check 0.1 -from [get_pins g1_3/A] -to [get_pins g2_1/A]"));
     follows("crpr_enabled", option("crpr_enabled", "false"));
     follows("crpr_refine_threshold", option("crpr_refine_threshold", "0"));
     follows("the wire model", option("wire_delay_model", "elmore"));
@@ -972,6 +997,43 @@ TEST(Incremental, FollowsEachDependency)
                 le::ext::WriteView view = f.session.write("register");
                 f.add(view, "r1", "DFF_X1", {{"D", "a1_4"}, {"CK", "k0"}});
             });
+}
+
+// The same of a library, which isn't undone: timed after each of two edits in one
+// open step, then after it.
+TEST(Incremental, FollowsALibraryInAnOpenStep)
+{
+    Edited f("deps", rows("deps", 4), sizes());
+    constrain_rows(f);
+    const auto worst = [&] { return f.slacks().summary(late).worst; };
+    const double base = worst();
+    const auto load = [&](double farads)
+    {
+        le::ext::WriteView view = f.session.write("library");
+        const le::Root &root = view.root();
+        std::vector<le::LibertyPinId> pins;
+        root.for_each_liberty_pin_id(
+            [&](le::LibertyPinId id)
+            {
+                if (const le::LibertyPinData &pin = *root.get_liberty_pin(id); pin.name == "A" && root.get_liberty_cell(pin.cell)->name == "NAND2_X1")
+                    pins.push_back(id);
+            });
+        ASSERT_FALSE(pins.empty());
+        for (const le::LibertyPinId id : pins)
+            ASSERT_TRUE(view.update_liberty_pin(id, {.capacitance = farads, .rise_capacitance = farads, .fall_capacitance = farads}));
+    };
+    double heavy = 0, heavier = 0;
+    {
+        const le::ext::Transaction line = f.ctx.transaction("line");
+        load(20 * ff);
+        heavy = worst();
+        load(40 * ff);
+        heavier = worst();
+    }
+    EXPECT_LT(heavy, base);
+    EXPECT_LT(heavier, heavy);
+    EXPECT_EQ(worst(), heavier);
+    f.same_as_new();
 }
 
 // Constraints and RC that name what an edit to the connections added, or took

@@ -188,6 +188,19 @@ TEST(Audit, EndpointUnchecked)
     EXPECT_EQ(f.found(AuditKind::endpoint_unchecked), (Found{{"rb/D", "only false paths, or between clocks kept apart"}}));
 }
 
+// Data that gates a clock in a plain cell is checked too.
+TEST(Audit, ClockGateUnchecked)
+{
+    Audited f("gated");
+    f.sdc({"create_clock -name clk -period 1 [get_ports clk]"});
+    EXPECT_EQ(f.found(AuditKind::endpoint_unchecked).at("gate/B"), "no data that a clock launches gets there");
+    f.sdc({"set_input_delay 0.1 -clock clk [get_ports en2]"});
+    EXPECT_FALSE(f.found(AuditKind::endpoint_unchecked).contains("gate/B"));
+    EXPECT_EQ(f.found(AuditKind::clocks_unexpanded), Found{});
+    f.sdc({"create_clock -name virt -period 1.00001", "set_input_delay 0.1 -clock virt [get_ports en2]"});
+    EXPECT_EQ(f.found(AuditKind::clocks_unexpanded), (Found{{"clk, virt", "none within 1000 edges"}}));
+}
+
 TEST(Audit, LatchesInSeries)
 {
     // On alternating phases.

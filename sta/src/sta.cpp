@@ -13,14 +13,15 @@ static_assert(LE_EXTENSION_API_VERSION == 1, "sta targets extension API v1");
 
 namespace
 {
-    // Runs after every database change, with no lock held. It only records
-    // what changed: timing is brought up to date lazily (§3.3). Without an
-    // engine there is nothing to keep up to date - one created later
-    // compiles everything.
+    // Runs after the database changes, with no lock held: once per typed command or
+    // Transaction, when it ends. It only records what changed: timing is brought up
+    // to date lazily (§3.3), and Engine::catch_up() sees to edits this hasn't
+    // told of yet. Without an engine there is nothing to keep up to date - one
+    // created later compiles everything.
     void on_mutation(le::ext::ExtensionContext &ctx, const le::ext::MutationEvent &event)
     {
         if (auto engine = sta::existing_engine(ctx))
-            engine->note_changes(event);
+            engine->note_changes(event, ctx.read().root());
     }
 }
 
