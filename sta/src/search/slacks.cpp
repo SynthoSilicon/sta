@@ -53,13 +53,23 @@ namespace sta::search
         {
             CheckKind kind;
             int clock_rf;
-            int mm() const { return kind == CheckKind::setup || kind == CheckKind::recovery || kind == CheckKind::data_setup ? late : early; }
+            // The only transition of the data it is for; -1 for both.
+            int data_rf = -1;
+            int mm() const
+            {
+                return kind == CheckKind::setup || kind == CheckKind::recovery || kind == CheckKind::data_setup || kind == CheckKind::nochange_setup ? late : early;
+            }
             // Against data, not a clock.
             bool data() const { return kind == CheckKind::data_setup || kind == CheckKind::data_hold; }
         };
-        std::optional<Type> type_of(le::LibertyTimingType type)
+        // (A no-change check is one for each of `mm`.)
+        std::optional<Type> type_of(le::LibertyTimingType type, int mm)
         {
             using T = le::LibertyTimingType;
+            // The data's pulse is around the clock's: it starts before that one and
+            // ends after it. `data` and `clock`: the edges that start them.
+            const auto around = [mm](int data, int clock)
+            { return mm == late ? Type{CheckKind::nochange_setup, clock, data} : Type{CheckKind::nochange_hold, 1 - clock, 1 - data}; };
             switch (type)
             {
             case T::SETUP_RISING:
@@ -86,6 +96,14 @@ namespace sta::search
                 return Type{CheckKind::data_hold, rise};
             case T::NON_SEQ_HOLD_FALLING:
                 return Type{CheckKind::data_hold, fall};
+            case T::NOCHANGE_HIGH_HIGH:
+                return around(rise, rise);
+            case T::NOCHANGE_HIGH_LOW:
+                return around(rise, fall);
+            case T::NOCHANGE_LOW_HIGH:
+                return around(fall, rise);
+            case T::NOCHANGE_LOW_LOW:
+                return around(fall, fall);
             default:
                 return std::nullopt;
             }
@@ -127,8 +145,8 @@ namespace sta::search
             // At a latch, `edge` closes it and this one opens it; else -1.
             int opening = -1;
             double opened = 0; // its early arrival at `vertex`
-            // For a hold check at a clock gate, whose enable must hold still from this
-            // edge, for this long, until `edge`; else -1.
+            // For a hold check of data that must hold still while a clock gate is open,
+            // or through a pulse: from this edge, for this long, until `edge`; else -1.
             int still_from = -1;
             double still_for = 0;
             double arrival;
@@ -137,6 +155,16 @@ namespace sta::search
             // `clock` and `arrival` are those of data at this pin.
             VertexId against = graph::none;
         };
+
+        // Fills in what a hold check against the edge that ends such a time starts
+        // from; false when no edge starts it.
+        bool hold_from(Capture &out, const ClockPoint &point, const ClockNetwork &network)
+        {
+            out.still_from = opening_edge(point, out.edge, 1 - out.rf);
+            // (A pulse generator makes both from one edge.)
+            out.still_for = out.still_from < 0 || out.still_from == out.edge ? 0 : longest(network.clocks()[static_cast<std::size_t>(out.clock)], out.still_from);
+            return out.still_from >= 0;
+        }
     }
 
     template <typename Fn>
@@ -195,7 +223,7 @@ namespace sta::search
                     continue;
                 const liberty::CompiledCell &cell = *binding.cells[arc.instance];
                 const liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arc(c))];
-                const auto type = type_of(timing.timing_type);
+                const auto type = type_of(timing.timing_type, mm);
                 if (!type || type->mm() != mm)
                     continue;
                 Capture out{.kind = type->kind, .mm = mm, .check = c, .vertex = arc.related, .rf = type->clock_rf};
@@ -206,7 +234,7 @@ namespace sta::search
                 {
                     const liberty::CompiledTable *table =
                         timing.table(rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT);
-                    out.value[rf] = table ? delaycalc::lookup(*table, {.related_transition = thresholds.to_table(delays.slew(arc.related, clock_mm, out.rf), out.rf),
+                    out.value[rf] = table && (type->data_rf < 0 || type->data_rf == rf) ? delaycalc::lookup(*table, {.related_transition = thresholds.to_table(delays.slew(arc.related, clock_mm, out.rf), out.rf),
                                                                        .constrained_transition = thresholds.to_table(delays.slew(v, mm, rf), rf)})
                                                 .value
                                           : unset;
@@ -247,7 +275,7 @@ namespace sta::search
                         out.opening = latch && point.reaches(edge, out.rf) ? opening_edge(point, edge, 1 - out.rf) : -1;
                         if (out.opening >= 0)
                             out.opened = clocks.arrival(at.clock, at.point, early, out.opening, 1 - out.rf);
-                        if (is_set(out.arrival))
+                        if (is_set(out.arrival) && (type->kind != CheckKind::nochange_hold || hold_from(out, point, network)))
                             fn(out);
                     }
                 }
@@ -291,15 +319,8 @@ namespace sta::search
                     out.arrival = clocks.arrival(it->clock, point, 1 - mm, edge, out.rf);
                     if (!is_set(out.arrival))
                         continue;
-                    if (mm == early)
-                    {
-                        out.still_from = opening_edge(at, edge, it->opens);
-                        if (out.still_from < 0)
-                            continue;
-                        // (A pulse generator makes both from one edge.)
-                        out.still_for = out.still_from == edge ? 0 : longest(network.clocks()[static_cast<std::size_t>(it->clock)], out.still_from);
-                    }
-                    fn(out);
+                    if (mm == late || hold_from(out, at, network))
+                        fn(out);
                 }
             }
         }
@@ -349,8 +370,8 @@ namespace sta::search
                              const Pair &pair = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, c.edge)]];
                              if (!pair.timed)
                                  continue;
-                             // A clock gate's hold check belongs to the edge that opened it: that one
-                             // is what paths go to, for setup and hold alike.
+                             // Such a hold check belongs to the edge that starts the time: that one is
+                             // what paths go to, for setup and hold alike.
                              const int to_edge = c.still_from >= 0 ? c.still_from : c.edge;
                              const Pair &opening = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, to_edge)]];
                              double uncertainty = pair.between[mm];
@@ -392,8 +413,8 @@ namespace sta::search
                                      if (mm == late)
                                          opens = latch.relation.opening + moved({}, effect.multicycle, period(tag.clock), period(c.clock)).setup + c.opened;
                                  }
-                                 // Data for one opening of a clock gate must not come before the
-                                 // last one has ended.
+                                 // Data for the clock gate's next opening, or for the next pulse, must
+                                 // not come before the last one has ended.
                                  if (clocked && c.still_from >= 0)
                                  {
                                      r = opening.relation;
@@ -1080,7 +1101,7 @@ namespace sta::search
         // Whether a library's check is against data.
         bool against_data(const graph::CheckArc &arc) const
         {
-            const auto type = type_of(n_.instances()[arc.instance].shape->arcs[static_cast<std::size_t>(arc.arc)].timing_type);
+            const auto type = type_of(n_.instances()[arc.instance].shape->arcs[static_cast<std::size_t>(arc.arc)].timing_type, late);
             return type && type->data();
         }
 
@@ -1424,18 +1445,6 @@ namespace sta::search
                                                        { return std::ranges::any_of(data_.at(v), [](const Arrival &a) { return Arrivals::tag(a.tag).clock >= 0; }); });
             if (unclear)
                 left_out_.push_back(std::format("clock gating by cells whose function doesn't say when, without -high or -low ({})", unclear));
-            std::size_t others = 0;
-            for (std::uint32_t c = 0; c < graph_.checks().size(); ++c)
-            {
-                const graph::CheckArc &arc = graph_.checks()[c];
-                const graph::CornerBinding &binding = *out_.in_.binding[late];
-                if (arc.related == graph::none || binding.check_arc(c) < 0 || network_.arcs_ptr()->check_disabled(c))
-                    continue;
-                const auto type = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))].timing_type;
-                others += !type_of(type) && type != le::LibertyTimingType::MIN_PULSE_WIDTH && type != le::LibertyTimingType::MINIMUM_PERIOD;
-            }
-            if (others)
-                left_out_.push_back(std::format("library skew and no-change checks ({})", others));
             // Those a set_max_delay or set_min_delay doesn't time.
             std::set<VertexId> clockless;
             for (const Slacks::Output &o : out_.outputs_)
@@ -1450,7 +1459,7 @@ namespace sta::search
                 std::string text;
                 for (const std::string &what : left_out_)
                     text += (text.empty() ? "" : ", ") + what;
-                report("STA-SRC-022", util::Severity::warning, std::format("the slack leaves out what STA doesn't check yet: {}", text));
+                report("STA-SRC-022", util::Severity::warning, std::format("the slack leaves out: {}", text));
             }
         }
 

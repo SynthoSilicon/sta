@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 

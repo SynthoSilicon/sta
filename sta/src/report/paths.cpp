@@ -387,6 +387,10 @@ namespace sta::report
                     return "data setup";
                 case CheckKind::data_hold:
                     return "data hold";
+                case CheckKind::nochange_setup:
+                    return "no-change setup";
+                case CheckKind::nochange_hold:
+                    return "no-change hold";
                 case CheckKind::output:
                     break;
                 }

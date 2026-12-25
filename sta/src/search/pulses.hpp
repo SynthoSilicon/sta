@@ -20,8 +20,9 @@ namespace sta::search
         high,   ///< from a rising edge to the falling one after it
         low,    ///< from a falling edge to the rising one after it
         period, ///< from an edge to the next one alike
+        skew,   ///< from an edge at another pin of the cell to the one after it here: a maximum
     };
-    inline constexpr std::size_t pulse_kinds = 3;
+    inline constexpr std::size_t pulse_kinds = 4;
     inline constexpr std::uint8_t pulse_bit(PulseKind kind) { return static_cast<std::uint8_t>(1u << static_cast<int>(kind)); }
 
     /// @brief What a minimum was set on.
@@ -46,7 +47,8 @@ namespace sta::search
         /// @brief The shortest there is between the two edges at the clock's source.
         double ideal = 0;
         /// @brief The arrivals of the edge that starts the pulse, late, and of the
-        /// one that ends it, early, after their own edges. 0 for a period.
+        /// one that ends it, early, after their own edges. 0 for a period. For a skew
+        /// the first is early and the second late.
         double opens = 0;
         double closes = 0;
         /// @brief The pessimism in those two: they are at the same pin.
@@ -54,9 +56,12 @@ namespace sta::search
         /// @brief set_clock_jitter: -duty_cycle, or -cycle for a period.
         double jitter = 0;
         double limit = 0;
+        /// @brief Of a skew: the pin it is measured from.
+        netlist::Index from = netlist::none;
 
-        double actual() const { return ideal + closes - opens + credit - jitter; }
-        double slack() const { return actual() - limit; }
+        double sign() const { return kind == PulseKind::skew ? -1 : 1; }
+        double actual() const { return ideal + closes - opens + sign() * (credit - jitter); }
+        double slack() const { return sign() * (actual() - limit); }
     };
 
     struct PulseChecks
@@ -66,7 +71,8 @@ namespace sta::search
         /// @brief By pin: the kinds that were checked, as bits.
         std::vector<std::uint8_t> checked;
         /// @brief By pin: it has a minimum that some clock, or all for want of one
-        /// that gets there, wasn't checked against: the width isn't known.
+        /// that gets there, wasn't checked against: the width isn't known. Or a
+        /// largest skew from a pin that has no clock in common.
         std::vector<std::uint8_t> unchecked;
         /// @brief The least slack of each kind; infinite for none.
         std::array<double, pulse_kinds> worst;

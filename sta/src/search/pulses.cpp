@@ -25,7 +25,7 @@ namespace sta::search
         std::size_t at(PulseKind kind) { return static_cast<std::size_t>(kind); }
 
         using Minimums = std::array<double, pulse_kinds>;
-        constexpr Minimums nothing{unset, unset, unset};
+        constexpr Minimums nothing{unset, unset, unset, unset};
 
         // The longest minimum seen so far.
         struct Longest
@@ -57,6 +57,9 @@ namespace sta::search
                 // they share, so there is only what `any_transition` gives back.
                 if (in_.crpr)
                     crpr_ = Crpr::build(slacks.arrivals().clocks_ptr(), true, executor);
+                // Those of a skew can be.
+                if (in_.crpr && (kinds & pulse_bit(PulseKind::skew)) && has_skews())
+                    skew_crpr_ = in_.crpr_any_transition ? crpr_ : Crpr::build(slacks.arrivals().clocks_ptr(), false, executor);
             }
 
             PulseChecks run()
@@ -117,7 +120,7 @@ namespace sta::search
             std::uint8_t kinds_;
             bool passing_;
             util::Executor *executor_;
-            std::shared_ptr<const Crpr> crpr_;
+            std::shared_ptr<const Crpr> crpr_, skew_crpr_;
 
             // The pins' own attributes, of the cells that have any.
             std::unordered_map<const liberty::CompiledCell *, std::vector<Minimums>> cells_;
@@ -328,6 +331,82 @@ namespace sta::search
                 return worst;
             }
 
+            // The related pin's transition of a skew check; -1 for another check.
+            static int skew_from(le::LibertyTimingType type)
+            {
+                return type == le::LibertyTimingType::SKEW_RISING ? rise : type == le::LibertyTimingType::SKEW_FALLING ? fall : -1;
+            }
+            bool has_skews() const
+            {
+                return std::ranges::any_of(graph_.checks(), [&](const graph::CheckArc &c)
+                                           { return skew_from(n_.instances()[c.instance].shape->arcs[static_cast<std::size_t>(c.arc)].timing_type) >= 0; });
+            }
+
+            // The worst skew at `v`, from an edge at a related pin to the first of the
+            // same clock from then on here. False: some have no clock in common.
+            bool skew(VertexId v, std::optional<PulseCheck> &worst, Crpr::Way &opens, Crpr::Way &closes) const
+            {
+                bool met = true;
+                for (const std::uint32_t c : graph_.checks_at(v))
+                {
+                    const graph::CheckArc &check = graph_.checks()[c];
+                    if (check.related == graph::none || network_.arcs_ptr()->check_disabled(c) || network_.arcs_ptr()->value(check.related))
+                        continue;
+                    for (int mm : {early, late})
+                    {
+                        const graph::CornerBinding &binding = *in_.binding[mm];
+                        if (binding.check_arc(c) < 0)
+                            continue;
+                        const liberty::CompiledArc &arc = binding.cells[check.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                        const int from_rf = skew_from(arc.timing_type);
+                        if (from_rf < 0)
+                            continue;
+                        const delaycalc::Thresholds thresholds = delaycalc::Thresholds::of(binding.libraries[check.instance]);
+                        bool any = false;
+                        for (const ClockNetwork::At &here : network_.at(v))
+                        {
+                            const int from = network_.point(here.clock, check.related);
+                            const Clock &clock = network_.clocks()[static_cast<std::size_t>(here.clock)];
+                            if (from < 0 || !clock.valid)
+                                continue;
+                            any = true;
+                            for (int rf : {rise, fall})
+                            {
+                                const auto *table = arc.table(rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT);
+                                if (!table)
+                                    continue;
+                                const double limit = delaycalc::lookup(*table, {.related_transition = thresholds.to_table(delays_.slew(check.related, early, from_rf), from_rf),
+                                                                                .constrained_transition = thresholds.to_table(delays_.slew(v, late, rf), rf)})
+                                                         .value;
+                                for (int edge : {rise, fall})
+                                    for (int from_edge : {rise, fall})
+                                    {
+                                        const bool same = edge == from_edge;
+                                        const Jitter &jitter = jitter_[static_cast<std::size_t>(here.clock)];
+                                        PulseCheck s{.pin = graph_.vertices()[v].pin, .kind = PulseKind::skew, .on = netlist::none, .clock = here.clock,
+                                                     .ideal = same ? 0.0 : shortest(clock, from_edge, edge),
+                                                     .opens = clocks_.arrival(here.clock, from, early, from_edge, from_rf),
+                                                     .closes = clocks_.arrival(here.clock, here.point, late, edge, rf),
+                                                     .jitter = same ? 0.0 : jitter.duty, .limit = limit, .from = graph_.vertices()[check.related].pin};
+                                        if (!is_set(s.opens) || !is_set(s.closes))
+                                            continue;
+                                        if (skew_crpr_)
+                                        {
+                                            skew_crpr_->way({.clock = here.clock, .point = here.point, .edge = edge, .rf = rf}, late, closes);
+                                            skew_crpr_->way({.clock = here.clock, .point = from, .edge = from_edge, .rf = from_rf}, early, opens);
+                                            s.credit = skew_crpr_->credit(closes, opens, same);
+                                        }
+                                        if (!worst || s.slack() < worst->slack())
+                                            worst = s;
+                                    }
+                            }
+                        }
+                        met = met && any;
+                    }
+                }
+                return met;
+            }
+
             void check(Index pin, std::uint8_t &checked, std::uint8_t &unchecked, std::vector<PulseCheck> &out, Crpr::Way &opens, Crpr::Way &closes) const
             {
                 const VertexId v = graph_.vertex(pin, false);
@@ -377,6 +456,8 @@ namespace sta::search
                                 worst[at(kind)] = c;
                         }
                     }
+                if ((kinds_ & pulse_bit(PulseKind::skew)) && !skew(v, worst[at(PulseKind::skew)], opens, closes))
+                    unchecked = 1;
                 for (const auto &c : worst)
                     if (c)
                     {

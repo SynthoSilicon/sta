@@ -77,7 +77,7 @@ endmodule
             ASSERT_TRUE(sta::model::set_option(view, name, value));
         }
         void undo() { ASSERT_TRUE(session.write().undo()); }
-        PulseChecks checks(bool passing = true, std::uint8_t kinds = 0b111)
+        PulseChecks checks(bool passing = true, std::uint8_t kinds = 0b1111)
         {
             const Slacks &s = slacks();
             const le::ext::ReadView view = session.read();
@@ -411,7 +411,7 @@ TEST(Pulses, Report)
     f.sdc({uneven, "set_min_pulse_width 1.7 [get_pins r1/CK]", "set_min_pulse_width 1.2 [get_cells r3]", "set_clock_jitter -clock clk -duty_cycle 0.1"});
     const std::string text = f.report({"-digits", "2"});
     const auto has = [&](const std::string &what) { EXPECT_TRUE(text.contains(what)) << what << " in:\n" << text; };
-    has("Not checked: 1 pin with a minimum, where no clock gets or its pulse isn't known.\n");
+    has("Not checked: 1 pin with a minimum or a largest skew, where no clock gets or its pulse isn't known.\n");
     has("high: 1 fails\n");
     has("low: 1 fails\n");
     EXPECT_FALSE(text.contains("period: ")) << text;
@@ -451,4 +451,77 @@ TEST(Pulses, WorstScenario)
     const std::string first = f.session.read().root().get_sta_scenario(f.scenario)->name;
     EXPECT_TRUE(words.contains("library clk " + first + " r1/CK\n")) << words; // high
     EXPECT_TRUE(words.contains("clock wide slow r1/CK\n")) << words;            // low
+}
+
+// Two clock pins of a cell that must not switch far apart.
+namespace
+{
+    const char *const skew_library = R"(library (skewed) {
+  time_unit : "1ns"; capacitive_load_unit (1, pf);
+  cell (TWO_X1) {
+    pin (C1) { direction : input; clock : true; capacitance : 0.002; }
+    pin (C2) { direction : input; clock : true; capacitance : 0.002;
+      timing () { related_pin : "C1"; timing_type : skew_rising; rise_constraint (scalar) { values ("0.04"); } } }
+  }
+}
+)";
+    const char *const skew_design = R"(
+module TWO_X1 (C1, C2);
+  input C1, C2;
+endmodule
+module skewed (clk, other);
+  input clk, other;
+  wire k, k1, k2, kn;
+  CKBUF_X1 c0 (.A(clk), .Z(k));
+  CKBUF_X1 c1 (.A(k), .Z(k1));
+  CKBUF_X1 c2 (.A(k1), .Z(k2));
+  INV_X1 cn (.A(k), .Z(kn));
+  TWO_X1 t (.C1(k), .C2(k2));
+  TWO_X1 b (.C1(k2), .C2(k));
+  TWO_X1 n (.C1(k), .C2(kn));
+  TWO_X1 o (.C1(k), .C2(other));
+endmodule
+)";
+}
+
+TEST(Pulses, Skew)
+{
+    Pulses f("skewed", skew_design, std::vector<std::string>{skew_library});
+    f.sdc({uneven, propagated, "create_clock -name other -period 4 [get_ports other]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"});
+    f.option("crpr_enabled", "0");
+    const PulseCheck late_one = f.at("t/C2", PulseKind::skew);
+    EXPECT_EQ(late_one.from, f.netlist->find_pin("t/C1"));
+    expect_near(late_one.actual(), f.arrival("t/C2", late, rise, rise) - f.arrival("t/C1", early, rise, rise));
+    expect_near(late_one.slack(), 0.04 * ns - late_one.actual());
+    EXPECT_LT(late_one.slack(), 0);
+    expect_near(f.checks().worst[static_cast<std::size_t>(PulseKind::skew)], std::min(late_one.slack(), f.at("n/C2", PulseKind::skew).slack()));
+    // One that comes first is never too late.
+    EXPECT_GT(f.at("b/C2", PulseKind::skew).slack(), 0.04 * ns);
+    // Upside down, it rises as the other one falls.
+    const PulseCheck inverted = f.at("n/C2", PulseKind::skew);
+    expect_near(inverted.ideal, 1 * ns);
+    f.sdc({"set_clock_jitter -clock clk -duty_cycle 0.05"});
+    expect_near(f.at("n/C2", PulseKind::skew).slack(), inverted.slack() - 0.05 * ns);
+    expect_near(f.at("t/C2", PulseKind::skew).slack(), late_one.slack());
+    // Between two clocks there is none to compare.
+    EXPECT_FALSE(f.check("o/C2", PulseKind::skew));
+    EXPECT_EQ(f.checks().unchecked[f.netlist->find_pin("o/C2")], 1);
+    // What the buffer both ways go through differs by is given back.
+    f.option("crpr_enabled", "1");
+    const double shared = f.arrival("c0/Z", late, rise, rise) - f.arrival("c0/Z", early, rise, rise);
+    expect_near(f.at("t/C2", PulseKind::skew).credit, shared);
+    expect_near(f.at("t/C2", PulseKind::skew).slack(), late_one.slack() + shared);
+    // The clock's delay to one of them, and back.
+    const double base = f.at("t/C2", PulseKind::skew).slack();
+    f.sdc({"set_load 0.05 [get_nets k1]"});
+    EXPECT_LT(f.at("t/C2", PulseKind::skew).slack(), base);
+    f.undo();
+    expect_near(f.at("t/C2", PulseKind::skew).slack(), base);
+    std::string words = f.report({"-kinds", "skew"});
+    words.erase(std::ranges::unique(words, [](char a, char b) { return a == ' ' && b == ' '; }).begin(), words.end());
+    EXPECT_TRUE(words.contains("Slack Actual Maximum Ideal")) << words;
+    EXPECT_TRUE(words.contains("skew: 2 fail\n")) << words;
+    EXPECT_TRUE(words.contains(" t/C1 clk t/C2\n")) << words;
+    // Nothing of it is missing from the slack.
+    EXPECT_EQ(f.reported("STA-SRC-022"), 0u);
 }

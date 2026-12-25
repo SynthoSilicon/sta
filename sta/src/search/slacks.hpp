@@ -42,6 +42,8 @@ namespace sta::search
         output, ///< an output delay: setup when late, hold when early
         data_setup, ///< data against other data: set_data_check, or a library's non-sequential check
         data_hold,
+        nochange_setup, ///< a library's no-change check: data settles before the clock's pulse
+        nochange_hold,  ///< and holds until after it
     };
 
     /// @brief One arrival against one check: every number a report shows.

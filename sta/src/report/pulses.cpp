@@ -23,7 +23,7 @@ namespace sta::report
         using util::Quantity;
 
         // By PulseKind.
-        constexpr std::array<const char *, search::pulse_kinds> kind_names{"high", "low", "period"};
+        constexpr std::array<const char *, search::pulse_kinds> kind_names{"high", "low", "period", "skew"};
 
         const sdc::ArgSpec &spec()
         {
@@ -144,14 +144,14 @@ namespace sta::report
         }
         out += summary.text();
         if (const auto skipped = std::ranges::count(unchecked, std::uint8_t{1}))
-            out += std::format("Not checked: {} pin{} with a minimum, where no clock gets or its pulse isn't known{}.\n\n", skipped, skipped == 1 ? "" : "s", scenarios.size() > 1 ? " in some scenario" : "");
+            out += std::format("Not checked: {} pin{} with a minimum or a largest skew, where no clock gets or its pulse isn't known{}.\n\n", skipped, skipped == 1 ? "" : "s", scenarios.size() > 1 ? " in some scenario" : "");
 
         for (std::size_t k = 0; k < search::pulse_kinds; ++k)
         {
             std::vector<WorstCheck<PulseCheck>> &rows = worst[k];
             if (rows.empty() || !*most)
                 continue;
-            const bool width = static_cast<PulseKind>(k) != PulseKind::period;
+            const bool width = static_cast<PulseKind>(k) != PulseKind::period, skew = static_cast<PulseKind>(k) == PulseKind::skew;
             const std::size_t shown = std::min(rows.size(), *most), all = rows.size();
             std::ranges::partial_sort(rows, rows.begin() + static_cast<std::ptrdiff_t>(shown),
                                       [](const auto &a, const auto &b) { return std::pair(a.check.slack(), a.check.pin) < std::pair(b.check.slack(), b.check.pin); });
@@ -161,11 +161,11 @@ namespace sta::report
                 for (const char *title : titles)
                     columns.push_back({.title = title, .number = true, .min_width = 6});
             };
-            numbers({"Slack", "Actual", "Minimum", "Ideal"});
+            numbers({"Slack", "Actual", skew ? "Maximum" : "Minimum", "Ideal"});
             if (width)
                 numbers({"Starts", "Ends", "Credit"});
             numbers({"Jitter"});
-            columns.push_back({.title = "Minimum from"});
+            columns.push_back({.title = skew ? "From pin" : "Minimum from"});
             columns.push_back({.title = "Clock"});
             if (scenarios.size() > 1)
                 columns.push_back({.title = "Scenario"});
@@ -179,7 +179,7 @@ namespace sta::report
                     for (const double x : {c.opens, c.closes, c.credit})
                         cells.push_back(value(x));
                 cells.push_back(value(c.jitter));
-                cells.push_back(source(c, scenarios[scenario]));
+                cells.push_back(skew ? n.pin_name(c.from) : source(c, scenarios[scenario]));
                 cells.push_back(scenarios[scenario].network().clocks()[static_cast<std::size_t>(c.clock)].name);
                 if (scenarios.size() > 1)
                     cells.push_back(scenarios[scenario].name);
