@@ -499,3 +499,21 @@ TEST(DelayCalc, ParallelEqualsSerial)
             EXPECT_EQ(serial->slew(v, late, rise), parallel->slew(v, late, rise));
     }
 }
+
+// The later set_ideal_network says whether it goes on through cells, for
+// each object of an earlier one.
+TEST(DelayCalc, IdealNetworkOnPartOfAList)
+{
+    for (const bool stops : {false, true})
+    {
+        Timing f;
+        ASSERT_TRUE(f.run(stops ? "set_ideal_network [concat [get_ports in] [get_nets n3]]" : "set_ideal_network -no_propagate [concat [get_ports in] [get_nets n3]]"));
+        ASSERT_TRUE(f.run(stops ? "set_ideal_network -no_propagate [get_ports in]" : "set_ideal_network [get_ports in]"));
+        auto dc = f.calc();
+        const auto &n = dc->graph().netlist();
+        EXPECT_TRUE(dc->ideal(n.find_net("in")));
+        EXPECT_EQ(dc->ideal(n.find_net("n1")), !stops);
+        EXPECT_TRUE(dc->ideal(n.find_net("n3")));
+        EXPECT_EQ(dc->ideal(n.find_net("out")), stops);
+    }
+}

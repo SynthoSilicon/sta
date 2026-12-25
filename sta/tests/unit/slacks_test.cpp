@@ -1151,3 +1151,27 @@ TEST(Slacks, SavedAndReopened)
         }
     }
 }
+
+// A delay on one port of an earlier list is the only one there.
+TEST(Slacks, DelaysOnPartOfAList)
+{
+    const std::string two = "module two (clk, d, y0, y1);\n  input clk, d;\n  output y0, y1;\n  DFF_X1 r (.D(d), .CK(clk), .Q(y0));\n"
+                            "  DFF_X1 s (.D(d), .CK(clk), .Q(y1));\nendmodule\n";
+    Timed f("two", two), alone("two", two);
+    f.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_output_delay 0.5 -clock clk [get_ports {y0 y1}]"});
+    alone.sdc({"create_clock -name clk -period 1 [get_ports clk]", "set_output_delay 0.1 -clock clk [get_ports y0]", "set_output_delay 0.5 -clock clk [get_ports y1]"});
+    const double before = slack(*f.slacks(), "y0", late);
+    f.sdc({"set_output_delay 0.1 -clock clk [get_ports y0]"});
+    expect_near(slack(*f.slacks(), "y0", late), before + 0.4 * ns);
+    for (const char *port : {"y0", "y1"})
+        for (int mm : {early, late})
+            EXPECT_EQ(slack(*f.slacks(), port, mm), slack(*alone.slacks(), port, mm)) << port;
+    f.undo();
+    EXPECT_EQ(slack(*f.slacks(), "y0", late), before);
+
+    // Input delays, seen at the registers.
+    f.sdc({"set_input_delay 0.6 -clock clk [concat [get_ports d] [get_pins r/D]]"});
+    const double at_s = slack(*f.slacks(), "s/D", late);
+    f.sdc({"set_input_delay 0.2 -clock clk [get_ports d]"});
+    expect_near(slack(*f.slacks(), "s/D", late), at_s + 0.4 * ns);
+}
