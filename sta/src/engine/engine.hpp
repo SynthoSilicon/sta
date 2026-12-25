@@ -24,7 +24,6 @@
 
 #include <atomic>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -47,20 +46,14 @@ namespace sta
         Engine &operator=(const Engine &) = delete;
 
         /// @brief Called by the mutation listener: records the change, never
-        /// updates timing.
-        void note_changes(const le::ext::MutationEvent &event, const le::Root &root);
-        /// @brief Records what changed since the listener's last call, which comes only when a
-        /// typed command or a Transaction ends. Everything that answers from the
-        /// database calls it first. Thread-safe.
-        void catch_up(const le::Root &root);
+        /// updates timing. Ask the engine only with a view from an ExtensionContext:
+        /// the listener has been told of every edit that such a view shows.
+        void note_changes(const le::ext::MutationEvent &event);
         incremental::ChangeTracker &changes() { return changes_; }
         /// @brief Grows with every change of something timing depends on; doesn't when
-        /// the same is worked out again.
-        std::uint64_t timing_version(const le::Root &root)
-        {
-            catch_up(root);
-            return timing_version_;
-        }
+        /// the same is worked out again. Read it with a view open, as the edits before
+        /// the view are counted then.
+        std::uint64_t timing_version() const { return timing_version_; }
         /// @brief The design that netlist(view) is of, or would be: the option `top`, else
         /// the current one.
         static le::DesignId design_to_time(const le::ReadView &view);
@@ -218,12 +211,6 @@ namespace sta
         std::shared_ptr<parasitics::ParasiticCache> parasitics_;
         std::vector<le::ChangeLogEntry> parasitics_log_;
         bool parasitics_everything_ = false;
-        // How far in the database's change log the changes are recorded; `unseen`
-        // before the first.
-        static constexpr std::uint64_t unseen = std::numeric_limits<std::uint64_t>::max();
-        std::mutex seen_mutex_;
-        std::atomic<std::uint64_t> seen_ = unseen;
-        void note(const le::ext::MutationEvent &event);
         // How many times the database changed.
         std::mutex delay_mutex_;
         std::uint64_t changes_seen_ = 0;
