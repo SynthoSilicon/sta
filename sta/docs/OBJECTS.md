@@ -15,7 +15,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
-| Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
+| Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
@@ -84,8 +84,8 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `name` | string | Its name (`sta_scenario:NAME`) |
 | `mode`, `corner` | StaMode, StaCorner | What it times, and where; both must exist (`STA-SCN-001`) |
 | `setup`, `hold`, `drv` | bool | Its analyses: setup (max), hold (min), design-rule checks; on by default |
-| `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis (`noise`: `sta_update_timing` stores the failing glitches); off by default |
-| `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
+| `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis (`noise`: `sta_run` stores the failing glitches); off by default |
+| `active` | bool | Whether `sta_run` times it; on by default. `sta_set_active_scenarios` sets them all |
 | `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
 | `delay_overrides`, `transition_overrides`, `check_overrides` | lists | Delays, transition times and check times given instead of calculated |
 
@@ -268,7 +268,7 @@ Made by the I/O and environment commands (`COMMANDS.md`); targets as above, plus
 
 ## Results
 
-What `sta_update_timing` found (`COMMANDS.md`), as it was then. Only that command makes these
+What `sta_run` found (`COMMANDS.md`), as it was then. Only that command makes these
 objects. They aren't saved, `undo` doesn't touch them, and a later update deletes them
 except as the option `result_retention` says. A design that no longer has an object leaves the
 reference to it empty; the names stay.

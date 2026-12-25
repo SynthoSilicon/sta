@@ -58,10 +58,10 @@ expect_match "neighbours" [report sta_glitches -neighbours -types {low_up high_d
 
 # Stored, for scripts to read.
 if {[get_sta_glitches] ne ""} { error "glitches before an update" }
-sta_update_timing
+sta_run
 if {[get_sta_glitches] ne ""} { error "glitches without glitch analysis" }
 sta_set_option glitches true
-set snapshot [sta_update_timing -no_paths]
+set snapshot [sta_run -no_paths]
 set found [get_sta_glitches -of $snapshot -filter {.type == LOW_UP && .slack < 0}]
 if {[llength $found] != 2 || [llength [get_sta_glitches]] <= 2} { error "low_up: $found of [get_sta_glitches]" }
 set at [get_sta_glitches -filter {.type == LOW_UP && .receiver == u2/A}]

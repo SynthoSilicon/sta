@@ -45,7 +45,7 @@ def _make(kind, name, description, fields, **options):
         if decided in options:
             raise ValueError(f"{name}: {decided} is decided by its kind ({kind}); don't pass it")
     if kind in (RESULT, IMPORTED):
-        # Results are only made by sta_update_timing and friends, imported
+        # Results are only made by sta_run and friends, imported
         # data only by the command that reads its file; neither is edited.
         options.setdefault("tcl_create", False)
         options.setdefault("tcl_update", False)
@@ -141,7 +141,7 @@ def _analysis_enums():
             ("PATH", "Re-time the reported paths"),
             ("EXHAUSTIVE", "Re-time until the worst path of each endpoint is found"),
         ]),
-        enum("StaPathDelayType", "Which checks sta_update_timing reports by default", [
+        enum("StaPathDelayType", "Which checks sta_run reports by default", [
             ("MIN_MAX", "Setup and hold"),
             ("MIN", "Hold"),
             ("MAX", "Setup"),
@@ -226,12 +226,12 @@ def _analysis():
           "Re-time everything when more than this fraction of the graph changed"),
         # Reports (§5.13)
         o("report_significant_digits", "int", 3, 4, "Digits after the decimal point in reports"),
-        # Results (§5.8.10): the defaults of sta_update_timing
+        # Results (§5.8.10): the defaults of sta_run
         o("result_retention", "int", 1, 3, "How many snapshots are kept, apart from those marked keep"),
-        o("path_max_paths", "int", 10, 5, "Paths sta_update_timing keeps per path group"),
-        o("path_nworst", "int", 1, 2, "Paths sta_update_timing keeps per endpoint"),
-        o("path_delay_type", "StaPathDelayType", "MIN_MAX", "MAX", "Checks sta_update_timing reports"),
-        o("max_violations", "int", 10000, 100, "Most violations sta_update_timing keeps per kind"),
+        o("path_max_paths", "int", 10, 5, "Paths sta_run keeps per path group"),
+        o("path_nworst", "int", 1, 2, "Paths sta_run keeps per endpoint"),
+        o("path_delay_type", "StaPathDelayType", "MIN_MAX", "MAX", "Checks sta_run reports"),
+        o("max_violations", "int", 10000, 100, "Most violations sta_run keeps per kind"),
     ]
     return input_class(
         "StaAnalysis",
@@ -794,7 +794,7 @@ def _scenario_classes():
         Field(name="drv", description="Design-rule (transition, capacitance, fanout) checks", type="bool", example=False, default=True),
         Field(name="crosstalk", description="Crosstalk delay analysis", type="bool", example=True),
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
-        Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
+        Field(name="active", description="Timed by sta_run", type="bool", example=False, default=True),
         _children("crosstalk_ignores", "StaCrosstalkIgnore", "Nets that don't disturb each other"),
         _children("delay_overrides", "StaDelayOverride", "Delays given instead of calculated"),
         _children("transition_overrides", "StaTransitionOverride", "Transition times given instead of calculated"),
@@ -943,10 +943,10 @@ def _result_classes():
         return Field(name="check", description=description, type="StaPathCheck", example="HOLD")
 
     scenario = ref("scenario", "StaScenario", "Its scenario")
-    snapshot = result_class("StaSnapshot", "What one sta_update_timing found: a record of the timing then", [
+    snapshot = result_class("StaSnapshot", "What one sta_run found: a record of the timing then", [
         text("name", "update_3", "Its name: update_ and its number", index=True),
         number("number", "Its place among the snapshots: a later one has a higher number"),
-        text("command", "sta_update_timing -count 5", "The command that made it"),
+        text("command", "sta_run -count 5", "The command that made it"),
         ref("design", "Design", "The design that was timed"),
         number("timing_version", "Which state of the design and its constraints it is of: a number that grows with every change"),
         Field(name="scenarios", description="The scenarios timed", type="StaScenario", is_list=True),

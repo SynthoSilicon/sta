@@ -325,9 +325,9 @@ namespace sta::results
         }
     }
 
-    Result<le::StaSnapshotId> update_timing(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args)
+    Result<le::StaSnapshotId> run(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args)
     {
-        const auto parsed = report::parse(spec(), "sta_update_timing", args);
+        const auto parsed = report::parse(spec(), "sta_run", args);
         if (!parsed)
             return std::unexpected(parsed.error());
         Result<Objects> objects = std::unexpected(Error{});
@@ -340,7 +340,7 @@ namespace sta::results
         }
         if (!objects)
             return std::unexpected(objects.error());
-        std::vector<std::string> words{"sta_update_timing"};
+        std::vector<std::string> words{"sta_run"};
         words.insert(words.end(), args.begin(), args.end());
         objects->snapshot.command = util::join_tcl_list(words);
 
