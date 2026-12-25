@@ -1510,7 +1510,7 @@ How STA-036 builds it:
   too) and the clock table. `Engine::compiled_sdc(view, mode)` patches it from the
   constraint changes the listener saw since (re-compiling only the objects named, a
   point's exception, or everything for a change to the mode) and compiles again when
-  the netlist is relinked. STA-060 onwards read it.
+  the netlist is another. STA-060 onwards read it.
 - **Invalidation** (`src/incremental/invalidation.{hpp,cpp}`): `invalidation(klass)`
   gives every STA class's scope (clock network, port fanout, edge enables, exception
   cones, checks, delays, rebind, everything, none); a test walks every STA ChangeKlass.

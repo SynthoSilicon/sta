@@ -76,7 +76,7 @@ namespace sta
         std::shared_ptr<const graph::TimingGraph> linked_graph();
         /// @brief A mode's compiled constraints (plan §5.4.4): patched from the
         /// constraint changes seen since the last call, compiled again when
-        /// the netlist was linked again. Without a netlist, references stay
+        /// the netlist is another. Without a netlist, references stay
         /// unresolved.
         std::shared_ptr<const sdc::CompiledSdc> compiled_sdc(const le::ReadView &view, le::StaModeId mode);
         /// @brief What a mode's constants and set_disable_timing leave of
