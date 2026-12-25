@@ -123,6 +123,17 @@ namespace
         ASSERT_TRUE(rc.create(view, *corner, f.netlist->net_occurrence(f.netlist->find_net(net)), "mock"));
     }
 
+    // The delay of g2, more of the net after it, and r3's setup and hold time.
+    void override_some(Snapshots &f)
+    {
+        const auto at = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+        le::ext::WriteView view = f.session.write("override");
+        ASSERT_TRUE(view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = at("g2/A1"), .to = at("g2/Z"), .value = 0.1 * ns}));
+        ASSERT_TRUE(view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::NET, .from = at("g2/Z"), .to = at("r3/D"), .add = true, .value = 0.02 * ns}));
+        for (const le::StaLibraryCheck check : {le::StaLibraryCheck::SETUP, le::StaLibraryCheck::HOLD})
+            ASSERT_TRUE(view.create_sta_check_override({.scenario = f.scenario, .check = check, .from = at("r3/CK"), .to = at("r3/D"), .value = 0.03 * ns}));
+    }
+
     const char *const gates = R"(
 module gates (clk, d, e, y, z);
   input clk, d, e;
@@ -182,6 +193,7 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
              f.sdc({"set_max_delay 1 -to [get_ports out]", "set_max_delay 0.8 -to [get_pins r1/D]", "set_min_delay 0.1 -to [get_pins r1/D]", "set_output_delay 0.1 [get_ports out]"});
          },
          {"Clocks:   none to none", "maximum delay", "minimum delay"}},
+        {"reg2reg", "", [](Snapshots &f) { constrain(f); override_some(f); }, {"rise, override", ", override", "setup time of end, override", "hold time of end, override"}},
         {"multiclock", "", [&](Snapshots &f) { clocks(f); f.sdc({"set_propagated_clock [all_clocks]"}); }, {"clk_a rise at ", "one period of", "port drive"}},
         {"multiclock", "", [&](Snapshots &f) { clocks(f); f.sdc({"set_clock_latency 0.3 [all_clocks]", "set_multicycle_path 2 -from [get_clocks div2]"}); }, {"ideal latency"}},
         {"multiclock", "", [&](Snapshots &f) { clocks(f); f.sdc({"set_max_delay 0.6 -ignore_clock_latency -from [get_cells ra]"}); }, {"maximum delay"}},
@@ -431,6 +443,7 @@ TEST(Snapshot, IsStaleAfterAChange)
              le::ext::WriteView view = f.session.write("corner");
              ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.temperature = 85}));
          }},
+        {"an override", [](Snapshots &f) { override_some(f); }},
         {"parasitics", [](Snapshots &f) { wire(f, "n2", "g2/Z", "r3/D"); }},
         {"a library",
          [](Snapshots &f)

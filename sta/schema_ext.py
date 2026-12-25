@@ -6,7 +6,7 @@ Every class is made through one of the kind helpers below (plan §3.5.1),
 which decide whether it is saved in .led files and recorded for undo:
 
 - input_class:    what the user sets up (options, corners, modes, scenarios,
-                  constraints, power intent, annotations, SPICE setups).
+                  constraints, power intent, overrides, SPICE setups).
                   Saved, undoable.
 - imported_class: data read from files that are read again in each session.
                   Session-only, never in undo history. (Liberty libraries are
@@ -690,6 +690,72 @@ def _mode():
     )
 
 
+def _override_enums():
+    return [
+        enum("StaArcKind", "What a delay is of", [
+            ("CELL", "A cell, from one of its pins to another"),
+            ("NET", "A net, from a driver to a load"),
+        ]),
+        enum("StaLibraryCheck", "A library check at a register's or a clock gate's pin", [
+            ("SETUP", "Setup"),
+            ("HOLD", "Hold"),
+            ("RECOVERY", "Recovery"),
+            ("REMOVAL", "Removal"),
+            ("NOCHANGE_SETUP", "No-change: before the pulse"),
+            ("NOCHANGE_HOLD", "No-change: after the pulse"),
+        ]),
+    ]
+
+
+def _override_classes():
+    """What the user gives in place of a calculated delay, transition or check
+    (STA-053, plan §5.7.8), or adds to it."""
+    def scenario(children):
+        return Field(name="scenario", description="The scenario", type="StaScenario", parent=children)
+
+    def pin(name, description):
+        return Field(name=name, description=description, type="Pin", occurrence=True, is_optional=True, read_only=True)
+
+    def port(name, description):
+        return Field(name=name, description=description, type="Port", is_optional=True, read_only=True)
+
+    add = Field(name="add", description="Added to the calculated value, after derates, instead of replacing it", type="bool",
+                        example=True)
+    min_max = Field(name="min_max", description="Which analysis it is for", type="StaMinMax", example="MAX", default="BOTH")
+    return [
+        input_class("StaDelayOverride", "The delay between two pins in a scenario, given instead of calculated", [
+            scenario("delay_overrides"),
+            Field(name="kind", description="Of a cell or of a net", type="StaArcKind", example="NET", read_only=True),
+            pin("from", "The pin it starts at: a cell's input, or a net's driver"),
+            port("from_port", "The top port it starts at, for a net"),
+            pin("to", "The pin it ends at: a cell's output, or a net's load"),
+            port("to_port", "The top port it ends at, for a net"),
+            Field(name="rf", description="The transition at its end", type="StaRiseFall", example="RISE", default="BOTH"),
+            min_max,
+            add,
+            Field(name="value", description="The delay, or what is added to it", type="time", example=2e-11),
+        ]),
+        input_class("StaTransitionOverride", "The transition time at a pin in a scenario, given instead of calculated", [
+            scenario("transition_overrides"),
+            pin("pin", "The pin"),
+            port("port", "The top port"),
+            Field(name="rf", description="The transition", type="StaRiseFall", example="RISE", default="BOTH"),
+            min_max,
+            Field(name="value", description="The transition time, measured between transition_lower_pct and transition_upper_pct", type="time",
+                  example=2e-11),
+        ]),
+        input_class("StaCheckOverride", "The time a library check asks for in a scenario, given instead of looked up", [
+            scenario("check_overrides"),
+            Field(name="check", description="Which check", type="StaLibraryCheck", example="HOLD", read_only=True),
+            pin("from", "The clock pin, or the pin it is checked against"),
+            pin("to", "The data pin"),
+            Field(name="rf", description="The data's transition", type="StaRiseFall", example="RISE", default="BOTH"),
+            add,
+            Field(name="value", description="The time, or what is added to it", type="time", example=2e-11),
+        ]),
+    ]
+
+
 def _scenario_classes():
     """Corners and scenarios (STA-040, plan §5.5). Libraries and RC corners are
     named: neither is saved."""
@@ -730,6 +796,9 @@ def _scenario_classes():
         Field(name="noise", description="Noise (glitch) analysis", type="bool", example=True),
         Field(name="active", description="Timed by sta_update_timing", type="bool", example=False, default=True),
         _children("crosstalk_ignores", "StaCrosstalkIgnore", "Nets that don't disturb each other"),
+        _children("delay_overrides", "StaDelayOverride", "Delays given instead of calculated"),
+        _children("transition_overrides", "StaTransitionOverride", "Transition times given instead of calculated"),
+        _children("check_overrides", "StaCheckOverride", "Setup, hold and other check times given instead of looked up"),
     ], has_current_access=True)
     exclusion = input_class("StaCrosstalkIgnore", "Nets whose switching a scenario's crosstalk leaves out: their coupling to the nets "
                             "counts as capacitance to ground", [
@@ -957,6 +1026,7 @@ def _result_classes():
         time("check_value", "The library's setup or hold time, or the set_output_delay"),
         Field(name="check_derate", description="The derate in check_value", type="double", example=1.1, default=1.0),
         flag("library_check", "Whether check_value is a library's"),
+        flag("check_overridden", "Whether a StaCheckOverride gave check_value or added to it"),
         time("borrowed", "How long after the latch at its end opened the data came"),
         time("latch_opens", "When that latch opens, after the launching edge (unset: not a latch)", is_optional=True),
         time("borrow_limit", "The set_max_time_borrow there", is_optional=True),
@@ -996,6 +1066,7 @@ def _result_classes():
         time("crosstalk", "The part of delay that is crosstalk"),
         time("ideal_latency", "The part of delay that is an ideal clock network's latency"),
         flag("parasitics", "Whether delay is over a net with parasitics"),
+        flag("overridden", "Whether a StaDelayOverride gave delay or added to it"),
         time("slew", "The transition time there, between the thresholds of the options transition_lower_pct and transition_upper_pct"),
         Field(name="capacitance", description="What the pin drives, wire and pins (unset: it drives no net)", type="capacitance",
               example=2e-15, is_optional=True),
@@ -1044,7 +1115,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _scenario_classes() + _spice_enums() + _spice_classes() + _result_enums() + _result_classes())
+               + _scenario_classes() + _override_enums() + _override_classes() + _spice_enums() + _spice_classes() + _result_enums() + _result_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

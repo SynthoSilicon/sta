@@ -168,7 +168,7 @@ namespace
             }
             // What the kept engine says each time it brings the timing up to date is
             // what a full run says.
-            const char *const said[] = {"STA-DLY-002", "STA-DLY-001", "STA-DLY-007", "STA-SRC-016", "STA-SRC-022", "STA-SRC-024", "STA-SRC-028", "STA-SRC-029"};
+            const char *const said[] = {"STA-DLY-002", "STA-DLY-001", "STA-DLY-007", "STA-SRC-016", "STA-SRC-022", "STA-SRC-024", "STA-SRC-028", "STA-SRC-029", "STA-DLY-009"};
             std::vector<std::uint64_t> before;
             for (const char *id : said)
                 before.push_back(reported(id));
@@ -198,6 +198,9 @@ namespace
             for (EdgeId e = 0; e < graph.edges().size(); ++e)
             {
                 ASSERT_TRUE(same_bits(a.edge(e).delay, b.edge(e).delay) && same_bits(a.edge(e).slew, b.edge(e).slew)) << e;
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        ASSERT_EQ(a.added(e, mm, rf), b.added(e, mm, rf)) << e;
                 ASSERT_TRUE(same_bits(a.edge(e).beyond, b.edge(e).beyond) && a.edge(e).unsettled == b.edge(e).unsettled) << e;
             }
             for (int mm : {early, late})
@@ -384,6 +387,57 @@ namespace
                "set_input_transition 0.05 [get_ports {d0 d1 d2 clk}]", "set_timing_derate -late 1.05", "set_timing_derate -early 0.95"});
     }
 
+    // An overridden delay, transition or check made at random, or an earlier one
+    // changed or taken away. What isn't there to be overridden is refused.
+    void override_one(Edited &f, std::mt19937 &random, const std::string &gate, const std::string &flop, const std::string &net)
+    {
+        const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
+        const double value = 0.01 * ns * static_cast<double>(1 + pick(20));
+        const auto rf = std::vector{le::StaRiseFall::BOTH, le::StaRiseFall::RISE, le::StaRiseFall::FALL}[pick(3)];
+        const auto mm = std::vector{le::StaMinMax::BOTH, le::StaMinMax::MIN, le::StaMinMax::MAX}[pick(3)];
+        const bool add = pick(2);
+        const auto place = [&](Index p) { return f.netlist->pins()[p].is_port() ? le::OccurrenceOf<le::PinId>{} : f.netlist->pin_occurrence(p); };
+        const auto pin = [&](const std::string &name)
+        {
+            const Index p = f.netlist->find_pin(name);
+            return p == sta::netlist::none ? le::OccurrenceOf<le::PinId>{} : place(p);
+        };
+        le::ext::WriteView view = f.session.write("override");
+        const le::Root &root = view.root();
+        switch (pick(7))
+        {
+        case 0:
+        case 1:
+            (void)view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin(gate + (pick(2) ? "/A" : "/B")), .to = pin(gate + "/Z"),
+                                                   .rf = rf, .min_max = mm, .add = add, .value = value});
+            break;
+        case 2:
+            if (const Index n = f.netlist->find_net(net); n != sta::netlist::none && f.netlist->nets()[n].pins.size() > 1)
+            {
+                std::vector<Index> pins(f.netlist->nets()[n].pins.begin(), f.netlist->nets()[n].pins.end());
+                std::ranges::stable_partition(pins, [&](Index p) { return f.netlist->pins()[p].drives(); });
+                const Index to = pins[1 + pick(pins.size() - 1)];
+                (void)view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::NET, .from = place(pins[0]), .from_port = f.netlist->pins()[pins[0]].port,
+                                                       .to = place(to), .to_port = f.netlist->pins()[to].port, .rf = rf, .min_max = mm, .add = add, .value = value});
+            }
+            break;
+        case 3:
+            (void)view.create_sta_transition_override({.scenario = f.scenario, .pin = pin(gate + (pick(2) ? "/A" : "/Z")), .rf = rf, .min_max = mm, .value = value});
+            break;
+        case 4:
+            (void)view.create_sta_check_override({.scenario = f.scenario, .check = pick(2) ? le::StaLibraryCheck::SETUP : le::StaLibraryCheck::HOLD, .from = pin(flop + "/CK"),
+                                                   .to = pin(flop + "/D"), .rf = rf, .add = add, .value = value});
+            break;
+        case 5:
+            if (const auto &all = root.get_sta_scenario_delay_overrides(f.scenario); !all.empty())
+                ASSERT_TRUE(view.update_sta_delay_override(all[pick(all.size())], {.rf = rf, .add = add, .value = value}));
+            break;
+        default:
+            if (const auto &all = root.get_sta_scenario_delay_overrides(f.scenario); !all.empty())
+                ASSERT_TRUE(view.delete_sta_delay_override(all[pick(all.size())]));
+        }
+    }
+
     // One random edit; the same seed gives the same ones.
     void edit(Edited &f, std::mt19937 &random, int gates, int flops)
     {
@@ -543,8 +597,14 @@ namespace
             }
             return;
         }
-        switch (pick(41))
+        switch (pick(45))
         {
+        case 41:
+        case 42:
+        case 43:
+        case 44:
+            override_one(f, random, gate(), flop(), net());
+            break;
         case 0:
         case 1:
         case 2:
@@ -940,6 +1000,26 @@ TEST(Incremental, FollowsEachDependency)
     follows("a constant", sdc("set_case_analysis 0 [get_ports e]"));
     follows("a disabled cell", sdc("set_disable_timing [get_cells g3_3]"));
     follows("a data check", sdc("set_data_check 0.1 -from [get_pins g1_3/A] -to [get_pins g2_1/A]"));
+    // (Each field of an override is in overrides_test.cpp.)
+    const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+    const auto delay = [&](le::StaArcKind kind, const char *from, const char *to, bool add)
+    {
+        return [&f, pin, kind, from, to, add]
+        {
+            ASSERT_TRUE(f.session.write("override").create_sta_delay_override(
+                {.scenario = f.scenario, .kind = kind, .from = pin(from), .to = pin(to), .add = add, .value = 0.07 * ns}));
+        };
+    };
+    follows("an overridden cell delay", delay(le::StaArcKind::CELL, "g1_2/A", "g1_2/Z", false));
+    follows("an overridden net delay", delay(le::StaArcKind::NET, "g1_2/Z", "g1_3/A", false));
+    follows("an overridden increment on a clock", delay(le::StaArcKind::CELL, "c1/A", "c1/Z", true));
+    follows("an overridden transition", [&] { ASSERT_TRUE(f.session.write("override").create_sta_transition_override({.scenario = f.scenario, .pin = pin("g1_2/A"), .value = 0.3 * ns})); });
+    follows("an overridden check",
+            [&]
+            {
+                ASSERT_TRUE(f.session.write("override").create_sta_check_override(
+                    {.scenario = f.scenario, .check = le::StaLibraryCheck::SETUP, .from = pin("e1/CK"), .to = pin("e1/D"), .value = 0.07 * ns}));
+            });
     follows("crpr_enabled", option("crpr_enabled", "false"));
     follows("crpr_refine_threshold", option("crpr_refine_threshold", "0"));
     follows("the wire model", option("wire_delay_model", "elmore"));

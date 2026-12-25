@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaSpiceSetup` and its children |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
 | Results | no: made by `sta_update_timing` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -87,6 +87,7 @@ A corner's voltage for one supply net: `name` (the supply net, unique in the cor
 | `crosstalk`, `noise` | bool | Crosstalk delay and glitch analysis (`noise`: `sta_update_timing` stores the failing glitches); off by default |
 | `active` | bool | Whether `sta_update_timing` times it; on by default. `sta_set_active_scenarios` sets them all |
 | `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
+| `delay_overrides`, `transition_overrides`, `check_overrides` | lists | Delays, transition times and check times given instead of calculated |
 
 `current_sta_scenario` is the scenario computed properties read (STA-090);
 `get_sta_scenarios` lists every one whichever is current.
@@ -105,6 +106,39 @@ round: make another for the other way. The coupling stays, as capacitance to gro
 
 Both lists need a net (`STA-SCN-012`). A net that is gone, or isn't in the linked design, is
 left out with a warning (`STA-SI-002`).
+
+### StaDelayOverride, StaTransitionOverride, StaCheckOverride
+
+What you give in one scenario instead of a calculated value, or add to it. `COMMANDS.md`
+(Overriding delays, transitions and checks) has how they combine. Deleting the scenario deletes
+them.
+
+| `StaDelayOverride` field | Type | |
+|---|---|---|
+| `scenario` | StaScenario | Its scenario |
+| `kind` | StaArcKind | `CELL` or `NET`. Can't be updated |
+| `from`, `to` | Pin | The cell's input and output, or the net's driver and load. Can't be updated |
+| `from_port`, `to_port` | Port | A top port instead, for a net. Can't be updated |
+| `rf` | StaRiseFall | The transition at its end: `RISE`, `FALL` or `BOTH`, the default |
+| `min_max` | StaMinMax | The analysis: `MIN` (hold), `MAX` (setup) or `BOTH`, the default |
+| `add` | bool | Added to the calculated delay instead of replacing it; off by default |
+| `value` | time | The delay, or what is added; it can be negative |
+
+| `StaTransitionOverride` field | Type | |
+|---|---|---|
+| `scenario` | StaScenario | Its scenario |
+| `pin` or `port` | Pin, Port | Where. Can't be updated |
+| `rf`, `min_max` | | As above |
+| `value` | time | The transition time, measured between `transition_lower_pct` and `transition_upper_pct`; not negative |
+
+| `StaCheckOverride` field | Type | |
+|---|---|---|
+| `scenario` | StaScenario | Its scenario |
+| `check` | StaLibraryCheck | `SETUP`, `HOLD`, `RECOVERY`, `REMOVAL`, or `NOCHANGE_SETUP` and `NOCHANGE_HOLD`, before and after the pulse. Can't be updated |
+| `from`, `to` | Pin | The clock pin (for a no-change check, the pin with the pulse) and the data pin. Can't be updated |
+| `rf` | StaRiseFall | The data's transition: `RISE`, `FALL` or `BOTH`, the default |
+| `add` | bool | Added to the library's time instead of replacing it; off by default |
+| `value` | time | The time, or what is added; it can be negative |
 
 ## SPICE setups
 
@@ -302,6 +336,7 @@ Times are after the launching edge unless the table says otherwise.
 | `by_delay_exception`, `delay_exception`, `ignores_clock_latency` | bool, StaException, bool | That `set_max_delay` or `set_min_delay` |
 | `input_delay`, `uncertainty`, `shared_clock_credit` | time | |
 | `check_value`, `check_derate`, `library_check` | time, number, bool | The library's setup or hold time with its derate, or the output delay |
+| `check_overridden` | bool | Whether a `StaCheckOverride` gave `check_value` or added to it |
 | `borrowed`, `borrowed_before` | time | How long after the latch at the end, and at the start, opened its data came |
 | `latch_opens`, `borrow_limit` | time, optional | When the latch at the end opens; its `set_max_time_borrow` |
 | `borrow_limit_cost` | time | By how much that limit makes the data required earlier |
@@ -329,6 +364,7 @@ One pin of a path or of a clock's way, read through its path: `get_properties $p
 | `through_cell` | bool | Whether that is a cell's delay; else a net's |
 | `crosstalk`, `ideal_latency` | time | The parts of `delay` that are crosstalk, and an ideal clock network's latency |
 | `parasitics` | bool | Whether `delay` is over a net with parasitics |
+| `overridden` | bool | Whether a `StaDelayOverride` gave `delay` or added to it |
 | `slew` | time | Between the thresholds of `transition_lower_pct` and `transition_upper_pct` |
 | `capacitance` | capacitance, optional | What it drives, wire and pins |
 | `fanout` | int | How many pins the net it drives goes to |

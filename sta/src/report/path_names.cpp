@@ -33,4 +33,11 @@ namespace sta::report
     bool LiveNames::through_cell(const search::PathPoint &p) const { return p.edge != graph::none && graph_.edges()[p.edge].kind == graph::EdgeKind::cell; }
     std::string LiveNames::clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)].name; }
     double LiveNames::period(int c) const { return network_.clocks()[static_cast<std::size_t>(c)].period; }
+
+    bool LiveNames::overridden(const search::Check &check) const
+    {
+        const delaycalc::Overrides *overrides = slacks_.arrivals().clocks().delays_ptr()->overrides();
+        const delaycalc::Overrides::Given *given = check.check != graph::none && overrides ? overrides->check(check.check) : nullptr;
+        return given && given->any(check.mm, check.rf);
+    }
 }

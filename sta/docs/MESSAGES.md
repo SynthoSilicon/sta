@@ -124,6 +124,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-010` | error | A corner doesn't name its RC corner, for early or late analysis, and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner <rc corner>`, or `-rc_corner_early` and `-rc_corner_late` when they differ. With no corner defined yet, `create_sta_corner -name default -rc_corner <rc corner>`. |
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
+| `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `liberty_read`. |
 
 ## PAR: Parasitics
 
@@ -152,6 +153,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-006` | error | A net's RC (the message names the net and what wrote its RC) doesn't connect a driver to every pin and port on the net, or has no node for one of them, so its delays can't be worked out. The first such net is named, with how many more there are. | Extract the net again. If the RC comes from hierarchical SPEF, read every block's and the parent's file: a net crossing a block's boundary is open until both are read. |
 | `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_report_delay_calculation`; check the cell's transition tables, which should rise with load. |
 | `STA-DLY-008` | error | `sta_report_delay_calculation` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
+| `STA-DLY-009` | warning | Overridden delays, transitions or checks aren't used, as nothing in the linked design is what they name any more: a cell was deleted or resized to one without the arc, or a net connected elsewhere. | Delete them (`delete_sta_delay_override` and so on), or make them for the new pins. |
 
 ## SI: Crosstalk and glitch
 

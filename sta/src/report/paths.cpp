@@ -447,6 +447,8 @@ namespace sta::report
                     const bool split = printer.s_.split_nets;
                     // The wire to the pin before, for that pin's cell's row, and its crosstalk.
                     std::optional<double> wire, crosstalk;
+                    bool wire_overridden = false;
+                    const auto overridden = [](bool is) { return is ? ", override" : ""; };
                     for (std::size_t i = 0; i < points.size(); ++i)
                     {
                         const PathPoint &p = points[i];
@@ -466,10 +468,11 @@ namespace sta::report
                         {
                             printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
                                                 .fanout = fanout(points, i), .total = p.arrival - zero,
-                                                .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : ""), .reference = t.reference(p.vertex),
+                                                .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + overridden(p.overridden || wire_overridden), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
                             wire.reset();
                             crosstalk.reset();
+                            wire_overridden = false;
                         }
                         else
                         {
@@ -478,14 +481,15 @@ namespace sta::report
                             if (split)
                                 printer.add(table, {.wire = delay, .derate = p.derate, .crosstalk = p.crosstalk, .slew = p.slew,
                                                     .fanout = points[i - 1].fanout, .total = p.arrival - p.network_latency - zero,
-                                                    .properties = std::string(edge_name(p.rf)) + (p.rc ? ", RC" : ""),
+                                                    .properties = std::string(edge_name(p.rf)) + (p.rc ? ", RC" : "") + overridden(p.overridden),
                                                     .name = t.net(points[i - 1].vertex)});
                             if (!enters || ideal)
-                                pin(p, fanout(points, i), std::nullopt, split ? std::nullopt : std::optional(delay), ideal ? printer.ideal_latency(p.network_latency) : "");
+                                pin(p, fanout(points, i), std::nullopt, split ? std::nullopt : std::optional(delay), (ideal ? printer.ideal_latency(p.network_latency) : "") + overridden(!split && p.overridden));
                             else if (!split)
                             {
                                 wire = delay;
                                 crosstalk = p.crosstalk;
+                                wire_overridden = p.overridden;
                             }
                         }
                     }
@@ -599,7 +603,8 @@ namespace sta::report
                     lines.emplace_back(-c.uncertainty, "clock uncertainty");
                 if (c.kind != CheckKind::output)
                     lines.emplace_back(-c.value, t.check_name(c) + " time of end" +
-                                                     (s_.derate && c.check != graph::none ? ", derate " + number(c.derate, s_.digits) : ""));
+                                                     (s_.derate && c.check != graph::none ? ", derate " + number(c.derate, s_.digits) : "") +
+                                                     (t.overridden(c) ? ", override" : ""));
                 else if (c.clock >= 0 || some(c.value))
                     lines.emplace_back(-sign * c.value, "output delay");
                 if (some(c.limited))

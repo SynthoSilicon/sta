@@ -302,4 +302,6 @@ namespace sta::graph
 
     /// @brief Whether a timing type is a check (kept in checks(), not edges).
     bool is_check(le::LibertyTimingType type);
+    /// @brief Whether an arc of this type is a delay edge of the graph.
+    bool is_delay(le::LibertyTimingType type);
 }

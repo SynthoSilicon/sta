@@ -15,4 +15,4 @@ liberty = ">=0.1, <0.2"
 cmake = "le_extension.cmake"
 schema = "schema_ext.py"
 tcl_procs = ["tcl/sta.tcl"]
-tcl_tests = ["tests/tcl/engine_test.tcl", "tests/tcl/util_test.tcl", "tests/tcl/designs_test.tcl", "tests/tcl/model_test.tcl", "tests/tcl/netlist_test.tcl", "tests/tcl/sdc_test.tcl", "tests/tcl/sdc_bench_test.tcl", "tests/tcl/scenario_test.tcl", "tests/tcl/spice_test.tcl", "tests/tcl/delay_calculation_test.tcl", "tests/tcl/si_test.tcl", "tests/tcl/crosstalk_test.tcl", "tests/tcl/glitches_test.tcl", "tests/tcl/limits_test.tcl", "tests/tcl/pulses_test.tcl", "tests/tcl/snapshots_test.tcl"]
+tcl_tests = ["tests/tcl/engine_test.tcl", "tests/tcl/util_test.tcl", "tests/tcl/designs_test.tcl", "tests/tcl/model_test.tcl", "tests/tcl/netlist_test.tcl", "tests/tcl/sdc_test.tcl", "tests/tcl/sdc_bench_test.tcl", "tests/tcl/scenario_test.tcl", "tests/tcl/spice_test.tcl", "tests/tcl/delay_calculation_test.tcl", "tests/tcl/si_test.tcl", "tests/tcl/crosstalk_test.tcl", "tests/tcl/glitches_test.tcl", "tests/tcl/limits_test.tcl", "tests/tcl/overrides_test.tcl", "tests/tcl/pulses_test.tcl", "tests/tcl/snapshots_test.tcl"]

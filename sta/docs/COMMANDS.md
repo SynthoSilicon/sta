@@ -726,6 +726,42 @@ STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, f
 - `-cell_check` with only one of `-clock` and `-data`;
 - increments that bring a derate to 0 or less.
 
+### Overriding delays, transitions and checks
+
+Gives a delay, a transition time or a library check's time in one scenario instead of the
+calculated one, or adds to it:
+
+```
+create_sta_delay_override -scenario s -kind NET -from pin:u1/Z -to pin:u2/A -value 0.12
+create_sta_delay_override -scenario s -kind CELL -from pin:u1/A -to pin:u1/Z -rf RISE -min_max MAX -add true -value 0.02
+create_sta_transition_override -scenario s -pin pin:u1/Z -value 0.15
+create_sta_check_override -scenario s -check SETUP -from pin:r1/CK -to pin:r1/D -value 0.05
+```
+
+`s` is a scenario (`sta_scenario:default` once timing has made it). A top port at the end of a
+net is `-from_port` or `-to_port`, and `-port` for a transition. `-rf` and `-min_max` limit one to a
+transition (at the delay's end, or of the check's data) and an analysis; both by default. Their
+other fields are in `OBJECTS.md`. They are saved, undoable, and changed and removed with the generated
+commands: `update_sta_delay_override $d -value 0.1`,
+`delete_sta_delay_override [get_sta_delay_overrides -of $s]`.
+
+- **What they can be of.** A cell's arc from an input to an output, a net from its driver to one of its
+  loads, wherever they are in the hierarchy, and a check that the library has. Anything else is
+  refused (`STA-SCN-013`), so read the libraries first. One whose arc an edit takes away later is
+  left out with a warning (`STA-DLY-009`), and counts again when the arc is back. An overridden cell
+  delay is for every arc between the two pins, whatever its condition.
+- **Instead or added.** Without `-add` the value replaces the calculated one, and the last one
+  made for a case counts. Every `-add` value is added, whatever the order they were made in,
+  and also to a value given.
+- **Derates** scale a value given as they do the calculated one. What is added isn't derated.
+- **Crosstalk** comes on top of an overridden delay.
+- **A delay** changes no transition: give that too if it should. It counts on ideal nets too, but not
+  in the network of a clock that isn't propagated.
+- **A transition** is what the next cells' delays and checks are looked up with. At a driver, it also
+  sets out along the net. It wins over `set_input_transition` and `set_ideal_transition`.
+- **Reports.** `sta_paths` has "override" in the Properties column of a cell or net with one, and after
+  the check's name; `sta_report_delay_calculation` shows the values.
+
 ### Timing exceptions and path groups
 
 Each command makes a `StaException` with one `StaExceptionPoint` per point set

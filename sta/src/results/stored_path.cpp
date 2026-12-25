@@ -188,6 +188,7 @@ namespace sta::results
                         .crosstalk = p.crosstalk,
                         .ideal_latency = p.network_latency,
                         .parasitics = p.rc,
+                        .overridden = p.overridden,
                         .slew = p.slew * slew_,
                         .capacitance = drives ? std::optional(p.capacitance) : std::nullopt,
                         .fanout = static_cast<int>(p.fanout)};
@@ -213,6 +214,7 @@ namespace sta::results
             std::vector<Clock> clocks;
             std::string path_group;
             search::CheckClass kind = search::CheckClass::data;
+            bool check_overridden = false;
 
             std::string name(VertexId v) const override { return vertices[v].name; }
             std::string pin(VertexId v) const override
@@ -228,6 +230,7 @@ namespace sta::results
             double period(int c) const override { return clocks[static_cast<std::size_t>(c)].period; }
             std::string group(int) const override { return path_group; }
             search::CheckClass check_class(const Check &) const override { return kind; }
+            bool overridden(const Check &) const override { return check_overridden; }
 
             // What the edges of its points are.
             static constexpr graph::EdgeId net_edge = 0, cell_edge = 1;
@@ -256,7 +259,8 @@ namespace sta::results
                                    .slew = d.slew,
                                    .capacitance = d.capacitance.value_or(0),
                                    .fanout = static_cast<std::uint32_t>(d.fanout),
-                                   .rc = d.parasitics});
+                                   .rc = d.parasitics,
+                                   .overridden = d.overridden});
                 }
                 return out;
             }
@@ -332,6 +336,7 @@ namespace sta::results
                     .check_value = c.value,
                     .check_derate = c.derate,
                     .library_check = c.check != graph::none,
+                    .check_overridden = names.overridden(c),
                     .borrowed = c.borrowed(),
                     .latch_opens = some(c.opens),
                     .borrow_limit = some(c.borrow_limit),
@@ -355,6 +360,7 @@ namespace sta::results
         auto names = std::make_shared<StoredNames>();
         names->path_group = d.group;
         names->kind = check_class(d.check_kind);
+        names->check_overridden = d.check_overridden;
         Reader r(root, *names);
         StoredPath out;
         TimingPath &p = out.path;
