@@ -794,15 +794,16 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
 namespace
 {
     // `chains` rows of flop, five gates, flop on one clock; y0 and y1 are the
-    // first two rows' outputs.
-    std::string rows(const std::string &name, int chains, const char *cell = "DFF_X1", const char *clock_pin = "CK")
+    // first two rows' outputs. The gates' other input is `e`, which so has a load in
+    // every row, or with `local` the row's own first net.
+    std::string rows(const std::string &name, int chains, const char *cell = "DFF_X1", const char *clock_pin = "CK", bool local = false)
     {
         std::string body = "  wire k0, k1;\n  CKBUF_X1 c0 (.A(clk), .Z(k0));\n  CKBUF_X1 c1 (.A(k0), .Z(k1));\n";
         for (int i = 0; i < chains; ++i)
         {
             body += std::format("  wire a{0}_0, a{0}_1, a{0}_2, a{0}_3, a{0}_4, a{0}_5, q{0};\n  {1} s{0} (.D(d), .{2}(k0), .Q(a{0}_0));\n", i, cell, clock_pin);
             for (int l = 0; l < 5; ++l)
-                body += std::format("  NAND2_X1 g{0}_{1} (.A(a{0}_{1}), .B(e), .Z(a{0}_{2}));\n", i, l, l + 1);
+                body += std::format("  NAND2_X1 g{0}_{1} (.A(a{0}_{1}), .B({3}), .Z(a{0}_{2}));\n", i, l, l + 1, local ? std::format("a{}_0", i) : "e");
             body += std::format("  {1} e{0} (.D(a{0}_5), .{2}(k1), .Q(q{0}));\n", i, cell, clock_pin);
         }
         return "module " + name + " (clk, d, e, y0, y1);\n  input clk, d, e;\n  output y0, y1;\n" + body +
@@ -1647,13 +1648,14 @@ TEST(Incremental, CrosstalkByThreads)
 }
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
-TEST(Incremental, BenchEditToSlack)
+static void bench_edits(bool local)
 {
     if (!std::getenv("STA_BENCH"))
         GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
     const char *size = std::getenv("STA_BENCH_ROWS");
     const int n = size ? std::atoi(size) : 10000;
-    Edited f("bench_rows", rows("bench_rows", n), sizes());
+    const std::string name = local ? "bench_rows" : "bench_huge_net";
+    Edited f(name, rows(name, n, "DFF_X1", "CK", local), sizes());
     constrain_rows(f, 2);
     const auto time = [&](sta::Engine &engine)
     {
@@ -1707,6 +1709,12 @@ TEST(Incremental, BenchEditToSlack)
           });
     bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
 }
+
+// Every net of a few loads but the clock's.
+TEST(Incremental, BenchEditToSlack) { bench_edits(true); }
+
+// Nearly every edit is next to a net with loads in every row, which are added up again.
+TEST(Incremental, BenchEditToSlackHugeNet) { bench_edits(false); }
 
 // What crosstalk costs: every net of a row next to the same one of the row before.
 TEST(Incremental, BenchCrosstalk)
