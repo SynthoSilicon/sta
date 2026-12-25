@@ -1970,3 +1970,33 @@ TEST(Incremental, BenchCrosstalk)
         show(std::format("{} passes", passes));
     }
 }
+
+// Constraints replaced on some of their objects.
+TEST(Incremental, PartlyReplacedConstraints)
+{
+    std::mt19937 random(7);
+    Edited f("mix", random_design("mix", random, 40, 8, true));
+    constrain(f);
+    f.sdc({"set_timing_derate -late -increment 0.02 [get_cells {g1 g2 g3 o0 o1}]", "set_ideal_network -no_propagate [get_ports {d1 d2}]"});
+    f.same_as_new();
+    const double first = f.slacks().summary(late).worst;
+    bool moved = false;
+    for (const char *command : {"set_output_delay 0.4 -clock clk [get_ports y0]", "set_output_delay -max 0.2 -clock clk [get_ports y1]", "set_output_delay 0.3 -clock half -add_delay [get_ports y0]",
+                                "set_input_delay 0.3 -clock clk [get_ports d1]", "set_input_delay -min 0.05 -clock clk [get_ports {d0 d1}]",
+                                "set_timing_derate -late -increment 0.2 [get_cells {o0 g2}]", "set_ideal_network [get_ports d1]"})
+    {
+        SCOPED_TRACE(command);
+        f.sdc({command});
+        f.same_as_new();
+        ASSERT_FALSE(HasFatalFailure());
+        moved |= f.slacks().summary(late).worst != first;
+    }
+    EXPECT_TRUE(moved);
+    for (int i = 0; i < 7; ++i)
+    {
+        const auto undone = f.session.write().undo();
+        ASSERT_TRUE(undone && *undone);
+        f.same_as_new();
+        ASSERT_FALSE(HasFatalFailure());
+    }
+}
