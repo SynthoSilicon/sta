@@ -8,7 +8,8 @@ paths:
 # SPICE correlation
 
 Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but for
-`Setup`; decks, bisection and commands are later issues:
+`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4); decks, bisection and
+commands are later issues:
 
 - `setup.hpp`: `setup_at(root, setup, corner)` is what a `StaSpiceSetup` means at a
   corner, with absolute file names (a simulator runs in another directory). Use it
@@ -33,6 +34,14 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   The ngspice sample in the tests is its real output, and a test runs ngspice when it
   is on `PATH`; the other formats come from open-source readers and writers of them and
   haven't been checked against the programs (RES-07).
+- `cell_logic.hpp`: `CellLogic` is a cell without timing: outputs and next state from its
+  Liberty functions, ff, latch and statetable groups. Unknown stays unknown: never guess
+  a value, or a simulation would be compared with an arc that didn't switch. Nothing is
+  cached; build it per cell and use it for all its arcs.
+- `sensitize.hpp`: `sensitize` finds the shortest list of single pin changes that ends in
+  an arc's transition, or in a check's pair of edges. The tests go through the vectors
+  again with a small model of each cell written by hand; with `STA_PDK_DIR` they cover
+  every arc of the PDKs, and with `STA_SPICE=1` too ngspice runs them on the transistors.
 
 A new simulator is an enum value in `schema_ext.py`, a case in `default_command`,
 `results_file` and `parse_results`, and a sample written by hand in the tests: never a
