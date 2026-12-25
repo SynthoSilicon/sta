@@ -332,6 +332,21 @@ TEST(Pulses, GeneratedClock)
     expect_near(c.actual(), 4 * ns + f.arrival("rm/CK", early, fall, fall, "half") - f.arrival("rm/CK", late, rise, rise, "half") + c.credit);
 }
 
+// A generated clock whose edges don't work out has no period either, whatever it
+// was stored with.
+TEST(Pulses, ClockWithoutEdges)
+{
+    Pulses f;
+    f.sdc({"create_clock -name clk -period 10 -waveform {1 5} [get_ports clk]", "create_generated_clock -name g -source [get_ports clk] -edges {1 2 3} -edge_shift {0 0 0} [get_pins c0/Z]"});
+    expect_near(f.at("r1/CK", PulseKind::period).actual(), 10 * ns);
+    f.sdc({"create_generated_clock -name g -source [get_ports clk] -edges {1 2 3} -edge_shift {0 -3 0} [get_pins c0/Z]"});
+    f.sdc({"create_clock -name clk -period 10 -waveform {1 3} [get_ports clk]"});
+    EXPECT_FALSE(f.check("r1/CK", PulseKind::period));
+    EXPECT_FALSE(f.check("r1/CK", PulseKind::high));
+    EXPECT_EQ(f.checks().unchecked[f.netlist->find_pin("r1/CK")], 1);
+    EXPECT_GE(f.reported("STA-SRC-008"), 1u);
+}
+
 // A pulse generator makes both transitions from one edge: its delays are the width.
 TEST(Pulses, PulseGenerator)
 {

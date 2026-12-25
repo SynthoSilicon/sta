@@ -276,7 +276,7 @@ namespace sta::search
                     return own(late) - own(early);
                 };
                 std::optional<PulseCheck> worst;
-                if (clock.waveform.empty())
+                if (!clock.valid)
                     return worst;
                 for (int edge : {rise, fall})
                 {
@@ -319,7 +319,7 @@ namespace sta::search
                 const Clock &clock = network_.clocks()[static_cast<std::size_t>(here.clock)];
                 const ClockPoint &point = network_.points(here.clock)[static_cast<std::size_t>(here.point)];
                 std::optional<PulseCheck> worst;
-                if (clock.waveform.empty())
+                if (!clock.valid)
                     return worst;
                 for (int edge : {rise, fall})
                     if (point.reaches(edge, rise) || point.reaches(edge, fall))
