@@ -1,4 +1,4 @@
-// What sta_update_timing stores (STA-069, plan §3.5.2, §5.8.10): the same paths as
+// What sta_run stores (STA-069, plan §3.5.2, §5.8.10): the same paths as
 // sta_paths, summaries, which snapshots are kept, when one is stale, and that
 // storing is no change of the timing.
 
@@ -30,7 +30,7 @@ namespace
     {
         using Checks::Checks;
 
-        sta::Result<le::StaSnapshotId> try_update(const Args &args = {}) { return sta::results::update_timing(ctx, *engine, args); }
+        sta::Result<le::StaSnapshotId> try_update(const Args &args = {}) { return sta::results::run(ctx, *engine, args); }
         le::StaSnapshotId update(const Args &args = {})
         {
             const auto made = try_update(args);
@@ -255,7 +255,7 @@ TEST(Snapshot, HoldsWhatWasAsked)
     const le::StaSnapshotId id = f.update({"-check", "both", "-count", "3", "-per_endpoint", "2", "-in_group", "clk", "-slack_below", "10", "-distinct_routes"});
     const le::StaSnapshotData d = f.data(id);
     EXPECT_EQ(d.name, "update_1");
-    EXPECT_EQ(d.command, "sta_update_timing -check both -count 3 -per_endpoint 2 -in_group clk -slack_below 10 -distinct_routes");
+    EXPECT_EQ(d.command, "sta_run -check both -count 3 -per_endpoint 2 -in_group clk -slack_below 10 -distinct_routes");
     EXPECT_EQ(d.design, std::optional(f.netlist->top()));
     EXPECT_EQ(d.scenarios, std::vector{f.scenario});
     EXPECT_EQ(d.check, le::StaPathCheck::BOTH);

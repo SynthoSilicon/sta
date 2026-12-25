@@ -56,7 +56,7 @@ foreach design {AES_1 CAST MISTY} {
     current_schematic [get_schematics -of $token]
     sta_link -top $token
     sta_read_sdc -mode default [file join $dir design.sdc]
-    puts "incremental_bench_test: $design: [llength [get_instances]] cells, first timing [format %.0f [milliseconds sta_update_timing]] ms"
+    puts "incremental_bench_test: $design: [llength [get_instances]] cells, first timing [format %.0f [milliseconds sta_run]] ms"
 
     set gates {}
     foreach instance [get_instances] {
@@ -86,9 +86,9 @@ foreach design {AES_1 CAST MISTY} {
         set full {}
         foreach gate $gates {
             eval $script
-            lappend updated [milliseconds sta_update_timing]
+            lappend updated [milliseconds sta_run]
             set now [paths]
-            lappend full [milliseconds {sta_update_timing -full}]
+            lappend full [milliseconds {sta_run -full}]
             if {$now ne [paths]} { error "$design: $what: other paths than a full run" }
         }
         puts [format "incremental_bench_test: %s: %-20s %7.2f ms (worst %.2f), linked and timed in full %.0f ms" $design $what \

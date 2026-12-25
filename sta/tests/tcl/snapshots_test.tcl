@@ -36,7 +36,7 @@ sta_sdc_eval {
 }
 
 # Compute, then read: what the plan promises scripts.
-set snapshot [sta_update_timing -check setup -count 10]
+set snapshot [sta_run -check setup -count 10]
 expect "its token" $snapshot sta_snapshot:update_1
 expect "the only one" [get_sta_snapshots] $snapshot
 expect "its paths" [get_sta_paths -of $snapshot] [get_sta_paths]
@@ -82,16 +82,16 @@ expect "a report stores nothing" [get_sta_snapshots] $snapshot
 expect "still stale" [get_properties $snapshot .stale] 1
 expect "and still reads" [get_properties $worst .slack] $slack
 sta_paths -stored $worst
-expect "says so" [regexp {Stored as update_1 by sta_update_timing -check setup -count 10; the design or its constraints changed since} [sta_last_result_cmd]] 1
+expect "says so" [regexp {Stored as update_1 by sta_run -check setup -count 10; the design or its constraints changed since} [sta_last_result_cmd]] 1
 undo
 expect "undo leaves it" [get_sta_snapshots] $snapshot
 expect "undone" [get_sta_clock_uncertainties] {}
 
 # Only the newest, but for those kept.
-set second [sta_update_timing]
+set second [sta_run]
 expect "the newest" [get_sta_snapshots] $second
 update_sta_snapshot $second -keep true
-set third [sta_update_timing -no_paths]
+set third [sta_run -no_paths]
 expect "and the one kept" [lsort [get_sta_snapshots]] [lsort [list $second $third]]
 expect "no paths" [get_sta_paths -of $third] {}
 expect_error "read only" {*} { update_sta_snapshot $second -count 3 }
@@ -100,12 +100,12 @@ delete_sta_snapshot $second
 expect "deleted" [get_sta_snapshots] $third
 expect "with its paths" [get_sta_paths] {}
 sta_set_option result_retention 0
-expect "none kept" [sta_update_timing] {}
+expect "none kept" [sta_run] {}
 expect "none" [get_sta_snapshots] {}
 sta_set_option result_retention 1
 
 # Stored paths need no scenario, and make none.
-set path [lindex [get_sta_paths -of [sta_update_timing]] 0]
+set path [lindex [get_sta_paths -of [sta_run]] 0]
 delete_sta_scenario sta_scenario:default
 sta_paths -stored $path
 expect "none made" [get_sta_scenarios] {}
@@ -117,7 +117,7 @@ expect_error "chosen already" {*STA-SDC-007*} { sta_paths -stored $path -count 2
 # An edit, an update and another edit in one typed line.
 proc typed {} {
     update_sta_clock [get_sta_clocks -of sta_mode:default] -comment one
-    set s [sta_update_timing -keep]
+    set s [sta_run -keep]
     set stale [get_properties $s .stale]
     update_sta_clock [get_sta_clocks -of sta_mode:default] -comment two
     lappend stale [get_properties $s .stale]

@@ -30,7 +30,7 @@ namespace
 
     TEST(CommandNames, GoodNamesPass)
     {
-        for (const char *name : {"sta_update_timing", "sta_set_option", "sta_paths", "sta_read_sdc",
+        for (const char *name : {"sta_run", "sta_set_option", "sta_paths", "sta_read_sdc",
                                  "sta_reset", "sta_report_analysis", "sta_set_active_scenarios"})
             EXPECT_EQ(check_command_name(name, generated), std::nullopt) << name;
     }
@@ -61,7 +61,7 @@ namespace
 
     TEST(CommandNames, EveryProblemIsListed)
     {
-        const std::vector<std::string> commands{"sta_update_timing", "sta_get_x", "sta_update_analysis"};
+        const std::vector<std::string> commands{"sta_run", "sta_get_x", "sta_update_analysis"};
         EXPECT_EQ(check_command_names(commands, generated).size(), 2u);
     }
 }

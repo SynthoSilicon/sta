@@ -38,7 +38,7 @@ sta_sdc_eval {
     create_clock -name c -period 10 [get_ports clk]
     set_input_delay 1 -clock c [get_ports a]
 }
-sta_update_timing
+sta_run
 set s [get_sta_scenarios default]
 
 set before [report sta_paths -to r3/D]
