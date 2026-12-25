@@ -567,8 +567,7 @@ TEST(Slacks, ClockGates)
     const Check c = worst(*s, "icg/E", late);
     EXPECT_EQ(s->group_name(c.group), "auto_clock_gating");
     expect_near(c.slack(), 4.8 * ns - 0.035 * ns);
-    // The gate made of plain logic has no check yet, and that is said.
-    EXPECT_TRUE(f.message("STA-SRC-022").contains("clock gating by plain cells (1)"));
+    EXPECT_EQ(f.message("STA-SRC-022"), "");
 }
 
 // A design saved before STA kept its own groups' names can have a clock or a
@@ -676,10 +675,11 @@ TEST(Slacks, RefusesWhatItDoesntApply)
     f.undo();
     expect_near(slack(*f.slacks(), "r2/D", late), base);
     f.engine->messages().take_output();
-    f.sdc({"set_min_pulse_width 0.1 clk"});
+    f.sdc({"set_min_pulse_width 0.1 clk", "set_data_check -from [get_pins r1/D] -to [get_pins r2/D] -setup 0.1"});
     expect_near(slack(*f.slacks(), "r2/D", late), base);
     const std::string said = f.message("STA-SRC-022");
-    EXPECT_TRUE(said.contains("set_min_pulse_width (1)")) << said;
+    EXPECT_TRUE(said.contains("data checks between pins without data from a clock (1)")) << said;
+    EXPECT_FALSE(said.contains("set_min_pulse_width")) << said; // sta_clock_pulses checks it
 }
 
 TEST(Slacks, Latches)

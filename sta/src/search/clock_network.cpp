@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <limits>
 #include <map>
 #include <queue>
@@ -133,9 +134,11 @@ namespace sta::search
             return out;
         }
 
-        // How an enabling input holds a gate's output whatever the clock and
-        // the other inputs do: at 0 (AND-type), at 1 (OR-type), or neither.
-        ClockGate::Active gate_type(const liberty::Function *function, std::string_view clock, std::string_view enable)
+        // While the clock is high, or while it is low, a change of the enable changes a
+        // gate's output: which of them, of the ways the other inputs let the
+        // clock through. `constant` has the inputs that never change.
+        ClockGate::Active gate_type(const liberty::Function *function, std::string_view clock, std::string_view enable,
+                                    const std::function<std::optional<bool>(const std::string &)> &constant)
         {
             using A = ClockGate::Active;
             constexpr std::size_t most = 12;
@@ -145,11 +148,26 @@ namespace sta::search
             if (c < 0 || e < 0)
                 return A::unknown;
             const std::uint64_t c_bit = std::uint64_t(1) << c, e_bit = std::uint64_t(1) << e;
-            bool held[2] = {true, true}; // the clock has no effect with the enable at 0, at 1
+            std::uint64_t fixed = 0, values = 0;
+            for (std::size_t i = 0; i < function->variables().size(); ++i)
+                if (const auto value = constant(function->variables()[i]))
+                {
+                    fixed |= std::uint64_t(1) << i;
+                    values |= std::uint64_t(*value) << i;
+                }
+            bool matters[2] = {false, false}; // the enable, with the clock at 0, at 1
             for (std::uint64_t row = 0; row < (std::uint64_t(1) << function->variables().size()); ++row)
-                if (!(row & c_bit) && function->evaluate(row) != function->evaluate(row | c_bit))
-                    held[row & e_bit ? 1 : 0] = false;
-            return held[0] == held[1] ? A::unknown : held[0] ? A::high : A::low;
+            {
+                if ((row & (c_bit | e_bit)) || (row & fixed) != values)
+                    continue;
+                const bool out[2][2] = {{function->evaluate(row), function->evaluate(row | e_bit)},
+                                        {function->evaluate(row | c_bit), function->evaluate(row | c_bit | e_bit)}};
+                if (out[0][0] == out[1][0] && out[0][1] == out[1][1])
+                    continue;
+                for (int level : {0, 1})
+                    matters[level] = matters[level] || out[level][0] != out[level][1];
+            }
+            return matters[0] == matters[1] ? A::unknown : matters[1] ? A::high : A::low;
         }
     }
 
@@ -999,6 +1017,7 @@ namespace sta::search
                                             graph_.for_each_in(edge.to, [&](EdgeId in) { add_gate(pin, *cell, p.vertex, in, seen); });
                                         });
                 }
+            std::ranges::sort(out_.gates_, {}, [](const ClockGate &g) { return std::tuple(g.enable_pin, g.clock_pin, g.output); });
         }
 
         void add_gate(const netlist::FlatPin &clock_pin, const liberty::CompiledCell &cell, VertexId clock, EdgeId in,
@@ -1011,7 +1030,15 @@ namespace sta::search
             const netlist::FlatPin &output = n_.pins()[graph_.vertices()[edge.to].pin];
             const netlist::FlatPin &enable = n_.pins()[graph_.vertices()[edge.from].pin];
             const liberty::Function *function = output.lib_pin >= 0 ? cell.pins[static_cast<std::size_t>(output.lib_pin)].function.get() : nullptr;
-            out_.gates_.push_back({clock_pin.instance, clock, edge.from, edge.to, gate_type(function, clock_pin.name, enable.name)});
+            const auto constant = [&](const std::string &name) -> std::optional<bool>
+            {
+                const netlist::FlatInstance &instance = n_.instances()[clock_pin.instance];
+                for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
+                    if (n_.pins()[p].name == name)
+                        return out_.arcs_->value(graph_.vertex(p, false));
+                return std::nullopt;
+            };
+            out_.gates_.push_back({clock_pin.instance, clock, edge.from, edge.to, gate_type(function, clock_pin.name, enable.name, constant)});
         }
     };
 

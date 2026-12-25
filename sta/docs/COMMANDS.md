@@ -144,10 +144,9 @@ apply something yet:
   `set_max_delay` or `set_min_delay` STA can't honour: one with `-probe`, or whose `-from` or
   `-to` names a pin where paths don't start or end.
 
-Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): `set_data_check`,
-clock gating by plain cells and `set_clock_gating_check`, `set_min_pulse_width`, skew and
-no-change checks. The libraries' own minimum pulse width and period checks aren't done either
-(STA-065).
+Checks it doesn't do yet are listed in a warning (`STA-SRC-022`): the libraries' skew and
+no-change checks (STA-065).
+Minimum pulse widths and periods have no part in the slack: `sta_clock_pulses` checks them.
 
 ## Netlist
 
@@ -324,8 +323,8 @@ under "Where clocks go", "Where data goes" and "How slack is worked out" below.
 | `set_sense` | one of `-positive`, `-negative`, `-stop_propagation`, `-pulse rise_triggered_high_pulse\|rise_triggered_low_pulse\|fall_triggered_high_pulse\|fall_triggered_low_pulse`; `-type clock\|data` (`data` only with `-stop_propagation`, `STA-SDC-039`); `-clocks clocks`; pins. `set_clock_sense` is SDC 1.7 to 2.0's name for it, without `-type` |
 | `set_ideal_network` | `-no_propagate`, pins, ports, nets. The later command says whether an object it names has `-no_propagate` |
 | `set_ideal_latency`, `set_ideal_transition` | `-rise`, `-fall`, `-min`, `-max`, value, pins, ports |
-| `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before |
-| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design) |
+| `set_clock_gating_check` | `-setup`, `-hold`, `-rise`, `-fall`, `-high` or `-low`, objects (clocks, pins, cells; none for the whole design). A margin not given keeps the one set before. See "Clock gates" below |
+| `set_min_pulse_width` | `-high` or `-low`, value, objects (clocks, pins, cells; none for the design). `sta_clock_pulses` checks it |
 | `set_max_time_borrow` | value, objects (clocks, pins, cells) |
 | `set_clock_jitter` | 2.2: `-clock clocks`, `-cycle c` and/or `-duty_cycle d`; later settings for the same clocks merge |
 | `get_clocks` | `-regexp`, `-nocase`, patterns |
@@ -429,22 +428,47 @@ SDC leaves some of this to the tool; these are STA's choices.
   data must arrive `-max` before it, and no earlier than `-min` before it. Only the
   cases given are checked. One without `-clock` checks nothing (`STA-SRC-022`).
   `-level_sensitive` is recorded, not used yet.
+- **Data against data.** `set_data_check` checks when data gets to its `-to` pin against when
+  other data gets to its `-from` pin, which stands for the clock pin; Liberty's
+  `non_seq_setup_...` and `non_seq_hold_...` do the same between two pins of a cell. Setup: the
+  latest data must come the value before the earliest other data that the same clock edge
+  launches (between clocks, the last of the other clock's edges up to that one). Hold: the
+  earliest data must come the value after the latest other data of one period before that.
+  `set_multicycle_path -hold -1 -to` the pin makes it the same edge's. Without `-setup` or
+  `-hold` it is for both. `-clock` counts only what that clock launches at the `-from` pin; a
+  clock that itself gets there counts too. On the same pins and transitions, with the same
+  `-clock` or none, the later command counts. A clock path that both ways share still counts as
+  early and late: these checks get no credit for it. A check where no data of a clock gets to
+  one of the pins is left out (`STA-SRC-022`).
+- **Clock gates.** Where data meets a clock in a plain cell that passes the clock on to clock
+  pins, the data must hold still while it matters: from when the clock opens the gate until it
+  closes it. The cell's function (with its constant inputs) says when: an AND-type gate is open
+  while the clock is high, an OR-type one while it is low. Setup is against the next opening
+  edge, hold against the closing edge before it: at an AND gate, data launched as the
+  clock rises must come after the next fall. (Of several pulses in a period the longest counts.)
+  Exceptions `-to` the clock's rise or fall mean the opening edge, for hold too.
+  `set_clock_gating_check` gives margins; without it they are 0. For each margin the first of
+  these that has one counts: the enable pin, the clock pin, the cell, the clock, the design.
+  Derates don't scale them. `-high` (open while the clock is high) and `-low` on a pin or cell
+  count before the function; on a clock or the design only where the function doesn't say
+  (a mux, an XOR). A gate that needs one of them and has none isn't checked (`STA-SRC-022`).
+  Integrated clock-gating cells have their library's checks and take no margins.
 - **`set_clock_uncertainty`** makes both checks tighter. Between two clocks (`-from`, `-to`)
   it wins over one on a pin, and that over one on the capturing clock; among equals the later
   command counts. One on a pin holds for the clock pins after it (the largest where
   several ways meet), but not past a generated clock. `-rise` and `-fall` mean the capturing
   clock's own edge. Generated clocks don't take their master's.
 - **`set_clock_jitter`** adds to that between edges of the one clock: `-cycle` for
-  edges of the same kind whole cycles apart (so not to the hold check of an edge against
+  edges of the same kind whole cycles apart (so not to a check of an edge against
   itself), `-duty_cycle` for a rising edge against a falling one.
 - **`set_timing_derate`** scales delays and checks: see "Timing derates".
 - **`set_clock_groups`**: clocks in different groups aren't timed against each other, unless
   `-asynchronous` with `-allow_paths`. A single `-group` is apart from every other clock. A
   generated clock isn't in its master's group unless you name it.
 - **Latches** are checked at the edge that closes them: see "Latches".
-- **Path groups.** A path is in its capturing clock's group; recovery and removal checks
-  are in `auto_async`, and integrated clock-gating cells' checks in
-  `auto_clock_gating`. `group_path` moves the paths it matches to its own group, also
+- **Path groups.** A path is in its capturing clock's group (of data against data, the clock
+  that launches the other data); recovery and removal checks are in `auto_async`, and
+  clock gates' checks, integrated or plain, in `auto_clock_gating`. `group_path` moves the paths it matches to its own group, also
   out of those two; `-name` with a clock's name is that clock's group, and `-default` is
   `auto_default`, where paths without a capturing clock are. No clock or `group_path` group
   can have one of these three names (`STA-SDC-059`).
@@ -1036,6 +1060,61 @@ to them. `-scenarios`, `-digits`, `-file`, `-append` and the units are as in `st
 sta_sdc_eval { set_max_transition 0.2 [current_design] }
 sta_limits
 sta_limits -kinds {max_transition max_capacitance} -count 50 -file limits.rpt
+```
+
+### sta_clock_pulses
+
+```
+sta_clock_pulses [-help] [-kinds list] [-scenarios list] [-count n] [-with_passing] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and checks how long the clocks stay high and low where they arrive, and how
+often they come, against the minimum there. It prints how many pins fail and lists them, worst
+first.
+
+| Kind | Compared | Minimum set by |
+|---|---|---|
+| `high` | From a rising edge to the falling one after it | `set_min_pulse_width`, Liberty `min_pulse_width_high`, `min_pulse_width` timing groups (`rise_constraint`) |
+| `low` | From a falling edge to the rising one after it | `set_min_pulse_width`, Liberty `min_pulse_width_low`, `min_pulse_width` timing groups (`fall_constraint`) |
+| `period` | From an edge to the next one like it | Liberty `min_period`, `minimum_period` timing groups (the larger constraint) |
+
+**Which minimum counts:** the longest of all that apply. `Minimum from` says where it is from:
+
+- `library`: the pin's own, in the corner's early or late library.
+- `design` and `clock`: `set_min_pulse_width` without objects or on the clock. They are for the clock pins
+  of registers, latches and clock gates.
+- `cell`: on the cell, for its clock pins.
+- `pin`: on that very pin, a clock pin or not.
+
+On the same object the later command counts, for `-high`, `-low` or both as it says.
+A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`).
+
+**The width** (`Actual`) is `Ideal` plus `Ends` less `Starts`, plus `Credit`, less `Jitter`:
+
+- `Ideal`: the time between the two edges at the clock's source, the shortest where its waveform has
+  several pulses. 0 where a pulse generator (`set_sense -pulse`) makes both from one edge.
+- `Starts`: the late arrival, after its own edge, of the edge that starts the pulse. `Ends`: the early
+  arrival of the one that ends it. Both include latencies and derates.
+- `Credit`: with `crpr_enabled`, the part of that difference between late and early that can't be real, since both
+  edges take the same way: the smaller of the two edges' own differences, whatever `crpr_mode` is.
+- `Jitter`: `set_clock_jitter -duty_cycle`. For a period, and between two pulses of a generator, `-cycle`.
+
+`set_clock_uncertainty` doesn't count: it is between two registers. A period is that of the clock,
+the same at every pin, less its jitter.
+
+**Not checked:** pins with a minimum that no clock gets to, such as an asynchronous reset driven by
+data, and a pulse generator's output in an ideal clock's network, where its width isn't known. The report says how
+many pins that is. Pins with a constant value aren't checked either.
+
+Each pin has one row for each kind, for the clock and the scenario where it is worst. At most
+`-count` rows are shown for each kind (default 10; 0 gives only the summary). `-with_passing` lists
+pins that meet their minimum too. `-scenarios`, `-digits`, `-file`, `-append` and the units are as in
+`sta_paths`.
+
+```tcl
+sta_sdc_eval { set_min_pulse_width -high 0.2 [get_clocks clk] }
+sta_clock_pulses
+sta_clock_pulses -kinds {high low} -with_passing -count 50 -file pulses.rpt
 ```
 
 ### sta_audit

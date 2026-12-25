@@ -14,6 +14,7 @@
 #include <format>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sta::report
@@ -36,6 +37,34 @@ namespace sta::report
     Result<std::size_t> count(const sdc::ParsedArgs &args, const char *flag, std::int64_t fallback, std::int64_t least = 1);
     /// @brief -digits, or the option report_significant_digits.
     Result<int> digits(const sdc::ParsedArgs &args, const le::StaAnalysisData &options);
+
+    /// @brief A check with where its scenario is among the report's.
+    template <typename Check>
+    struct WorstCheck
+    {
+        std::size_t scenario;
+        Check check;
+    };
+    /// @brief Adds a scenario's checks of one kind to `worst`, which keeps the one with
+    /// the least slack at each pin, and the first of equals. Both are in pin order.
+    template <typename Check, typename Kind>
+    void keep_worst(std::vector<WorstCheck<Check>> &worst, std::size_t scenario, const std::vector<Check> &checks, Kind kind)
+    {
+        std::vector<WorstCheck<Check>> merged;
+        auto old = worst.begin();
+        for (const Check &c : checks)
+        {
+            if (c.kind != kind)
+                continue;
+            for (; old != worst.end() && old->check.pin < c.pin; ++old)
+                merged.push_back(*old);
+            const bool both = old != worst.end() && old->check.pin == c.pin;
+            merged.push_back(both && old->check.slack() <= c.slack() ? *old : WorstCheck<Check>{scenario, c});
+            old += both;
+        }
+        merged.insert(merged.end(), old, worst.end());
+        worst = std::move(merged);
+    }
 
     /// @brief Which of `names` a list option has: none without it.
     template <std::size_t N>

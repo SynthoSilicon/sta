@@ -286,6 +286,9 @@ namespace sta::search
                         if (const auto is_late = data_check(c); is_late && (*is_late ? in_.setup : in_.hold))
                             if (const VertexId pin = graph_.checks()[c].related; !arcs_.value(pin) && std::ranges::find(related, pin) == related.end())
                                 related.push_back(pin);
+                    if (in_.slacks->gates_clock(v))
+                        for (const ClockGate &g : network_.gates_at(v))
+                            related.push_back(g.clock_pin);
                     const auto output = graph_.vertices()[v].loads ? outputs.find(pin_of(v)) : outputs.end();
                     if ((related.empty() && output == outputs.end()) || arcs_.value(v) || data.defines_clock(v))
                         continue;
@@ -327,6 +330,10 @@ namespace sta::search
                             if (data_check(c))
                                 for (const ClockNetwork::At &at : network_.at(graph_.checks()[c].related))
                                     capture(v, at.clock);
+                for (const ClockGate &g : network_.gates())
+                    if (in_.slacks->gates_clock(g.enable_pin))
+                        for (const ClockNetwork::At &at : network_.at(g.clock_pin))
+                            capture(g.enable_pin, at.clock);
                 each_delay(
                     [&](Index pin, const le::StaIoDelayData &d)
                     {

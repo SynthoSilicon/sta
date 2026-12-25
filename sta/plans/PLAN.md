@@ -286,7 +286,10 @@ class Engine {                       // internally synchronized
 
 - The engine is reached only through `ctx.with_data<SessionHolder>()`, which returns
   the `shared_ptr`. All engine methods are thread-safe through `mutex_`. The mutation
-  listener only appends to the change tracker (cheap; it never updates timing).
+  listener only appends to the change tracker (cheap; it never updates timing). It is
+  called when a typed command or a Transaction ends, so an edit and a report in one typed
+  line have it too late: `Engine::catch_up()` reads the rest of the database's change log
+  before anything is answered.
 - **Lazy update.** Any query that needs timing calls `ensure_updated()`, which runs the
   incremental pipeline if anything is dirty. `sta_update_timing` forces it, and is the
   only command that writes result objects (§3.5.2, Snapshots).
@@ -1925,8 +1928,8 @@ How STA-060 builds it (`src/search/`; what users see is in `COMMANDS.md`, "Where
   defined on the `-source` pin, else from propagation (a later command can change which clocks get
   there). A generated clock on the source of one with another master needs `-add`.
 - `gates()` lists combinational cells where a clock meets data, AND-type or OR-type
-  by whether the enable at 0 or at 1 holds the output for every value of the others;
-  the checks are STA-065's, which must drop enables that case analysis makes constant.
+  by the clock level at which the enable changes the output, over the values of the other
+  inputs that let the clock through (constants held). So `A & !B` is AND-type for both.
 - `-divide_by` N for odd N falls N/2 periods after it rises (it was rounded down).
 - `all_registers -clock/-rise_clock/-fall_clock` builds a
   network from the constraints as they stand, on the engine's timing graph.
@@ -2027,7 +2030,7 @@ worked out"):
   shows, for STA-067 and STA-070; only required times and each endpoint's worst slack per
   group are kept.
 - **Jitter** doesn't count for the hold check of an edge against itself.
-- Liberty checks with a clock pin and output delays only; data, gating, pulse-width, skew and
+- Liberty checks with a clock pin, output delays and data checks (§5.8.7) only; gating, skew and
   no-change checks (STA-065) are listed in a warning.
 
 #### 5.8.5 Exceptions engine (STA-063)
@@ -2101,13 +2104,21 @@ How STA-064 builds it:
 #### 5.8.7 Other checks (STA-065)
 
 - **Clock gating:** inferred gates (§5.8.2) and `set_clock_gating_check -setup -hold
-  -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs.
+  -high|-low` (default by gate function: AND → active-high), plus ICG Liberty arcs. Done: a
+  gate's checks are captures in `Slacks` like a register's, without a library check. Hold is
+  against the edge that closes the gate: the opening edge's relation, later by the clock's longest pulse of that kind.
 - **Data checks:** `set_data_check -from -to -setup|-hold ?-clock?` (the related pin
-  acts as the clock).
+  acts as the clock). Done, with Liberty's non-sequential checks: one more capture in `Slacks`, whose
+  clock edge is that of the data at the related pin (`Slacks::each_reference()`). Setup is between data of the
+  same edge, hold one period before. No CRPR credit: the related data's own way to its clock isn't known there.
 - **Min pulse width:** Liberty `min_pulse_width_high/low` or `min_pulse_width` arcs,
   and `set_min_pulse_width`. The pulse at a clock pin is the late opening arrival vs the
-  early closing arrival, with CRPR.
-- **Min period:** `minimum_period` arcs. **No-change** and **skew** checks from Liberty.
+  early closing arrival, with CRPR. Done with the period, in `search/pulses.hpp` and
+  `sta_clock_pulses`: each pin's worst clock against the longest minimum, less duty-cycle jitter but
+  not uncertainty. The credit is the smaller of the two edges' spreads at the pin, whatever
+  `crpr_mode` is, since they are never the same transition.
+- **Min period:** Liberty `min_period` and `minimum_period` arcs, against the clock's period less
+  its cycle jitter. **No-change** and **skew** checks from Liberty.
   **Recovery/removal** on async pins, as setup/hold.
 
 #### 5.8.8 CRPR (STA-066)
@@ -2760,7 +2771,7 @@ list. There is one, over all scenarios and path groups and ordered by slack, unl
 A summary of all failing checks by kind (setup, hold, pulse width, period, clock gating, recovery,
 removal, noise; its name and options to be chosen), `sta_report_qor` (per scenario
 and path group: WNS, TNS, violating endpoints, worst hold, DRV counts, glitch count),
-`sta_limits` and `sta_audit` (§5.8.9, done), `sta_report_clock ?-skew?
+`sta_limits` and `sta_audit` (§5.8.9, done), `sta_clock_pulses` (§5.8.7, done), `sta_report_clock ?-skew?
 ?-attributes?`, `sta_report_clock_timing -type latency|skew|summary`,
 `sta_report_delay_calculation -from -to`, `sta_report_net net`,
 `sta_report_exceptions ?-ignored?`, `sta_report_case_analysis`,
@@ -2994,15 +3005,27 @@ delay-calc error is separated from upstream slew error.
 
 #### 5.16.4 Arc sensitization (STA-081)
 
-- For each cell on the path and the arc used (from pin, to pin, rf, the `when` condition
-  STA used), find side-input values such that the output depends on the input
-  (Boolean difference ∂f/∂x = 1), consistent with the `when` condition, the arc's sense,
-  and the scenario's case constants. Use the truth table for ≤ 16 inputs (pick the
-  assignment closest to the "when" default), else search.
-- Sequential cells: clock, D and async values that launch the transition (e.g. reset
-  inactive).
-- No assignment exists: the path is marked "not sensitizable in SPICE" (a false-path
-  candidate) and skipped, with a reason.
+- For each cell on the path and the arc used (from pin, to pin, both edges, the `when`
+  STA used), find the input values, and for a cell that stores something the changes
+  before the measured one, that make the output switch: consistent with the `when`, the
+  arc's sense and the scenario's case constants.
+- One search does it for all cells: breadth first over the inputs that matter × what is
+  stored, one pin changing at a time, so nothing races and the way found is the
+  shortest. Up to 20 inputs that matter (2²⁰ values). A cell without storage needs
+  no way there, so there it is the truth table.
+- An arc without a `when` prefers values for which every `when` of the same pins' other
+  arcs is false: it stands for what they leave.
+- Pins that don't matter are 0, or their constant; retention pins are as in normal use
+  (`retention_pin`'s value).
+- Sequential cells: the clock, data, clear, preset and enable changes that store the
+  opposite value first. Functions, `ff`, `latch`, `statetable`, `three_state` and inout
+  pins are modelled; `enable_also` isn't.
+- Checks: the last two changes are the pair, in the order that meets the check, and the
+  output watched is one that ends otherwise in the wrong order. Setup and recovery prefer
+  one that switches (a late one is delayed), hold and removal one that stays (a short one
+  shows as a glitch).
+- No values do it: the path is marked "not sensitizable in SPICE" (a false-path
+  candidate) and skipped, with a reason (`STA-SPC-010`).
 
 #### 5.16.5 Constraint decks (STA-083)
 
@@ -3107,7 +3130,7 @@ uses the LE feature directly. LE-11 (#438) and the `.led` fix for unit-typed fie
 pins 72a6d86. STA-040 pins 69ad3d7, with field defaults in creates (#463), root-level
 current objects (#464), unset optional fields read and cleared as `{}` (#468, #470)
 and bare bool filters (#456). LE-13 (#481), LE-14 (#490) and LE-15 (#493, #499) are
-merged too, and the pin is now 876664d; STA-023, STA-042 and the computed properties
+merged too, and the pin is now d5abdd6; STA-023, STA-042 and the computed properties
 (§3.5) can use them.
 
 LE-4, LE-6, LE-7, LE-8 and LE-10 shape every STA class, its tokens and its units, so

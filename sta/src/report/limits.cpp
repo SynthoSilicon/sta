@@ -50,11 +50,6 @@ namespace sta::report
 
             const search::ClockNetwork &network() const { return slacks->arrivals().clocks().network(); }
         };
-        struct Reported
-        {
-            std::size_t scenario;
-            LimitCheck check;
-        };
 
         std::string source(const LimitCheck &c, const Scenario &scenario)
         {
@@ -108,7 +103,7 @@ namespace sta::report
         std::vector<Scenario> scenarios;
         std::vector<std::string> names, off;
         // Each pin's worst of each kind over the scenarios: by kind, in pin order.
-        std::array<std::vector<Reported>, search::limit_kinds> worst;
+        std::array<std::vector<WorstCheck<LimitCheck>>, search::limit_kinds> worst;
         std::array<double, search::limit_kinds> least;
         least.fill(std::numeric_limits<double>::infinity());
         std::vector<std::uint8_t> limited, ideal;
@@ -128,7 +123,6 @@ namespace sta::report
             const auto libraries = model::corner_libraries(*root.get_sta_corner(data.corner), *in.libraries, true);
             if (!libraries)
                 return failed(libraries.error());
-            const std::size_t index = scenarios.size();
             const search::LimitChecks checks =
                 search::check_limits(root,
                                      {.arrivals = (*slacks)->arrivals(), .binding = {in.binding[early], in.binding[late]}, .libraries = *libraries, .kinds = wanted, .passing = parsed->has("-with_passing")},
@@ -143,20 +137,7 @@ namespace sta::report
             for (std::size_t k = 0; k < search::limit_kinds; ++k)
             {
                 least[k] = std::min(least[k], checks.worst[k]);
-                std::vector<Reported> merged;
-                auto old = worst[k].begin();
-                for (const LimitCheck &c : checks.checks)
-                {
-                    if (static_cast<std::size_t>(c.kind) != k)
-                        continue;
-                    for (; old != worst[k].end() && old->check.pin < c.pin; ++old)
-                        merged.push_back(*old);
-                    const bool both = old != worst[k].end() && old->check.pin == c.pin;
-                    merged.push_back(both && old->check.slack() <= c.slack() ? *old : Reported{index, c});
-                    old += both;
-                }
-                merged.insert(merged.end(), old, worst[k].end());
-                worst[k] = std::move(merged);
+                keep_worst(worst[k], scenarios.size(), checks.checks, static_cast<LimitKind>(k));
             }
             names.push_back(data.name);
             scenarios.push_back({data.name, std::move(*slacks)});
@@ -190,7 +171,7 @@ namespace sta::report
                 continue;
             const auto kind = static_cast<LimitKind>(k);
             const auto checked = std::ranges::count_if(limited, [&](std::uint8_t bits) { return (bits & search::limit_bit(kind)) != 0; });
-            failing[k] = static_cast<std::size_t>(std::ranges::count_if(worst[k], [](const Reported &r) { return r.check.slack() < 0; }));
+            failing[k] = static_cast<std::size_t>(std::ranges::count_if(worst[k], [](const auto &r) { return r.check.slack() < 0; }));
             summary.row({std::to_string(failing[k]), std::to_string(checked), checked ? value(kind, least[k]) : "-", kind_names[k]});
         }
         out += summary.text();
@@ -199,13 +180,13 @@ namespace sta::report
 
         for (std::size_t k = 0; k < search::limit_kinds; ++k)
         {
-            std::vector<Reported> &rows = worst[k];
+            std::vector<WorstCheck<LimitCheck>> &rows = worst[k];
             if (rows.empty() || !*most)
                 continue;
             const auto kind = static_cast<LimitKind>(k);
             const std::size_t shown = std::min(rows.size(), *most), all = rows.size();
             std::ranges::partial_sort(rows, rows.begin() + static_cast<std::ptrdiff_t>(shown),
-                                      [](const Reported &a, const Reported &b) { return std::pair(a.check.slack(), a.check.pin) < std::pair(b.check.slack(), b.check.pin); });
+                                      [](const auto &a, const auto &b) { return std::pair(a.check.slack(), a.check.pin) < std::pair(b.check.slack(), b.check.pin); });
             std::vector<Column> columns;
             for (const char *title : {"Slack", "Actual", "Limit"})
                 columns.push_back({.title = title, .number = true, .min_width = 6});
