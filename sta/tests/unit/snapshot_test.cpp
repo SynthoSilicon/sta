@@ -404,12 +404,17 @@ TEST(Snapshot, StoringLeavesTimingUpToDate)
     constrain(f);
     f.slacks();
     const auto before = f.timed;
-    const std::uint64_t version = f.engine->timing_version(f.session.read().root());
+    const auto timing_version = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        return f.engine->timing_version();
+    };
+    const std::uint64_t version = timing_version();
     f.update();
     const le::StaSnapshotId id = f.update({"-count", "3"});
     f.slacks();
     EXPECT_EQ(f.timed, before);
-    EXPECT_EQ(f.engine->timing_version(f.session.read().root()), version);
+    EXPECT_EQ(timing_version(), version);
     EXPECT_FALSE(f.stale(id));
     ASSERT_TRUE(f.session.write("keep").update_sta_snapshot(id, {.keep = true}));
     EXPECT_FALSE(f.stale(id));
