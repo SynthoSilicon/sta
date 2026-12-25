@@ -1237,6 +1237,83 @@ TEST(Incremental, AReconnectWorksOutItsConeOnly)
     }
 }
 
+// A clock's period changed by the SDC command or on its object works the same out;
+// and undo gives back what was there, bit for bit.
+TEST(Incremental, AClockChangedEitherWay)
+{
+    Edited f("either_way", rows("either_way", 12));
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.same_as_new();
+    const auto now = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        return *f.engine->slacks(view, f.scenario);
+    };
+    const auto before = now();
+    const auto period = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const le::Root &root = view.root();
+        return root.get_sta_clock(root.get_sta_mode_clocks(f.mode).front())->period;
+    };
+    double wanted = 0;
+    std::vector<sta::Engine::Worked> worked;
+    std::vector<std::shared_ptr<const Slacks>> results;
+    for (const bool command : {true, false})
+    {
+        SCOPED_TRACE(command);
+        if (command)
+        {
+            f.sdc({"create_clock -name clk -period 0.9 [get_ports clk]"});
+            wanted = period();
+        }
+        else
+        {
+            le::ext::WriteView view = f.session.write("period");
+            const auto clock = view.root().get_sta_mode_clocks(f.mode).front();
+            ASSERT_TRUE(view.update_sta_clock(clock, {.period = wanted}));
+        }
+        f.same_as_new();
+        results.push_back(now());
+        worked.push_back(f.worked());
+        ASSERT_TRUE(*f.session.write().undo());
+        f.same_as_new();
+        f.same(*now(), *before);
+    }
+    f.same(*results[0], *results[1]);
+    const auto &a = worked[0], &b = worked[1];
+    EXPECT_TRUE(a.delays_full == b.delays_full && a.clocks_full == b.clocks_full && a.arrivals_full == b.arrivals_full && a.slacks_full == b.slacks_full);
+    EXPECT_TRUE(a.delays == b.delays && a.arrivals == b.arrivals && a.required == b.required);
+    EXPECT_EQ(a.delays, 0u) << "a period moves no delay";
+}
+
+// After a file is read anything may have changed: all is linked and timed again.
+TEST(Incremental, AFileReadIsWorkedOutInFull)
+{
+    Edited f("file_read", rows("file_read", 12));
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.same_as_new();
+    const auto netlist = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        return *f.engine->netlist(view);
+    };
+    const auto before = netlist();
+    const std::string file = (std::filesystem::temp_directory_path() / std::format("sta_file_read_{}.v", getpid())).string();
+    std::ofstream(file) << "module other (a, z);\n  input a;\n  output z;\n  assign z = a;\nendmodule\n";
+    {
+        le::ext::WriteView view = f.session.write("read");
+        const std::vector<std::string> files{file};
+        ASSERT_TRUE(view.read_verilog(files, true, "elsewhere"));
+    }
+    std::filesystem::remove(file);
+    f.same_as_new();
+    EXPECT_NE(netlist(), before);
+    EXPECT_TRUE(f.worked().delays_full && f.worked().slacks_full);
+}
+
 // What is set by library cell goes by the cells the instances have now.
 TEST(Incremental, LibraryCellSettingsFollowAResize)
 {
