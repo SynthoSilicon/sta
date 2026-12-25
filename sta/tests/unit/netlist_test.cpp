@@ -3,6 +3,7 @@
 // mapping, the connectivity checks and the engine's lazy relink.
 
 #include "engine/engine.hpp"
+#include "graph/timing_graph.hpp"
 #include "liberty/store.hpp"
 #include "model/analysis.hpp"
 #include "netlist/flat_netlist.hpp"
@@ -562,11 +563,132 @@ namespace
                                     "  INV_X1 g3 (.A(s), .Z(x));\nendmodule\n";
 
     // An engine kept over edits, beside a new link after each.
+    // Everything two graphs say, their levels too.
+    void same_graph(const sta::graph::TimingGraph &a, const sta::graph::TimingGraph &b)
+    {
+        const auto vertex = [](const auto &x, const auto &y) { return x.pin == y.pin && x.driver_side == y.driver_side && x.drives == y.drives && x.loads == y.loads; };
+        ASSERT_TRUE(std::ranges::equal(a.vertices(), b.vertices(), vertex));
+        const auto edge = [](const auto &x, const auto &y)
+        {
+            return x.from == y.from && x.to == y.to && x.kind == y.kind && x.arc == y.arc && x.latch_d_q == y.latch_d_q && x.loop_break == y.loop_break;
+        };
+        ASSERT_TRUE(std::ranges::equal(a.edges(), b.edges(), edge));
+        const auto check = [](const auto &x, const auto &y)
+        { return x.constrained == y.constrained && x.related == y.related && x.instance == y.instance && x.arc == y.arc; };
+        ASSERT_TRUE(std::ranges::equal(a.checks(), b.checks(), check));
+        for (sta::graph::VertexId v = 0; v < a.vertices().size(); ++v)
+        {
+            ASSERT_EQ(a.in_edges(v), b.in_edges(v));
+            ASSERT_EQ(a.out_edges(v), b.out_edges(v));
+            ASSERT_TRUE(std::ranges::equal(a.checks_at(v), b.checks_at(v)));
+            ASSERT_EQ(a.level(v), b.level(v));
+        }
+        for (Index p = 0; p < a.netlist().pins().size(); ++p)
+            for (const bool driver : {false, true})
+                ASSERT_EQ(a.vertex(p, driver), b.vertex(p, driver));
+        ASSERT_EQ(a.level_count(), b.level_count());
+        for (std::uint32_t l = 0; l < a.level_count(); ++l)
+            ASSERT_TRUE(std::ranges::equal(a.level_vertices(l), b.level_vertices(l)));
+        ASSERT_EQ(a.loop_breaks().size(), b.loop_breaks().size());
+    }
+
+    // That what `changes` calls the same in both graphs is.
+    void only_differ(const sta::graph::TimingGraph &a, const sta::graph::TimingGraph &b, const sta::graph::GraphChanges &changes)
+    {
+        using sta::graph::EdgeId;
+        using sta::graph::VertexId;
+        const auto kept = [](std::uint32_t kept, std::size_t x, std::size_t y) { return std::min<std::size_t>({kept, x, y}); };
+        const auto in = [](const auto &list, std::uint32_t i) { return std::ranges::find(list, i) != list.end(); };
+        const std::size_t vertices = kept(changes.vertices, a.vertices().size(), b.vertices().size());
+        const std::size_t edges = kept(changes.edges, a.edges().size(), b.edges().size());
+        const FlatNetlist &m = a.netlist(), &n = b.netlist();
+        for (VertexId v = 0; v < vertices; ++v)
+        {
+            ASSERT_EQ(m.pin_name(a.vertices()[v].pin), n.pin_name(b.vertices()[v].pin));
+            ASSERT_EQ(a.in_edges(v), b.in_edges(v));
+            if (!in(changes.drivers, v))
+            {
+                ASSERT_EQ(a.out_edges(v), b.out_edges(v));
+                ASSERT_TRUE(std::ranges::all_of(a.out_edges(v), [&](EdgeId e) { return e < edges; }));
+            }
+        }
+        for (EdgeId e = 0; e < edges; ++e)
+        {
+            ASSERT_LT(a.edges()[e].to, vertices);
+            ASSERT_EQ(a.edges()[e].to, b.edges()[e].to);
+            if (!in(changes.other_edges, e))
+            {
+                ASSERT_EQ(a.edges()[e].from, b.edges()[e].from);
+                ASSERT_LT(a.edges()[e].from, vertices);
+            }
+        }
+        for (Index net = 0; net < kept(changes.nets, m.nets().size(), n.nets().size()); ++net)
+        {
+            ASSERT_EQ(m.nets()[net].net, n.nets()[net].net);
+            if (in(changes.other_nets, net))
+                continue;
+            ASSERT_EQ(m.nets()[net].pins, n.nets()[net].pins);
+            for (const Index p : m.nets()[net].pins)
+                ASSERT_TRUE(p < changes.pins && m.pins()[p].pin == n.pins()[p].pin);
+        }
+        for (std::size_t c = 0; c < kept(changes.checks, a.checks().size(), b.checks().size()); ++c)
+            ASSERT_TRUE(a.checks()[c].constrained == b.checks()[c].constrained && a.checks()[c].instance == b.checks()[c].instance && a.checks()[c].arc == b.checks()[c].arc);
+    }
+
     struct Followed : Fixture
     {
         le::ext::ExtensionContext ctx{session.handle(), "sta"};
         std::shared_ptr<sta::Engine> engine = sta::engine(ctx);
         std::shared_ptr<const FlatNetlist> last;
+        // And its graph, the changes since an earlier one, and the leaves' cells bound
+        // in every library and in the last one only.
+        std::shared_ptr<const sta::graph::TimingGraph> graph, earlier;
+        sta::graph::GraphChanges since;
+        int followed_graphs = 0;
+        std::vector<sta::graph::CornerBinding> bound;
+
+        void check_graph(le::ext::ReadView &view, sta::Engine &fresh, const std::shared_ptr<const sta::netlist::LeafCells> &cells)
+        {
+            const auto now = engine->graph(view), built = fresh.graph(view);
+            ASSERT_TRUE(now && built);
+            same_graph(**now, **built);
+            std::vector<const liberty::CompiledLibrary *> all;
+            const auto libs = engine->libraries(view.root());
+            for (const auto &library : libs->libraries())
+                all.push_back(library.get());
+            const std::vector<std::vector<const liberty::CompiledLibrary *>> corners{all, {all.back()}};
+            auto bindings = sta::graph::bind_corners(**now, cells, corners);
+            const auto changes = graph ? sta::graph::difference(*graph, **now) : std::nullopt;
+            if (changes)
+            {
+                ++followed_graphs;
+                only_differ(*graph, **now, *changes);
+                since.add(*changes);
+                only_differ(*earlier, **now, since);
+                if (random_() % 4 == 0)
+                {
+                    earlier = *now;
+                    since = {};
+                }
+                for (std::size_t c = 0; c < corners.size(); ++c)
+                {
+                    const auto again = sta::graph::rebind(bound[c], **now, cells, corners[c], nullptr, *changes);
+                    ASSERT_TRUE(again.cells == bindings[c].cells && again.libraries == bindings[c].libraries && again.leaves == cells);
+                    ASSERT_TRUE(*again.edge_arcs == *bindings[c].edge_arcs && *again.check_arcs == *bindings[c].check_arcs);
+                    const auto swapped = sta::graph::rebound_leaves(bound[c], again, *changes);
+                    for (Index i = 0; swapped && i < std::min<std::size_t>({changes->instances, again.cells.size(), bound[c].cells.size()}); ++i)
+                        ASSERT_EQ(std::ranges::find(*swapped, i) != swapped->end(), again.cells[i] != bound[c].cells[i]);
+                }
+            }
+            else
+            {
+                earlier = *now;
+                since = {};
+            }
+            graph = *now;
+            bound = std::move(bindings);
+        }
+        std::mt19937 random_{1};
 
         explicit Followed(const std::string &name = "edited", const std::string &text = edited_text)
             : Fixture(name, text, {sta::test::sized_library("big", "X4", 0.6)})
@@ -599,6 +721,7 @@ namespace
                 EXPECT_TRUE((*cells)->leaves[i].cell == (*others)->leaves[i].cell && (*cells)->leaves[i].design == (*others)->leaves[i].design);
             const bool followed = last && last->same_link(**now);
             last = *now;
+            check_graph(view, fresh, *cells);
             return followed;
         }
         bool edit(const std::function<void(le::ext::WriteView &)> &change)
@@ -715,7 +838,7 @@ TEST(Netlist, LinksAgainAfterOtherEdits)
 TEST(Netlist, FollowsRandomEdits)
 {
     const char *const more = std::getenv("STA_SEEDS");
-    int followed = 0, all = 0;
+    int followed = 0, graphs = 0, all = 0;
     for (int seed = 0, seeds = more ? std::atoi(more) : 10; seed < seeds; ++seed)
     {
         SCOPED_TRACE(seed);
@@ -760,8 +883,10 @@ TEST(Netlist, FollowsRandomEdits)
             if (HasFatalFailure() || HasFailure())
                 return;
         }
+        graphs += f.followed_graphs;
     }
     EXPECT_GT(followed, all / 2);
+    EXPECT_GT(graphs, all / 4);
 }
 
 // A net an assign joins to another is one flat net with it, found by either

@@ -419,7 +419,8 @@ namespace sta::search
                                                                const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes)
     {
         changes = {};
-        if (changed.full || !previous || !previous->network_->same_content(*network) || previous->derates_ != derates)
+        if (changed.full || !previous || !previous->network_->same_content(*network) ||
+            (previous->derates_ != derates && !previous->derates_->same_as(*derates, changed.graph)))
         {
             changes.full = changes.ways = true;
             return run(std::move(network), std::move(delays), std::move(derates), executor);
@@ -431,11 +432,13 @@ namespace sta::search
                 ways.insert(path.vertices.begin(), path.vertices.end());
         const auto on_way = [&](VertexId v) { return !network->at(v).empty() || ways.contains(v); };
         const graph::TimingGraph &graph = network->graph();
-        const bool again = std::ranges::any_of(changed.edges, [&](EdgeId e) { return on_way(graph.edges()[e].from) && on_way(graph.edges()[e].to); }) ||
+        const bool again = std::ranges::any_of(changed.graph.other_edges, [&](EdgeId e) { return on_way(graph.edges()[e].to); }) ||
+                           std::ranges::any_of(changed.edges, [&](EdgeId e) { return on_way(graph.edges()[e].from) && on_way(graph.edges()[e].to); }) ||
                            std::ranges::any_of(changed.ports, [&](netlist::Index port) { return network->is_clock_source(graph.vertex(port, true)); });
         std::shared_ptr<ClockArrivals> out = util::reuse(std::move(previous));
         out->network_ = std::move(network);
         out->delays_ = std::move(delays);
+        out->derates_ = std::move(derates);
         if (!again)
             return out;
         changes.ways = true;

@@ -137,16 +137,35 @@ namespace sta::delaycalc
         {
             if (swapped.size() > full_above)
                 return false;
+            const graph::GraphChanges &other = changes.graph;
+            const auto vertices = static_cast<VertexId>(graph_.vertices().size());
+            const auto leaves = static_cast<Index>(n_.instances().size());
+            const auto net_count = static_cast<Index>(n_.nets().size());
+            if (other.any())
+            {
+                if (vertices - std::min(vertices, other.vertices) + other.other_edges.size() > full_above)
+                    return false;
+                refit(other);
+            }
             // Nets whose loads or wires may have changed.
             std::vector<Index> nets(rc_changed.begin(), rc_changed.end());
+            nets.insert(nets.end(), other.other_nets.begin(), other.other_nets.end());
+            for (Index k = other.nets; k < net_count; ++k)
+                nets.push_back(k);
             DelayCalc::Constraints before = std::exchange(out_.read_, {});
             read_constraints(out_.read_);
+            // (Of pins and nets that are others now, all is worked out anyway.)
             const auto net_of = [&](Index pin)
             {
-                if (const Index net = n_.pins()[pin].net; net != netlist::none)
-                    nets.push_back(net);
+                if (pin < other.pins)
+                    if (const Index net = n_.pins()[pin].net; net != netlist::none)
+                        nets.push_back(net);
             };
-            const auto net = [&](Index k) { nets.push_back(k); };
+            const auto net = [&](Index k)
+            {
+                if (k < other.nets)
+                    nets.push_back(k);
+            };
             each_difference(before.port_loads, out_.read_.port_loads, net_of);
             each_difference(before.port_fanouts, out_.read_.port_fanouts, net_of);
             each_difference(before.net_loads, out_.read_.net_loads, net);
@@ -194,6 +213,25 @@ namespace sta::delaycalc
                                          });
                          });
             }
+
+            for (Index leaf = other.instances; leaf < leaves; ++leaf)
+                cache_thresholds(leaf);
+            for (VertexId v = other.vertices; v < vertices; ++v)
+            {
+                own_cap(v);
+                driver_changed(v);
+            }
+            for (EdgeId e : other.other_edges)
+                queue(graph_.edges()[e].to);
+            for (Index pin : other.moved_pins)
+                each_vertex(pin,
+                            [&](VertexId v)
+                            {
+                                driver_changed(v);
+                                // The network it drove isn't its own any more.
+                                if (const std::uint32_t slot = out_.driver_reduced_[v]; slot != graph::none)
+                                    out_.reduced_[slot] = {};
+                            });
 
             std::vector<Reduction> work;
             for (Index k : nets)
@@ -262,7 +300,11 @@ namespace sta::delaycalc
             const auto clock_slews = std::exchange(out_.clock_slews_, {});
             const auto starts = std::exchange(out_.starts_, {});
             read_vertices(out_.clock_slews_, out_.starts_);
-            const auto seed = [&](VertexId v) { queue(v); };
+            const auto seed = [&](VertexId v)
+            {
+                if (v < other.vertices)
+                    queue(v);
+            };
             each_difference(clock_slews, out_.clock_slews_, &IdealSlew::vertex,
                             [](const IdealSlew &a, const IdealSlew &b) { return util::same_bits(a.transition, b.transition); }, seed);
             each_difference(starts, out_.starts_, std::identity(), std::equal_to(), seed);
@@ -273,7 +315,11 @@ namespace sta::delaycalc
                 each_difference(previous_crosstalk_ ? *previous_crosstalk_ : none, in_.crosstalk ? *in_.crosstalk : none, &CrosstalkDelta::edge,
                                 [](const CrosstalkDelta &a, const CrosstalkDelta &b)
                                 { return util::same_bits(a.delay, b.delay) && util::same_bits(a.slew, b.slew); },
-                                [&](EdgeId e) { queue(graph_.edges()[e].to); });
+                                [&](EdgeId e)
+                                {
+                                    if (e < other.edges)
+                                        queue(graph_.edges()[e].to);
+                                });
             }
 
             if (!repropagate(full_above, latches, executor, changes))
@@ -328,6 +374,38 @@ namespace sta::delaycalc
         {
             return std::ranges::equal(std::span(&a.kind[0][0], 4), std::span(&b.kind[0][0], 4)) && util::same_bits(a.delay, b.delay) &&
                    util::same_bits(a.slew, b.slew);
+        }
+
+        // Makes room in out_ for what is new in the graph, as if nothing were
+        // known there, and forgets what isn't in it any more.
+        void refit(const graph::GraphChanges &other)
+        {
+            Stats &stats = out_.stats_;
+            for (std::size_t k = other.nets; k < out_.nets_.size(); ++k)
+                stats.nets_without_rc -= without_rc(out_.nets_[k]);
+            for (std::size_t e = other.edges; e < out_.poor_.size(); ++e)
+            {
+                stats.extrapolated_edges -= (out_.poor_[e] & extrapolated) != 0;
+                stats.unsettled_edges -= (out_.poor_[e] & unsettled) != 0;
+            }
+            const std::size_t vertices = graph_.vertices().size(), edges = graph_.edges().size(), nets = n_.nets().size();
+            stats.nets = nets;
+            stats.edges = edges;
+            // A net new here counts as one with RC before.
+            DelayCalc::NetLoad fresh;
+            fresh.rc[late] = true;
+            graph::refit(out_.nets_, other.nets, nets, fresh);
+            for (int mm : {early, late})
+                graph::refit(out_.leaf_thresholds_[mm], other.instances, n_.instances().size());
+            graph::refit(out_.driver_reduced_, other.vertices, vertices, graph::none);
+            graph::refit(out_.edge_moments_, other.edges, edges, graph::none);
+            for (EdgeId e : other.other_edges)
+                out_.edge_moments_[e] = graph::none;
+            graph::refit(out_.slews_, other.vertices, vertices);
+            graph::refit(out_.own_cap_, other.vertices, vertices);
+            graph::refit(out_.happens_, other.vertices, vertices, std::uint8_t(0b1111));
+            graph::refit(out_.edges_, other.edges, edges, no_timing());
+            graph::refit(out_.poor_, other.edges, edges);
         }
 
         // A pin's vertices: both sides of a bidirectional one.
@@ -650,14 +728,15 @@ namespace sta::delaycalc
         // Gives a driver a place in reduced_ and its loads theirs, once.
         void place(const Reduction &r)
         {
-            if (out_.driver_reduced_[r.driver] != graph::none)
-                return;
-            out_.driver_reduced_[r.driver] = static_cast<std::uint32_t>(out_.reduced_.size());
-            out_.reduced_.emplace_back();
+            if (std::uint32_t &at = out_.driver_reduced_[r.driver]; at == graph::none)
+            {
+                at = static_cast<std::uint32_t>(out_.reduced_.size());
+                out_.reduced_.emplace_back();
+            }
             graph_.for_each_out(r.driver,
                                 [&](EdgeId e)
                                 {
-                                    if (graph_.edges()[e].kind != graph::EdgeKind::net)
+                                    if (graph_.edges()[e].kind != graph::EdgeKind::net || out_.edge_moments_[e] != graph::none)
                                         return;
                                     out_.edge_moments_[e] = static_cast<std::uint32_t>(out_.load_moments_.size());
                                     out_.load_moments_.emplace_back();
@@ -1447,7 +1526,7 @@ namespace sta::delaycalc
             {
                 if (previous->binding_[mm] == inputs.binding[mm])
                     continue;
-                const auto leaves = graph::rebound_leaves(*previous->binding_[mm], *inputs.binding[mm]);
+                const auto leaves = graph::rebound_leaves(*previous->binding_[mm], *inputs.binding[mm], changes.graph);
                 if (!leaves)
                     return std::nullopt;
                 std::vector<Index> both;
@@ -1456,10 +1535,24 @@ namespace sta::delaycalc
             }
             return out;
         };
+        const auto same_graph = [&]
+        {
+            auto other = graph::difference(*previous->graph_, *inputs.graph);
+            if (!other)
+                return false;
+            changes.graph = std::move(*other);
+            // Places of loads that went to other drivers are left behind.
+            return previous->load_moments_.size() <= 2 * inputs.graph->edges().size() && previous->reduced_.size() <= 2 * inputs.graph->vertices().size();
+        };
+        const auto same_passes = [&]
+        {
+            const auto &a = previous->passes_, &b = inputs.passes;
+            return a == b || (a && b && graph::GraphChanges::same(*a, *b, changes.graph.edges));
+        };
         std::optional<std::vector<Index>> leaves;
-        if (previous && previous->graph_ == inputs.graph &&
+        if (previous && same_graph() &&
             previous->library_owner_ == inputs.library_owner && previous->libraries_ == inputs.libraries && previous->options_ == inputs.options &&
-            previous->passes_ == inputs.passes && previous->rc_corner_[early] == inputs.rc_corner[early] && previous->rc_corner_[late] == inputs.rc_corner[late] && (leaves = swapped()))
+            same_passes() && previous->rc_corner_[early] == inputs.rc_corner[early] && previous->rc_corner_[late] == inputs.rc_corner[late] && (leaves = swapped()))
         {
             std::shared_ptr<DelayCalc> out = util::reuse(std::move(previous));
             util::HeldMessages held;
@@ -1471,7 +1564,7 @@ namespace sta::delaycalc
             if (*done)
                 return out;
         }
-        changes = {.full = true, .edges = {}, .slews = {}, .ports = {}, .nets = {}, .vertices = inputs.graph->vertices().size()};
+        changes = {.full = true, .graph = {}, .edges = {}, .slews = {}, .ports = {}, .nets = {}, .vertices = inputs.graph->vertices().size()};
         return run(root, inputs, executor, messages);
     }
 }

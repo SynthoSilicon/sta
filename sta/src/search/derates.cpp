@@ -88,6 +88,19 @@ namespace sta::search
         return delay * still;
     }
 
+    bool Derates::same_as(const Derates &other, const graph::GraphChanges &changes) const
+    {
+        if (plain_ != other.plain_ || by_library_cell_ != other.by_library_cell_ || unsupported_ != other.unsupported_)
+            return false;
+        // (The sets may be numbered otherwise.)
+        const auto same = [&](const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, std::uint32_t kept)
+        {
+            const std::size_t m = std::min<std::size_t>(a.size(), kept), n = std::min<std::size_t>(b.size(), kept);
+            return std::ranges::equal(std::span(a).first(m), std::span(b).first(n), [&](std::uint32_t x, std::uint32_t y) { return sets_[x] == other.sets_[y]; });
+        };
+        return same(cells_, other.cells_, changes.instances) && same(nets_, other.nets_, changes.nets);
+    }
+
     double Derates::crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const
     {
         const delaycalc::CrosstalkDelta *noise = graph_->edges()[e].kind == graph::EdgeKind::net ? delays.crosstalk(e) : nullptr;

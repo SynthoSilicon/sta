@@ -1315,6 +1315,69 @@ namespace sta::netlist
         return it == placed_.end() ? none : it->second;
     }
 
+    std::optional<NetlistChanges> difference(const FlatNetlist &a, const FlatNetlist &b)
+    {
+        if (!a.same_link(b))
+            return std::nullopt;
+        NetlistChanges out;
+        // The first place two arrays have different things in.
+        const auto common = [](const auto &x, const auto &y, auto same)
+        {
+            std::size_t first = std::min(x.size(), y.size());
+            x.each_unshared(y,
+                            [&](std::size_t begin, std::size_t end)
+                            {
+                                for (std::size_t i = begin; i < std::min(end, first); ++i)
+                                    if (!same(x[i], y[i]))
+                                        first = i;
+                            });
+            return static_cast<Index>(first);
+        };
+        out.instances = common(a.instances(), b.instances(),
+                               [](const FlatInstance &x, const FlatInstance &y)
+                               {
+                                   return x.instance == y.instance && x.hier_parent == y.hier_parent && x.shape == y.shape && x.first_pin == y.first_pin &&
+                                          x.pin_count == y.pin_count && x.name == y.name;
+                               });
+        out.nets = common(a.nets(), b.nets(), [](const FlatNet &x, const FlatNet &y) { return x.net == y.net && x.hier == y.hier && x.name == y.name; });
+        // The ports come first, then each instance's.
+        const auto pins_of = [&](const FlatNetlist &n) { return out.instances < n.instances().size() ? n.instances()[out.instances].first_pin : static_cast<Index>(n.pins().size()); };
+        out.pins = std::min(pins_of(a), pins_of(b));
+        const auto other = [&](Index net)
+        {
+            if (net < out.nets)
+                out.other_nets.push_back(net);
+        };
+        a.pins().each_unshared(b.pins(),
+                               [&](std::size_t begin, std::size_t end)
+                               {
+                                   for (std::size_t p = begin; p < std::min<std::size_t>(end, out.pins); ++p)
+                                       if (const FlatPin &x = a.pins()[p], &y = b.pins()[p]; x.net != y.net || x.pin != y.pin)
+                                       {
+                                           out.moved_pins.push_back(static_cast<Index>(p));
+                                           other(x.net);
+                                           other(y.net);
+                                       }
+                               });
+        for (const FlatNetlist *n : {&a, &b})
+        {
+            for (Index p = out.pins; p < n->pins().size(); ++p)
+                other(n->pins()[p].net);
+            // A net with the same number may be another one.
+            for (Index net = out.nets; net < n->nets().size(); ++net)
+                for (const Index p : n->nets()[net].pins)
+                    if (p < out.pins)
+                        out.moved_pins.push_back(p);
+        }
+        for (std::vector<Index> *list : {&out.moved_pins, &out.other_nets})
+        {
+            std::ranges::sort(*list);
+            const auto again = std::ranges::unique(*list);
+            list->erase(again.begin(), again.end());
+        }
+        return out;
+    }
+
     le::DesignId default_top(const le::Root &root, le::LayoutId current_layout, le::SchematicId current_schematic)
     {
         if (const le::LayoutData *layout = root.get_layout(current_layout); layout && root.get_design(layout->design))

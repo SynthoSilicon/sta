@@ -167,7 +167,8 @@ namespace sta::search
                                                          ModeGraph mode, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr,
                                                          const ClockNetwork *previous = nullptr);
 
-        /// @brief Whether the two differ in sdc_ptr() at most: most constraint
+        /// @brief Whether the two differ at most in sdc_ptr() and in parts of the
+        /// graph no clock gets to, or in which drivers its edges come from: most
         /// edits don't change where the clocks go or when.
         bool same_content(const ClockNetwork &other) const { return content_ == other.content_; }
 
@@ -224,7 +225,7 @@ namespace sta::search
         std::vector<At> at_;
         std::vector<std::uint8_t> is_source_;
         std::vector<ClockGate> gates_;
-        // Shared by networks that are the same but for sdc_.
+        // Shared by networks with the same_content().
         std::shared_ptr<const int> content_;
         bool equal(const ClockNetwork &other) const;
     };

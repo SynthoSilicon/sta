@@ -511,6 +511,7 @@ namespace sta::search
                 for (const std::vector<Arrival> &part : parts)
                     out_.arrivals_.insert(out_.arrivals_.end(), part.begin(), part.end());
             }
+            order_states();
             borrow(executor);
             report_unused_stops();
             return {};
@@ -525,10 +526,19 @@ namespace sta::search
             const auto ideal = std::exchange(out_.ideal_latency_, {});
             if (auto read = read_input_delays(); !read)
                 return std::unexpected(read.error());
-            const bool same_sdc = before.sdc_ptr() == network_.sdc_ptr();
-            // (Starts at other pins show below.)
-            if (!same_sdc && !(*Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); }) == *out_.exceptions_))
+            const graph::GraphChanges &other = delays.graph;
+            const auto vertices = static_cast<VertexId>(graph_.vertices().size());
+            if (other.any() && !refit(before.graph(), other))
                 return false;
+            const bool same_sdc = !other.any() && before.sdc_ptr() == network_.sdc_ptr();
+            // (Starts at other pins show below.)
+            if (!same_sdc)
+            {
+                auto exceptions = Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); });
+                if (!exceptions->same_as(*out_.exceptions_, other))
+                    return false;
+                out_.exceptions_ = std::move(exceptions);
+            }
             // The edges paired at the latches are of the clocks not kept apart.
             if (!same_sdc && !(ClocksApart(root_, network_) == out_.apart_))
                 return false;
@@ -553,6 +563,10 @@ namespace sta::search
                 if (std::exchange(queued_[v], std::uint8_t(1)) == 0)
                     pending_[graph_.level(v)].push_back(v);
             };
+            for (VertexId v = other.vertices; v < vertices; ++v)
+                queue(v);
+            for (EdgeId e : other.other_edges)
+                queue(graph_.edges()[e].to);
             if (starts.size() != out_.starts_.size())
                 return false;
             for (const auto &[v, now] : out_.starts_)
@@ -571,7 +585,7 @@ namespace sta::search
             const auto other_latency = [&](const auto &here, const auto &there)
             {
                 for (const auto &[v, latency] : here)
-                    if (const auto it = there.find(v); it == there.end() || it->second != latency)
+                    if (const auto it = there.find(v); v < other.vertices && (it == there.end() || it->second != latency))
                         changes.ideal.push_back(v);
             };
             other_latency(ideal, out_.ideal_latency_);
@@ -607,7 +621,10 @@ namespace sta::search
                 struct Part
                 {
                     std::vector<VertexId> changed;
-                    bool other_tags = false;
+                    // Those with other tags, how many each has, and those in a row.
+                    std::vector<std::pair<VertexId, std::uint32_t>> other_tags;
+                    std::vector<Arrival> arrivals;
+                    bool other_states = false;
                 };
                 std::vector<Part> parts(util::Executor::chunk_count(vs.size(), grain));
                 auto body = [&](std::size_t begin, std::size_t end)
@@ -620,10 +637,17 @@ namespace sta::search
                         NewStates states;
                         vertex(vs[i], here, states);
                         const auto old = std::span(out_.arrivals_).subspan(out_.first_[vs[i]], out_.count_[vs[i]]);
-                        if (!states.list.empty() || !std::ranges::equal(old, here, {}, &Arrival::tag, &Arrival::tag))
+                        if (!states.list.empty())
                         {
-                            part.other_tags = true;
+                            part.other_states = true;
                             return;
+                        }
+                        if (!std::ranges::equal(old, here, {}, &Arrival::tag, &Arrival::tag))
+                        {
+                            part.other_tags.emplace_back(vs[i], static_cast<std::uint32_t>(here.size()));
+                            part.arrivals.insert(part.arrivals.end(), here.begin(), here.end());
+                            part.changed.push_back(vs[i]);
+                            continue;
                         }
                         if (std::ranges::equal(old, here, [](const Arrival &a, const Arrival &b) { return util::same_bits(a.v, b.v); }))
                             continue;
@@ -638,8 +662,18 @@ namespace sta::search
                         body(begin, std::min(vs.size(), begin + grain));
                 for (const Part &part : parts)
                 {
-                    if (part.other_tags)
+                    if (part.other_states)
                         return false;
+                    std::span<const Arrival> next = part.arrivals;
+                    for (const auto &[v, count] : part.other_tags)
+                    {
+                        // The clock edges that meet at a latch may be others.
+                        if (out_.latch_data_.contains(v))
+                            return false;
+                        replace(v, next.first(count));
+                        next = next.subspan(count);
+                        changes.other_tags.push_back(v);
+                    }
                     for (VertexId v : part.changed)
                     {
                         changes.vertices.push_back(v);
@@ -647,12 +681,81 @@ namespace sta::search
                     }
                 }
             }
+            if (out_.unused_ > out_.arrivals_.size() / 2)
+                return false;
             report_unsettled();
             report_unused_stops();
             return true;
         }
 
     private:
+        // Makes room in out_ for what is new in the graph, without arrivals, and
+        // forgets what isn't in it any more. False when latches are new or gone, or
+        // something may pass data on through one, or may not any more.
+        bool refit(const graph::TimingGraph &before, const graph::GraphChanges &other)
+        {
+            const auto through = [&](VertexId v) { return !out_.through_latch_.empty() && v < other.vertices && out_.through_latch_[v] != 0; };
+            if (std::ranges::any_of(other.drivers, through))
+                return false;
+            for (const graph::TimingGraph *g : {&before, &graph_})
+                for (EdgeId e = other.edges; e < g->edges().size(); ++e)
+                    if (g->edges()[e].latch_d_q)
+                        return false;
+            for (std::size_t v = other.vertices; v < out_.count_.size(); ++v)
+            {
+                out_.unused_ += out_.count_[v];
+                out_.reached_ -= out_.count_[v] != 0;
+            }
+            const std::size_t vertices = graph_.vertices().size();
+            graph::refit(out_.first_, other.vertices, vertices);
+            graph::refit(out_.count_, other.vertices, vertices);
+            if (!out_.through_latch_.empty())
+                graph::refit(out_.through_latch_, other.vertices, vertices);
+            return true;
+        }
+
+        // Gives a vertex other arrivals, at the end when they don't fit where the old ones were.
+        void replace(VertexId v, std::span<const Arrival> now)
+        {
+            out_.reached_ += now.empty() ? 0 : 1;
+            out_.reached_ -= out_.count_[v] == 0 ? 0 : 1;
+            if (now.size() > out_.count_[v])
+            {
+                out_.unused_ += out_.count_[v];
+                out_.first_[v] = out_.arrivals_.size();
+                out_.arrivals_.insert(out_.arrivals_.end(), now.begin(), now.end());
+            }
+            else
+            {
+                out_.unused_ += out_.count_[v] - now.size();
+                std::ranges::copy(now, out_.arrivals_.begin() + static_cast<std::ptrdiff_t>(out_.first_[v]));
+            }
+            out_.count_[v] = static_cast<std::uint32_t>(now.size());
+        }
+
+        // Numbers the states in their own order, not in that they were met.
+        void order_states()
+        {
+            std::vector<std::uint32_t> numbers(out_.states_.size());
+            std::uint32_t next = 0;
+            for (auto &[state, number] : out_.state_numbers_)
+            {
+                numbers[number] = next;
+                out_.states_[next] = state;
+                number = next++;
+            }
+            if (std::ranges::is_sorted(numbers))
+                return;
+            for (Arrival &a : out_.arrivals_)
+                if (Tag tag = Arrivals::tag(a.tag); tag.state != 0)
+                {
+                    tag.state = numbers[tag.state];
+                    a.tag = Arrivals::id(tag);
+                }
+            for (VertexId v = 0; v < out_.count_.size(); ++v)
+                std::ranges::sort(std::span(out_.arrivals_).subspan(out_.first_[v], out_.count_[v]), {}, &Arrival::tag);
+        }
+
         // Vertices to work out again, by level.
         std::vector<std::vector<VertexId>> pending_;
         std::vector<std::uint8_t> queued_;
@@ -1258,7 +1361,7 @@ namespace sta::search
             if (*done)
                 return out;
         }
-        changes = {.full = true, .vertices = {}, .ideal = {}, .worked_out = clocks->network().graph().vertices().size()};
+        changes = {.full = true, .vertices = {}, .other_tags = {}, .ideal = {}, .worked_out = clocks->network().graph().vertices().size()};
         return run(root, std::move(clocks), options, executor, messages);
     }
 

@@ -57,9 +57,13 @@ namespace
         // `neighbour`'s first one, or to nets that aren't known when that has no RC.
         void wire(const std::string &name, double ohms, double farads, double coupling = 0, const std::string &neighbour = {})
         {
+            le::ext::WriteView view = session.write("extract");
+            wire(view, name, ohms, farads, coupling, neighbour);
+        }
+        void wire(le::ext::WriteView &view, const std::string &name, double ohms, double farads, double coupling = 0, const std::string &neighbour = {})
+        {
             const Index net = netlist->find_net(name);
             ASSERT_NE(net, sta::netlist::none) << name;
-            le::ext::WriteView view = session.write("extract");
             le::ext::ParasiticsBuilder rc;
             const auto add = [&](std::uint32_t node, Index pin)
             {
@@ -69,6 +73,8 @@ namespace
                     rc.add_pin(node, netlist->pin_occurrence(pin));
             };
             std::vector<Index> pins(netlist->nets()[net].pins.begin(), netlist->nets()[net].pins.end());
+            if (pins.empty())
+                return;
             std::ranges::stable_partition(pins, [&](Index p) { return netlist->pins()[p].drives(); });
             const std::uint32_t root = rc.add_node();
             rc.add_capacitor(root, farads / static_cast<double>(pins.size()));
@@ -97,6 +103,48 @@ namespace
             }
             const auto made = rc.create(view, corner, netlist->net_occurrence(net), "mock");
             ASSERT_TRUE(made) << made.error();
+        }
+
+        // After an edit to the connections, for wire() and loads().
+        void relink()
+        {
+            const auto linked = link();
+            ASSERT_TRUE(linked) << linked.error().text;
+            netlist = *linked;
+        }
+
+        // Whether a net of the top has RC.
+        bool wired(const std::string &name)
+        {
+            const Index net = netlist->find_net(name);
+            const le::ext::ReadView view = session.read();
+            return net != sta::netlist::none && std::ranges::any_of(view.root().get_rc_corner_net_parasitics(corner), [&](le::NetParasiticsId id)
+                                                                    { return view.root().get_net_parasitics(id)->net == netlist->net_occurrence(net); });
+        }
+        // Every net's pins, by name.
+        std::map<std::string, std::vector<std::string>> connections() const
+        {
+            std::map<std::string, std::vector<std::string>> out;
+            for (const auto &net : netlist->nets())
+                for (const Index p : net.pins)
+                    out[net.name].push_back(netlist->pin_name(p));
+            return out;
+        }
+
+        // The instance pins a net leads to: instance and pin name.
+        std::vector<std::pair<std::string, std::string>> loads(const std::string &name)
+        {
+            std::vector<std::pair<std::string, std::string>> out;
+            const Index net = netlist->find_net(name);
+            if (net == sta::netlist::none)
+                return out;
+            for (const Index p : netlist->nets()[net].pins)
+                if (!netlist->pins()[p].is_port() && !netlist->pins()[p].drives())
+                {
+                    const std::string pin = netlist->pin_name(p);
+                    out.emplace_back(pin.substr(0, pin.rfind('/')), pin.substr(pin.rfind('/') + 1));
+                }
+            return out;
         }
 
         sta::Engine::Worked worked() { return engine->worked(scenario); }
@@ -197,15 +245,15 @@ namespace
                                 ASSERT_TRUE(same_bits(x.clocks().arrival(c, p, mm, edge, rf), y.clocks().arrival(c, p, mm, edge, rf)));
             }
             ASSERT_EQ(x.reached(), y.reached());
-            ASSERT_EQ(x.size(), y.size());
             for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
             {
-                ASSERT_EQ(x.first(v), y.first(v));
                 const auto here = x.at(v), there = y.at(v);
                 ASSERT_EQ(here.size(), there.size());
                 for (std::size_t i = 0; i < here.size(); ++i)
                 {
-                    ASSERT_EQ(here[i].tag, there[i].tag);
+                    // The states' numbers may differ, but not their order.
+                    const Tag s = Arrivals::tag(here[i].tag), t = Arrivals::tag(there[i].tag);
+                    ASSERT_TRUE(s.clock == t.clock && s.edge == t.edge && s.clock_as_data == t.clock_as_data && s.no_latency == t.no_latency);
                     ASSERT_TRUE(x.state(here[i].tag) == y.state(there[i].tag));
                     ASSERT_TRUE(same_bits(here[i].v, there[i].v)) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                     for (int mm : {early, late})
@@ -350,6 +398,70 @@ namespace
             }
             return;
         }
+        // The connections: other loads, and buffers put in and taken out.
+        if (pick(4) == 0)
+        {
+            const auto shift = [&](le::ext::WriteView &view, std::size_t i, const std::string &pin)
+            {
+                // Mostly from a gate before it, so that few loops come about.
+                const std::string from = pick(12) == 0 ? net() : i && pick(4) ? std::format("n{}", pick(i)) : std::format("q{}", pick(static_cast<std::size_t>(flops)));
+                f.connect(view, std::format("g{}", i), pin, from);
+            };
+            le::ext::WriteView view = f.session.write("connections");
+            const le::Root &root = view.root();
+            std::vector<std::string> buffers;
+            for (const le::InstanceId id : root.get_schematic_instances(f.schematic))
+                if (root.get_instance(id)->name[0] == 'b')
+                    buffers.push_back(root.get_instance(id)->name);
+            switch (const auto kind = pick(12); kind)
+            {
+            case 0:
+            case 1:
+            case 2:
+                shift(view, pick(static_cast<std::size_t>(gates)), "A");
+                break;
+            case 3:
+                // A register's data, or now and then its clock.
+                if (const std::string r = flop(); root.get_pin_by_name(root.get_instance_by_name(f.schematic, r), "D").valid())
+                    f.connect(view, r, "D", pick(8) ? std::format("n{}", pick(static_cast<std::size_t>(gates))) : "");
+                break;
+            case 4:
+                if (const std::string r = flop(); root.get_pin_by_name(root.get_instance_by_name(f.schematic, r), "CK").valid())
+                    f.connect(view, r, "CK", std::format("k{}", pick(6)));
+                break;
+            case 5:
+                // Left open, or from something else than one driver.
+                f.connect(view, gate(), pick(3) ? "A" : "Z", pick(2) ? "" : std::format("n{}", pick(static_cast<std::size_t>(gates))));
+                break;
+            case 6:
+            case 7:
+                if (!buffers.empty())
+                {
+                    // Taken out, with its loads put back or left open.
+                    const std::string name = buffers[pick(buffers.size())];
+                    const le::PinId in = root.get_pin_by_name(root.get_instance_by_name(f.schematic, name), "A");
+                    const le::NetId before = in.valid() ? root.get_pin(in)->net : le::NetId{};
+                    if (before.valid() && pick(4))
+                        for (const auto &[instance, pin] : f.loads(name + "_z"))
+                            f.connect(view, instance, pin, root.get_net(before)->name);
+                    ASSERT_TRUE(view.delete_instance(root.get_instance_by_name(f.schematic, name)));
+                    break;
+                }
+                [[fallthrough]];
+            default:
+            {
+                const std::string from = net();
+                auto loads = f.loads(from);
+                std::ranges::shuffle(loads, random);
+                loads.resize(std::min<std::size_t>(loads.size(), 1 + pick(3)));
+                std::string name = "b0";
+                for (int i = 1; root.get_net_by_name(f.schematic, name + "_z").valid(); ++i)
+                    name = std::format("b{}", i);
+                f.buffer(view, name, from, loads, from[0] == 'k' ? "CKBUF_X1" : pick(2) ? "BUF_X1" : "BUF_X2");
+            }
+            }
+            return;
+        }
         switch (pick(37))
         {
         case 0:
@@ -490,7 +602,7 @@ INSTANTIATE_TEST_SUITE_P(Crosstalk, IncrementalEdits, testing::Bool(), [](const 
 
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
-    std::size_t updated[4] = {}, steps = 0, disturbed = 0;
+    std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
     for (unsigned seed = 1, last = seeds ? static_cast<unsigned>(std::atoi(seeds)) : 12; seed <= last; ++seed)
@@ -535,6 +647,17 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 edit(f, random, gates, flops);
                 undone = 0;
             }
+            const auto before = f.connections();
+            f.relink();
+            if (testing::Test::HasFailure())
+                return;
+            // Mostly the changed nets are extracted again: without a node for each
+            // pin there is no timing.
+            if (random() % 8)
+                for (const auto &[net, pins] : f.connections())
+                    if (const auto old = before.find(net); old != before.end() ? old->second != pins && f.wired(net) : random() % 2 == 0)
+                        f.wire(net, 100.0 * static_cast<double>(1 + random() % 30), ff * static_cast<double>(1 + random() % 30),
+                               f.crosstalk ? ff * static_cast<double>(1 + random() % 12) : 0, std::format("n{}", random() % gates));
             // Sometimes several edits, or only the delays, between two reads.
             if (random() % 5 == 0)
                 continue;
@@ -546,6 +669,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             {
                 const le::ext::ReadView view = f.session.read();
                 const auto now = f.engine->delay_calc(view, f.scenario);
+                errors += !f.engine->slacks(view, f.scenario);
                 disturbed += now && (*now)->crosstalk_ptr() && !(*now)->crosstalk_ptr()->empty();
             }
             updated[0] += !w.delays_full;
@@ -568,7 +692,8 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             }
         }
     }
-    std::cout << std::format("updated in place of {} steps: delays {}, clocks {}, arrivals {}, slack {}\n", steps, updated[0], updated[1], updated[2], updated[3]);
+    std::cout << std::format("updated in place of {} steps: delays {}, clocks {}, arrivals {}, slack {}; {} with crosstalk, {} refused\n", steps, updated[0], updated[1], updated[2], updated[3],
+                             disturbed, errors);
     for (const std::size_t n : updated)
         EXPECT_GT(n, steps / 5);
     EXPECT_EQ(disturbed > steps / 2, GetParam());
@@ -1278,6 +1403,20 @@ TEST(Incremental, BenchEditToSlack)
     bench("one cell's derate", [&](int i) { f.sdc({std::format("set_timing_derate -late {} [get_cells g5_2]", 1.1 + 0.001 * i).c_str()}); });
     bench("one gate resized", [&, big = false](int) mutable { f.swap("g9_2", (big = !big) ? "NAND2_X4" : "NAND2_X1"); });
     bench("one register resized", [&, big = false](int) mutable { f.swap("e9", (big = !big) ? "DFF_X4" : "DFF_X1"); });
+    int made = 0;
+    bench("one buffer inserted",
+          [&](int i)
+          {
+              le::ext::WriteView view = f.session.write("buffer");
+              const int row = 50 + 13 * (i % 100);
+              f.buffer(view, std::format("b{}", ++made), std::format("a{}_3", row), {{std::format("g{}_3", row), "A"}});
+          });
+    bench("one pin reconnected",
+          [&](int i)
+          {
+              le::ext::WriteView view = f.session.write("reconnect");
+              f.connect(view, std::format("g{}_2", 7 * (i % 100)), "B", i < 100 ? std::format("a{}_1", 7 * i + 3) : "e");
+          });
     bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
 }
 

@@ -94,9 +94,10 @@ namespace sta::si
         /// @brief Every net's.
         static Result<std::shared_ptr<const Crosstalk>> run(const CrosstalkCalculator &calculator, std::size_t nets, util::Executor *executor);
         /// @brief run(), from the `previous` result, where only `changed` nets may
-        /// differ. Uses up `previous` when nobody else holds it.
-        static Result<std::shared_ptr<const Crosstalk>> update(std::shared_ptr<const Crosstalk> previous, const CrosstalkCalculator &calculator,
-                                                               std::span<const netlist::Index> changed, util::Executor *executor);
+        /// differ. There are `nets`, of which the first `kept` are those there were:
+        /// all others are in `changed`. Uses up `previous` when nobody else holds it.
+        static Result<std::shared_ptr<const Crosstalk>> update(std::shared_ptr<const Crosstalk> previous, const CrosstalkCalculator &calculator, std::uint32_t kept,
+                                                               std::size_t nets, std::span<const netlist::Index> changed, util::Executor *executor);
 
         /// @brief By edge; edges without one are left out. The same pointer while none changes.
         const std::shared_ptr<const std::vector<delaycalc::CrosstalkDelta>> &deltas() const { return deltas_; }

@@ -61,6 +61,17 @@ namespace sta::util
                 chunks_.pop_back();
         }
 
+        /// @brief Calls fn(begin, end) for the parts of the common length, in order,
+        /// that this one and `other` don't share: only there can they differ.
+        template <typename Fn>
+        void each_unshared(const Chunks &other, Fn fn) const
+        {
+            const std::size_t common = std::min(size_, other.size_);
+            for (std::size_t i = 0; i < common; i += mask + 1)
+                if (chunks_[i >> shift] != other.chunks_[i >> shift])
+                    fn(i, std::min(common, i + mask + 1));
+        }
+
         class const_iterator
         {
         public:

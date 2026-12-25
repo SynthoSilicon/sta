@@ -339,6 +339,20 @@ namespace sta::netlist
         std::size_t top_instances_ = 0, top_nets_ = 0;
     };
 
+    /// @brief What differs between two netlists that followed from one link.
+    struct NetlistChanges
+    {
+        /// @brief How many of the first ones are the same in both, though pins may
+        /// connect elsewhere and nets have other pins. Those after are other ones,
+        /// whatever their numbers.
+        Index instances = 0, pins = 0, nets = 0;
+        /// @brief Of those, the pins that connect elsewhere or are another database
+        /// Pin's now, and the nets with such a pin or one of those after; each once, in order.
+        std::vector<Index> moved_pins, other_nets;
+    };
+    /// @brief That, or nothing when they aren't of one link.
+    std::optional<NetlistChanges> difference(const FlatNetlist &a, const FlatNetlist &b);
+
     /// @brief The design `sta_link` times when no -top is given: the current
     /// Layout's Design, else the current Schematic's; invalid for none.
     le::DesignId default_top(const le::Root &root, le::LayoutId current_layout, le::SchematicId current_schematic);

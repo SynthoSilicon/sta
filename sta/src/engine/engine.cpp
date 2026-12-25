@@ -23,9 +23,19 @@ namespace sta
             else
                 to.insert(to.end(), more.begin(), more.end());
         }
+        // Those of another graph: what isn't in both is worked out for that alone.
+        void drop(std::vector<std::uint32_t> &from, std::uint32_t kept)
+        {
+            if (kept != graph::none)
+                std::erase_if(from, [&](std::uint32_t i) { return i >= kept; });
+        }
         void add(delaycalc::DelayChanges &to, const delaycalc::DelayChanges &more, std::size_t most)
         {
             to.full = to.full || more.full;
+            drop(to.edges, more.graph.edges);
+            drop(to.slews, more.graph.vertices);
+            drop(to.nets, more.graph.nets);
+            to.graph.add(more.graph);
             add(to.edges, more.edges, most, to.full);
             add(to.slews, more.slews, most, to.full);
             add(to.ports, more.ports, most, to.full);
@@ -41,6 +51,7 @@ namespace sta
         {
             to.full = to.full || more.full;
             add(to.vertices, more.vertices, most, to.full);
+            add(to.other_tags, more.other_tags, most, to.full);
             add(to.ideal, more.ideal, most, to.full);
         }
 
@@ -139,7 +150,10 @@ namespace sta
         if (!linked)
             return std::unexpected(linked.error());
         std::lock_guard lock(parasitics_mutex_);
-        if (!parasitics_ || parasitics_->netlist_ptr() != *linked)
+        const bool followed = parasitics_ && !parasitics_everything_ && parasitics_->netlist_ptr() != *linked && parasitics_->netlist_ptr()->same_link(**linked);
+        if (followed)
+            parasitics_->update(view.root(), parasitics_log_, &messages_, *linked);
+        else if (!parasitics_ || parasitics_->netlist_ptr() != *linked)
         {
             parasitics_ = std::make_shared<parasitics::ParasiticCache>(*linked);
             parasitics_->rebuild(view.root(), &messages_);
@@ -219,6 +233,13 @@ namespace sta
             for (const auto *list : {&clocks.vertices, &arrivals.vertices, &arrivals.ideal})
                 for (const graph::VertexId v : *list)
                     at(v);
+            // What drives or loads a net is another.
+            for (const netlist::Index net : delays.graph.other_nets)
+                mark(net);
+            for (netlist::Index net = delays.graph.nets; net < n.nets().size(); ++net)
+                mark(net);
+            for (const graph::EdgeId e : delays.graph.other_edges)
+                at(graph.edges()[e].to);
             for (std::size_t i = 0, own = out.size(); i < own; ++i)
                 for (int mm : {0, 1})
                     if (const auto corner = calc.rc_corner(mm))
@@ -302,7 +323,7 @@ namespace sta
             if (full || !(clock_pairs == timing.clock_pairs))
                 made = si::Crosstalk::run(calculator, graph.netlist().nets().size(), &executor_);
             else
-                made = si::Crosstalk::update(std::move(timing.crosstalk), calculator,
+                made = si::Crosstalk::update(std::move(timing.crosstalk), calculator, unseen.delays.graph.nets, graph.netlist().nets().size(),
                                              disturbed(unseen.delays, unseen.clocks, unseen.arrivals, **data, **rc), &executor_);
         }
         if (own)
@@ -455,7 +476,11 @@ namespace sta
             return result;
         const std::size_t most = in.graph->vertices().size();
         for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks, &timing.for_crosstalk})
+        {
+            for (auto *list : {&unseen->clocks.vertices, &unseen->arrivals.vertices, &unseen->arrivals.other_tags, &unseen->arrivals.ideal})
+                drop(*list, changes.graph.vertices);
             add(unseen->delays, changes, most);
+        }
         timing.worked.delays_full = changes.full;
         timing.worked.delays = changes.vertices;
         timing.changes = seen;
@@ -582,11 +607,12 @@ namespace sta
     std::shared_ptr<const graph::TimingGraph> Engine::graph_of(std::shared_ptr<const netlist::FlatNetlist> linked)
     {
         std::lock_guard lock(graph_mutex_);
-        if (!graph_ || graph_->netlist_ptr() != linked)
-        {
-            graph_ = graph::TimingGraph::build(std::move(linked));
-            graph_->levelize(); // loops are reported by mode_graph()
-        }
+        if (graph_ && graph_->netlist_ptr() == linked)
+            return graph_;
+        if (auto followed = graph_ ? graph::TimingGraph::follow(*graph_, linked) : nullptr)
+            return graph_ = std::move(followed);
+        graph_ = graph::TimingGraph::build(std::move(linked));
+        graph_->levelize(); // loops are reported by mode_graph()
         return graph_;
     }
 
@@ -692,7 +718,7 @@ namespace sta
         {
             auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_);
             // Most constraint edits change no derate.
-            if (!timing.derates || !(*timing.derates == *derates))
+            if (!timing.derates || timing.derates_graph != graph || !timing.derates->same_as(*derates, {}))
                 timing.derates = std::move(derates);
             timing.derates_sdc = sdc;
             timing.derates_graph = graph;
@@ -828,15 +854,18 @@ namespace sta
         std::lock_guard lock(binding_mutex_);
         BindingCache &cache = bindings_[{corner.index, late}];
         // Library pointers are only compared while `libs` holds them.
-        if (!cache.binding || cache.generation != corner.generation || cache.graph != *timing || cache.libraries != *chosen
-            || cache.libs != libs)
+        std::optional<graph::GraphChanges> changes;
+        if (cache.binding && cache.generation == corner.generation && cache.libraries == *chosen && cache.libs == libs)
+            changes = graph::difference(*cache.graph, **timing);
+        if (!changes)
         {
             auto bound = graph::bind_corners(**timing, *leaves, {*chosen}, &messages_);
             cache = {corner.generation, *timing, *leaves, *chosen, libs, std::make_shared<const graph::CornerBinding>(std::move(bound.front()))};
         }
-        else if (cache.leaves != *leaves)
+        else if (changes->any() || cache.leaves != *leaves)
         {
-            cache.binding = std::make_shared<const graph::CornerBinding>(graph::rebind(*cache.binding, **timing, *leaves, *chosen, &messages_));
+            cache.binding = std::make_shared<const graph::CornerBinding>(graph::rebind(*cache.binding, **timing, *leaves, *chosen, &messages_, *changes));
+            cache.graph = *timing;
             cache.leaves = *leaves;
         }
         return cache.binding;

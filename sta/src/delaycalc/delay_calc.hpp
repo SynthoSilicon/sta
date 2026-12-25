@@ -164,6 +164,9 @@ namespace sta::delaycalc
     {
         /// @brief Everything may have: it was a full run.
         bool full = false;
+        /// @brief Where the graph is another one. The lists below leave out what is
+        /// new in it, and edges that only come from another driver.
+        graph::GraphChanges graph;
         /// @brief Edges whose EdgeTiming changed, and vertices whose slew did.
         std::vector<graph::EdgeId> edges;
         std::vector<graph::VertexId> slews;
@@ -192,8 +195,8 @@ namespace sta::delaycalc
         /// @brief run(), from the `previous` result: `nets` are those whose RC
         /// network changed since it was made. Every other input is compared with
         /// what `previous` read. Falls back to a full run when an input of
-        /// everything changed (the graph, which arcs a binding has, the options, the
-        /// RC corners),
+        /// everything changed (a graph graph::difference() can't tell apart, which
+        /// arcs a binding has, the options, the RC corners),
         /// or when more than `full_above` vertices would be worked out. Uses up
         /// `previous` when nobody else holds it, and copies it otherwise.
         static Result<std::shared_ptr<const DelayCalc>> update(const le::Root &root, std::shared_ptr<const DelayCalc> previous, const Inputs &inputs,

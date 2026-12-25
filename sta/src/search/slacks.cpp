@@ -366,7 +366,13 @@ namespace sta::search
         Result<bool> update(const ClockNetwork &before, const std::vector<Index> &swapped, const delaycalc::DelayChanges &delays, const ClockChanges &clocks, const ArrivalChanges &arrivals,
                             std::size_t full_above, util::Executor *executor, SlackChanges &changes)
         {
-            const bool same_sdc = before.sdc_ptr() == network_.sdc_ptr();
+            const graph::GraphChanges &other = delays.graph;
+            const auto vertices = static_cast<VertexId>(graph_.vertices().size());
+            // Endpoints that are gone, or other ones: these are in order.
+            if (!out_.endpoints_.empty() && out_.endpoints_.back().endpoint >= other.vertices)
+                return false;
+            // (Other tags may need clock edges paired that never met.)
+            const bool same_sdc = !other.any() && arrivals.other_tags.empty() && before.sdc_ptr() == network_.sdc_ptr();
             const auto outputs = std::exchange(out_.outputs_, {});
             if (same_sdc)
             {
@@ -380,6 +386,19 @@ namespace sta::search
                 return same;
 
             start_queue();
+            out_.required_.resize(data_.size(), {{{unset, unset}, {unset, unset}}});
+            forced_.assign(vertices, 0);
+            const auto force = [&](VertexId v)
+            {
+                forced_[v] = 1;
+                queue(v);
+            };
+            for (VertexId v = other.vertices; v < vertices; ++v)
+                force(v);
+            for (VertexId v : other.drivers)
+                queue(v);
+            for (VertexId v : arrivals.other_tags)
+                force(v);
             // The checks at `v` are another's, or compare other values.
             const auto check = [&](VertexId v)
             {
@@ -432,6 +451,8 @@ namespace sta::search
             for (VertexId v : arrivals.ideal)
                 graph_.for_each_in(v, [&](EdgeId e) { queue(graph_.edges()[e].from); });
             std::vector<VertexId> ends;
+            for (EdgeId e : other.other_edges)
+                ends.push_back(graph_.edges()[e].to);
             if (!repropagate(full_above, ends, executor, changes))
                 return false;
 
@@ -515,7 +536,12 @@ namespace sta::search
                 return a.exceptions == b.exceptions && a.timed == b.timed && a.relation == b.relation && util::same_bits(a.between, b.between) &&
                        util::same_bits(a.jitter, b.jitter);
             };
-            return pair_of == out_.pair_of_ && std::ranges::equal(pairs, out_.pairs_, same_pair) &&
+            // Edges that never met, or don't any more, change nothing where neither
+            // the arrivals nor the checks did.
+            for (std::size_t i = 0; i < pair_of.size() && i < out_.pair_of_.size(); ++i)
+                if (const std::uint32_t a = pair_of[i], b = out_.pair_of_[i]; a != graph::none && b != graph::none && !same_pair(pairs[a], out_.pairs_[b]))
+                    return false;
+            return pair_of.size() == out_.pair_of_.size() &&
                    std::ranges::equal(clock_uncertainty, out_.clock_uncertainty_, same_value) &&
                    std::ranges::equal(pin_uncertainty, out_.pin_uncertainty_, [&](const auto &a, const auto &b) { return std::ranges::equal(a, b, same_value); }) &&
                    pin_borrow == out_.pin_borrow_ && cell_borrow == out_.cell_borrow_ &&
@@ -525,6 +551,8 @@ namespace sta::search
         // Vertices to work out again, by level.
         std::vector<std::vector<VertexId>> pending_;
         std::vector<std::uint8_t> queued_;
+        // Vertices whose old required times say nothing about the new ones.
+        std::vector<std::uint8_t> forced_;
         void start_queue()
         {
             pending_.assign(graph_.level_count(), {});
@@ -570,7 +598,7 @@ namespace sta::search
                         std::ranges::fill(required, Slacks::Value{{{unset, unset}, {unset, unset}}});
                         endpoints.clear();
                         vertex(v, endpoints);
-                        if (!std::ranges::equal(old, required, [](const auto &a, const auto &b) { return util::same_bits(a.v, b.v); }))
+                        if (forced_[v] || !std::ranges::equal(old, required, [](const auto &a, const auto &b) { return util::same_bits(a.v, b.v); }))
                             part.changed.push_back(v);
                         std::ranges::sort(endpoints, {}, endpoint_key);
                         const auto here = std::ranges::equal_range(out_.endpoints_, v, {}, &EndpointSlack::endpoint);
@@ -1241,7 +1269,7 @@ namespace sta::search
             for (int mm : {early, late})
                 if (a.binding[mm] != b.binding[mm])
                 {
-                    const auto leaves = graph::rebound_leaves(*a.binding[mm], *b.binding[mm]);
+                    const auto leaves = graph::rebound_leaves(*a.binding[mm], *b.binding[mm], delays.graph);
                     if (!leaves)
                         return false;
                     swapped.insert(swapped.end(), leaves->begin(), leaves->end());
