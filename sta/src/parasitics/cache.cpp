@@ -138,7 +138,7 @@ namespace sta::parasitics
                                  std::format("the parasitics of net {} are malformed ({}); they are ignored", netlist_->nets()[net].name, *error));
             return;
         }
-        Object object{id, slot->second, net, ++seen_, {}};
+        Object object{id, slot->second, net, {}};
         for (le::NetParasiticsId other : data->cc_other)
             if (other.valid() && std::ranges::find(object.others, other.index) == object.others.end())
                 object.others.push_back(other.index);
@@ -212,20 +212,25 @@ namespace sta::parasitics
         return rc;
     }
 
-    void ParasiticCache::refresh(const le::Root &root, std::uint32_t slot, netlist::Index net)
+    // There should be one (docs/PARASITICS.md). The database lists a corner's objects in
+    // the order they were made, whatever slots undo freed, so this depends on it alone.
+    const ParasiticCache::Object &ParasiticCache::newest(const le::Root &root, const std::vector<std::uint32_t> &objects, Places &places) const
+    {
+        if (objects.size() == 1)
+            return objects_.at(objects.front());
+        if (places.empty())
+            for (const Corner &corner : corners_)
+                for (std::size_t i = 0; const le::NetParasiticsId id : root.get_rc_corner_net_parasitics(corner.id))
+                    places[id.index] = i++;
+        return objects_.at(*std::ranges::max_element(objects, {}, [&](std::uint32_t index) { return places.at(index); }));
+    }
+
+    void ParasiticCache::refresh(const le::Root &root, std::uint32_t slot, netlist::Index net, Places &places)
     {
         Corner &corner = corners_[slot];
         std::shared_ptr<const NetRc> fresh;
         if (auto same = by_net_.find(key(slot, net)); same != by_net_.end())
-        {
-            // The newest object read wins (docs/PARASITICS.md: at most one
-            // per net placement and corner; a reader takes the newest).
-            const Object *newest = nullptr;
-            for (std::uint32_t index : same->second)
-                if (const Object &o = objects_.at(index); !newest || o.seen > newest->seen)
-                    newest = &o;
-            fresh = make(root, corner, *newest);
-        }
+            fresh = make(root, corner, newest(root, same->second, places));
         auto old = corner.nets.find(net);
         const bool had = old != corner.nets.end();
         if (!fresh && !had)
@@ -255,6 +260,7 @@ namespace sta::parasitics
         for (le::NetParasiticsId id : root.get_net_parasitics_ids())
             read_object(root, id, messages);
         std::set<netlist::Index> dirty;
+        Places places;
         for (std::uint32_t slot = 0; slot < corners_.size(); ++slot)
         {
             Corner &corner = corners_[slot];
@@ -263,11 +269,7 @@ namespace sta::parasitics
                 if (k >> 32 == slot)
                 {
                     const netlist::Index net = static_cast<netlist::Index>(k & 0xffffffffu);
-                    const Object *newest = nullptr;
-                    for (std::uint32_t index : indices)
-                        if (const Object &o = objects_.at(index); !newest || o.seen > newest->seen)
-                            newest = &o;
-                    auto rc = make(root, corner, *newest);
+                    auto rc = make(root, corner, newest(root, indices, places));
                     bool same = false;
                     if (old != before.end())
                         if (auto was = old->second.find(net); was != old->second.end())
@@ -290,6 +292,7 @@ namespace sta::parasitics
             for (const auto &[net, rc] : nets)
                 dirty.insert(net);
         dirty_.insert(dirty_.end(), dirty.begin(), dirty.end());
+        drop_dirty();
     }
 
     void ParasiticCache::update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages)
@@ -338,15 +341,27 @@ namespace sta::parasitics
                     note_others(it->second.others);
                 }
             }
+        Places places;
         for (const auto &[slot, net] : affected)
-            refresh(root, slot, net);
+            refresh(root, slot, net, places);
+        drop_dirty();
     }
 
-    std::vector<netlist::Index> ParasiticCache::take_dirty()
+    void ParasiticCache::drop_dirty()
     {
-        std::unique_lock lock(mutex_);
-        std::vector<netlist::Index> out = std::move(dirty_);
+        if (dirty_.size() <= 2 * netlist_->nets().size())
+            return;
         dirty_.clear();
+        ++epoch_;
+    }
+
+    std::optional<std::vector<netlist::Index>> ParasiticCache::changed_since(Position &position) const
+    {
+        std::shared_lock lock(mutex_);
+        const Position from = std::exchange(position, Position{epoch_, dirty_.size()});
+        if (from.epoch != epoch_)
+            return std::nullopt;
+        std::vector<netlist::Index> out(dirty_.begin() + static_cast<std::ptrdiff_t>(from.seen), dirty_.end());
         std::ranges::sort(out);
         out.erase(std::ranges::unique(out).begin(), out.end());
         return out;

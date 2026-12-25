@@ -84,28 +84,40 @@ namespace sta
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with
         /// the NetParasitics and RcCorner changes seen since the last call.
-        /// Its take_dirty() lists the nets whose network changed.
+        /// Its changed_since() lists the nets whose network changed.
         Result<std::shared_ptr<parasitics::ParasiticCache>> parasitics(const le::ReadView &view);
         /// @brief A scenario's delay calculation (plan §5.7): its corner's
-        /// bindings and RC corners, its mode's constraints. Run again after any
-        /// database change since the last run (incremental updates are
-        /// STA-090's); the same result otherwise.
+        /// bindings and RC corners, its mode's constraints. Brought up to date
+        /// after any database change since the last call; the same result otherwise.
+        /// This and what follows from it is worked out again only where a change
+        /// gets to, unless that is more than `inc_full_threshold` of the graph, and
+        /// is equal bit for bit to what a full run gives.
         Result<std::shared_ptr<const delaycalc::DelayCalc>> delay_calc(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief Where a mode's clocks go (plan §5.8.2): built again when the
         /// graph or the mode's constraints change. Null for no such mode.
         Result<std::shared_ptr<const search::ClockNetwork>> clock_network(const le::ReadView &view, le::StaModeId mode);
         /// @brief When a scenario's clock edges get there: its mode's clock
-        /// network with delay_calc(view, scenario)'s delays, and kept with it.
+        /// network with delay_calc(view, scenario)'s delays, brought up to date
+        /// with them and with the mode's derates.
         Result<std::shared_ptr<const search::ClockArrivals>> clock_arrivals(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief A scenario's data arrivals (plan §5.8.3): on top of
-        /// clock_arrivals(view, scenario), and kept with it, so up to date with
-        /// the whole database. An error for an input delay that can't be
+        /// clock_arrivals(view, scenario), and up to date with them. An error for an input delay that can't be
         /// timed (STA-SRC-014, -015).
         Result<std::shared_ptr<const search::Arrivals>> arrivals(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief A scenario's checks, required times and slack (plan §5.8.4):
-        /// on top of arrivals(view, scenario), and kept with it. An error when
-        /// the slack would be wrong (Slacks::run()).
+        /// on top of arrivals(view, scenario), and up to date with them. An error
+        /// when the slack would be wrong (Slacks::run()).
         Result<std::shared_ptr<const search::Slacks>> slacks(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief How much each step of a scenario's timing last worked out.
+        struct Worked
+        {
+            /// @brief Whether it was a full run.
+            bool delays_full = false, clocks_full = false, arrivals_full = false, slacks_full = false;
+            /// @brief Vertices, but for `refined`: endpoints gone back from for
+            /// clock reconvergence pessimism.
+            std::size_t delays = 0, arrivals = 0, required = 0, refined = 0;
+        };
+        Worked worked(le::StaScenarioId scenario);
         /// @brief A net's `.sta_rc_source` (plan §5.6.4): `parasitics:<source>`
         /// when it has a NetParasitics at the late RC corner of the current
         /// scenario (else the first active one, else the default corner), or
@@ -157,25 +169,46 @@ namespace sta
         std::shared_ptr<parasitics::ParasiticCache> parasitics_;
         std::vector<le::ChangeLogEntry> parasitics_log_;
         bool parasitics_everything_ = false;
-        // Each scenario's delay calculation, and the change count it saw.
+        // How many times the database changed.
         std::mutex delay_mutex_;
         std::uint64_t changes_seen_ = 0;
-        struct DelayCache
+        // One scenario's timing. A step whose inputs moved on since is out of
+        // date, and what changed for it meanwhile is kept here. It is taken out of
+        // timing_ while a step is brought up to date, so that its results can be
+        // changed in place; another thread that asks then starts from nothing.
+        struct Timing
         {
-            std::uint64_t changes = 0;
             std::uint32_t generation = 0;
-            std::shared_ptr<const delaycalc::DelayCalc> result;
+            // The change count and the RC changes `delays` saw.
+            std::uint64_t changes = 0;
+            parasitics::ParasiticCache::Position rc_position;
+            std::shared_ptr<const parasitics::ParasiticCache> rc;
+            std::shared_ptr<const delaycalc::DelayCalc> delays;
+            std::shared_ptr<const search::ClockArrivals> clocks;
+            std::shared_ptr<const search::Arrivals> arrivals;
+            std::shared_ptr<const search::Slacks> slacks;
+            // What `derates` were built from.
+            std::shared_ptr<const search::Derates> derates;
+            std::shared_ptr<const sdc::CompiledSdc> derates_sdc;
+            std::shared_ptr<const graph::TimingGraph> derates_graph;
+            std::shared_ptr<const graph::CornerBinding> derates_binding[2];
+            // Changes each step hasn't seen, by the step that made them.
+            struct Unseen
+            {
+                delaycalc::DelayChanges delays;
+                search::ClockChanges clocks;
+                search::ArrivalChanges arrivals;
+            };
+            Unseen for_clocks, for_arrivals, for_slacks;
+            Worked worked;
         };
-        std::map<std::uint32_t, DelayCache> delays_;
-        // Each mode's clock network (what it was built from is in it), and each
-        // scenario's clock arrivals.
+        std::mutex timing_mutex_;
+        std::map<std::uint32_t, Timing> timing_;
+        Timing take_timing(le::StaScenarioId scenario);
+        void keep_timing(le::StaScenarioId scenario, Timing timing);
+        // Each mode's clock network (what it was built from is in it).
         std::mutex clock_mutex_;
         std::map<std::uint32_t, std::shared_ptr<const search::ClockNetwork>> clock_networks_;
-        std::map<std::uint32_t, std::shared_ptr<const search::ClockArrivals>> clock_arrivals_;
-        // Each scenario's arrivals (what they were built on is in them).
-        std::map<std::uint32_t, std::shared_ptr<const search::Arrivals>> arrivals_;
-        // Each scenario's slack, likewise.
-        std::map<std::uint32_t, std::shared_ptr<const search::Slacks>> slacks_;
         // Each mode's arcs, with the design's graph and constraints they are of.
         struct ModeCache
         {

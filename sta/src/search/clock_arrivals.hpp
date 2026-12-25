@@ -23,12 +23,34 @@ namespace sta::search
         double v[2][2][2];
     };
 
+    /// @brief What an update changed, for what is worked out from clock arrivals.
+    struct ClockChanges
+    {
+        /// @brief Everything may have: another network, derates or graph.
+        bool full = false;
+        /// @brief The arrivals were worked out again. Even where none changed, the
+        /// ways behind them may have.
+        bool ways = false;
+        /// @brief The vertices where some clock's arrival changed, each once.
+        std::vector<graph::VertexId> vertices;
+    };
+
     class ClockArrivals
     {
     public:
         static std::shared_ptr<const ClockArrivals> run(std::shared_ptr<const ClockNetwork> network,
                                                         std::shared_ptr<const delaycalc::DelayCalc> delays,
                                                         std::shared_ptr<const Derates> derates, util::Executor *executor);
+
+        /// @brief run(), from the `previous` result, of delays that `changed` since.
+        /// Only another delay on a clock's way makes it work the arrivals out again.
+        /// Uses up `previous` when nobody else holds it.
+        static std::shared_ptr<const ClockArrivals> update(std::shared_ptr<const ClockArrivals> previous, std::shared_ptr<const ClockNetwork> network,
+                                                           std::shared_ptr<const delaycalc::DelayCalc> delays, std::shared_ptr<const Derates> derates,
+                                                           const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes);
+        /// @brief Lets go of the delays when nobody else holds `result`, so that they
+        /// can be updated in place; it is then only good for update().
+        static void release(const std::shared_ptr<const ClockArrivals> &result);
 
         const ClockNetwork &network() const { return *network_; }
         const std::shared_ptr<const ClockNetwork> &network_ptr() const { return network_; }
