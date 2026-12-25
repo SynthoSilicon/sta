@@ -213,6 +213,9 @@ write one from.
   are on each `Net` segment; for a Route, use `le::routing_rule` and
   `le::routing_shield_nets`. A wire's width is `le::wire_width`, which
   follows the rule: never keep it.
+- **Routed wires** ("Shape operations"): store a route's horizontal and
+  vertical paths and its vias as Wires, not Shapes: `le::shape_to_wire`, then
+  `create_wire`, or `set_wire_shape` to change one.
 - **GUI** ("GUI", "Modes", "Your own icons"): `GUI_SOURCES` define
   `void le_ext_sta_register_gui(le::ext::GuiRegistry &registry)`:
   `add_window`, `add_menu_item`, `add_toolbar_button`, `add_key_binding`,
@@ -235,9 +238,13 @@ write one from.
 - **Settings** ("GUI": settings): `registry.add_settings`, versioned; `load`
   migrates older ones.
 - **Reacting to changes** ("Being told when the database changes"):
-  `registry.add_mutation_listener`, called after every change with no lock
-  held. With `event.replay` (undo or redo) update only your own state; don't
-  edit.
+  `registry.add_mutation_listener`, called with no lock held after a change:
+  once for a whole typed line, or sooner if an extension's command or
+  `ctx.read()`/`write()` follows an edit in it, so what your listener keeps
+  is up to date in every view you open. Never open a view inside
+  `with_data<T>()` if the listener uses that `T`: it deadlocks. With
+  `event.replay` (undo, redo or a rollback) update only your own state;
+  don't edit.
 - **Selection, the view, files and reports** ("Selection, the design view,
   rulers and files"): members of the views, `le::ReportTable` included.
 - **Resources:** data files listed in `resources` install under
