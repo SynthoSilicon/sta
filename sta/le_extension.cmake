@@ -60,8 +60,11 @@ le_add_extension(sta
         src/report/path_selection.cpp
         src/report/paths.cpp
         src/report/pulses.cpp
+        src/report/spice_correlation.cpp
         src/report/table.cpp
+        src/results/live_path.cpp
         src/results/snapshot.cpp
+        src/results/spice_correlation.cpp
         src/results/stored_glitch.cpp
         src/results/stored_path.cpp
         src/sdc/args.cpp
@@ -82,6 +85,7 @@ le_add_extension(sta
         src/spice/chain.cpp
         src/spice/circuit.cpp
         src/spice/constraint.cpp
+        src/spice/correlation.cpp
         src/spice/deck_set.cpp
         src/spice/decks.cpp
         src/spice/results.cpp
@@ -146,6 +150,7 @@ le_add_extension(sta
         tests/unit/sdc_writer_test.cpp
         tests/unit/scenario_test.cpp
         tests/unit/spice_constraint_test.cpp
+        tests/unit/spice_correlation_test.cpp
         tests/unit/spice_decks_test.cpp
         tests/unit/spice_netlists_test.cpp
         tests/unit/spice_results_test.cpp
@@ -166,6 +171,7 @@ le_add_extension(sta
         tcl/sta_tcl_sdc.cpp
         tcl/sta_tcl_scenario.cpp
         tcl/sta_tcl_timing.cpp
+        tcl/sta_tcl_spice.cpp
         tcl/sta_tcl_messages.cpp
         tcl/sta_tcl_model.cpp
 )

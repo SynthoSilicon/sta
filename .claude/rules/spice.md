@@ -2,13 +2,16 @@
 paths:
   - "sta/src/spice/**"
   - "sta/tools/fetch_pdk.sh"
+  - "sta/src/results/live_path.*"
+  - "sta/src/results/spice_correlation.*"
+  - "sta/src/report/spice_correlation.*"
   - "sta/tests/unit/spice_*_test.cpp"
 ---
 
 # SPICE correlation
 
 Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but for
-`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), the decks (STA-082, §5.16.2-3), and the search for a check's limit (STA-083, §5.16.5); commands are a later issue:
+`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), the decks (STA-082, §5.16.2-3), and the search for a check's limit (STA-083, §5.16.5), and the commands around them (STA-084, §5.16.7):
 
 - `setup.hpp`: `setup_at(root, setup, corner)` is what a `StaSpiceSetup` means at a
   corner, with absolute file names (a simulator runs in another directory). Use it
@@ -61,7 +64,17 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
 - `deck_set.hpp`: `path_decks` for many paths, `manifest`, `write_decks`. Nothing here is
   cached. The golden decks are rewritten by a disabled test (`WriteGoldenDecks`); read the
   difference before committing it.
+- `correlation.hpp`: a deck directory's `manifest.tcl` and `results.tcl`, read and written,
+  and `simulate_decks`. The files are parsed, never evaluated: they may come from someone
+  else. A word added to the manifest needs `parse_manifest` too, which refuses what it
+  doesn't know.
+- `results/live_path.hpp` puts a stored path back on the timing graph, so that its decks are
+  those of the path it was stored from; a field that decks need and `StaPath` lacks has to
+  be found again there. `results/spice_correlation.hpp` has the commands and makes the
+  objects; it holds no lock while the simulator runs. `report/spice_correlation.hpp` is the
+  text, from the files alone.
 
+`pretend_simulator.sh` in `tests/data/spice` measures STA's own values times a factor.
 `tests/data/spice` has transistor netlists and models of our own for the synthetic
 library. They have nothing to do with its delays: a test with them says that a deck runs
 and measures everything, not that the delays agree.

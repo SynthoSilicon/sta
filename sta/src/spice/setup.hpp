@@ -48,6 +48,9 @@ namespace sta::spice
     /// line is known; empty for the others, which sites usually wrap in their own.
     std::vector<std::string> default_command(le::StaSpiceSimulator simulator);
 
+    /// @brief A setup's own command, or its simulator's. STA-SPC-003 when there is neither.
+    Result<std::vector<std::string>> command_of(const le::StaSpiceSetupData &data);
+
     /// @brief A command for one deck: `deck` and `log` are paths, `directory`
     /// theirs.
     std::vector<std::string> command_for(const std::vector<std::string> &command, const std::string &deck, const std::string &log, const std::string &directory);

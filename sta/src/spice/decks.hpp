@@ -55,6 +55,7 @@ namespace sta::spice
         bool from_rise = false, to_rise = false;
         /// @brief STA's, in seconds.
         double value = 0;
+        bool operator==(const Quantity &) const = default;
     };
     std::string_view to_string(Quantity::Kind kind);
 
