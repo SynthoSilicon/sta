@@ -98,6 +98,7 @@ namespace sta::delaycalc
             out_.library_owner_ = in_.library_owner;
             out_.options_ = in_.options;
             out_.port_thresholds_ = transition_measure(in_.options);
+            out_.currents_ = in_.options.currents ? in_.currents : nullptr;
             out_.passes_ = in_.passes;
             out_.libraries_ = in_.libraries;
             previous_crosstalk_ = std::exchange(out_.crosstalk_, in_.crosstalk);
@@ -224,6 +225,8 @@ namespace sta::delaycalc
                             [&](VertexId v)
                             {
                                 driver_changed(v);
+                                if (graph_.vertices()[v].drives && out_.currents_)
+                                    for_each_feeder(v, driver_changed);
                                 // The network it drove isn't its own any more.
                                 if (const std::uint32_t slot = out_.driver_reduced_[v]; slot != graph::none)
                                     out_.reduced_[slot] = {};
@@ -246,8 +249,12 @@ namespace sta::delaycalc
                                     const graph::Vertex &vertex = graph_.vertices()[v];
                                     const DelayCalc::Slews own = out_.own_cap_[v];
                                     own_cap(v);
-                                    if (ideal || (vertex.drives && (load || !util::same_bits(own.v, out_.own_cap_[v].v))))
+                                    const bool other_load = load || !util::same_bits(own.v, out_.own_cap_[v].v);
+                                    // (Current sources see receivers' tables too: other pins may have the same capacitances.)
+                                    if (ideal || (vertex.drives && (other_load || out_.currents_)))
                                         driver_changed(v);
+                                    if (vertex.drives && other_load && out_.currents_)
+                                        for_each_feeder(v, driver_changed);
                                     if (!vertex.drives)
                                         return;
                                     if (Reduction r = reduction(v, k); r.rc[early] || r.rc[late])
@@ -449,6 +456,24 @@ namespace sta::delaycalc
             fn(load);
             if (driver != load)
                 fn(driver);
+        }
+
+        // What drives the inputs of the cell with output `v`: a current source sees
+        // receivers whose capacitance is by their output's load.
+        template <typename Fn>
+        void for_each_feeder(VertexId v, Fn fn) const
+        {
+            graph_.for_each_in(v,
+                               [&](EdgeId through)
+                               {
+                                   if (graph_.edges()[through].kind == graph::EdgeKind::cell)
+                                       graph_.for_each_in(graph_.edges()[through].from,
+                                                          [&](EdgeId wire)
+                                                          {
+                                                              if (graph_.edges()[wire].kind == graph::EdgeKind::net)
+                                                                  fn(graph_.edges()[wire].from);
+                                                          });
+                               });
         }
 
         // The vertices to work out again, by level.
@@ -732,6 +757,8 @@ namespace sta::delaycalc
             {
                 at = static_cast<std::uint32_t>(out_.reduced_.size());
                 out_.reduced_.emplace_back();
+                if (out_.currents_)
+                    out_.waves_.emplace_back();
             }
             graph_.for_each_out(r.driver,
                                 [&](EdgeId e)
@@ -910,7 +937,7 @@ namespace sta::delaycalc
                 return false;
             double sigma = 0;
             const DrivingCellTiming t = driving_cell_timing(
-                d, *found, out_.driver_load(graph_.vertex(port, true), mm, rf), measure_, mm, rf,
+                out_, d, *found, graph_.vertex(port, true), mm, rf,
                 [&](const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
                 {
                     if (in_.options.statistical)
@@ -1054,10 +1081,10 @@ namespace sta::delaycalc
         std::uint8_t passes_of(EdgeId e) const { return in_.passes ? (*in_.passes)[e] : std::uint8_t(0b1111); }
 
         // Works an edge out again; whether it changed.
-        bool retime(EdgeId e)
+        bool retime(EdgeId e, EdgeWaves *waves = nullptr)
         {
             EdgeVariation varied = no_variation();
-            const EdgeTiming now = edge_timing(e, varied);
+            const EdgeTiming now = edge_timing(e, varied, waves);
             const bool same_variation = out_.variation_.empty() || util::same_bits(varied.sigma, out_.variation_[e].sigma);
             if (same_variation && same(now, out_.edges_[e]))
                 return false;
@@ -1068,16 +1095,16 @@ namespace sta::delaycalc
         }
 
         // Works an edge out for the first time.
-        void time(EdgeId e)
+        void time(EdgeId e, EdgeWaves *waves = nullptr)
         {
             EdgeVariation varied = no_variation();
-            out_.edges_[e] = edge_timing(e, varied);
+            out_.edges_[e] = edge_timing(e, varied, waves);
             if (!out_.variation_.empty())
                 out_.variation_[e] = varied;
         }
 
         // `varied`, which comes empty, gets the variation with statistical timing.
-        EdgeTiming edge_timing(EdgeId e, EdgeVariation &varied) const
+        EdgeTiming edge_timing(EdgeId e, EdgeVariation &varied, EdgeWaves *waves) const
         {
             const CellRatios::Ratios *ratios[2] = {};
             if (in_.options.statistical && graph_.edges()[e].kind == graph::EdgeKind::cell)
@@ -1085,7 +1112,7 @@ namespace sta::delaycalc
                     ratios[mm] = out_.ratios_.of(in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]);
             const auto vary = [&](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
             { varied.sigma[mm][in_rf][out_rf] = arc_sigma(arc, th, mm, in_rf, out_rf, slew, r, ratios[mm]); };
-            return delaycalc::edge_timing(out_, e, passes_of(e), in_.options.statistical ? &vary : nullptr);
+            return delaycalc::edge_timing(out_, e, passes_of(e), in_.options.statistical ? &vary : nullptr, waves);
         }
 
         // `changed`: gets the edges into `v` whose timing changed.
@@ -1099,6 +1126,10 @@ namespace sta::delaycalc
             // From transitions that don't happen: used only for want of others.
             DelayCalc::Slews unlikely = s;
             bool fed = false;
+            WaveChoice choice;
+            // Only what a wire with resistance changes is worth a waveform.
+            const bool waves = out_.currents_ && out_.driver_reduced_[v] != graph::none;
+            EdgeWaves of_edge;
             graph_.for_each_in(v,
                                [&](EdgeId e)
                                {
@@ -1106,15 +1137,19 @@ namespace sta::delaycalc
                                    if (edge.latch_d_q || !graph_.is_delay_edge(e) || !passes_of(e))
                                        return;
                                    fed = true;
+                                   if (waves)
+                                       of_edge = {};
                                    if (!changed)
-                                       time(e);
-                                   else if (retime(e))
+                                       time(e, waves ? &of_edge : nullptr);
+                                   else if (retime(e, waves ? &of_edge : nullptr))
                                        changed->push_back(e);
                                    const EdgeTiming &t = out_.edges_[e];
                                    for (int mm : {early, late})
                                        for (int i : {rise, fall})
                                            for (int o : {rise, fall})
                                                merge((happens_[edge.from] >> (2 * mm + i) & 1 ? s : unlikely).v[mm][o], t.slew[mm][i][o], mm);
+                                   if (waves)
+                                       choice.add(t, of_edge, happens_[edge.from]);
                                });
             std::uint8_t happens = 0;
             for (int mm : {early, late})
@@ -1152,6 +1187,10 @@ namespace sta::delaycalc
                     for (int rf : {rise, fall})
                         if (const double t = out_.overrides_->transition(v, mm, rf); t == t)
                             s.v[mm][rf] = measure_.to_canonical(t, rf);
+            if (waves)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        out_.waves_[out_.driver_reduced_[v]].of[mm][rf] = choice.of(s.v[mm][rf], mm, rf);
         }
 
         void mark_vertices()
@@ -1180,7 +1219,7 @@ namespace sta::delaycalc
                 struct Part
                 {
                     std::vector<EdgeId> edges;
-                    std::vector<VertexId> slews, happens;
+                    std::vector<VertexId> slews, others; // others: only their happens_ or waveforms did
                 };
                 std::vector<Part> parts(util::Executor::chunk_count(vs.size(), grain));
                 auto body = [&](std::size_t begin, std::size_t end)
@@ -1190,12 +1229,14 @@ namespace sta::delaycalc
                         const VertexId v = vs[i];
                         const DelayCalc::Slews slews = out_.slews_[v];
                         const std::uint8_t happens = out_.happens_[v];
+                        const DelayCalc::Waves *waves = out_.currents_ && out_.driver_reduced_[v] != graph::none ? &out_.waves_[out_.driver_reduced_[v]] : nullptr;
+                        const DelayCalc::Waves old_waves = waves ? *waves : DelayCalc::Waves{};
                         Part &part = parts[i / grain];
                         vertex(v, &part.edges);
                         if (!util::same_bits(slews.v, out_.slews_[v].v))
                             part.slews.push_back(v);
-                        else if (happens != out_.happens_[v])
-                            part.happens.push_back(v);
+                        else if (happens != out_.happens_[v] || (waves && !(old_waves == *waves)))
+                            part.others.push_back(v);
                     }
                 };
                 if (executor && vs.size() > grain)
@@ -1206,7 +1247,7 @@ namespace sta::delaycalc
                 {
                     changes.edges.insert(changes.edges.end(), part.edges.begin(), part.edges.end());
                     changes.slews.insert(changes.slews.end(), part.slews.begin(), part.slews.end());
-                    for (const auto *list : {&part.slews, &part.happens})
+                    for (const auto *list : {&part.slews, &part.others})
                         for (VertexId v : *list)
                             graph_.for_each_out(v,
                                                 [&](EdgeId e)
@@ -1265,13 +1306,16 @@ namespace sta::delaycalc
             varied = 4,
             unvaried = 8,
             distance = 16,
+            tabled = 32, // DelayCalc::lacks_currents() reads it
+            by_currents = 64,
         };
 
         void count_poor(std::uint8_t poor, bool add)
         {
             Stats &stats = out_.stats_;
             for (const auto &[bit, total] : {std::pair{extrapolated, &stats.extrapolated_edges}, {unsettled, &stats.unsettled_edges},
-                                             {varied, &stats.varied_edges}, {unvaried, &stats.unvaried_edges}, {distance, &stats.distance_edges}})
+                                             {varied, &stats.varied_edges}, {unvaried, &stats.unvaried_edges}, {distance, &stats.distance_edges},
+                                             {tabled, &stats.table_edges}, {by_currents, &stats.current_edges}})
                 if (poor & bit)
                     *total += add ? std::size_t(1) : std::size_t(-1);
         }
@@ -1302,12 +1346,30 @@ namespace sta::delaycalc
             return !timed ? 0 : static_cast<std::uint8_t>((missing ? unvaried : varied) | (by_distance ? distance : 0));
         }
 
+        // With currents asked for: whether a cell edge's delays all come from
+        // them.
+        std::uint8_t current_bits(EdgeId e) const
+        {
+            if (!out_.currents_ || graph_.edges()[e].kind != graph::EdgeKind::cell)
+                return 0;
+            const EdgeTiming &t = out_.edges_[e];
+            bool timed = false, missing = false;
+            for (int mm : {early, late})
+                for (int o : {rise, fall})
+                    if (t.has(mm, rise, o) || t.has(mm, fall, o))
+                    {
+                        timed = true;
+                        missing |= !out_.currents(*out_.arc(e, mm), o);
+                    }
+            return !timed ? 0 : missing ? tabled : by_currents;
+        }
+
         // Keeps poor_ and the counts with an edge's timing.
         void mark_poor(EdgeId e)
         {
             const EdgeTiming &t = out_.edges_[e];
             const std::uint8_t now = static_cast<std::uint8_t>((t.beyond > in_.options.extrapolation_warn ? extrapolated : 0) | (t.unsettled ? unsettled : 0) |
-                                                               variation_bits(e));
+                                                               variation_bits(e) | current_bits(e));
             const std::uint8_t old = std::exchange(out_.poor_[e], now);
             if (now == old)
                 return;
@@ -1375,6 +1437,11 @@ namespace sta::delaycalc
                                   std::format("{} cell arc(s) have a library table that makes their variation grow with the path's distance (first {}): "
                                               "STA doesn't use it yet, so their variation may be too small",
                                               stats.distance_edges, first(distance)));
+            if (stats.table_edges)
+                messages_->report("STA-DLY-010", util::Severity::warning,
+                                  std::format("delay_calc_model is ccs, but {} of {} cell arc(s) have no output currents in their library that can be used (first {}): "
+                                              "their delay tables time them",
+                                              stats.table_edges, stats.table_edges + stats.current_edges, first(tabled)));
             if (stats.nets_without_rc)
                 messages_->report("STA-DLY-002", util::Severity::info,
                                   std::format("{} of {} net(s) have no RC (no NetParasitics at the RC corner, no set_load): "
@@ -1469,6 +1536,32 @@ namespace sta::delaycalc
     {
         const auto it = read_.net_loads.find(net);
         return it != read_.net_loads.end() && it->second.set[mm][rf];
+    }
+
+    bool DelayCalc::pins_in_wire(netlist::Index net, int mm, int rf) const
+    {
+        const auto it = read_.net_loads.find(net);
+        return it != read_.net_loads.end() && it->second.set[mm][rf] && it->second.subtract[mm][rf];
+    }
+
+    const Wave *DelayCalc::wave(graph::VertexId driver, int mm, int rf) const
+    {
+        const std::uint32_t i = currents_ ? driver_reduced_[driver] : graph::none;
+        return i != graph::none && reduced_[i].resistive[mm][rf] && waves_[i].of[mm][rf].given ? &waves_[i].of[mm][rf] : nullptr;
+    }
+
+    std::optional<LoadedArcDelay> DelayCalc::cell_case(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, Wave *wave) const
+    {
+        const graph::Edge &edge = graph_->edges()[e];
+        return cell_timing(*this, *arc(e, mm), thresholds(mm, graph_->netlist().pins()[graph_->vertices()[edge.from].pin].instance), edge.to, mm, in_rf, out_rf,
+                           slew, wave);
+    }
+
+    WireTiming DelayCalc::net_case(graph::EdgeId e, int mm, int rf, double slew, const Wave *wave) const
+    {
+        const graph::Edge &edge = graph_->edges()[e];
+        const auto measured = [&](VertexId v) -> const Thresholds & { return thresholds(mm, graph_->netlist().pins()[graph_->vertices()[v].pin].instance); };
+        return net_timing(*this, e, mm, rf, slew, wave, measured(edge.from), measured(edge.to));
     }
 
     const CrosstalkDelta *DelayCalc::crosstalk(graph::EdgeId e) const

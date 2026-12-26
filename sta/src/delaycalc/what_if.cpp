@@ -75,14 +75,19 @@ namespace sta::delaycalc
 
     double WhatIf::pin_capacitance(Index pin, int mm, int rf) const
     {
+        if (graph().netlist().pins()[pin].instance != other_.instance)
+            return base_->pin_capacitance(pin, mm, rf);
+        const liberty::CompiledPin *lib = lib_pin(pin, mm);
+        return !lib ? 0.0 : rf == rise ? lib->rise_capacitance : lib->fall_capacitance;
+    }
+
+    const liberty::CompiledPin *WhatIf::lib_pin(Index pin, int mm) const
+    {
         const netlist::FlatPin &p = graph().netlist().pins()[pin];
         if (p.instance != other_.instance)
-            return base_->pin_capacitance(pin, mm, rf);
+            return base_->lib_pin(pin, mm);
         const int index = other_.cell[mm]->pin(p.name);
-        if (index < 0)
-            return 0;
-        const liberty::CompiledPin &lib = other_.cell[mm]->pins[static_cast<std::size_t>(index)];
-        return rf == rise ? lib.rise_capacitance : lib.fall_capacitance;
+        return index < 0 ? nullptr : &other_.cell[mm]->pins[static_cast<std::size_t>(index)];
     }
 
     // As Calculator::net_load() and Calculator::reduce().
@@ -171,7 +176,7 @@ namespace sta::delaycalc
                     if (const le::StaDrivingCellData *d = root.get_sta_driving_cell(drive->cell[mm][rf]))
                         if (const auto driver = driving_pin(*d, base_->libraries_))
                         {
-                            const DrivingCellTiming t = driving_cell_timing(*d, *driver, driver_load(v, mm, rf), base_->transition_measure(), mm, rf, [](const auto &...) {});
+                            const DrivingCellTiming t = driving_cell_timing(*this, *d, *driver, v, mm, rf, [](const auto &...) {});
                             if (t.delay == t.delay)
                             {
                                 now.delay[mm][rf] = t.delay;
@@ -196,6 +201,8 @@ namespace sta::delaycalc
             for (auto &mm : *cases)
                 mm.fill(no_value);
         const Index pin = graph().vertices()[v].pin;
+        WaveChoice choice;
+        const bool waves = options().currents && graph().vertices()[v].drives;
         graph().for_each_in(v,
                             [&](EdgeId e)
                             {
@@ -205,7 +212,9 @@ namespace sta::delaycalc
                                 const std::uint8_t passing = base_->passes(e);
                                 if (!passing)
                                     return;
-                                const EdgeTiming t = edge_timing(*this, e, passing, static_cast<const decltype([](const auto &...) {}) *>(nullptr));
+                                EdgeWaves of_edge;
+                                const EdgeTiming t =
+                                    edge_timing(*this, e, passing, static_cast<const decltype([](const auto &...) {}) *>(nullptr), waves ? &of_edge : nullptr);
                                 edges_[e] = t;
                                 if (edge.latch_d_q)
                                     return;
@@ -213,6 +222,8 @@ namespace sta::delaycalc
                                     for (int i : {rise, fall})
                                         for (int o : {rise, fall})
                                             merge((base_->happens_[edge.from] >> (2 * mm + i) & 1 ? s : unlikely)[mm][o], t.slew[mm][i][o], mm);
+                                if (waves)
+                                    choice.add(t, of_edge, base_->happens_[edge.from]);
                             });
         const auto drive = drives_.find(pin);
         const netlist::FlatPin &p = graph().netlist().pins()[pin];
@@ -231,6 +242,10 @@ namespace sta::delaycalc
                     to = before;
             }
         slews_[v] = s;
+        if (waves)
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    waves_[v][mm][rf] = choice.of(s[mm][rf], mm, rf);
     }
 
     const liberty::CompiledArc *WhatIf::arc(EdgeId e, int mm) const
@@ -258,14 +273,27 @@ namespace sta::delaycalc
         return it == wires_.end() ? base_->driver_load(driver, mm, rf) : it->second.pi[mm][rf];
     }
 
-    WireModel WhatIf::wire_model(EdgeId e, int mm, int rf) const
+    const WireMoments *WhatIf::wire(EdgeId e, int mm, int rf) const
     {
         const auto it = wires_.find(graph().edges()[e].from);
         if (it == wires_.end())
-            return base_->wire_model(e, mm, rf);
-        if (!it->second.resistive[mm][rf])
-            return {};
-        const WireMoments &at = moments_.at(e)[mm][rf];
-        return options().elmore ? WireModel::elmore(at.m1) : WireModel::of(at);
+            return base_->wire(e, mm, rf);
+        return it->second.resistive[mm][rf] ? &moments_.at(e)[mm][rf] : nullptr;
+    }
+
+    WireModel WhatIf::wire_model(EdgeId e, int mm, int rf) const
+    {
+        const WireMoments *at = wire(e, mm, rf);
+        return !at ? WireModel{} : options().elmore ? WireModel::elmore(at->m1) : WireModel::of(*at);
+    }
+
+    const Wave *WhatIf::wave(VertexId driver, int mm, int rf) const
+    {
+        const auto it = waves_.find(driver);
+        if (it == waves_.end())
+            return base_->wave(driver, mm, rf);
+        const auto wire = wires_.find(driver);
+        const bool resistive = wire == wires_.end() ? base_->driver_load(driver, mm, rf).r > 0 : wire->second.resistive[mm][rf];
+        return resistive && it->second[mm][rf].given ? &it->second[mm][rf] : nullptr;
     }
 }

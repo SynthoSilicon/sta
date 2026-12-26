@@ -75,6 +75,9 @@ namespace sta::search
                 case AuditKind::net_without_rc:
                     nets_without_rc();
                     break;
+                case AuditKind::cell_without_currents:
+                    cells_without_currents();
+                    break;
                 }
                 return std::move(out_);
             }
@@ -451,6 +454,21 @@ namespace sta::search
                         found(Object::net, net, "");
                 }
             }
+
+            void cells_without_currents()
+            {
+                std::map<Index, std::pair<graph::EdgeId, std::size_t>> cells; // the first such arc of each, and how many
+                for (graph::EdgeId e = 0; e < graph_.edges().size(); ++e)
+                    if (!graph_.edges()[e].removed && in_.delays->lacks_currents(e))
+                        ++cells.try_emplace(n_.pins()[pin_of(graph_.edges()[e].from)].instance, e, 0).first->second.second;
+                for (const auto &[cell, arcs] : cells)
+                {
+                    const graph::Edge &first = graph_.edges()[arcs.first];
+                    found(Object::cell, cell,
+                          std::format("its library has no output currents for {} to {}{}", name(first.from), name(first.to),
+                                      arcs.second > 1 ? std::format(" and {} more", count_of(arcs.second - 1, "arc")) : ""));
+                }
+            }
         };
     }
 
@@ -462,6 +480,7 @@ namespace sta::search
         case AuditKind::clocks_unexpanded:
             return in.slacks != nullptr;
         case AuditKind::net_without_rc:
+        case AuditKind::cell_without_currents:
             return in.delays != nullptr;
         default:
             return true;

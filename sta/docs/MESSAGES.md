@@ -158,6 +158,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_explain_delay`; check the cell's transition tables, which should rise with load. |
 | `STA-DLY-008` | error | `sta_explain_delay` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
 | `STA-DLY-009` | warning | Overridden delays, transitions or checks aren't used, as nothing in the linked design is what they name any more: a cell was deleted or resized to one without the arc, or a net connected elsewhere. | Delete them (`delete_sta_delay_override` and so on), or make them for the new pins. |
+| `STA-DLY-010` | warning | `delay_calc_model` is `ccs`, but some cell arcs have no output currents in their library (`output_current_rise`, `output_current_fall`), or ones that can't be used: a slew and load without a waveform, times that go back, a charge of the wrong sign. Their delay tables time them. Says how many arcs and the first. | List the cells with `sta_audit -only cell_without_currents`; load CCS libraries for them. |
 
 ## SI: Crosstalk and glitch
 

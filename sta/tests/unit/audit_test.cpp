@@ -1,6 +1,7 @@
 // The constraint audit and sta_audit (STA-068, plan §5.8.9): a design for each
 // kind it finds, with one that has it and one that doesn't.
 
+#include "current_library.hpp"
 #include "path_listing.hpp"
 
 #include "model/analysis.hpp"
@@ -286,6 +287,21 @@ TEST(Audit, NetWithoutRc)
     EXPECT_LT(f.found(AuditKind::net_without_rc).size(), rest.size());
 }
 
+TEST(Audit, CellWithoutCurrents)
+{
+    // INV_X2 has none, and NAND2_X1 only from A.
+    const CurrentLibrary options{.given = [](const std::string &cell, const std::string &from) { return cell != "INV_X2" && from != "B"; }};
+    Audited f("some", "module some (a, z);\n  input a;\n  output z;\n  wire n, m;\n  INV_X1 u1 (.A(a), .Z(n));\n  INV_X2 u2 (.A(n), .Z(m));\n  NAND2_X1 u3 (.A(m), .B(a), .Z(z));\nendmodule\n",
+              {with_currents(standard_library(), options)});
+    EXPECT_EQ(f.found(AuditKind::cell_without_currents), Found{});
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "delay_calc_model", "ccs"));
+    }
+    EXPECT_EQ(f.found(AuditKind::cell_without_currents),
+              (Found{{"u2", "its library has no output currents for u2/A to u2/Z"}, {"u3", "its library has no output currents for u3/B to u3/Z"}}));
+}
+
 TEST(ReportAudit, Report)
 {
     Audited f("reg2reg");
@@ -311,6 +327,7 @@ Found   What
  0      loop                      combinational loops, which are cut at one place
  0      black_box                 cells without timing
 11      net_without_rc            nets without parasitics
+ 0      cell_without_currents     cells timed by their delay tables though delay_calc_model is ccs
 ==================================
 
 clock_ideal: 1

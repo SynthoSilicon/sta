@@ -1853,8 +1853,25 @@ threshold at the cell delay. For each load node k:
    threshold, `C2` after, both looked up at the arriving slew. Their effect on the
    driver is a second Ceff pass.
 
-Arcs without CCS data fall back to NLDM in the same scenario, counted in
-`sta_unchecked`. Full waveform propagation (non-ramp waveforms carried
+As built:
+
+- Each current waveform is kept as the times by which it has given 14 fixed fractions of its
+  charge, from its reference time. On one capacitance those are the times its voltage passes the
+  fractions, so bilinear interpolation of them is that of a delay table.
+- Behind a wire the voltage is followed from one fraction to the next, instead of at one
+  effective capacitance: the current is that of the library's output which is at the same voltage at
+  the same time (found by its load, between the near capacitance and the total), and the
+  far capacitance follows as one pole. Against a resistor driving a pi load, whose answer is
+  known, one capacitance for each half of the transition was 4 % (delay) and 6 % (transition) off
+  on average, and this 0.2 to 0.5 % and 0.7 to 1.3 %.
+- Receivers: `C1` until the *driver's* output passes its delay threshold, `C2` after, at the
+  arriving slew estimated from the wire's moments. What they have more than their pins' capacitances is
+  added to the pi model's admittance to first order, so the net isn't reduced again.
+- The option is the session's, not a scenario's, as all options are.
+- Waveforms are kept for the drivers of nets with RC only.
+
+Arcs without CCS data fall back to NLDM, counted in STA-DLY-010 and listed by
+`sta_audit -only cell_without_currents`. Full waveform propagation (non-ramp waveforms carried
 between stages) is RES-03.
 
 #### 5.7.6 Clock network delays

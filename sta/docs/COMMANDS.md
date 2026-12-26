@@ -843,6 +843,31 @@ STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, f
 - `-cell_check` with only one of `-clock` and `-data`;
 - increments that bring a derate to 0 or less.
 
+#### Cells as current sources
+
+With `sta_set_option delay_calc_model ccs`, a cell whose library has output currents (CCS:
+`output_current_rise`, `output_current_fall`) is timed as a current source instead of by its delay
+tables:
+
+- **The output is a waveform.** Its voltage is followed through the transition: the load takes charge,
+  the wire holds part of it back, and the library's currents say how fast more comes. Into one
+  capacitance that gives the delay tables' values, to within the library's own accuracy. Behind a long
+  wire, transitions can be much slower than the tables give, because the end of the transition
+  waits for the wire.
+- **Wires get that waveform** instead of a straight ramp.
+- **Receivers' capacitances** (`receiver_capacitance1_*`, `receiver_capacitance2_*`) replace their pins',
+  the first until the output passes its delay threshold and the second after it. They go by the
+  transition that arrives, and for an arc's own tables by what the receiver drives. A receiver's arcs count
+  before its pin; of several, the largest late and the smallest early. A net with
+  `set_load -subtract_pin_load` has its pins' capacitance in the value given, so receivers
+  change nothing there.
+- **Arcs without currents** are timed by their tables. `STA-DLY-010` says how many, and
+  `sta_audit -only cell_without_currents` lists the cells.
+- **Still by tables or as ramps:** transitions into the next cell's tables are single numbers, not
+  waveforms; crosstalk takes drivers as ramps; and limits (`sta_limits`) use the pins' capacitances.
+
+`sta_explain_delay` shows how a delay was worked out.
+
 ### Overriding delays, transitions and checks
 
 Gives a delay, a transition time or a library check's time in one scenario instead of the
@@ -1521,6 +1546,7 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `loop` | Combinational loops, and where each was cut |
 | `black_box` | Cells that no library, or none of the corner's, has |
 | `net_without_rc` | Nets without parasitics in the scenario's corner. Not ideal nets |
+| `cell_without_currents` | With `delay_calc_model ccs`: cells with an arc that is timed by its delay tables, because the library has no output currents for it that can be used |
 
 Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
@@ -1708,7 +1734,8 @@ updating delays first if anything changed.
 
 For a cell's arc it shows, per transition, the net's load as a pi model, the
 effective capacitances and the passes they took, each table lookup with the axis points
-around it, and the driver's resistance. For a net's arc it shows the load's Elmore delay,
+around it, and the driver's resistance. For a cell timed by its library's output currents it shows the
+capacitances they come to and what receivers add, instead of the tables. For a net's arc it shows the load's Elmore delay,
 and the poles its wire response was fitted with; with crosstalk also the driver's
 resistance, each neighbour's coupling, the height of its noise and when it does most, and what they add to
 the delay and the transition. Values have three more digits than
@@ -1746,7 +1773,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | Option | Default | Values | Meaning |
 |---|---|---|---|
 | `link_allow_black_boxes` | `false` | switch | Link placeholder instances (no design) as black boxes instead of failing (`sta_bind -allow_black_boxes`) |
-| `delay_calc_model` | `nldm` | `nldm`, `ccs` | Cell delay model |
+| `delay_calc_model` | `nldm` | `nldm`, `ccs` | Cell delay model: the library's delay tables, or its output currents where it has them (CCS; "Cells as current sources") |
 | `wire_delay_model` | `two_pole` | `two_pole`, `elmore` | Wire delay model: two poles (and a zero) fitted to each load's moments, or one pole at its Elmore delay |
 | `table_extrapolation_warn` | `0.25` | ≥ 0 | Warn when a table lookup goes beyond its axis by more than this fraction of the axis range |
 | `coupling_cap_factor` | `1.0` | ≥ 0 | Multiplies coupling capacitance grounded for delay calculation when crosstalk analysis is off, also where the neighbour isn't known, as before routing |

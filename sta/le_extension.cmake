@@ -18,11 +18,13 @@ le_add_extension(sta
         src/netlist/flat_netlist.cpp
         src/delaycalc/overrides.cpp
         src/delaycalc/ceff.cpp
+        src/delaycalc/current_source.cpp
         src/delaycalc/delay_calc.cpp
         src/delaycalc/explain.cpp
         src/delaycalc/nldm.cpp
         src/delaycalc/variation.cpp
         src/delaycalc/what_if.cpp
+        src/delaycalc/wave.cpp
         src/delaycalc/wire.cpp
         src/parasitics/cache.cpp
         src/parasitics/elimination.cpp
@@ -126,6 +128,7 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
         tests/unit/rc_delay_test.cpp
+        tests/unit/current_source_test.cpp
         tests/unit/overrides_test.cpp
         tests/unit/si_aggressors_test.cpp
         tests/unit/si_crosstalk_test.cpp

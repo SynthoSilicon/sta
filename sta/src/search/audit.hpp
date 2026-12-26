@@ -32,6 +32,7 @@ namespace sta::search
         loop,
         black_box,
         net_without_rc,
+        cell_without_currents,
     };
     struct AuditInfo
     {
@@ -39,7 +40,7 @@ namespace sta::search
         const char *finds;
     };
     /// @brief By AuditKind.
-    inline constexpr std::array<AuditInfo, 13> audit_kinds{{
+    inline constexpr std::array<AuditInfo, 14> audit_kinds{{
         {"clock_missing", "clock pins of registers and latches that no clock gets to"},
         {"several_clocks", "such pins with clocks that set_clock_groups doesn't keep apart"},
         {"clock_ideal", "clocks whose network has no computed delay"},
@@ -53,6 +54,7 @@ namespace sta::search
         {"loop", "combinational loops, which are cut at one place"},
         {"black_box", "cells without timing"},
         {"net_without_rc", "nets without parasitics"},
+        {"cell_without_currents", "cells timed by their delay tables though delay_calc_model is ccs"},
     }};
 
     /// @brief One thing found.
