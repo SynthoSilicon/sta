@@ -620,6 +620,46 @@ TEST(CurrentSourceDesign, UsedOnceRead)
     EXPECT_EQ(g.reported("STA-DLY-010") + g.reported("STA-DLY-011"), 0u);
 }
 
+// A cell comes from the first library that has it: currents in a later one are not used, and that is said.
+TEST(CurrentSourceDesign, InALaterLibrary)
+{
+    std::string currents = sta::test::with_currents(sta::test::standard_library(), {});
+    const std::string name = "library (sta_tt_0p9v)";
+    ASSERT_NE(currents.find(name), std::string::npos);
+    currents.replace(currents.find(name), name.size(), "library (sta_tt_0p9v_ccs)");
+    RcTiming f("chain", {}, {sta::test::standard_library(), currents});
+    const auto order = [&](std::vector<std::string> names)
+    {
+        le::ext::WriteView view = f.session.write("order");
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = std::move(names)}));
+    };
+    const auto said = [&]
+    {
+        std::string out;
+        for (const std::string &line : f.engine->messages().take_output())
+            if (line.contains("STA-DLY-012"))
+                out = line;
+        return out;
+    };
+    order({"sta_tt_0p9v", "sta_tt_0p9v_ccs"});
+    auto delays = f.calc();
+    ASSERT_TRUE(delays);
+    EXPECT_EQ(delays->stats().current_edges, 0u);
+    const std::string text = said();
+    EXPECT_TRUE(text.contains("4 cell(s) are timed from their delay tables") && text.contains("is in sta_tt_0p9v and, with currents, in sta_tt_0p9v_ccs")) << text;
+    order({"sta_tt_0p9v_ccs", "sta_tt_0p9v"});
+    delays = f.calc();
+    ASSERT_TRUE(delays);
+    EXPECT_EQ(delays->stats().current_edges, 4u);
+    EXPECT_EQ(said(), "");
+    // A library that isn't the corner's doesn't matter.
+    order({"sta_tt_0p9v"});
+    delays = f.calc();
+    ASSERT_TRUE(delays);
+    EXPECT_EQ(delays->stats().current_edges, 0u);
+    EXPECT_EQ(said(), "");
+}
+
 // The currents are read from the libraries once: another library's count from then on.
 TEST(CurrentSourceDesign, FollowsTheLibrarysCurrents)
 {

@@ -865,6 +865,9 @@ with the tables: `sta_set_option delay_calc_model nldm` goes back to those for e
   before its pin; of several, the largest late and the smallest early. A net with
   `set_load -subtract_pin_load` has its pins' capacitance in the value given, so receivers
   change nothing there.
+- **Several libraries with the same cell:** the first of the corner's counts, as for everything else. Read the library with
+  currents alone (it has the delay tables too), or list it first in the corner's `-library_names`; `STA-DLY-012` warns when
+  currents are left unused this way.
 - **Arcs without currents**, such as those of a memory whose library has only tables, are timed by their tables.
   `sta_audit -only cell_without_currents` lists the cells. When every cell should have currents,
   `sta_set_option delay_calc_model ccs` makes those that don't a warning (`STA-DLY-010`).

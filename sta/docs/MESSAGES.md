@@ -160,6 +160,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-009` | warning | Overridden delays, transitions or checks aren't used, as nothing in the linked design is what they name any more: a cell was deleted or resized to one without the arc, or a net connected elsewhere. | Delete them (`delete_sta_delay_override` and so on), or make them for the new pins. |
 | `STA-DLY-010` | warning | `delay_calc_model` is `ccs`, but some cell arcs have no output currents in their library (`output_current_rise`, `output_current_fall`), or ones that can't be used: a slew and load without a waveform, times that go back, a charge of the wrong sign. Their delay tables time them. Says how many arcs and the first. | List the cells with `sta_audit -only cell_without_currents`; load CCS libraries for them. |
 | `STA-DLY-011` | info | Some libraries have output currents (CCS), and the cells that have them are timed from these. Says how many arcs are, and how many have none and are timed by their delay tables. | None needed. `sta_set_option delay_calc_model nldm` times every cell by its delay tables. |
+| `STA-DLY-012` | warning | A cell is in several of the corner's libraries, and the first of them has no output currents (CCS) for it but a later one has: the first counts, so its delay tables time the cell. Says how many cells of the design, and the first with both libraries. | Put the library with currents first: `update_sta_corner sta_corner:c -library_names {lib_ccs lib_nldm}`. Or read only that one: it has the delay tables too. |
 
 ## SI: Crosstalk and glitch
 

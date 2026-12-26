@@ -10,6 +10,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <optional>
 #include <set>
 #include <span>
 #include <unordered_map>
@@ -1403,6 +1404,38 @@ namespace sta::delaycalc
                 stats.nets_without_rc += without_rc(load);
         }
 
+        // Cells timed by their tables that a later library of the corner has currents for.
+        void report_unused_currents() const
+        {
+            const graph::CornerBinding &binding = *in_.binding[late];
+            const auto has_currents = [&](const liberty::CompiledCell *cell)
+            {
+                return cell && std::ranges::any_of(cell->arcs, [&](const liberty::CompiledArc &arc) { return in_.currents->find(arc, rise) || in_.currents->find(arc, fall); });
+            };
+            std::unordered_map<const liberty::CompiledCell *, const liberty::CompiledLibrary *> better; // null: none
+            std::size_t instances = 0;
+            std::optional<netlist::Index> first;
+            for (netlist::Index i = 0; i < binding.cells.size(); ++i)
+            {
+                const liberty::CompiledCell *cell = binding.cells[i];
+                if (!cell)
+                    continue;
+                const auto [at, added] = better.try_emplace(cell, nullptr);
+                if (added && !has_currents(cell))
+                    if (const auto it = std::ranges::find_if(in_.libraries, [&](const auto *library) { return has_currents(library->cell(cell->name)); }); it != in_.libraries.end())
+                        at->second = *it;
+                if (at->second && instances++ == 0)
+                    first = i;
+            }
+            if (first)
+                messages_->report("STA-DLY-012", util::Severity::warning,
+                                  std::format("{} cell(s) are timed from their delay tables though another library has output currents (CCS) for them (first {}: {} is in {} "
+                                              "and, with currents, in {}): a corner takes a cell from the first library that has it; give the order with "
+                                              "update_sta_corner -library_names",
+                                              instances, n_.instances()[*first].name, binding.cells[*first]->name, binding.libraries[*first]->name(),
+                                              better.at(binding.cells[*first])->name()));
+        }
+
         void report() const
         {
             const Stats &stats = out_.stats_;
@@ -1448,6 +1481,8 @@ namespace sta::delaycalc
                                   std::format("delay_calc_model is ccs, but {} of {} cell arc(s) have no output currents in their library that can be used (first {}): "
                                               "their delay tables time them",
                                               stats.table_edges, stats.table_edges + stats.current_edges, first(tabled)));
+            if (stats.table_edges)
+                report_unused_currents();
             if (stats.nets_without_rc)
                 messages_->report("STA-DLY-002", util::Severity::info,
                                   std::format("{} of {} net(s) have no RC (no NetParasitics at the RC corner, no set_load): "
