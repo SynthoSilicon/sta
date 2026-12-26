@@ -892,25 +892,26 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
         GTEST_SKIP() << "STA_SPICE=1, STA_PDK_DIR and ngspice are needed";
     struct Pdk
     {
-        std::string cells, library, netlist;
+        std::string library, netlist;
         std::vector<ModelFile> models;
         double slew; // in the library's terms
         std::vector<double> loads;
         int every;
+        double median; // the most, of the delays at the larger load
     };
-    const std::string sky = std::string(directory) + "/sky130/sky130A/", gf = std::string(directory) + "/gf180mcu/gf180mcuD/";
+    const std::string sky = std::string(directory) + "/sky130/sky130A/", extracted = std::string(directory) + "/sky130-extracted/", gf = std::string(directory) + "/gf180mcu/gf180mcuD/";
     for (const Pdk &pdk : {
-             Pdk{sky + "libs.ref/sky130_fd_sc_hd/", "sky130_fd_sc_hd__tt_025C_1v80.lib", "sky130_fd_sc_hd.spice", {{sky + "libs.tech/ngspice/sky130.lib.spice", "tt"}}, 0.0531 * ns, {7.5 * ff, 50 * ff}, 14},
-             Pdk{gf + "libs.ref/gf180mcu_fd_sc_mcu7t5v0/",
-                 "gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib",
-                 "gf180mcu_fd_sc_mcu7t5v0.spice",
+             Pdk{sky + "libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib", extracted + "cells.spice", {{extracted + "models.spice", "tt"}}, 0.0531 * ns, {7.5 * ff, 50 * ff}, 14, 0.06},
+             // Its netlists have no parasitics.
+             Pdk{gf + "libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib",
+                 gf + "libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice/gf180mcu_fd_sc_mcu7t5v0.spice",
                  {{gf + "libs.tech/ngspice/design.ngspice", std::nullopt}, {gf + "libs.tech/ngspice/sm141064.ngspice", "typical"}},
                  0.328 * ns,
                  {20 * ff, 150 * ff},
-                 6},
+                 6, 0.12},
          })
     {
-        if (!std::filesystem::exists(pdk.cells + "lib/" + pdk.library))
+        if (!std::filesystem::exists(pdk.library) || !std::filesystem::exists(pdk.netlist))
             continue;
         SCOPED_TRACE(pdk.library);
         le::Session session;
@@ -919,7 +920,7 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
         std::shared_ptr<const liberty::CompiledLibraries> compiled;
         {
             le::ext::WriteView view = session.write("read");
-            const std::vector files{pdk.cells + "lib/" + pdk.library};
+            const std::vector files{pdk.library};
             ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
             corner = view.create_sta_corner({.name = "tt"}).value();
             compiled = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
@@ -929,7 +930,7 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
         setup.data.simulator = le::StaSpiceSimulator::NGSPICE;
         setup.data.step = 1 * ps;
         setup.models = pdk.models;
-        setup.cell_netlists = {pdk.cells + "spice/" + pdk.netlist};
+        setup.cell_netlists = {pdk.netlist};
         const auto netlists = CellNetlists::read(setup.cell_netlists);
         ASSERT_TRUE(netlists) << netlists.error().text;
         const Thresholds thresholds = Thresholds::of(&library);
@@ -978,11 +979,11 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
                     total += std::abs(error);
                 }
                 const double n = static_cast<double>(errors.size());
-                std::cout << std::format("{} {:.3g} fF {}: {} arcs, mean {:.2f} %, mean size {:.2f} %, median size {:.2f} %, 95th {:.2f} %, most {:.2f} %\n", pdk.library, load / ff, which ? "slews" : "delays", errors.size(),
+                std::cout << std::format("{} {:.3g} fF {}: {} arcs, mean {:.2f} %, mean size {:.2f} %, median size {:.2f} %, 95th {:.2f} %, most {:.2f} %\n", std::filesystem::path(pdk.library).stem().string(), load / ff, which ? "slews" : "delays", errors.size(),
                                          100 * sum / n, 100 * total / n, 100 * std::abs(errors[errors.size() / 2].first), 100 * std::abs(errors[errors.size() * 95 / 100].first),
                                          100 * std::abs(errors.back().first));
                 if (load == pdk.loads.back())
-                    EXPECT_LT(std::abs(errors[errors.size() / 2].first), which ? 0.05 : 0.12);
+                    EXPECT_LT(std::abs(errors[errors.size() / 2].first), which ? 0.05 : pdk.median);
                 for (std::size_t i = errors.size() - 8; i < errors.size(); ++i)
                     std::cout << std::format("  {:.1f} % {}\n", 100 * errors[i].first, errors[i].second);
             }

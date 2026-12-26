@@ -1,5 +1,6 @@
-# STA's CI (plan §8). build-test runs on every push and pull request; the
-# other jobs are placeholders, switched on by the issues named beside them.
+# STA's CI (plan §8). build-test runs on every push and pull request, coverage
+# and spice nightly or on demand; the other jobs are placeholders, switched on by
+# the issues named beside them.
 name: CI
 
 on:
@@ -12,6 +13,10 @@ on:
     inputs:
       coverage:
         description: Report test coverage instead of the usual build and test
+        type: boolean
+        default: false
+      spice:
+        description: Compare STA with ngspice instead of the usual build and test
         type: boolean
         default: false
 
@@ -33,7 +38,7 @@ env:
 
 jobs:
   build-test:
-    if: github.event_name != 'schedule' && !inputs.coverage
+    if: github.event_name != 'schedule' && !inputs.coverage && !inputs.spice
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -152,13 +157,81 @@ jobs:
     steps:
       - run: echo "enabled by STA-141"
 
-  # ngspice correlation against cached Sky130 models, STA_SPICE=1 (plan §8,
-  # §5.16.8). Switched on by STA-085.
+  # STA against ngspice on SKY130 (plan §5.16.8), nightly or on demand: the errors of a
+  # small design's paths and a sample of the library's arcs have to stay within limits.
+  # The summary page has them, and an artifact every value.
   spice:
-    if: false
+    if: github.event_name == 'schedule' || inputs.spice
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      STA_SPICE: 1
+      STA_PDK_DIR: ${{ github.workspace }}/.pdk
+      STA_CORRELATION_CSV: ${{ github.workspace }}/correlation/results.csv
     steps:
-      - run: echo "enabled by STA-085"
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake bison swig tcl-dev libreadline-dev \
+            libboost-dev libtbb-dev zlib1g-dev libgl-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            python3-venv ccache ngspice tk-dev m4 zstd
+
+      - name: Install le
+        run: pipx install "$LE_WHEEL"
+
+      - name: Cache the PDK
+        uses: actions/cache@v4
+        with:
+          path: .pdk
+          key: pdk-${{ runner.os }}-${{ hashFiles('sta/tools/fetch_pdk.sh') }}
+
+      - name: Fetch SKY130 and extract its cells
+        run: sta/tools/fetch_pdk.sh sky130 sky130-extracted
+
+      # Only read here: the usual job writes it.
+      - name: Restore Layout Engine downloads, build tree and ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.layout_engine/cache
+            .le
+            .ccache
+          key: le-${{ runner.os }}-${{ hashFiles('le_project.lock') }}-${{ github.sha }}
+          restore-keys: |
+            le-${{ runner.os }}-${{ hashFiles('le_project.lock') }}-
+
+      - name: Install the project
+        run: le install
+
+      - name: Build the tests
+        run: cmake --build .le/build --target sta_tests -j 2
+
+      - name: Compare with ngspice
+        run: |
+          set -o pipefail
+          mkdir -p correlation
+          ctest --test-dir .le/build -R 'InNgspice|sky130_correlation' --no-tests=error -V 2>&1 | tee correlation/log.txt
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## STA against ngspice on SKY130"
+            echo '```'
+            sed -nE 's/^[0-9]+: (.*\(limit [0-9]+\).*|sky130_fd_sc_hd.*mean .*|[A-Z]+_RISING.*library .*)$/\1/p' correlation/log.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: correlation
+          path: correlation
+          retention-days: 30
 
   # Builds the example consumer extension against the C++ API (plan §8).
   # Switched on by STA-100, after LE-2 and LE-3.
