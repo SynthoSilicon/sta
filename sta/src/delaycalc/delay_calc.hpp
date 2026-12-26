@@ -6,7 +6,9 @@
 // with resistance is reduced once per driver, with the pins' capacitances at
 // their nodes: to a pi model, which sets the effective capacitance its cell
 // arcs are looked up at, and to moments at each load, which give the wire's
-// delay and slew. A lumped network, a set_load on the net and a net without
+// delay and slew. With delay_calc_model ccs, cells with output currents are
+// current sources (current_source.hpp): they drive those wires with their waveforms, not
+// ramps, and see their receivers' capacitances change as these switch. A lumped network, a set_load on the net and a net without
 // either (timed with its pins only, §5.6.4) are one capacitance.
 //
 // Computed level by level in parallel (each vertex's incoming edges and
@@ -17,6 +19,7 @@
 
 #include "delaycalc/overrides.hpp"
 #include "delaycalc/ceff.hpp"
+#include "delaycalc/current_source.hpp"
 #include "delaycalc/nldm.hpp"
 #include "delaycalc/variation.hpp"
 #include "delaycalc/wire.hpp"
@@ -85,6 +88,8 @@ namespace sta::delaycalc
         double sigma[2][2] = {};
         /// @brief The port's slew, canonical.
         double slew[2][2] = {};
+        /// @brief The set_driving_cell it is of (driving_cell).
+        le::StaDrivingCellId cell[2][2] = {};
     };
 
     /// @brief A port's drive for arrivals from one clock edge only
@@ -109,6 +114,9 @@ namespace sta::delaycalc
         double transition_upper = 0.9;
         /// @brief Wires as one pole at the Elmore delay (wire_delay_model elmore).
         bool elmore = false;
+        /// @brief Cells as current sources where their library has output currents
+        /// (delay_calc_model ccs).
+        bool currents = false;
         /// @brief Whether delays have a standard deviation (statistical_timing),
         /// and the corner's variations for cells without LVF tables.
         bool statistical = false;
@@ -162,6 +170,8 @@ namespace sta::delaycalc
         std::shared_ptr<const std::vector<CrosstalkDelta>> crosstalk;
         /// @brief The scenario's overrides, of this graph; null: none.
         std::shared_ptr<const Overrides> overrides;
+        /// @brief The current tables of `library_owner`; only read with Options::currents.
+        std::shared_ptr<const CurrentTables> currents;
         Options options;
     };
 
@@ -181,6 +191,10 @@ namespace sta::delaycalc
         std::size_t varied_edges = 0;
         std::size_t unvaried_edges = 0;
         std::size_t distance_edges = 0;
+        /// @brief With Options::currents: cell edges timed from output currents alone, and those with
+        /// a delay from a table, for want of them.
+        std::size_t current_edges = 0;
+        std::size_t table_edges = 0;
     };
 
     /// @brief What an update changed, for what is worked out from the delays.
@@ -212,7 +226,8 @@ namespace sta::delaycalc
         /// be used (STA-DLY-005); and the info message STA-DLY-002 for nets
         /// without RC; and STA-DLY-007 for effective capacitances that
         /// didn't settle; with statistical timing STA-VAR-002 to STA-VAR-004,
-        /// for what has no variation. Fails when a net's RC can't be timed: it
+        /// for what has no variation; with Options::currents STA-DLY-010, for cells
+        /// without currents. Fails when a net's RC can't be timed: it
         /// doesn't connect a driver to every pin (STA-DLY-006), or its moments
         /// can't be worked out (STA-PAR-001, STA-PAR-002); and with statistical
         /// timing when nothing says how any cell varies (STA-VAR-001).
@@ -269,6 +284,19 @@ namespace sta::delaycalc
         const WireMoments *wire(graph::EdgeId e, int mm, int rf) const;
         /// @brief How a net edge's load follows its driver (wire_delay_model).
         WireModel wire_model(graph::EdgeId e, int mm, int rf) const;
+        /// @brief A driver's output waveform, for a slew() that comes from one of its cell's
+        /// currents, on a net with RC. Null otherwise: it is a ramp.
+        const Wave *wave(graph::VertexId driver, int mm, int rf) const;
+        /// @brief An arc's output currents, or null: it is timed by its tables.
+        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const { return currents_ ? currents_->find(arc, out_rf) : nullptr; }
+        /// @brief Whether an edge has a delay that comes from a table though currents were asked for.
+        bool lacks_currents(graph::EdgeId e) const { return (poor_[e] & 1 << 5) != 0; }
+        /// @brief One case of a cell edge, which has an arc, as it is worked out, at any input slew:
+        /// overrides aren't in it. Empty when it has no such transition. `wave`: gets its waveform, if any.
+        std::optional<LoadedArcDelay> cell_case(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, Wave *wave = nullptr) const;
+        /// @brief A net edge's delay and slew without crosstalk and overrides, on a net that isn't
+        /// ideal, for a driver that gives `slew`, with a waveform unless `wave` is null.
+        WireTiming net_case(graph::EdgeId e, int mm, int rf, double slew, const Wave *wave) const;
         /// @brief The thresholds of a leaf's library in the early or late
         /// binding; a top port's (`netlist::none`) are 50% for delays and the
         /// transition_*_pct options for slews.
@@ -289,6 +317,10 @@ namespace sta::delaycalc
         /// @brief Load pins on a net plus set_port_fanout_number on its output ports (DRV).
         std::uint32_t fanout(netlist::Index net) const { return nets_[net].fanout; }
         bool ideal(netlist::Index net) const { return nets_[net].ideal; }
+        /// @brief The slew at an ideal net's pins (set_ideal_transition).
+        double ideal_slew(netlist::Index net, int mm, int rf) const { return nets_[net].ideal_slew[mm][rf]; }
+        /// @brief The transitions an edge passes in the mode: bit `2 * in + out`.
+        std::uint8_t passes(graph::EdgeId e) const { return passes_ ? (*passes_)[e] : std::uint8_t(0b1111); }
         /// @brief A leaf pin's library pin in the early or late binding, or null.
         const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
         /// @brief A pin's or port's own capacitance (set_load -pin_load for a port).
@@ -297,6 +329,8 @@ namespace sta::delaycalc
         double port_wire_capacitance(netlist::Index port, int mm, int rf) const;
         /// @brief Whether a set_load on the net replaces its wire.
         bool wire_given(netlist::Index net, int mm, int rf) const;
+        /// @brief Whether that set_load has the pins' capacitances in it.
+        bool pins_in_wire(netlist::Index net, int mm, int rf) const;
         const graph::CornerBinding &binding(int mm) const { return *binding_[mm]; }
         std::optional<le::RcCornerId> rc_corner(int mm) const { return rc_corner_[mm]; }
         /// @brief A top input port's drive (by flat pin), or null.
@@ -392,6 +426,14 @@ namespace sta::delaycalc
         std::vector<std::uint32_t> edge_moments_;
         std::vector<Reduced> reduced_;
         std::vector<LoadMoments> load_moments_;
+        // Each of reduced_'s drivers' waveforms; empty without currents_.
+        struct Waves
+        {
+            Wave of[2][2];
+            bool operator==(const Waves &) const = default;
+        };
+        std::vector<Waves> waves_;
+        std::shared_ptr<const CurrentTables> currents_; // null unless they are asked for
         std::vector<Slews> slews_;
         std::vector<EdgeTiming> edges_;
         // By edge; empty without statistical timing.
@@ -419,6 +461,7 @@ namespace sta::delaycalc
         // Edges for the warnings, and for Stats: Calculator's bits.
         std::vector<std::uint8_t> poor_;
         friend class Calculator;
+        friend class WhatIf;
     };
 
     /// @brief The output pin a set_driving_cell drives its ports from, in the first

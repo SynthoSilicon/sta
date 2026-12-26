@@ -404,6 +404,7 @@ namespace sta::search
                                                    {
                                                        found = true;
                                                        step.edge = e;
+                                                       step.ideal = !computed;
                                                        v = it->first;
                                                        rf = i;
                                                        value = sum(a, mm, from, i);
@@ -454,7 +455,7 @@ namespace sta::search
             for (std::size_t i = 1; i < way.size(); ++i)
                 out.steps.push_back({points[static_cast<std::size_t>(way[i].point)].vertex, way[i].rf, way[i].edge,
                                      way[i].point == at ? entering.at : out_.raw(m, way[i].point, mm, from, way[i].rf), m, way[i].point, from, 0,
-                                     out_.variance(m, way[i].point, mm, from, way[i].rf)});
+                                     out_.variance(m, way[i].point, mm, from, way[i].rf), !points[static_cast<std::size_t>(way[i - 1].point)].propagated});
             // The way ends at `at`; a master's own steps can have some there too.
             out.steps.back().network_latency += network;
             // The master's -source pin can be the generated clock's own source.

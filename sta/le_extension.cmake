@@ -5,6 +5,7 @@ le_add_extension(sta
     CORE_SOURCES
         src/sta.cpp
         src/engine/engine.cpp
+        src/api/timing.cpp
         src/incremental/change_tracker.cpp
         src/incremental/invalidation.cpp
         src/model/analysis.cpp
@@ -17,9 +18,13 @@ le_add_extension(sta
         src/netlist/flat_netlist.cpp
         src/delaycalc/overrides.cpp
         src/delaycalc/ceff.cpp
+        src/delaycalc/current_source.cpp
         src/delaycalc/delay_calc.cpp
+        src/delaycalc/explain.cpp
         src/delaycalc/nldm.cpp
         src/delaycalc/variation.cpp
+        src/delaycalc/what_if.cpp
+        src/delaycalc/wave.cpp
         src/delaycalc/wire.cpp
         src/parasitics/cache.cpp
         src/parasitics/elimination.cpp
@@ -36,6 +41,7 @@ le_add_extension(sta
         src/si/victim.cpp
         src/si/windows.cpp
         src/report/crosstalk.cpp
+        src/report/failures.cpp
         src/report/glitches.cpp
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
@@ -43,27 +49,40 @@ le_add_extension(sta
         src/search/clock_arrivals.cpp
         src/search/clock_groups.cpp
         src/search/clock_network.cpp
+        src/search/clock_skew.cpp
         src/search/crpr.cpp
         src/search/derates.cpp
         src/search/exceptions.cpp
         src/search/latches.cpp
         src/search/limits.cpp
+        src/search/constants.cpp
         src/search/mode_arcs.cpp
         src/search/point_set.cpp
         src/search/pulses.cpp
         src/search/relations.cpp
         src/search/slacks.cpp
+        src/search/what_if.cpp
         src/search/paths.cpp
         src/report/audit.cpp
+        src/report/clocks.cpp
         src/report/common.cpp
+        src/report/constraints.cpp
         src/report/limits.cpp
+        src/report/net.cpp
         src/report/path_names.cpp
         src/report/path_selection.cpp
         src/report/paths.cpp
         src/report/pulses.cpp
+        src/report/request.cpp
         src/report/spice_correlation.cpp
+        src/report/summary.cpp
         src/report/table.cpp
         src/results/live_path.cpp
+        src/results/report_tables.cpp
+        src/results/stored_calculation.cpp
+        src/results/violations.cpp
+        src/results/messages.cpp
+        src/results/properties.cpp
         src/results/snapshot.cpp
         src/results/spice_correlation.cpp
         src/results/stored_glitch.cpp
@@ -109,6 +128,7 @@ le_add_extension(sta
         tests/unit/netlist_test.cpp
         tests/unit/delay_calc_test.cpp
         tests/unit/rc_delay_test.cpp
+        tests/unit/current_source_test.cpp
         tests/unit/overrides_test.cpp
         tests/unit/si_aggressors_test.cpp
         tests/unit/si_crosstalk_test.cpp
@@ -131,9 +151,13 @@ le_add_extension(sta
         tests/unit/derates_test.cpp
         tests/unit/crpr_test.cpp
         tests/unit/latches_test.cpp
+        tests/unit/failures_test.cpp
+        tests/unit/clock_reports_test.cpp
+        tests/unit/constraint_reports_test.cpp
         tests/unit/limits_test.cpp
         tests/unit/incremental_test.cpp
         tests/unit/paths_test.cpp
+        tests/unit/properties_test.cpp
         tests/unit/pulses_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp
@@ -161,6 +185,10 @@ le_add_extension(sta
         tests/unit/spice_setup_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
+        tests/unit/message_objects_test.cpp
+        tests/unit/stored_calculation_test.cpp
+        tests/unit/violations_test.cpp
+        tests/unit/timing_api_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/tcl_list_test.cpp
         tests/unit/units_test.cpp

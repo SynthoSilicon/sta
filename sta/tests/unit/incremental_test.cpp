@@ -2,11 +2,14 @@
 // and redo, every number an engine that has been kept gives is, bit for bit,
 // what a new engine gives; and a local edit works out its cone only.
 
+#include "current_library.hpp"
 #include "path_listing.hpp"
 
 #include "model/analysis.hpp"
 #include "report/paths.hpp"
+#include "results/snapshot.hpp"
 #include "si/crosstalk.hpp"
+#include "sta/timing.hpp"
 #include "util/same_bits.hpp"
 
 #include <le/parasitics.hpp>
@@ -171,7 +174,7 @@ namespace
             // What the kept engine says each time it brings the timing up to date is
             // what a full run says.
             const char *const said[] = {"STA-DLY-002", "STA-DLY-001", "STA-DLY-007", "STA-SRC-016", "STA-SRC-022", "STA-SRC-024", "STA-SRC-028", "STA-SRC-029", "STA-DLY-009",
-                                        "STA-VAR-002", "STA-VAR-003", "STA-VAR-006"};
+                                        "STA-VAR-002", "STA-VAR-003", "STA-VAR-006", "STA-DLY-010"};
             std::vector<std::uint64_t> before;
             for (const char *id : said)
                 before.push_back(reported(id));
@@ -219,6 +222,8 @@ namespace
                         if (!graph.vertices()[v].drives)
                             continue;
                         ASSERT_TRUE(a.driver_load(v, mm, rf) == b.driver_load(v, mm, rf)) << v;
+                        const auto *i = a.wave(v, mm, rf), *j = b.wave(v, mm, rf);
+                        ASSERT_TRUE((i == nullptr) == (j == nullptr) && (!i || *i == *j)) << v;
                     }
                     for (EdgeId e = 0; e < graph.edges().size(); ++e)
                     {
@@ -243,6 +248,8 @@ namespace
             ASSERT_EQ(a.stats().unsettled_edges, b.stats().unsettled_edges);
             ASSERT_EQ(a.stats().varied_edges, b.stats().varied_edges);
             ASSERT_EQ(a.stats().unvaried_edges, b.stats().unvaried_edges);
+            ASSERT_EQ(a.stats().current_edges, b.stats().current_edges);
+            ASSERT_EQ(a.stats().table_edges, b.stats().table_edges);
         }
 
         static void same(const ClockNetwork &a, const ClockNetwork &b)
@@ -333,7 +340,18 @@ namespace
 
     // Another two sizes of the synthetic library's cells: a stronger one, and one
     // whose library measures slews between other thresholds.
-    std::vector<std::string> sizes() { return {sized_library("strong", "X4", 0.6), sized_library("other", "X3", 1.3, 30)}; }
+    // With `currents` the first one and the usual ones have output currents and receivers' capacitances,
+    // NAND2's by what it drives, and there is a third size that differs from the usual one in those only.
+    std::vector<std::string> sizes(bool currents = false)
+    {
+        const std::string strong = sized_library("strong", "X4", 0.6), other = sized_library("other", "X3", 1.3, 30);
+        if (!currents)
+            return {strong, other};
+        const CurrentLibrary has{.curved = true, .receivers = true, .arcs_of = "NAND2"};
+        CurrentLibrary changed = has;
+        changed.before = 1.3;
+        return {with_currents(standard_library(), has), with_currents(strong, has), other, with_currents(sized_library("same", "X7", 1), changed)};
+    }
 
     // Random logic between flops (and latches), with a buffered clock tree, a
     // divided clock and ports; and maybe a block used twice in it.
@@ -798,9 +816,15 @@ INSTANTIATE_TEST_SUITE_P(Designs, IncrementalEdits, testing::Combine(testing::Va
                          [](const auto &info)
                          { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : "") + (std::get<2>(info.param) ? "Statistical" : ""); });
 
+INSTANTIATE_TEST_SUITE_P(Currents, IncrementalEdits, testing::Combine(testing::Values("RegistersCurrents", "LatchesCurrents", "BlocksCurrents"), testing::Bool(), testing::Values(false)),
+                         [](const auto &info)
+                         { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
+
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
-    const auto &[kind, crosstalk, statistical] = GetParam();
+    const auto &[design, crosstalk, statistical] = GetParam();
+    const bool currents = design.ends_with("Currents");
+    const std::string kind = design.substr(0, design.size() - (currents ? 8 : 0));
     std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
@@ -810,7 +834,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         std::mt19937 random(seed);
         constexpr int gates = 60, flops = 12;
         const std::string name = std::format("edits{}", seed);
-        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), sizes());
+        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), sizes(currents));
         const le::StaScenarioId first = f.scenario;
         le::StaScenarioId second;
         {
@@ -836,6 +860,8 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         }
         constrain(f);
         f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
+        if (currents)
+            f.option("delay_calc_model", "ccs");
         if ((f.crosstalk = crosstalk))
         {
             f.option("crosstalk", "1");
@@ -876,7 +902,10 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 --undone;
             else
             {
-                edit(f, random, gates, flops);
+                if (currents && random() % 30 == 0)
+                    f.option("delay_calc_model", random() % 3 ? "ccs" : "nldm");
+                else
+                    edit(f, random, gates, flops);
                 undone = 0;
             }
             const auto before = f.connections();
@@ -974,9 +1003,16 @@ namespace
 // its redo gives what a new engine gives, and not what was there before. The same
 // inside a step that is still open, as in a typed line that edits and then
 // reports: the engine isn't told of the change before the step ends.
-TEST(Incremental, FollowsEachDependency)
+class FollowsEach : public testing::TestWithParam<bool>
 {
-    Edited f("deps", rows("deps", 4), sizes());
+};
+INSTANTIATE_TEST_SUITE_P(Incremental, FollowsEach, testing::Bool(), [](const auto &info) { return info.param ? "Currents" : "Tables"; });
+
+TEST_P(FollowsEach, Dependency)
+{
+    Edited f("deps", rows("deps", 4), sizes(GetParam()));
+    if (GetParam())
+        f.option("delay_calc_model", "ccs");
     constrain_rows(f);
     f.option("inc_full_threshold", "1");
     // Every endpoint's slack without pessimism, not only the worst one's.
@@ -1133,6 +1169,17 @@ TEST(Incremental, FollowsEachDependency)
                 le::ext::WriteView view = f.session.write("register");
                 f.add(view, "r1", "DFF_X1", {{"D", "a1_4"}, {"CK", "k0"}});
             });
+    if (!GetParam())
+        return;
+    follows("the delay calculation", option("delay_calc_model", "nldm"));
+    // Same tables, pins and currents: only what its input takes as it switches is another.
+    follows("a receiver behind a wire", [&] { f.swap("g0_2", "NAND2_X7"); });
+    follows("a receiver without one", [&] { f.swap("g1_3", "NAND2_X7"); });
+    // The receiver's capacitance goes by what it drives.
+    follows("what a receiver drives", [&] { f.wire("a0_3", 300, 20 * ff); });
+    follows("what a receiver drives, without resistance", [&] { f.wire("a1_4", 0, 20 * ff); });
+    // Neither net's load changes: what the moved output drives does.
+    follows("the net a receiver drives", connect("g1_1", "Z", "q3"));
 }
 
 // The same of a library, which isn't undone: timed after each of two edits in one
@@ -2003,6 +2050,193 @@ TEST(Incremental, CrosstalkByThreads)
     }
 }
 
+namespace
+{
+    // The slack near a cell, as it is and with another cell.
+    sta::Result<sta::ResizeEstimate> estimate(Edited &f, const std::string &pin, const std::string &cell)
+    {
+        sta::Timing timing = sta::Timing::of(f.session.handle());
+        const auto results = timing.update();
+        EXPECT_TRUE(results) << (results ? "" : results.error().text);
+        const le::ext::ReadView view = f.session.read();
+        return timing.estimate_resize(*results, view, *results->pin(pin), cell, f.scenario);
+    }
+}
+
+// Where every path ends near the cell, an estimate is what the resize then gives.
+TEST(ResizeEstimate, ExactNearEndpoints)
+{
+    const std::string text = "module near (clk, a, b, y);\n  input clk, a, b;\n  output y;\n  wire n1, q1, n2, q3;\n"
+                             "  BUF_X1 g1 (.A(a), .Z(n1));\n  DFF_X1 e2 (.D(a), .CK(clk));\n  DFF_X1 e1 (.D(n1), .CK(clk), .Q(q1));\n"
+                             "  DFF_X1 e3 (.D(q1), .CK(clk), .Q(q3));\n  BUF_X1 g3 (.A(q3), .Z(y));\n"
+                             "  INV_X1 g2 (.A(b), .Z(n2));\n  DFF_X1 e4 (.D(n2), .CK(clk));\n  DFF_X1 e5 (.D(n2), .CK(clk));\nendmodule\n";
+    struct Setting
+    {
+        const char *what;
+        std::function<void(Edited &)> make;
+        bool currents = false;
+    };
+    const Setting settings[] = {
+        {"pins only", [](Edited &) {}},
+        {"RC", [](Edited &f) { for (const char *net : {"a", "n1", "q1", "n2", "q3", "y"}) f.wire(net, 400, 6 * ff); }},
+        {"one pole wires", [](Edited &f) { f.wire("a", 400, 6 * ff); f.wire("n1", 900, 9 * ff); f.option("wire_delay_model", "elmore"); }},
+        {"lumped", [](Edited &f) { f.wire("a", 0, 6 * ff); f.wire("n1", 0, 6 * ff); }},
+        {"a driving cell", [](Edited &f) { f.wire("a", 300, 4 * ff); f.sdc({"set_driving_cell -lib_cell BUF_X1 [get_ports a]"}); }},
+        {"a driving resistance", [](Edited &f) { f.wire("a", 300, 4 * ff); f.sdc({"set_drive 2 [get_ports a]"}); }},
+        {"a load given", [](Edited &f) { f.wire("n1", 300, 4 * ff); f.sdc({"set_load 0.02 [get_nets n1]", "set_load 0.03 -subtract_pin_load [get_nets q1]"}); }},
+        {"an ideal net", [](Edited &f) { f.sdc({"set_ideal_network -no_propagate [get_nets a]", "set_ideal_transition 0.03 [get_ports a]"}); }},
+        {"derates", [](Edited &f) { f.sdc({"set_timing_derate -late 1.1", "set_timing_derate -early 0.9", "set_timing_derate -late -cell_check 1.2"}); }},
+        {"a delay for the path", [](Edited &f) { f.sdc({"set_max_delay 0.2 -to [get_pins e1/D]", "set_multicycle_path 2 -setup -from [get_pins e1/CK]"}); }},
+        {"currents, pins only", [](Edited &) {}, true},
+        {"currents, RC", [](Edited &f) { for (const char *net : {"a", "n1", "q1", "n2", "q3", "y"}) f.wire(net, 400, 6 * ff); }, true},
+        {"currents, a driving cell", [](Edited &f) { f.wire("a", 300, 4 * ff); f.sdc({"set_driving_cell -lib_cell BUF_X1 [get_ports a]"}); }, true},
+    };
+    int moved = 0;
+    for (const Setting &setting : settings)
+        for (const auto &[pin, kind] : std::initializer_list<std::pair<const char *, std::string>>{{"g1/A", "BUF"}, {"e1/D", "DFF"}, {"g2/Z", "INV"}, {"g3/A", "BUF"}})
+            for (const char *size : {"_X4", "_X3"})
+            {
+                SCOPED_TRACE(std::string(setting.what) + ", " + pin + " to " + size);
+                Edited f("near", text, sizes(setting.currents));
+                if (setting.currents)
+                    f.option("delay_calc_model", "ccs");
+                f.sdc({"create_clock -name clk -period 0.6 [get_ports clk]", "set_clock_transition 0.03 clk", "set_input_delay 0.1 -clock clk [get_ports {a b}]",
+                       "set_input_transition 0.05 [get_ports {a b}]", "set_output_delay 0.1 -clock clk [get_ports y]"});
+                setting.make(f);
+                const auto as_is = estimate(f, pin, kind + "_X1"), guess = estimate(f, pin, kind + size);
+                ASSERT_TRUE(as_is && guess) << (guess ? "" : guess.error().text);
+                // The cell it has changes nothing.
+                EXPECT_EQ(as_is->setup.now, as_is->setup.resized);
+                EXPECT_EQ(as_is->hold.now, as_is->hold.resized);
+                EXPECT_EQ(as_is->setup.now, guess->setup.now);
+                EXPECT_EQ(as_is->hold.now, guess->hold.now);
+                f.swap(std::string(pin).substr(0, 2), kind + size);
+                const auto real = estimate(f, pin, kind + size);
+                ASSERT_TRUE(real);
+                for (const auto part : {&sta::ResizeEstimate::setup, &sta::ResizeEstimate::hold})
+                {
+                    ASSERT_TRUE(((*guess).*part).resized && ((*real).*part).now);
+                    EXPECT_NEAR(*((*guess).*part).resized, *((*real).*part).now, 1e-17);
+                    moved += *((*guess).*part).resized != *((*guess).*part).now;
+                }
+            }
+    EXPECT_GT(moved, 100);
+}
+
+// In random designs: exactly nothing for the cell there is, and close to the resize for another.
+TEST(ResizeEstimate, CloseToTheResize)
+{
+    double off = 0, change = 0;
+    int estimates = 0, wrong_way = 0;
+    for (const unsigned seed : {1u, 2u, 3u})
+        for (const char *option : {"", "crosstalk", "statistical_timing", "currents"})
+        {
+            std::mt19937 random(seed);
+            const int gates = 60, flops = 10;
+            const bool currents = std::string_view(option) == "currents";
+            Edited f("guess", random_design("guess", random, gates, flops, seed == 3), sizes(currents));
+            constrain(f);
+            for (int i = 0; i < gates; i += 2)
+                f.wire(std::format("n{}", i), 200, 3 * ff, i % 6 ? 0 : 2 * ff, std::format("n{}", i + 2));
+            if (currents)
+                f.option("delay_calc_model", "ccs");
+            else if (*option)
+                f.option(option, "1");
+            if (std::string_view(option) == "statistical_timing")
+                f.vary(0.08);
+            const auto cell_of = [&](const std::string &name)
+            {
+                const auto &leaf = f.netlist->instances()[f.netlist->find_instance(name)];
+                return leaf.shape->name;
+            };
+            for (int i = 0; i < gates; i += 7)
+            {
+                const std::string name = std::format("g{}", i), own = cell_of(name), pin = name + "/A", other = own.substr(0, own.find('_')) + "_X4";
+                SCOPED_TRACE(std::format("seed {} {} {} {}", seed, option, name, own));
+                const auto as_is = estimate(f, pin, own), guess = estimate(f, pin, other);
+                ASSERT_TRUE(as_is && guess) << (guess ? "" : guess.error().text);
+                EXPECT_EQ(as_is->setup.now, as_is->setup.resized);
+                EXPECT_EQ(as_is->hold.now, as_is->hold.resized);
+                f.swap(name, other);
+                const auto real = estimate(f, pin, other);
+                ASSERT_TRUE(real);
+                f.swap(name, own);
+                if (!guess->setup.now)
+                    continue;
+                const double expected = *real->setup.now - *guess->setup.now, got = *guess->setup.resized - *guess->setup.now;
+                ++estimates;
+                off += std::abs(expected - got);
+                change += std::abs(expected);
+                wrong_way += expected * got < 0 && std::abs(expected) > 1e-12;
+            }
+        }
+    EXPECT_GT(estimates, 50);
+    std::cout << estimates << " estimates, " << 100 * off / change << " % off, " << wrong_way << " the wrong way\n";
+    EXPECT_LT(off, 0.2 * change);
+    EXPECT_LE(wrong_way, estimates / 20);
+}
+
+TEST(ResizeEstimate, Refused)
+{
+    Edited f("refused", rows("refused", 2), sizes());
+    constrain_rows(f);
+    sta::Timing timing = sta::Timing::of(f.session.handle());
+    const auto results = timing.update();
+    ASSERT_TRUE(results);
+    const auto ask = [&](sta::Pin pin, const char *cell, std::optional<le::StaScenarioId> scenario = {})
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto got = timing.estimate_resize(*results, view, pin, cell, scenario.value_or(f.scenario));
+        return got ? std::string() : got.error().id + " " + got.error().text;
+    };
+    const sta::Pin gate = *results->pin("g1_0/A");
+    EXPECT_EQ(ask(gate, "NAND2_X4"), "");
+    EXPECT_EQ(ask(gate, "NAND2_X9"), "STA-API-008 the scenario's libraries have no cell NAND2_X9");
+    EXPECT_NE(ask(gate, "BUF_X4").find("BUF_X4 can't take the place of g1_0 (NAND2_X1)"), std::string::npos) << ask(gate, "BUF_X4");
+    EXPECT_NE(ask(*results->pin("clk"), "BUF_X4").find("clk isn't a cell's pin"), std::string::npos);
+    EXPECT_NE(ask({static_cast<std::uint32_t>(results->pin_count())}, "BUF_X4").find("STA-API-008"), std::string::npos);
+    EXPECT_NE(ask(gate, "NAND2_X4", le::StaScenarioId{}).find("STA-API-007"), std::string::npos);
+    f.swap("g1_0", "NAND2_X4");
+    EXPECT_EQ(ask(gate, "NAND2_X1"), "STA-API-007 the timing results are out of date");
+
+    // A clock's buffer.
+    std::mt19937 random(1);
+    Edited g("tree", random_design("tree", random, 20, 6, false), sizes());
+    constrain(g);
+    const auto refused = estimate(g, "c0/A", "CKBUF_X4");
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().text, "c0 is in a clock's network");
+}
+
+// Several threads may ask at once.
+TEST(ResizeEstimate, ByThreads)
+{
+    Edited f("many", rows("many", 8), sizes());
+    constrain_rows(f);
+    for (int i = 0; i < 8; ++i)
+        f.wire(std::format("a{}_2", i), 300, 5 * ff);
+    sta::Timing timing = sta::Timing::of(f.session.handle());
+    const auto results = timing.update();
+    ASSERT_TRUE(results);
+    std::vector<std::vector<std::optional<double>>> got(4);
+    {
+        std::vector<std::jthread> threads;
+        for (auto &mine : got)
+            threads.emplace_back(
+                [&]
+                {
+                    const le::ext::ReadView view = f.session.read();
+                    for (int i = 0; i < 8; ++i)
+                        for (int k = 0; k < 4; ++k)
+                            if (const auto e = timing.estimate_resize(*results, view, *results->pin(std::format("g{}_{}/A", i, k)), "NAND2_X4", f.scenario))
+                                mine.push_back(e->setup.resized);
+                });
+    }
+    EXPECT_EQ(got[0].size(), 32u);
+    for (const auto &mine : got)
+        EXPECT_EQ(mine, got[0]);
+}
+
 // The clock network is kept over an edit to the connections only when no clock gets
 // to what the edit changes, nor to anything else that decides where the clocks go.
 TEST(Incremental, KeepsClockNetwork)
@@ -2149,6 +2383,31 @@ static void bench_edits(bool local)
     bench("one cell's derate", [&](int i) { f.sdc({std::format("set_timing_derate -late {} [get_cells g5_2]", 1.1 + 0.001 * i).c_str()}); });
     bench("one gate resized", [&, big = false](int) mutable { f.swap("g9_2", (big = !big) ? "NAND2_X4" : "NAND2_X1"); });
     bench("one register resized", [&, big = false](int) mutable { f.swap("e9", (big = !big) ? "DFF_X4" : "DFF_X1"); });
+    {
+        sta::Timing timing = sta::Timing::of(f.session.handle());
+        const auto results = timing.update();
+        ASSERT_TRUE(results);
+        const le::ext::ReadView view = f.session.read();
+        const int count = local ? 1000 : 5;
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < count; ++i)
+            EXPECT_TRUE(timing.estimate_resize(*results, view, *results->pin(std::format("g{}_2/A", i)), "NAND2_X4", f.scenario));
+        std::cout << std::format("one resize estimated     {:15.4f} ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / count);
+    }
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto filter = [&](const char *what, const char *expression)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            const auto pins = view.get_pins({.filter = expression});
+            EXPECT_TRUE(pins);
+            std::cout << std::format("{:24} {:8.1f} ms, {} pins\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), pins ? pins->size() : 0);
+        };
+        filter("all pins by a field", ".name == A");
+        filter("all pins by slack", ".sta_setup_slack < 0.3");
+        filter("again", ".sta_setup_slack < 0.3");
+        filter("by where paths end", ".sta_ends_paths == 1");
+    }
     int made = 0;
     bench("one buffer inserted",
           [&](int i)
@@ -2171,6 +2430,37 @@ TEST(Incremental, BenchEditToSlack) { bench_edits(true); }
 
 // Nearly every edit is next to a net with loads in every row, which are added up again.
 TEST(Incremental, BenchEditToSlackHugeNet) { bench_edits(false); }
+
+// What sta_run adds to the update after an edit, by what it stores.
+TEST(Incremental, BenchStoredResults)
+{
+    if (!std::getenv("STA_BENCH"))
+        GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
+    const char *size = std::getenv("STA_BENCH_ROWS");
+    const int n = size ? std::atoi(size) : 10000;
+    Edited f("bench_stored", rows("bench_stored", n, "DFF_X1", "CK", true), sizes());
+    constrain_rows(f, 2);
+    bool big = false;
+    using Args = std::vector<std::string>;
+    std::cout << std::format("{} cells\n", 7 * n + 4);
+    for (const Args &args : {Args{"-no_paths"}, Args{"-no_paths", "-max_violations", "10000"}, Args{"-max_violations", "0"}, Args{}, Args{"-delay_calculation"}})
+    {
+        std::vector<double> took;
+        for (int i = 0; i < 10; ++i)
+        {
+            f.swap("g9_2", (big = !big) ? "NAND2_X4" : "NAND2_X1");
+            const auto start = std::chrono::steady_clock::now();
+            ASSERT_TRUE(sta::results::run(f.ctx, *f.engine, args));
+            if (i > 0) // the first links the design
+                took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::ranges::sort(took);
+        std::string what;
+        for (const std::string &a : args)
+            what += " " + a;
+        std::cout << std::format("sta_run{}: {:.2f} ms (worst {:.2f})\n", what, took[4], took.back());
+    }
+}
 
 // What crosstalk costs: every net of a row next to the same one of the row before.
 TEST(Incremental, BenchCrosstalk)

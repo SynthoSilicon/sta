@@ -520,6 +520,9 @@ namespace sta
         in.options.transition_lower = options.transition_lower_pct / 100.0;
         in.options.transition_upper = options.transition_upper_pct / 100.0;
         in.options.elmore = options.wire_delay_model == le::StaWireDelayModel::ELMORE;
+        in.options.currents = options.delay_calc_model == le::StaDelayCalcModel::CCS;
+        if (in.options.currents)
+            in.currents = current_tables(libs);
         in.options.statistical = options.statistical_timing;
         if (in.options.statistical)
             in.options.variations = cell_variations(root, s->corner);
@@ -586,6 +589,12 @@ namespace sta
             const auto active = model::active_scenarios(root);
             scenario = active.empty() ? le::StaScenarioId{} : active.front();
         }
+        return rc_source(view, flat, scenario);
+    }
+
+    std::optional<std::string> Engine::rc_source(const le::ReadView &view, netlist::Index net, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
         // With no scenario, timing would make the default corner, or use it.
         const le::StaScenarioData *s = root.get_sta_scenario(scenario);
         const auto id = s ? std::optional(s->corner) : model::find_corner(root, model::default_corner_name);
@@ -595,13 +604,24 @@ namespace sta
             return std::nullopt;
         auto cache = parasitics(view);
         if (*corner && cache)
-            if (auto rc = (*cache)->find(flat, **corner))
+            if (auto rc = (*cache)->find(net, **corner))
                 if (const le::NetParasiticsData *object = root.get_net_parasitics(rc->id))
                     return "parasitics:" + object->source;
         return std::string("none");
     }
 
     std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
+
+    std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
+    {
+        std::lock_guard lock(currents_mutex_);
+        if (!currents_ || currents_of_ != libraries)
+        {
+            currents_ = delaycalc::CurrentTables::of(*libraries, &executor_);
+            currents_of_ = libraries;
+        }
+        return currents_;
+    }
 
     namespace
     {

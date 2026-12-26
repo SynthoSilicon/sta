@@ -220,7 +220,7 @@ sta/
     sta.cpp             le_ext_sta_register: mutation listener, computed properties, settings
     model/              helpers over the generated database API: occurrence references,
                         batch creation of results, retention, units, update checks
-    props/              computed properties on core and STA classes (LE-5)
+    results/            snapshots, paths and violations as objects; computed properties (LE-5)
     util/               units, messages, errors, interning, glob/regexp, Tcl-list codec,
                         parallel layer, table interpolation, statistics, sparse solvers
     liberty/            lexer, parser, builder (writes Sta* library objects), compiled
@@ -334,8 +334,8 @@ database:
 - **Values that change on every timing update** (a pin's arrival, slack or slew; a
   net's load). Storing them would mean millions of database writes per update. They are
   **computed properties** (LE-5): STA registers them on core and STA classes, and they
-  are evaluated when read, so `get_properties pin:u1/A .sta_max_slack` and
-  `get_pins -of $cells -filter {.sta_max_slack < 0}` work.
+  are evaluated when read, so `get_properties pin:u1/A .sta_setup_slack` and
+  `get_pins -of $cells -filter {.sta_setup_slack < 0}` work.
 - **The engine's working structures** (flat netlist, timing graph, per-vertex arrays):
   compiled caches of the database (§3.3), invisible to users.
 
@@ -467,13 +467,14 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 | `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaSummaryCheck`: setup, hold and each kind of clock check), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
 | `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `sigmas`, `slack_sigma`, `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` (statistical timing), `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `pba` (STA-110 on). Computed: `stale` |
 | `StaClockCheck` | StaSnapshot | a clock's pulse width, period or skew at a pin, with what `sta_paths` prints of it: `scenario`, `group`, `kind`, `clock`, the two ends (`start`, `end` and their edges), the amounts of the slack (with `variation`, for statistical timing), `limit` and `limit_from`, and the clock's ways as `StaPathStep` lists. Computed: `stale` |
-| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Later `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
-| `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
+| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
+| `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath), `clock_check` (StaClockCheck) and `glitch` (StaGlitch) where stored |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
-| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
+| `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
+| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
 | `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
-| `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
+| `StaMessage` | root | `name` (the id), `severity`, `count`, `printed`, `first_text`, `first_source`, `muted`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_run` brings timing up to date and writes one
 `StaSnapshot` holding the results it was asked for (§5.8.10). By default only the newest
@@ -488,16 +489,30 @@ still a valid record of when it was made.
 
 #### 3.5.3 Computed properties (LE-5, STA-073)
 
-Evaluated in the current scenario (`current_sta_scenario`, LE-8), or the worst over active scenarios when none is set. Reading one brings timing up to date first, using
+Registered by `results/properties.cpp`; `docs/OBJECTS.md` ("Timing as properties") lists
+them. Evaluated in the current scenario (`current_sta_scenario`, LE-8), or the worst over
+active scenarios when none is set. Reading one brings timing up to date first, using
 the caller's open view. Names on core classes start with `sta_` (LE-5 requires the
-prefix); names on STA's own classes don't.
+prefix); names on STA's own classes don't. Analyses are named after their checks
+(`setup`, `hold`), as in `sta::Analysis`.
 
 | On | Properties |
 |---|---|
-| Pin and Port occurrences | `sta_{max,min}_{rise,fall}_arrival`, `…_required`, `…_slack`, `…_slew`; `sta_max_slack`, `sta_min_slack`; `sta_{max,min}_{rise,fall}_delta` (SI); `sta_clocks`; `sta_case_value`; `sta_is_startpoint`, `sta_is_endpoint`; `liberty_pin`; `sta_capacitance`; `sta_noise_slack`; `sta_supply`, `sta_supply_voltage`, `sta_power_domain` |
-| Instance occurrences | `liberty_cell`; `sta_max_slack`, `sta_min_slack`; `sta_power_domain`; `sta_aocv_depth` |
-| Net occurrences | `sta_total_capacitance`, `sta_wire_capacitance`, `sta_pin_capacitance`, `sta_coupling_capacitance`, `sta_fanout`, `sta_drivers`, `sta_loads`, `sta_rc_source`, `sta_max_slack`, `sta_aggressors` |
-| STA classes | `StaScenario`: `worst_slack`, `total_negative_slack`, `violations` and their `_hold` versions, `drv_violations`, `noise_violations`; `StaClock`: `max_latency`, `min_latency`, `skew`, `sinks`; `StaSnapshot`/`StaPath`: `stale`; `StaAnalysis`: `timing_version`, `linked`, `up_to_date` |
+| Pin and Port occurrences | `sta_{setup,hold}_{slack,arrival,required,slew_rise,slew_fall,crosstalk}`; `sta_clocks`; `sta_constant`; `sta_starts_paths`, `sta_ends_paths`; `sta_capacitance`, `sta_load`; `sta_liberty_pin` |
+| Instance occurrences | `sta_liberty_cell`; `sta_{setup,hold}_slack` |
+| Net occurrences | `sta_{setup,hold}_slack`; `sta_capacitance`, `sta_wire_capacitance`, `sta_pin_capacitance`, `sta_coupling_capacitance`; `sta_fanout`; `sta_rc_source` |
+| STA classes | `StaScenario`: `{setup,hold}_{worst_slack,total_negative_slack,failing_endpoints}`; `StaClock`: `sinks`, `earliest_arrival`, `latest_arrival`, `skew`; `StaSnapshot`, `StaPath`, `StaViolation`, `StaGlitch`: `stale`; `StaAnalysis`: `timing_version` |
+
+What was planned and isn't there: slack per transition (the worst is what filters need; `sta_paths`
+has the rest); supplies and power domains (with STA-130); glitch slack and limit violations, which
+are worked out anew by each call and so too slow for a property (`StaGlitch`, `StaViolation`); a net's
+drivers, loads and neighbours, since a computed property can't be a list of objects (`.pins`,
+`sta_net`); AOCV depths, which belong to paths.
+
+The timing read last is kept beside the engine (`Kept`), by timing version, design and scenario, so that
+one read costs about 0.5 µs. The mutation listener lets go of it when something timing depends on
+changes, so that the update can reuse its memory. A computed number has no unit in Layout Engine, so the
+getters convert to user units themselves.
 
 #### 3.5.4 What users can write
 
@@ -513,7 +528,7 @@ foreach path [get_sta_paths] {
 get_sta_paths -filter {.slack < 0}
 get_properties [get_sta_summaries -filter {.worst_slack < 0}] {.scenario .group .worst_slack .total_negative_slack}
 sta_paths -stored [get_sta_paths -filter {.check == HOLD}]
-get_pins -of [get_instances **] -filter {.sta_max_slack < -0.1}
+get_pins -of [get_instances **] -filter {.sta_setup_slack < -0.1}
 get_properties [get_liberty_cells slow/NAND2_X1] .pins.capacitance
 update_sta_clock [get_sta_clocks CLK] -period 1.2    ;# then: undo
 report_properties [get_sta_scenarios func_ss]
@@ -677,8 +692,9 @@ STA-130 starts the `upf` extension when M13 begins.
   and `sta_message_counts` (counts per id). Parsers report `file:line: [STA-SDC-012] …`.
 - Each message id that has occurred is a `StaMessage` object (§3.5.2) with its count,
   first text and first source, updated after each command (pipeline step 11), so
-  `get_sta_messages -filter {.severity == error}` works. Suppression and limits are
-  fields of the same object.
+  `get_sta_messages -filter {.severity == ERROR}` works. Whether it is muted and its limit are
+  fields of the same object. `results::store_messages` compares the log with the objects where a
+  command's messages are printed, and writes only when they differ.
 
 ### 4.6 Determinism
 
@@ -719,7 +735,7 @@ measurements, never by intuition. Machine: 8 cores, `max_concurrency 8`.
 | `sta_paths -count 1000` after an update | < 2 s |
 | `liberty_read` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
 | `sta_run` writing 1000 paths (about 50 points each) after an up-to-date update | < 0.5 s |
-| Computed property, e.g. `.sta_max_slack` on 1M pins with `-filter` | < 2 s |
+| Computed property, e.g. `.sta_setup_slack` on 1M pins with `-filter` | < 2 s |
 
 Measured so far (Release build, x86_64 under WSL2):
 
@@ -730,6 +746,8 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
 | 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 | 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
+| 2026-12-26 | STA-100 | `estimate_resize` of one gate, 1M cells (the same rows) | 0.016 ms, against 29 ms to make the change and update. In `Incremental.BenchEditToSlack` |
+| 2026-12-26 | STA-073 | `get_pins -filter {.sta_setup_slack < 0.3}` over every pin of the same 1M cells, timing up to date | 1.5 s, target < 2 s for 1M pins; by a field, 0.16 s. In `Incremental.BenchEditToSlack` |
 | 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
 | 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
@@ -1672,9 +1690,7 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property isn't registered yet.
-LE-15 (layout_engine #493), which it waited for, is merged and pinned: a computed
-property's getter can take its `ExtensionContext`, and so reach STA's engine.
+had no RC. The property is STA-073's, from `Engine::rc_source`.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -1838,8 +1854,25 @@ threshold at the cell delay. For each load node k:
    threshold, `C2` after, both looked up at the arriving slew. Their effect on the
    driver is a second Ceff pass.
 
-Arcs without CCS data fall back to NLDM in the same scenario, counted in
-`sta_unchecked`. Full waveform propagation (non-ramp waveforms carried
+As built:
+
+- Each current waveform is kept as the times by which it has given 14 fixed fractions of its
+  charge, from its reference time. On one capacitance those are the times its voltage passes the
+  fractions, so bilinear interpolation of them is that of a delay table.
+- Behind a wire the voltage is followed from one fraction to the next, instead of at one
+  effective capacitance: the current is that of the library's output which is at the same voltage at
+  the same time (found by its load, between the near capacitance and the total), and the
+  far capacitance follows as one pole. Against a resistor driving a pi load, whose answer is
+  known, one capacitance for each half of the transition was 4 % (delay) and 6 % (transition) off
+  on average, and this 0.2 to 0.5 % and 0.7 to 1.3 %.
+- Receivers: `C1` until the *driver's* output passes its delay threshold, `C2` after, at the
+  arriving slew estimated from the wire's moments. What they have more than their pins' capacitances is
+  added to the pi model's admittance to first order, so the net isn't reduced again.
+- The option is the session's, not a scenario's, as all options are.
+- Waveforms are kept for the drivers of nets with RC only.
+
+Arcs without CCS data fall back to NLDM, counted in STA-DLY-010 and listed by
+`sta_audit -only cell_without_currents`. Full waveform propagation (non-ramp waveforms carried
 between stages) is RES-03.
 
 #### 5.7.6 Clock network delays
@@ -2236,7 +2269,9 @@ reconvergence pessimism"):
   (`path_max_paths 10`, `path_nworst 1`, `path_delay_type min_max`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
 - How STA-069 builds it (`src/results/`): `-pba`, `-delay_calculation` and `-max_violations` come
-  with what they store. `stored_path.hpp` turns a `TimingPath` into objects and back, and
+  with what they store: `-delay_calculation` in `stored_calculation.hpp`, which works each arc's case out
+  once for all paths through it, by the functions `sta_explain_delay` uses (`delaycalc/explain.hpp`), for cells
+  and nets. `stored_path.hpp` turns a `TimingPath` into objects and back, and
   `sta_paths -stored` prints the result with the same printer as a fresh path, so a value
   the report shows has to be a field. Paths are found under a read view and written under a
   write view; `.stale` compares `Engine::timing_version()`, read before timing, with the present
@@ -2785,8 +2820,8 @@ Rules:
 
 **How STA-070 builds it** (`src/report/`): `table.hpp` has the tables and
 number format every report uses; `paths.hpp` prints `search::find_paths()`' paths.
-Unconstrained paths come with
-STA-071. Units are the mode's `set_units` where it chose other than the defaults, else the
+Unconstrained paths
+(`timing_report_unconstrained`) end where nothing is checked: `PathQuery::unconstrained`. Units are the mode's `set_units` where it chose other than the defaults, else the
 session's: Layout Engine has units of its own that `set_units` doesn't change.
 `-count` defaults to `-per_endpoint`, and both count in each
 list. There is one, over all scenarios and path groups and ordered by slack, unless
@@ -2798,9 +2833,9 @@ Each command is named after what it shows (§4.9):
 
 | Command | Shows |
 |---|---|
-| to be chosen | All failing checks by kind (setup, hold, pulse width, period, clock gating, recovery, removal, noise) |
+| `sta_failures` | Everything that fails, by kind of check |
 | `sta_summary` | Per scenario and path group: worst slack, the sum of the negative ones, violating endpoints, worst hold; limits broken; glitches |
-| `sta_limits`, `sta_audit` | §5.8.9, done |
+| `sta_limits`, `sta_audit` | §5.8.9, done; nets without RC and unchecked endpoints are kinds of the audit |
 | `sta_clock_pulses` | §5.8.7, done |
 | `sta_clocks` | The clocks: period, edges, sources, and what they were generated from |
 | `sta_clock_skew` | Each clock's latencies and the skew between its registers |
@@ -2809,8 +2844,6 @@ Each command is named after what it shows (§4.9):
 | `sta_exceptions ?-unused?` | The timing exceptions and what each one covers |
 | `sta_constants` | Pins held at a constant, and where it comes from |
 | `sta_cut_arcs` | Arcs that aren't timed, and why |
-| `sta_missing_rc` | Nets without RC of their own, and where theirs comes from |
-| `sta_unchecked` | Which checks and endpoints aren't timed, and why |
 | `sta_units` | The user units |
 | `sta_show_scenarios` | §5.5, done |
 | `sta_shared_clock -from -to` | The clock path two registers share, and the credit for it |
@@ -2819,10 +2852,20 @@ Each command is named after what it shows (§4.9):
 | `sta_voltages` | Supplies, domains and interpolated timing (§5.11) |
 | `sta_message_counts`, `liberty_report` | Done |
 
+**How STA-071 builds it:** `sta_depth_derates` and `sta_voltages` come with what they show; the others are done.
+- `request.hpp` has the options and first lines the small reports share. Those per mode use the mode's
+  first active scenario.
+- `sta_failures` and `sta_summary` take the lists of `limits`, `pulses` and `glitches` (`CheckLists`) and
+  `search::class_slacks()`: each endpoint's worst slack by class of check.
+- Nothing is saved: each report works its own part out when asked. `ModeArcs::cuts()` builds the mode's arcs again
+  with a record of why, and `sta_exceptions` times the mode again with `ArrivalOptions::every_exception`, where a
+  false path is a tag like others instead of an end, so that what it matches can be counted.
+
 #### 5.13.4 LE integration (STA-072)
 
-`sta_write_report_tables ?-constraint? ?-noise? ?-mv?` fills LE report tables (source
-`sta`) for the Reports panel and CSV, replacing STA's previous tables. Session-only.
+`sta_write_report_tables ?snapshot?` fills LE report tables (source
+`sta`: `sta_summary`, `sta_failures`, `sta_paths`) for the Reports panel and CSV from a stored snapshot, replacing STA's previous tables. Session-only.
+`results::violations` collects a scenario's violations for `sta_run` from the functions `sta_failures` lists its own with. `-no_paths` alone stores none: they cost more than an update after an edit.
 
 ### 5.14 C++ API for other extensions (STA-100)
 
@@ -2835,76 +2878,37 @@ Other extensions use STA through three layers:
    optimizer adding a `StaDerate`, for example), and STA picks them up through
    its listener.
 2. **Computed properties** (LE-5) through LE's property API, for the occasional value
-   (`.sta_max_slack` of one pin) in the same way Tcl reads it.
-3. **`sta::Timing`** (below) for fast, typed, bulk access to values on the engine's
-   graph (an optimizer reading slacks of a million pins), timing updates and what-if
-   estimates. This needs LE-2 and LE-3.
+   (`.sta_setup_slack` of one pin) in the same way Tcl reads it.
+3. **`sta::Timing`** (`include/sta/timing.hpp`) for fast, typed, bulk access to values on the
+   engine's graph (an optimizer reading slacks of a million pins) and timing updates.
 
 Public headers (`include/sta/`) include only the standard library and
 `<le/extension.hpp>`. Everything else is private.
 
-```cpp
-namespace sta {
-enum class RiseFall : uint8_t { Rise, Fall };
-enum class MinMax   : uint8_t { Min, Max };          // early/hold vs late/setup
-struct ScenarioId { uint16_t index; };
-struct PinRef { std::vector<le::InstanceId> path;      // hierarchical instances, leaf last;
-                std::variant<le::PinId, le::PortId, std::string> pin; }; // string = lib pin name (unconnected)
-struct InstanceRef { std::vector<le::InstanceId> path; };
-struct NetRef { std::vector<le::InstanceId> path; le::NetId net; };
-struct PinHandle { uint32_t vertex; uint64_t graph_version; };   // fast, until the graph changes
+`docs/API.md` describes the third layer. How it is built (`src/api/`):
 
-class Timing {                                   // a cheap handle to the session's engine
-public:
-  static Timing of(le::ext::ExtensionContext &any_extensions_ctx);   // needs LE-2
-  static Timing of(LeHandle *session);                               // Tcl commands, tests
-  // lifecycle
-  bool linked() const;
-  std::expected<void, Error> update();            // incremental; opens its own ReadView
-  std::expected<void, Error> update(const le::ReadView &view);   // caller already holds a view
-  uint64_t timing_version() const;                // bumps whenever results change
-  std::vector<ScenarioInfo> scenarios() const;
-  // lookups
-  std::optional<PinHandle> pin(const PinRef &) const;
-  std::optional<PinHandle> pin(std::string_view hierarchical_name) const;
-  // pin queries; nullopt if untimed. *_cached never update and are safe inside a view.
-  std::optional<double> arrival(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> required(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> slack(PinHandle, MinMax, std::optional<ScenarioId> = {}); // worst rf (and scenarios)
-  std::optional<double> slew(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> slack_cached(PinHandle, MinMax, std::optional<ScenarioId> = {}) const;
-  double criticality(PinHandle, MinMax);          // 0..1, 1 = worst path in the design
-  // nets and cells
-  std::optional<double> net_load(const NetRef &, MinMax, ScenarioId);
-  std::vector<ArcDelay> cell_arcs(const InstanceRef &, ScenarioId);
-  std::optional<double> net_delay(PinHandle drv, PinHandle load, RiseFall, MinMax, ScenarioId);
-  std::vector<TimingWindow> timing_windows(const NetRef &, ScenarioId);
-  // design level
-  Summary summary(ScenarioId, MinMax);            // WNS, TNS, #violations, per path group
-  std::vector<EndpointSlack> endpoints(const EndpointQuery &);
-  std::vector<TimingPath> paths(const PathQuery &);  // same options as sta_paths
-  // what-if without changing the database
-  std::expected<WhatIf, Error> estimate_resize(const InstanceRef &, std::string_view lib_cell, ScenarioId);
-  // notifications
-  ListenerId on_updated(std::function<void(const UpdateInfo &)>);
-  void remove_listener(ListenerId);
-};
-}
-```
-
-- **Rules (in `docs/API.md`):**
-  - Never call a method that may update (any method that is not `const` and not
-    `*_cached`) while holding an LE view on the same thread; use `update(view)` or
-    `*_cached`.
-  - Listeners run on the updating thread after the update, with no STA lock held.
-  - Results are SI.
-- **Consumer test:** a second, test-only extension can't be added inside this repository's
-  project without an extra extension directory. So the API is tested from `sta_tests`
-  through `Timing::of(session.handle())`. Once LE-2 and LE-3 land, a small consumer
-  extension under `tests/consumer_ext/`, added to the project with `le add`, exercises
-  `Timing::of(ctx)` and include paths. It runs in CI only.
-- `estimate_resize` re-times the instance's local cone in a scratch copy of the affected
-  values (driver, fanin nets, one level of fanout). It's an estimate, documented as such.
+- `Timing::update()` gives a `TimingResults`: the linked netlist and each active scenario's `Slacks`,
+  which are immutable and shared. So reading values never updates, takes no lock and needs no second
+  set of functions for use inside a view. What it costs: an update copies what somebody still holds.
+- `update()` opens its own view, `update(view)` uses one that is open. The first inside a view would deadlock; Layout
+  Engine's lock check stops debug builds there (`TimingApiDeathTest`).
+- A `Pin` is the flat pin's number. `same_pins()` compares the netlists the results hold.
+- Database places are Layout Engine's `OccurrenceOf<PinId>`; there is no type of our own for them.
+- `Timing::run()` is `sta_run`. Whole paths and violations are read as its objects, so the API has no second form of
+  them or of the options that choose them.
+- `arrivals()` gives one value for each launching clock edge, since an arrival counts from its own edge: one number over
+  several clocks would mean nothing.
+- Listeners are called by `update()` and `results::run()` once their views are closed, each with what it hasn't been given
+  yet (timing version, design, scenarios). They aren't called for updates they make themselves.
+- Results are SI.
+- **Consumer test:** `sta_tests` goes through `Timing::of(session.handle())`. `examples/slack_history`, a
+  small extension that depends on sta, exercises `Timing::of(ctx)`, the include path and linking; CI adds it to
+  the project with `le add` after sta's own tests.
+- **`estimate_resize`** needs a view and results that are up to date: the RC networks are the engine's, which follow
+  the database, and not part of the results. `delaycalc::WhatIf` times the drivers and loads of the cell's nets, the
+  cell and one more level of cells again, with the same functions as `DelayCalc` (`delaycalc/edge_timing.hpp`), so near the cell it is what the resize
+  gives. `search::what_if()` takes the changes through the arrivals there and compares them with the required times as they are.
+  The other cell must be `netlist::alike()`, so the graph and its arcs hold for it too.
 
 ### 5.15 Tcl command catalogue
 
@@ -3344,7 +3348,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   `max_concurrency 8` tests.
 - **spice** (nightly and on demand): ngspice from apt, cached SKY130 with its extracted
   cells (§5.16.8, §7.3a), `STA_SPICE=1`.
-- **consumer** (after LE-2/3): builds the consumer extension.
+- **build-test** also adds `examples/slack_history` to the project, builds it and runs its test.
 
 ---
 
@@ -3973,7 +3977,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   `docs/OBJECTS.md` lists every property.
 - Acceptance: each property equals the engine's value through `sta::Timing` and the
   matching `sta_paths` column on fixtures;
-  `get_pins -filter {.sta_max_slack < 0}` returns exactly the failing endpoints' cone
+  `get_pins -filter {.sta_setup_slack < 0}` returns exactly the failing endpoints' cone
   pins; `report_properties` on a pin shows them; the 1M-pin filter benchmark of §4.8.
 
 #### M8 SPICE correlation
