@@ -85,6 +85,8 @@ namespace sta::delaycalc
         double sigma[2][2] = {};
         /// @brief The port's slew, canonical.
         double slew[2][2] = {};
+        /// @brief The set_driving_cell it is of (driving_cell).
+        le::StaDrivingCellId cell[2][2] = {};
     };
 
     /// @brief A port's drive for arrivals from one clock edge only
@@ -289,6 +291,10 @@ namespace sta::delaycalc
         /// @brief Load pins on a net plus set_port_fanout_number on its output ports (DRV).
         std::uint32_t fanout(netlist::Index net) const { return nets_[net].fanout; }
         bool ideal(netlist::Index net) const { return nets_[net].ideal; }
+        /// @brief The slew at an ideal net's pins (set_ideal_transition).
+        double ideal_slew(netlist::Index net, int mm, int rf) const { return nets_[net].ideal_slew[mm][rf]; }
+        /// @brief The transitions an edge passes in the mode: bit `2 * in + out`.
+        std::uint8_t passes(graph::EdgeId e) const { return passes_ ? (*passes_)[e] : std::uint8_t(0b1111); }
         /// @brief A leaf pin's library pin in the early or late binding, or null.
         const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
         /// @brief A pin's or port's own capacitance (set_load -pin_load for a port).
@@ -419,6 +425,7 @@ namespace sta::delaycalc
         // Edges for the warnings, and for Stats: Calculator's bits.
         std::vector<std::uint8_t> poor_;
         friend class Calculator;
+        friend class WhatIf;
     };
 
     /// @brief The output pin a set_driving_cell drives its ports from, in the first

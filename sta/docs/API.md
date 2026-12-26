@@ -83,6 +83,31 @@ without. Pins on a clock's own network have no slack and no arrivals.
 
 For whole paths call `timing->run(args)`. It is `sta_run`, takes the same arguments, and stores the paths as objects.
 
+## Trying a resize
+
+`estimate_resize` says what another cell would do to the slack near it, without changing the database or the timing:
+
+```cpp
+const le::ext::ReadView view = ctx.read();
+const auto now = timing->update(view);
+if (!now)
+    return now.error().text;
+const auto e = timing->estimate_resize(*now, view, *now->pin("u1/A"), "NAND2_X4", scenario);
+if (e && e->setup.now && *e->setup.resized > *e->setup.now)
+    ...                                 // then make the change, and update
+```
+
+It takes any pin of the cell, and a cell with the same pins and functions. `now` is the worst slack of the paths near
+the cell and `resized` what it would become, for setup and for hold.
+
+It works out again the delays of the cell, of what drives it, and of everything on its nets, and
+what their new transition times do to the next cells. Those are what the resize itself would give. Everything
+further on is taken to stay as it is, and so are the clocks, crosstalk, standard deviations, derates that depend on the library cell, and
+what latches borrow. So use it to choose between cells, and an update to know. A cell in a clock's network is refused.
+
+An estimate takes about 0.02 ms, whatever the size of the design, but grows with the number of loads on the cell's nets.
+Several threads may ask at once, each with its own view.
+
 ## Views and locks
 
 - `update()` and `run()` open views themselves. **Never call them while your thread has a `ReadView` or `WriteView`

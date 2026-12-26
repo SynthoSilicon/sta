@@ -22,6 +22,7 @@ le_add_extension(sta
         src/delaycalc/explain.cpp
         src/delaycalc/nldm.cpp
         src/delaycalc/variation.cpp
+        src/delaycalc/what_if.cpp
         src/delaycalc/wire.cpp
         src/parasitics/cache.cpp
         src/parasitics/elimination.cpp
@@ -57,6 +58,7 @@ le_add_extension(sta
         src/search/pulses.cpp
         src/search/relations.cpp
         src/search/slacks.cpp
+        src/search/what_if.cpp
         src/search/paths.cpp
         src/report/audit.cpp
         src/report/clocks.cpp

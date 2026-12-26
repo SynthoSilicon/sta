@@ -242,6 +242,8 @@ namespace sta::search
         /// in it and in slack(): what paths get back differs from path to path. With
         /// statistical timing it is the mean, and slack() is a bound no path is worse than.
         double required(graph::VertexId v, std::size_t i, int mm, int rf) const { return required_[in_.arrivals->first(v) + i].v[mm][rf]; }
+        /// @brief The slack of arrivals().at(v)[i]; NaN for none.
+        double slack_of(graph::VertexId v, std::size_t i, int mm, int rf) const;
         /// @brief A vertex's worst slack over its arrivals; NaN for none.
         double slack(graph::VertexId v, int mm, int rf) const;
         double slack(graph::VertexId v, int mm) const;
