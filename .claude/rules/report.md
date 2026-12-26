@@ -24,7 +24,7 @@ prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
 - `sta_paths` reports every kind of timing check when no `-check` is given, each in its own list, so that
   nobody can miss one: a new kind goes into `kind_names` in `path_names.hpp` and into the test `EveryKindOfCheck`.
 - `sta_paths -stored` prints database objects (`src/results/stored_path.hpp`) with the same printer. A
-  new value in a path's report needs a field in `StaPath` or `StaPathStep`, both ways in
+  new value in a path's report needs a field in `StaPath`, `StaClockCheck` or `StaPathStep`, both ways in
   `stored_path.cpp`, and a row in `OBJECTS.md`; a printer takes names from `PathNames`, never the netlist.
 - Failing glitches are stored by `src/results/stored_glitch.cpp`, from the same `Engine::glitches()` as `sta_glitches`.
 - Reference reports are `tests/data/paths/*.rpt`, from the list in `report_paths_test.cpp`. After a
