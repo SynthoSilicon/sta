@@ -17,6 +17,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -86,7 +87,7 @@ namespace sta::report
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
             Settings out;
-            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1}, true);
+            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1});
             if (!check)
                 return std::unexpected(check.error());
             out.setup = check->setup;
@@ -150,6 +151,12 @@ namespace sta::report
         };
         struct ReportedPulse
         {
+            std::string scenario;
+            NamedPulse pulse;
+        };
+        // One that may be among the worst.
+        struct FoundPulse
+        {
             const Scenario *scenario;
             std::shared_ptr<const LiveNames> names;
             PulseCheck check;
@@ -163,12 +170,14 @@ namespace sta::report
             std::string group; // empty: all of them
             std::vector<Reported> paths;
             std::vector<ReportedPulse> pulses;
+            std::vector<FoundPulse> found; // what `pulses` are chosen from
 
             std::size_t size() const { return paths.size() + pulses.size(); }
         };
 
         double slack(const Reported &r) { return r.path.slack(); }
-        double slack(const ReportedPulse &r) { return r.check.slack(); }
+        double slack(const ReportedPulse &r) { return r.pulse.check.slack(); }
+        double slack(const FoundPulse &r) { return r.check.slack(); }
 
         // Prints paths, in the report's units.
         class Printer
@@ -216,26 +225,26 @@ namespace sta::report
             // A clock's pulse, period or skew, in the same form: it has no data path.
             std::string full(const ReportedPulse &r, std::size_t index) const
             {
-                const PulseCheck &c = r.check;
-                const LiveNames &t = *r.names;
+                const PulseCheck &c = r.pulse.check;
+                const PathNames &t = *r.pulse.names;
                 Table table(columns());
                 if (s_.clocks)
                 {
-                    const search::PulseWays ways = search::pulse_ways(*r.scenario->slacks, c);
+                    const search::PulseWays &ways = r.pulse.ways;
                     const ClockWay start = clock_way(ways.start, ways.start_origin), end = clock_way(ways.end, ways.end_origin);
                     const std::size_t shared = start.shared(end);
                     print_clock(table, t, "Start clock path", start, shared);
                     print_clock(table, t, "End clock path", end, shared);
                 }
                 return block(index, table,
-                             {.start = t.netlist().pin_name(start_pin(c)),
-                              .end = t.netlist().pin_name(c.pin),
+                             {.start = r.pulse.start,
+                              .end = r.pulse.end,
                               .clocks = t.clock_edge(c.clock, c.start.edge) + " to " + t.clock_edge(c.clock, c.end.edge),
                               .check = kind_names[kind_of(c)],
                               .slack = c.slack(),
-                              .scenario = r.scenario->name,
+                              .scenario = r.scenario,
                               .group = t.group(c.clock)},
-                             slack_lines(c, t));
+                             slack_lines(r.pulse));
             }
 
             // One line per path; the first is number `index`.
@@ -272,11 +281,10 @@ namespace sta::report
                 }
                 for (const ReportedPulse &r : section.pulses)
                 {
-                    const PulseCheck &c = r.check;
-                    const LiveNames &t = *r.names;
+                    const PulseCheck &c = r.pulse.check;
                     // A period is between edges at the clock's source.
                     const auto edge = [&](const PulseCheck::End &e) { return " " + std::string(edge_name(e.point < 0 ? e.edge : e.rf)); };
-                    row(r.scenario->name, c.slack(), t.group(c.clock), t.netlist().pin_name(start_pin(c)) + edge(c.start), t.netlist().pin_name(c.pin) + edge(c.end));
+                    row(r.scenario, c.slack(), r.pulse.names->group(c.clock), r.pulse.start + edge(c.start), r.pulse.end + edge(c.end));
                 }
                 return table.text();
             }
@@ -338,8 +346,6 @@ namespace sta::report
             static bool some(double time) { return std::abs(time) > 1e-24; }
             std::string value(double time) const { return number(time / time_, s_.digits); }
             std::string ideal_latency(double time) const { return ", ideal latency " + value(time); }
-
-            static Index start_pin(const PulseCheck &c) { return c.kind == PulseKind::skew ? c.from : c.pin; }
 
             // What a check is, before its tables, and the amounts of its slack after them.
             struct Head
@@ -620,8 +626,10 @@ namespace sta::report
                 lines.emplace_back(p.slack(), "slack");
                 return amounts(lines);
             }
-            std::string slack_lines(const PulseCheck &c, const LiveNames &t) const
+            std::string slack_lines(const NamedPulse &pulse) const
             {
+                const PulseCheck &c = pulse.check;
+                const PathNames &t = *pulse.names;
                 const std::string clock = t.clock(c.clock);
                 const bool skew = c.kind == PulseKind::skew;
                 std::string from = "from the library";
@@ -636,7 +644,7 @@ namespace sta::report
                     from = "set on clock " + clock;
                     break;
                 case PulseSource::cell:
-                    from = "set on cell " + t.netlist().instances()[c.on].name;
+                    from = "set on cell " + pulse.limit_cell;
                     break;
                 case PulseSource::pin:
                     from = "set on the pin";
@@ -678,26 +686,40 @@ namespace sta::report
 
     namespace
     {
+        // That some clock pins weren't checked; nothing for none.
+        std::string skipped(std::ptrdiff_t pins)
+        {
+            return pins ? std::format("Not checked: {} clock pin{} whose pulse, period or skew isn't known (sta_clock_pulses).\n\n", pins, pins == 1 ? "" : "s") : "";
+        }
+
         // The paths of -stored, as they are stored: no timing is worked out.
         Result<std::string> stored_report(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const sdc::ParsedArgs &parsed,
                                           const std::string &date)
         {
             const le::Root &root = view.root();
             std::vector<le::StaPathId> ids;
+            std::vector<le::StaClockCheckId> checks;
+            int unchecked = 0; // clock pins, of the snapshots given whole
             for (const std::string &word : parsed.list("-stored"))
             {
-                const auto id = view.resolve_token<le::StaPathId>(word);
-                if (!id)
-                    return fail("STA-RPT-003", std::format("-stored: {} isn't a path of a snapshot ([get_sta_paths])", word));
-                ids.push_back(*id);
+                if (const auto id = view.resolve_token<le::StaPathId>(word))
+                    ids.push_back(*id);
+                else if (const auto check = view.resolve_token<le::StaClockCheckId>(word))
+                    checks.push_back(*check);
+                else if (const auto snapshot = view.resolve_token<le::StaSnapshotId>(word))
+                {
+                    std::ranges::copy(root.get_sta_snapshot_paths(*snapshot), std::back_inserter(ids));
+                    std::ranges::copy(root.get_sta_snapshot_clock_checks(*snapshot), std::back_inserter(checks));
+                    unchecked = std::max(unchecked, root.get_sta_snapshot(*snapshot)->unchecked_clock_pins);
+                }
+                else
+                    return fail("STA-RPT-003", std::format("-stored: {} isn't a snapshot (sta_run), nor a path or clock check of one ([get_sta_paths], [get_sta_clock_checks])", word));
             }
 
             // Units as the scenario's mode has them; the session's when that is gone.
-            const auto scenario_of = [&](le::StaPathId id)
-            {
-                return root.get_sta_scenario(root.get_sta_path(id)->scenario);
-            };
-            const le::StaScenarioData *first = ids.empty() ? nullptr : scenario_of(ids.front());
+            const le::StaScenarioData *first = !ids.empty()      ? root.get_sta_scenario(root.get_sta_path(ids.front())->scenario)
+                                               : !checks.empty() ? root.get_sta_scenario(root.get_sta_clock_check(checks.front())->scenario)
+                                                                 : nullptr;
             const le::StaModeData *mode = first ? root.get_sta_mode(first->mode) : nullptr;
             util::UserUnits units;
             for (const Quantity q : {Quantity::time, Quantity::capacitance})
@@ -709,7 +731,7 @@ namespace sta::report
 
             // Kind by kind, else in the order given.
             std::vector<Section> sections;
-            for (std::size_t kind = 0; kind < path_kinds; ++kind)
+            for (std::size_t kind = 0; kind < kind_names.size(); ++kind)
                 sections.push_back({.scenario = nullptr, .kind = kind});
             std::vector<std::string> scenarios, designs;
             std::vector<le::StaSnapshotId> snapshots;
@@ -718,16 +740,26 @@ namespace sta::report
                 if (std::ranges::find(all, x) == all.end())
                     all.push_back(x);
             };
+            // Its scenario's name.
+            const auto add_from = [&](const auto &data)
+            {
+                const le::StaScenarioData *scenario = root.get_sta_scenario(data.scenario);
+                add(snapshots, data.snapshot);
+                add(scenarios, scenario ? scenario->name : "(deleted)");
+                return scenario ? scenario->name : "(deleted)";
+            };
             for (const le::StaPathId id : ids)
             {
-                const le::StaScenarioData *scenario = scenario_of(id);
-                add(snapshots, root.get_sta_path(id)->snapshot);
                 results::StoredPath stored = results::from_objects(root, id);
-                Reported r{scenario ? scenario->name : "(deleted)", std::move(stored.names), std::move(stored.path)};
-                add(scenarios, r.scenario);
+                Reported r{add_from(*root.get_sta_path(id)), std::move(stored.names), std::move(stored.path)};
                 sections[r.names->kind(r.path.check)].paths.push_back(std::move(r));
             }
-            std::erase_if(sections, [](const Section &x) { return x.paths.empty(); });
+            for (const le::StaClockCheckId id : checks)
+            {
+                ReportedPulse r{add_from(*root.get_sta_clock_check(id)), results::from_objects(root, id)};
+                sections[kind_of(r.pulse.check)].pulses.push_back(std::move(r));
+            }
+            std::erase_if(sections, [](const Section &x) { return !x.size(); });
             std::string made;
             for (const le::StaSnapshotId id : snapshots)
             {
@@ -742,14 +774,15 @@ namespace sta::report
             std::vector<std::string> shown(args.begin(), args.end());
             for (std::size_t i = 0; i + 1 < shown.size(); ++i)
                 if (shown[i].size() > 2 && std::string_view("-stored").starts_with(shown[i]))
-                    shown[i + 1] = std::format("{} path{}", ids.size(), ids.size() == 1 ? "" : "s");
+                    shown[i + 1] = std::format("{} path{}", ids.size() + checks.size(), ids.size() + checks.size() == 1 ? "" : "s");
             std::string out = header("sta_paths", shown, joined(designs), scenarios,
                                      std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date) +
-                              made + "Pulse width, period and skew checks aren't stored: \"sta_paths -check {pulse_width period skew}\" reports them.\n\n";
+                              made + "\n";
+            const std::string not_checked = skipped(unchecked);
             if (sections.empty())
-                return out + "No path found.\n";
+                return out + not_checked + "No path found.\n";
             const Printer printer(*s, time, units.name(Quantity::time), units.scale(Quantity::capacitance), 1, scenarios.size() > 1);
-            out += printer.summary(sections);
+            out += printer.summary(sections) + not_checked;
             std::size_t index = 0;
             for (const Section &section : sections)
             {
@@ -841,21 +874,18 @@ namespace sta::report
             }
             if (!s->pulses)
                 continue;
-            const search::PulseChecks checks = search::check_pulses(root, slacks, s->pulses, !s->below || *s->below > 0, &engine.executor(), &engine.messages());
+            search::PulseChecks checks = search::check_pulses(root, slacks, s->pulses, !s->below || *s->below > 0, &engine.executor(), &engine.messages());
             unchecked.resize(checks.unchecked.size(), 0);
             for (std::size_t pin = 0; pin < unchecked.size(); ++pin)
                 unchecked[pin] |= checks.unchecked[pin];
             const graph::TimingGraph &graph = slacks.arrivals().graph();
+            // Groups come up in the order of their paths'.
+            if (s->by_group)
+                std::ranges::stable_sort(checks.checks, {}, &PulseCheck::clock);
             for (const PulseCheck &c : checks.checks)
             {
-                if ((s->below && !(c.slack() < *s->below)) || (s->above && !(c.slack() > *s->above)) ||
-                    (!q.groups.empty() && std::ranges::find(q.groups, c.clock) == q.groups.end()))
-                    continue;
-                const auto reaches = [&](int edge, int rf) { return q.to->has(graph.vertex(c.pin, false), rf) || q.to->has(graph.vertex(c.pin, true), rf) || q.to->has_clock(c.clock, edge); };
-                // A period is between edges of either kind.
-                if (q.to && !reaches(c.end.edge, c.end.rf) && !(c.kind == PulseKind::period && reaches(1 - c.end.edge, 1 - c.end.rf)))
-                    continue;
-                section_of(scenario, kind_of(c), c.clock).pulses.push_back({&scenario, names_here, c});
+                if (search::takes(q, graph, c))
+                    section_of(scenario, kind_of(c), c.clock).found.push_back({&scenario, names_here, c});
             }
         }
         // Scenario by scenario if asked; kind by kind; groups in the order they came up.
@@ -882,20 +912,19 @@ namespace sta::report
             }
             section.paths = std::move(kept);
 
-            std::ranges::stable_sort(section.pulses, worse);
+            std::ranges::stable_sort(section.found, worse);
             std::map<Index, std::size_t> per_pin;
-            std::vector<ReportedPulse> worst;
-            for (const ReportedPulse &r : section.pulses)
+            for (const FoundPulse &r : section.found)
             {
-                if (worst.size() == s->count)
+                if (section.pulses.size() == s->count)
                     break;
                 if (std::size_t &n = per_pin[r.check.pin]; n < s->per_endpoint)
                 {
                     ++n;
-                    worst.push_back(r);
+                    section.pulses.push_back({r.scenario->name, named(*r.scenario->slacks, r.names, r.check, s->clocks)});
                 }
             }
-            section.pulses = std::move(worst);
+            section.found.clear();
         }
         util::UserUnits units;
         units.set_scale(Quantity::time, time);
@@ -903,8 +932,7 @@ namespace sta::report
         std::string out = header("sta_paths", args, (*netlist)->top_name(), names,
                                  std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date) + "\n";
         // The whole design's, so not where only some of it is asked for.
-        const auto skipped = !parsed->all_of({"-in_group", "-to", "-rise_to", "-fall_to"}).empty() ? 0 : std::ranges::count(unchecked, std::uint8_t{1});
-        const std::string not_checked = skipped ? std::format("Not checked: {} clock pin{} whose pulse, period or skew isn't known (sta_clock_pulses).\n\n", skipped, skipped == 1 ? "" : "s") : "";
+        const std::string not_checked = skipped(!parsed->all_of({"-in_group", "-to", "-rise_to", "-fall_to"}).empty() ? 0 : std::ranges::count(unchecked, std::uint8_t{1}));
         if (sections.empty())
             return out + not_checked + "No path found.\n";
         const Printer printer(*s, time, units.name(Quantity::time), capacitance, (options.transition_upper_pct - options.transition_lower_pct) / 100, scenarios.size() > 1);

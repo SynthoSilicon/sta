@@ -157,4 +157,8 @@ namespace sta::search
         ClockOrigin start_origin, end_origin;
     };
     PulseWays pulse_ways(const Slacks &slacks, const PulseCheck &check);
+
+    /// @brief Whether a query that limits paths takes a clock's check too: by its slack,
+    /// its clock's group, and `to`, its pin or clock. None is on a path from or through anything.
+    bool takes(const PathQuery &query, const graph::TimingGraph &graph, const PulseCheck &check);
 }

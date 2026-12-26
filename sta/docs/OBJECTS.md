@@ -15,7 +15,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
-| Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
+| Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
 | SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -287,7 +287,7 @@ objects. They aren't saved, `undo` doesn't touch them, and a later update delete
 except as the option `result_retention` says. A design that no longer has an object leaves the
 reference to it empty; the names stay.
 
-`get_sta_paths` gives the paths of every snapshot there is; `-of $snapshot` those of one.
+`get_sta_paths` gives the paths of every snapshot there is; `-of $snapshot` those of one. So do the other `get_` commands.
 
 ### StaSnapshot
 
@@ -301,13 +301,14 @@ reference to it empty; the names stay.
 | `design` | Design | The design that was timed |
 | `timing_version` | int | Which state of the design and its constraints it is of; it grows with every change |
 | `scenarios` | list of StaScenario | The scenarios timed |
-| `check` | `StaPathCheck` (SETUP, HOLD, BOTH) | The checks whose paths it has |
-| `count`, `per_endpoint` | int | The most paths for each scenario, kind of check and path group, and of those to one endpoint; 0 without paths |
+| `setup`, `hold`, `pulse_width`, `period`, `skew` | bool | Which checks were asked for: `-check`, or its default |
+| `unchecked_clock_pins` | int | How many pins have a limit on a pulse, period or skew that no clock was checked against in some scenario, because its pulse isn't known |
+| `count`, `per_endpoint` | int | The most paths or clock checks for each scenario, kind of check and path group, and of those to one endpoint; 0 without paths |
 | `groups` | list of string | `-in_group`; empty for all path groups |
 | `slack_below` | time, optional | `-slack_below` |
 | `distinct_routes` | bool | `-distinct_routes` |
 | `keep` | bool | Later updates don't delete it |
-| `summaries`, `paths` | child lists | Its `StaSummary` and `StaPath` objects |
+| `summaries`, `paths`, `clock_checks` | child lists | Its `StaSummary`, `StaPath` and `StaClockCheck` objects |
 | `glitch_scenarios` | list of StaScenario | The scenarios whose glitches were worked out: those with glitch analysis on and coupling capacitances |
 | `glitches` | child list | Its `StaGlitch` objects |
 | `stale` | 0 or 1, worked out when read | Whether the netlist, constraints, scenarios, libraries, parasitics or options changed since, or another design is the one to time now. Undoing the change leaves it 1. |
@@ -320,10 +321,10 @@ One for each scenario, check and path group that has endpoints: `get_sta_summari
 |---|---|---|
 | `snapshot`, `scenario` | StaSnapshot, StaScenario | |
 | `group` | string | |
-| `check` | `StaPathCheck` | SETUP (with recovery) or HOLD (with removal) |
+| `check` | `StaSummaryCheck` | SETUP (with recovery), HOLD (with removal), or a clock check: HIGH_PULSE_WIDTH, LOW_PULSE_WIDTH, PERIOD or SKEW |
 | `worst_slack` | time | The worst slack; positive when every endpoint passes |
 | `total_negative_slack` | time | The sum of the endpoints' negative slacks |
-| `failing_endpoints`, `endpoints` | int | |
+| `failing_endpoints`, `endpoints` | int | For a clock check, how many pins; a pin counts once, in the group of its worst clock |
 
 ### StaPath
 
@@ -364,13 +365,47 @@ Times are after the launching edge unless the table says otherwise.
 | `start_master_steps`, `end_master_steps` | child lists | The ways to a generated clock's source from its master's |
 | `stale` | 0 or 1, worked out when read | As the snapshot's |
 
-### StaPathStep
+### StaClockCheck
 
-One pin of a path or of a clock's way, read through its path: `get_properties $path .steps.name`.
+`get_sta_clock_checks`: a clock's pulse width or period at a pin, or its skew between two pins of a
+cell, against the limit there; each pin's worst clock. They are listed by scenario, by kind, by
+clock, the worst first. `sta_clock_pulses` (`COMMANDS.md`) says how they are worked out.
 
 | Field | Type | |
 |---|---|---|
-| `path`, `start_clock_of`, `end_clock_of`, `start_master_of`, `end_master_of` | StaPath | The one set says which of the path's lists it is in |
+| `snapshot`, `scenario` | StaSnapshot, StaScenario | |
+| `group` | string | The clock's path group |
+| `kind` | `StaClockCheckKind` | HIGH_PULSE_WIDTH, LOW_PULSE_WIDTH, PERIOD or SKEW |
+| `slack` | time | |
+| `clock`, `clock_period` | string, time | The clock's name and period |
+| `start`, `end` | string | The pin's or port's name; both the same but for a skew, which starts at the pin it is measured from |
+| `start_pin`, `start_port`, `end_pin`, `end_port` | Pin or Port | One of each two is set |
+| `start_rf`, `end_rf` | `StaRiseFall` | The transitions there; for a period, the clock's edges |
+| `start_clock_rf`, `end_clock_rf` | `StaRiseFall` | The clock's edges at its source |
+| `between_edges` | time | From the first edge to the second, at the source |
+| `start_clock_arrival`, `end_clock_arrival` | time | Each edge's arrival after its own time; 0 for a period |
+| `shared_clock_credit`, `jitter` | time | What the shared part of the clock's ways gives back, and `set_clock_jitter` takes |
+| `variation` | time | What statistical timing takes for how much the clock's delays vary; 0 without it |
+| `limit` | time | The shortest pulse or period, or the largest skew |
+| `limit_from`, `limit_cell` | `StaClockLimit`, string | What the limit was set on (LIBRARY, DESIGN, CLOCK, CELL, PIN), and that cell's name |
+| `start_clock_source_latency`, `end_clock_source_latency`, `start_clock_master_latency`, `end_clock_master_latency` | time | Source latencies of the clock at each edge, and of the clock it is generated from |
+| `start_clock_propagated`, `end_clock_propagated` | bool | Whether the clock's network has its delays; else it is ideal |
+| `start_clock_steps`, `end_clock_steps` | child lists | The clock's way to each end; none for a period |
+| `start_master_steps`, `end_master_steps` | child lists | The ways to a generated clock's source from its master's |
+| `stale` | 0 or 1, worked out when read | As the snapshot's |
+
+The slack of a pulse or period is `between_edges` + `end_clock_arrival` - `start_clock_arrival` +
+`shared_clock_credit` - `jitter` - `variation` - `limit`. A skew's is `limit` - `between_edges` -
+`end_clock_arrival` + `start_clock_arrival` + `shared_clock_credit` - `jitter` - `variation`.
+
+### StaPathStep
+
+One pin of a path or of a clock's way, read through its path or clock check: `get_properties $path .steps.name`.
+
+| Field | Type | |
+|---|---|---|
+| `path`, `start_clock_of`, `end_clock_of`, `start_master_of`, `end_master_of` | StaPath | One of these or of the next is set: it says which of the path's lists it is in |
+| `check_start_clock_of`, `check_end_clock_of`, `check_start_master_of`, `check_end_master_of` | StaClockCheck | The same for a clock check's lists |
 | `name`, `pin`, `port` | string, Pin, Port | |
 | `net_name`, `net` | string, Net | The net it is on |
 | `cell` | string | The library cell; empty for a port |

@@ -13,6 +13,9 @@ namespace sta::results
     using search::CheckKind;
     using search::Fanin;
     using search::PathPoint;
+    using search::PulseCheck;
+    using search::PulseKind;
+    using search::PulseSource;
     using search::TimingPath;
 
     namespace
@@ -139,6 +142,28 @@ namespace sta::results
             return Fanin::Kind::launch;
         }
 
+        // The enums' values are in the same order.
+        le::StaClockCheckKind kind(PulseKind k) { return static_cast<le::StaClockCheckKind>(k); }
+        PulseKind kind(le::StaClockCheckKind k) { return static_cast<PulseKind>(k); }
+        static_assert(static_cast<int>(le::StaClockCheckKind::HIGH_PULSE_WIDTH) == static_cast<int>(PulseKind::high) &&
+                      static_cast<int>(le::StaClockCheckKind::LOW_PULSE_WIDTH) == static_cast<int>(PulseKind::low) &&
+                      static_cast<int>(le::StaClockCheckKind::PERIOD) == static_cast<int>(PulseKind::period) &&
+                      static_cast<int>(le::StaClockCheckKind::SKEW) == static_cast<int>(PulseKind::skew));
+        le::StaClockLimit limit(PulseSource s) { return static_cast<le::StaClockLimit>(s); }
+        PulseSource limit(le::StaClockLimit l) { return static_cast<PulseSource>(l); }
+        static_assert(static_cast<int>(le::StaClockLimit::LIBRARY) == static_cast<int>(PulseSource::library) &&
+                      static_cast<int>(le::StaClockLimit::DESIGN) == static_cast<int>(PulseSource::design) &&
+                      static_cast<int>(le::StaClockLimit::CLOCK) == static_cast<int>(PulseSource::clock) &&
+                      static_cast<int>(le::StaClockLimit::CELL) == static_cast<int>(PulseSource::cell) &&
+                      static_cast<int>(le::StaClockLimit::PIN) == static_cast<int>(PulseSource::pin));
+
+        // Invalid for a port.
+        le::OccurrenceOf<le::PinId> pin_of(const netlist::FlatNetlist &n, netlist::Index pin)
+        {
+            const netlist::FlatPin &flat = n.pins()[pin];
+            return flat.is_port() || !flat.pin.valid() ? le::OccurrenceOf<le::PinId>{} : n.pin_occurrence(pin);
+        }
+
         class Writer
         {
         public:
@@ -155,10 +180,7 @@ namespace sta::results
             // Invalid where it is a port, and port() where it is a pin.
             le::OccurrenceOf<le::PinId> pin(VertexId v) const
             {
-                const netlist::FlatPin &flat = names_.flat(v);
-                if (flat.is_port() || !flat.pin.valid())
-                    return {};
-                return n_.pin_occurrence(names_.pin_index(v));
+                return pin_of(n_, names_.pin_index(v));
             }
             le::PortId port(VertexId v) const
             {
@@ -422,6 +444,89 @@ namespace sta::results
                    .clock_variance = square(d.end_clock_sigma),
                    .value_variance = square(d.check_sigma),
                    .shared_variance = square(d.shared_clock_sigma)};
+        out.names = std::move(names);
+        return out;
+    }
+
+    ClockCheckObjects to_objects(const search::Slacks &slacks, const PulseCheck &c, const std::shared_ptr<const report::LiveNames> &names, double slew)
+    {
+        const Writer w(*names, slew);
+        const report::NamedPulse named = report::named(slacks, names, c, true);
+        const search::PulseWays &ways = named.ways;
+        // Its pin; a period's has no way to it.
+        const netlist::FlatNetlist &n = names->netlist();
+        const netlist::Index start = c.kind == PulseKind::skew ? c.from : c.pin;
+        const bool period = c.kind == PulseKind::period;
+        ClockCheckObjects out{.start_clock = w.points(ways.start),
+                              .end_clock = w.points(ways.end),
+                              .start_master = w.points(ways.start_origin.master),
+                              .end_master = w.points(ways.end_origin.master)};
+        out.check = {.group = names->group(c.clock),
+                     .kind = kind(c.kind),
+                     .slack = c.slack(),
+                     .clock = names->clock(c.clock),
+                     .clock_period = names->period(c.clock),
+                     .start = named.start,
+                     .start_pin = pin_of(n, start),
+                     .start_port = n.pins()[start].port,
+                     .start_rf = edge(period ? c.start.edge : c.start.rf),
+                     .end = named.end,
+                     .end_pin = pin_of(n, c.pin),
+                     .end_port = n.pins()[c.pin].port,
+                     .end_rf = edge(period ? c.end.edge : c.end.rf),
+                     .start_clock_rf = edge(c.start.edge),
+                     .end_clock_rf = edge(c.end.edge),
+                     .between_edges = c.ideal,
+                     .start_clock_arrival = c.opens,
+                     .end_clock_arrival = c.closes,
+                     .shared_clock_credit = c.credit,
+                     .jitter = c.jitter,
+                     .variation = c.variation,
+                     .limit = c.limit,
+                     .limit_from = limit(c.source),
+                     .limit_cell = named.limit_cell,
+                     .start_clock_source_latency = ways.start_origin.latency,
+                     .start_clock_propagated = ways.start_origin.propagated,
+                     .start_clock_master_latency = ways.start_origin.master_latency,
+                     .end_clock_source_latency = ways.end_origin.latency,
+                     .end_clock_propagated = ways.end_origin.propagated,
+                     .end_clock_master_latency = ways.end_origin.master_latency};
+        return out;
+    }
+
+    report::NamedPulse from_objects(const le::Root &root, le::StaClockCheckId id)
+    {
+        const le::StaClockCheckData &d = *root.get_sta_clock_check(id);
+        auto names = std::make_shared<StoredNames>();
+        names->path_group = d.group;
+        Reader r(root, *names);
+        const PulseKind what = kind(d.kind);
+        const int point = what == PulseKind::period ? -1 : 0;
+        report::NamedPulse out{.check = {.kind = what,
+                                         .source = limit(d.limit_from),
+                                         .clock = r.clock(d.clock, d.clock_period),
+                                         .ideal = d.between_edges,
+                                         .opens = d.start_clock_arrival,
+                                         .closes = d.end_clock_arrival,
+                                         .credit = d.shared_clock_credit,
+                                         .jitter = d.jitter,
+                                         .limit = d.limit,
+                                         .start = {.edge = edge(d.start_clock_rf), .point = point, .rf = edge(d.start_rf)},
+                                         .end = {.edge = edge(d.end_clock_rf), .point = point, .rf = edge(d.end_rf)},
+                                         .variation = d.variation},
+                               .start = d.start,
+                               .end = d.end,
+                               .limit_cell = d.limit_cell};
+        out.ways = {.start = r.points(root.get_sta_clock_check_start_clock_steps(id)),
+                    .end = r.points(root.get_sta_clock_check_end_clock_steps(id)),
+                    .start_origin = {.latency = d.start_clock_source_latency,
+                                     .propagated = d.start_clock_propagated,
+                                     .master = r.points(root.get_sta_clock_check_start_master_steps(id)),
+                                     .master_latency = d.start_clock_master_latency},
+                    .end_origin = {.latency = d.end_clock_source_latency,
+                                   .propagated = d.end_clock_propagated,
+                                   .master = r.points(root.get_sta_clock_check_end_master_steps(id)),
+                                   .master_latency = d.end_clock_master_latency}};
         out.names = std::move(names);
         return out;
     }
