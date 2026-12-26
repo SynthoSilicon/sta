@@ -20,7 +20,7 @@ sta_sdc_eval {
     set_input_delay 0.1 -clock clk [concat [get_ports a] [get_ports b] [get_ports rst_n]]
     set_output_delay 0.1 -clock clk [get_ports out]
 }
-set snapshot [sta_run -check both -count 100 -no_paths]
+sta_run -no_paths
 expect "no paths" [get_sta_paths] {}
 sta_run -check setup -count 100
 
@@ -49,9 +49,10 @@ foreach class {instances nets} {
 # Tokens that lead on, and the list a user sees.
 expect "its cell" [get_properties [get_properties instance:g1 .sta_liberty_cell] .name] NAND2_X1
 expect "its pin" [get_properties [get_properties pin:g1/A .sta_liberty_pin] .name] A
-set text [report_properties pin:r3/D]
+report_properties pin:r3/D
+set all [get_properties pin:r3/D]
 foreach name {sta_setup_slack sta_hold_slack sta_setup_arrival sta_setup_required sta_ends_paths} {
-    if {![string match "*$name*" $text]} { error "$name isn't in $text" }
+    if {![dict exists $all $name]} { error "$name isn't in $all" }
 }
 
 # Edits, undo, the current scenario and units.
@@ -63,5 +64,5 @@ expect "undone" [get_properties pin:r3/D .sta_setup_slack] $slack
 current_sta_scenario sta_scenario:default
 expect "the only scenario" [get_properties pin:r3/D .sta_setup_slack] $slack
 expect "its worst" [get_properties sta_scenario:default .setup_worst_slack] [lindex [lsort -real [get_properties [get_sta_summaries -filter {.check == SETUP}] .worst_slack]] 0]
-expect "its sinks" [get_properties [get_sta_clocks] .sinks] 3
+expect "its sinks" [get_properties [get_sta_clocks -of [get_sta_modes]] .sinks] 3
 puts "properties_test: passed"
