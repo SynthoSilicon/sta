@@ -242,6 +242,16 @@ namespace sta::model
             return std::nullopt;
         }
 
+        std::optional<std::string> check_variation(const le::StaCellVariationData &d)
+        {
+            if (!(d.ratio >= 0 && d.ratio <= 1))
+                return message("STA-SCN-014", std::format("a cell variation's ratio is a fraction of the delay, from 0 to 1, not {:g}", d.ratio));
+            for (const std::string &pattern : d.cells)
+                if (pattern.empty())
+                    return message("STA-SCN-014", "a cell variation's -cells has an empty name; leave -cells out for every cell");
+            return std::nullopt;
+        }
+
         std::optional<std::string> check_exclusion(const le::StaCrosstalkIgnoreData &d)
         {
             if (d.nets.empty() || d.neighbours.empty())
@@ -297,6 +307,14 @@ namespace sta::model
                 if (x.voltage.value_or(d.voltage) < 0)
                     return message("STA-SCN-002", std::format("supply {}: the voltage can't be negative", d.name));
                 return std::nullopt;
+            });
+        registry.add_create_check<le::StaCellVariationData>([](const le::Root &, const le::StaCellVariationData &d) { return check_variation(d); });
+        registry.add_update_check<le::StaCellVariationData, le::StaCellVariationChanges>(
+            [](const le::Root &, const le::StaCellVariationData &d, const le::StaCellVariationChanges &x) {
+                le::StaCellVariationData n = d;
+                set(n.cells, x.cells);
+                set(n.ratio, x.ratio);
+                return check_variation(n);
             });
         registry.add_create_check<le::StaCrosstalkIgnoreData>([](const le::Root &, const le::StaCrosstalkIgnoreData &d) { return check_exclusion(d); });
         registry.add_update_check<le::StaCrosstalkIgnoreData, le::StaCrosstalkIgnoreChanges>(

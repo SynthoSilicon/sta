@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "50c0cf6d4bffdbe2",
+  "fingerprint": "7a71eecb2c113416",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -224,19 +224,19 @@
             "default": 0.0
           },
           {
-            "name": "pocv_enabled",
+            "name": "statistical_timing",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "pocv_sigma",
+            "name": "statistical_sigmas",
             "kind": "scalar",
             "type": "double",
             "default": 3.0
           },
           {
-            "name": "pocv_slew_variation",
+            "name": "statistical_transitions",
             "kind": "scalar",
             "type": "bool",
             "default": false
@@ -3342,6 +3342,12 @@
             "kind": "child",
             "type": "StaSupplyVoltage",
             "list": true
+          },
+          {
+            "name": "cell_variations",
+            "kind": "child",
+            "type": "StaCellVariation",
+            "list": true
           }
         ]
       },
@@ -3366,6 +3372,39 @@
             "name": "voltage",
             "kind": "scalar",
             "type": "voltage"
+          }
+        ]
+      },
+      {
+        "name": "StaCellVariation",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "corner",
+            "kind": "parent",
+            "type": "StaCorner",
+            "parent_field": "cell_variations"
+          },
+          {
+            "name": "cells",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "early_late",
+            "kind": "enum",
+            "type": "StaEarlyLate"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "ratio",
+            "kind": "scalar",
+            "type": "double"
           }
         ]
       },

@@ -69,8 +69,12 @@ namespace sta::search
         };
         End start, end;
 
+        /// @brief With statistical timing, how much worse than its mean the width, period
+        /// or skew is taken.
+        double variation = 0;
+
         double sign() const { return kind == PulseKind::skew ? -1 : 1; }
-        double actual() const { return ideal + closes - opens + sign() * (credit - jitter); }
+        double actual() const { return ideal + closes - opens + sign() * (credit - jitter - variation); }
         double slack() const { return sign() * (actual() - limit); }
     };
 

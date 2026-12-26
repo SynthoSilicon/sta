@@ -132,7 +132,8 @@ endmodule
     const char *const early_derate = "set_timing_derate -early 0.8";
 
     // Every endpoint's slack against the listing, and paths too.
-    void matches_listing(Crprs &f, const std::string &what)
+    // (A statistical one's bound isn't the listing's to say.)
+    void matches_listing(Crprs &f, const std::string &what, bool statistical = false)
     {
         SCOPED_TRACE(what);
         const Slacks &s = f.slacks();
@@ -154,7 +155,13 @@ endmodule
         {
             const auto key = std::tuple(e.endpoint, e.mm, e.group);
             // Exact for violations and for the worst; never above it for others.
-            if (plain.at(key) < 0 || plain.at(key) < least.at({e.mm, e.group}))
+            if (statistical)
+            {
+                EXPECT_LE(e.slack, exact.at(key) + 1e-19) << f.name(e.endpoint);
+                if (exact.at(key) < 0)
+                    EXPECT_NEAR(e.slack, exact.at(key), 1e-19) << f.name(e.endpoint);
+            }
+            else if (plain.at(key) < 0 || plain.at(key) < least.at({e.mm, e.group}))
                 EXPECT_NEAR(e.slack, exact.at(key), 1e-19) << f.name(e.endpoint);
             else
                 EXPECT_NEAR(e.slack, plain.at(key), 1e-19) << f.name(e.endpoint);
@@ -619,8 +626,8 @@ endmodule
 // Random trees with buffers, inverters, XORs and muxes, and random logic.
 TEST(Crpr, RandomDesigns)
 {
-    std::size_t credited = 0, violated = 0, filtered = 0;
-    for (unsigned seed = 1; seed <= 40; ++seed)
+    std::size_t credited = 0, violated = 0, filtered = 0, shared = 0;
+    for (unsigned seed = 1; seed <= 80; ++seed)
     {
         SCOPED_TRACE(seed);
         std::mt19937 random(seed);
@@ -670,11 +677,15 @@ TEST(Crpr, RandomDesigns)
         f.any_transition = seed % 3 == 0;
         if (f.any_transition)
             f.option("crpr_mode", "any");
-        matches_listing(f, "all");
+        const bool statistical = seed > 40;
+        if (statistical)
+            f.vary_all();
+        matches_listing(f, "all", statistical);
         const auto all = f.all();
         for (const Whole &w : all)
         {
             credited += w.check.credit > 0;
+            shared += w.check.shared_variance > 0;
             violated += w.slack() < 0;
         }
         for (int i = 0; i < 4; ++i)
@@ -714,6 +725,7 @@ TEST(Crpr, RandomDesigns)
         }
     }
     EXPECT_GT(credited, 1000u);
+    EXPECT_GT(shared, 1000u);
     EXPECT_GT(violated, 1000u);
     EXPECT_GT(filtered, 500u);
 }

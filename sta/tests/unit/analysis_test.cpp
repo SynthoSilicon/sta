@@ -37,7 +37,7 @@ namespace
     {
         le::ext::WriteView view = session.write("golden options");
         ASSERT_TRUE(set_option(view, "crosstalk", "true"));
-        ASSERT_TRUE(set_option(view, "pocv_sigma", "4.5"));
+        ASSERT_TRUE(set_option(view, "statistical_sigmas", "4.5"));
         ASSERT_TRUE(set_option(view, "crpr_mode", "any"));
         ASSERT_TRUE(set_option(view, "crpr_refine_threshold", "0.25"));  // ns
         ASSERT_TRUE(set_option(view, "path_max_paths", "7"));
@@ -64,7 +64,7 @@ namespace
     {
         const le::StaAnalysisData data = options(root);
         EXPECT_TRUE(data.crosstalk) << where;
-        EXPECT_DOUBLE_EQ(data.pocv_sigma, 4.5) << where;
+        EXPECT_DOUBLE_EQ(data.statistical_sigmas, 4.5) << where;
         EXPECT_EQ(data.crpr_mode, le::StaCrprMode::ANY) << where;
         EXPECT_DOUBLE_EQ(data.crpr_refine_threshold, 0.25e-9) << where;
         EXPECT_EQ(data.path_max_paths, 7) << where;
@@ -109,7 +109,7 @@ TEST(Analysis, NoObjectUntilAnOptionIsSet)
     EXPECT_EQ(data.name, "sta");
     EXPECT_EQ(data.delay_calc_model, le::StaDelayCalcModel::NLDM);
     EXPECT_TRUE(data.crpr_enabled);
-    EXPECT_DOUBLE_EQ(data.pocv_sigma, 3.0);
+    EXPECT_DOUBLE_EQ(data.statistical_sigmas, 3.0);
     EXPECT_EQ(data.max_violations, 10000);
 }
 
@@ -206,8 +206,8 @@ TEST(Analysis, RefusesUnknownOptionsAndBadValues)
              {"pba_mode", "fast"},
              {"clock_lcm_limit", "1.5"},
              {"clock_lcm_limit", "0"},
-             {"pocv_sigma", "0"},
-             {"pocv_sigma", "nan"},
+             {"statistical_sigmas", "0"},
+             {"statistical_sigmas", "nan"},
              {"crosstalk_min_share", "1.5"},
              {"report_significant_digits", "16"},
              {"inc_full_threshold", ""},

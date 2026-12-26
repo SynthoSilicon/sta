@@ -7,6 +7,8 @@
 // A clock's way to a pin is the worst one, early or late, through its
 // network, and for a generated clock before that through its master's. The credit
 // is the late arrival less the early one at the last pin the two ways share.
+// With statistical timing the same goes for the ways' variances up to there:
+// what the shared cells vary by moves both clocks alike.
 //
 // Immutable once built: share it.
 
@@ -52,6 +54,7 @@ namespace sta::search
             double arrival;
             /// @brief The crosstalk in `arrival`, with its derate.
             double noise;
+            double variance;
 
             bool same(const Place &o) const { return vertex == o.vertex && clock == o.clock && (point < 0) == (o.point < 0); }
         };
@@ -73,6 +76,10 @@ namespace sta::search
         /// they are ways of the very same edge, not of two in different cycles, whose
         /// neighbours need not switch alike: the credit then leaves crosstalk out.
         double credit(const Way &late_way, const Way &early_way, bool same_edge) const;
+        /// @brief How much of the two ways' variances is the shared part's, counted in
+        /// each: up to the last pin the same transition of the same clock edge goes
+        /// through in both. The cells there vary alike in every cycle.
+        double shared_variance(const Way &late_way, const Way &early_way) const;
 
     private:
         static constexpr std::uint32_t none = ~std::uint32_t{0};
