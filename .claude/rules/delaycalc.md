@@ -37,7 +37,7 @@ a case in `rc_delay_test.cpp`'s `FollowsEverythingItDependsOn`.
 `report::delay_calculation` works an arc out again with the same functions; keep it on
 them so it can't disagree.
 
-Current sources (STA-052, plan §5.7.5; `delay_calc_model ccs`): `current_source.hpp` keeps each
+Current sources (STA-052, plan §5.7.5; `delay_calc_model` `auto` and `ccs`): `current_source.hpp` keeps each
 library waveform as times at `wave_fractions` and follows the output through them; `wave.hpp` is the
 waveform a wire gets. `cell_timing` in `edge_timing.hpp` is the one place that chooses between
 currents and tables: call it (or `DelayCalc::cell_case`, `net_case`), never `arc_delay` directly, so that

@@ -687,6 +687,31 @@ TEST(CurrentSourceDesign, FollowsTheLibrarysCurrents)
     near_rel(delay(), before + 10 * ps, 1e-3);
 }
 
+// Whether there are any is seen again when a library is read, with no option set.
+TEST(CurrentSourceDesign, FollowsTheLibrariesRead)
+{
+    RcTiming f;
+    const auto read = [&](const std::string &text)
+    {
+        const auto path = std::filesystem::temp_directory_path() / std::format("sta_currents_read_{}.lib", getpid());
+        std::ofstream(path) << text;
+        const std::vector<std::string> files{path.string()};
+        le::ext::WriteView view = f.session.write("read");
+        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
+        std::filesystem::remove(path);
+    };
+    const auto count = [&]
+    {
+        const auto delays = f.calc();
+        return delays ? delays->stats().current_edges : 0;
+    };
+    EXPECT_EQ(count(), 0u);
+    read(sta::test::with_currents(sta::test::standard_library(), {}));
+    EXPECT_EQ(count(), 4u);
+    read(sta::test::standard_library());
+    EXPECT_EQ(count(), 0u);
+}
+
 TEST(CurrentSourceDesign, ReportShowsTheCalculation)
 {
     CurrentTiming f({.receivers = true, .before = 1.5, .after = 0.5, .by_slew = 0, .given = [](const std::string &cell, const std::string &) { return cell != "INV_X2"; }});
