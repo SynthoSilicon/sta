@@ -72,6 +72,10 @@ namespace sta::incremental
         case K::StaNeighbour:
         case K::StaCorrelationRun:
         case K::StaCorrelationResult:
+        case K::StaMessage:
+        case K::StaDelayCalculation:
+        case K::StaDelayNeighbour:
+        case K::StaViolation:
             return Scope::none;
         case K::StaCorner:
         case K::StaSupplyVoltage:

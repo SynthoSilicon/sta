@@ -119,6 +119,8 @@ namespace sta::search
             /// ideal master's, where it enters a register or a -source pin.
             double network_latency = 0;
             double variance = 0; // of `arrival`
+            /// @brief The edge's delay isn't in `arrival`: the network is ideal there.
+            bool ideal = false;
         };
         struct SourceWay
         {

@@ -45,7 +45,9 @@ namespace sta::incremental
     /// @brief What sta_run and SPICE correlation store: no input of timing.
     inline constexpr le::ChangeKlass result_classes[] = {le::ChangeKlass::StaSnapshot, le::ChangeKlass::StaSummary, le::ChangeKlass::StaPath, le::ChangeKlass::StaClockCheck,
                                                           le::ChangeKlass::StaPathStep, le::ChangeKlass::StaGlitch, le::ChangeKlass::StaNeighbour,
-                                                          le::ChangeKlass::StaCorrelationRun, le::ChangeKlass::StaCorrelationResult};
+                                                          le::ChangeKlass::StaCorrelationRun, le::ChangeKlass::StaCorrelationResult,
+                                                          le::ChangeKlass::StaMessage, le::ChangeKlass::StaDelayCalculation, le::ChangeKlass::StaDelayNeighbour,
+                                                          le::ChangeKlass::StaViolation};
     bool is_result_class(le::ChangeKlass klass);
     /// @brief Whether timing depends on objects of this class.
     bool is_input_class(le::ChangeKlass klass);

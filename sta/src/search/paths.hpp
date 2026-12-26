@@ -100,6 +100,10 @@ namespace sta::search
         bool rc = false;
         /// @brief The edge's delay is overridden, or added to (StaDelayOverride).
         bool overridden = false;
+        /// @brief The edge's delay isn't in `incr`: an ideal clock network.
+        bool ideal = false;
+        /// @brief Which of the edge's delays and the pin's slews it has: early or late.
+        int mm = 0;
     };
 
     /// @brief What a clock's way to a pin starts from.
@@ -163,7 +167,8 @@ namespace sta::search
     };
     /// @brief Slacks::endpoints() by class rather than path group: by endpoint, setup
     /// first, then class. Finds paths only where one group has checks of several classes.
-    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr);
+    /// `failing`: only those below 0, without a look at endpoints that have none.
+    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr, bool failing = false);
 
     /// @brief The clock's ways to the two ends of a pulse check, as a TimingPath has
     /// them; empty for a period, which is the same everywhere.

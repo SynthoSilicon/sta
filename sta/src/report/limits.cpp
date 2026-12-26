@@ -114,6 +114,16 @@ namespace sta::report
         return out + "\n" + summary.text() + found->notes + found->tables;
     }
 
+    Result<search::LimitChecks> scenario_limits(Engine &engine, const le::Root &root, const le::StaScenarioData &scenario, const search::Slacks &slacks, std::uint8_t kinds, bool passing)
+    {
+        const search::SlackInputs &in = slacks.inputs();
+        const auto libraries = model::corner_libraries(*root.get_sta_corner(scenario.corner), *in.libraries, true);
+        if (!libraries)
+            return std::unexpected(libraries.error());
+        return search::check_limits(root, {.arrivals = slacks.arrivals(), .binding = {in.binding[early], in.binding[late]}, .libraries = *libraries, .kinds = kinds, .passing = passing},
+                                    &engine.executor(), &engine.messages());
+    }
+
     Result<CheckLists> list_limits(Engine &engine, const le::ext::ReadView &view, const CheckOptions &options, std::uint8_t kinds)
     {
         const le::Root &root = view.root();
@@ -137,14 +147,10 @@ namespace sta::report
             auto slacks = engine.slacks(view, id);
             if (!slacks)
                 return failed(slacks.error());
-            const search::SlackInputs &in = (*slacks)->inputs();
-            const auto libraries = model::corner_libraries(*root.get_sta_corner(data.corner), *in.libraries, true);
-            if (!libraries)
-                return failed(libraries.error());
-            const search::LimitChecks checks =
-                search::check_limits(root,
-                                     {.arrivals = (*slacks)->arrivals(), .binding = {in.binding[early], in.binding[late]}, .libraries = *libraries, .kinds = kinds, .passing = options.passing},
-                                     &engine.executor(), &engine.messages());
+            const auto made = scenario_limits(engine, root, data, **slacks, kinds, options.passing);
+            if (!made)
+                return failed(made.error());
+            const search::LimitChecks &checks = *made;
             limited.resize(checks.limited.size(), 0);
             ideal.resize(checks.ideal.size(), 0);
             for (std::size_t pin = 0; pin < limited.size(); ++pin)

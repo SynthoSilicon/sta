@@ -1,5 +1,7 @@
 #include "report/delay_calculation.hpp"
 
+#include "delaycalc/explain.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -157,32 +159,32 @@ namespace sta::report
             void cell_case(EdgeId e, const graph::Edge &edge, const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf)
             {
                 using K = le::LibertyTableKind;
-                const double in_slew = d_.slew(edge.from, mm_, in_rf);
-                const parasitics::PiModel load = d_.driver_load(edge.to, mm_, out_rf);
-                const auto r = arc_delay(arc, th, in_rf, out_rf, in_slew, load);
+                const CellCase c = delaycalc::cell_case(d_, e, mm_, in_rf, out_rf);
+                const parasitics::PiModel &load = c.load;
+                const LoadedArcDelay &r = c.result;
                 line("  {} {} -> {} {}", n_.pin_name(graph_.vertices()[edge.from].pin), rf_name(in_rf), n_.pin_name(graph_.vertices()[edge.to].pin),
                      rf_name(out_rf));
-                line("    Input transition: {}", transition(in_slew, in_rf));
-                if (load.r > 0 && load.c_far > 0)
+                line("    Input transition: {}", transition(c.in_slew, in_rf));
+                if (c.resistive())
                 {
                     line("    Load of net {}: {} in all, as a pi model: {} near, {}, {} far", net_name(edge.to), cap(load.total()), cap(load.c_near),
                          ohms(load.r), cap(load.c_far));
-                    line("    Effective capacitance for the delay: {} ({} passes)", cap(r->ceff_delay), r->iterations_delay);
-                    line("    Effective capacitance for the transition: {} ({} passes)", cap(r->ceff_slew), r->iterations_slew);
-                    if (!r->converged)
+                    line("    Effective capacitance for the delay: {} ({} passes)", cap(r.ceff_delay), r.iterations_delay);
+                    line("    Effective capacitance for the transition: {} ({} passes)", cap(r.ceff_slew), r.iterations_slew);
+                    if (!r.converged)
                         line("    It didn't settle: the last value is used (STA-DLY-007)");
                 }
                 else
                     line("    Load of net {}: {}, no wire resistance", net_name(edge.to), cap(load.total()));
                 liberty::TableArgs args;
-                args.input_transition = th.to_table(in_slew, in_rf);
-                args.output_load = r->ceff_delay;
+                args.input_transition = th.to_table(c.in_slew, in_rf);
+                args.output_load = r.ceff_delay;
                 table("Delay", *arc.table(out_rf == rise ? K::CELL_RISE : K::CELL_FALL), args);
                 if (const auto *slew = arc.table(out_rf == rise ? K::RISE_TRANSITION : K::FALL_TRANSITION))
                 {
-                    args.output_load = r->ceff_slew;
+                    args.output_load = r.ceff_slew;
                     table("Transition", *slew, args);
-                    line("    Driver resistance: {}", ohms(driver_resistance(arc, th, in_rf, out_rf, in_slew, r->ceff_slew)));
+                    line("    Driver resistance: {}", ohms(c.driver_ohms));
                 }
                 line("    Delay: {}", time(d_.edge(e).delay[mm_][in_rf][out_rf]));
                 overridden(e, out_rf);

@@ -777,7 +777,7 @@ namespace sta::search
             PathPoint point(VertexId v, int mm, int rf, EdgeId edge, double arrival, double before, PathUse use, double variance, double variance_before) const
             {
                 PathPoint out{.vertex = v, .rf = rf, .edge = edge, .arrival = arrival, .incr = arrival - before, .variance = variance, .incr_variance = std::max(0.0, variance - variance_before),
-                              .slew = delays_.slew(v, mm, rf)};
+                              .slew = delays_.slew(v, mm, rf), .mm = mm};
                 const graph::Vertex &vertex = graph_.vertices()[v];
                 if (const Index net = graph_.netlist().pins()[vertex.pin].net; vertex.drives && net != netlist::none)
                 {
@@ -801,12 +801,15 @@ namespace sta::search
             {
                 std::vector<PathPoint> out;
                 double before = 0, variance_before = 0;
+                bool ideal = false; // from the last point on
                 for (const ClockArrivals::Step &s : clocks_.way(clock, at, mm, edge, rf))
                 {
                     const double arrival = s.point == at ? last : clocks_.raw(clock, s.point, mm, edge, s.rf);
-                    const VertexId v = clocks_.network().points(clock)[static_cast<std::size_t>(s.point)].vertex;
+                    const ClockPoint &here = clocks_.network().points(clock)[static_cast<std::size_t>(s.point)];
                     const double variance = clocks_.variance(clock, s.point, mm, edge, s.rf);
-                    out.push_back(point(v, mm, s.rf, s.edge, arrival, before, PathUse::clock, variance, variance_before));
+                    out.push_back(point(here.vertex, mm, s.rf, s.edge, arrival, before, PathUse::clock, variance, variance_before));
+                    out.back().ideal = ideal;
+                    ideal = !here.propagated;
                     before = arrival;
                     variance_before = variance;
                 }
@@ -835,6 +838,7 @@ namespace sta::search
                 {
                     out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before, PathUse::clock, s.variance, variance_before));
                     out.master.back().network_latency = s.network_latency;
+                    out.master.back().ideal = s.ideal;
                     before = s.arrival;
                     variance_before = s.variance;
                 }
@@ -953,7 +957,7 @@ namespace sta::search
         return PathFinder(slacks, none, nullptr).pulse(check);
     }
 
-    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor, util::MessageLog *messages)
+    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor, util::MessageLog *messages, bool failing)
     {
         const graph::TimingGraph &graph = slacks.arrivals().graph();
         const std::vector<EndpointSlack> &all = slacks.endpoints();
@@ -966,6 +970,14 @@ namespace sta::search
                 const VertexId v = all[i].endpoint;
                 if (i > 0 && all[i - 1].endpoint == v)
                     continue; // read with the first of its endpoint
+                if (failing)
+                {
+                    bool any = false;
+                    for (std::size_t k = i; k < all.size() && all[k].endpoint == v; ++k)
+                        any = any || all[k].slack < 0;
+                    if (!any)
+                        continue;
+                }
                 slacks.for_each_check(v,
                                       [&](const Check &check)
                                       {
@@ -981,8 +993,11 @@ namespace sta::search
             read(0, all.size());
 
         std::vector<ClassSlack> out;
-        out.reserve(all.size());
+        if (!failing)
+            out.reserve(all.size());
         PathQuery mixed{.setup = slacks.inputs().setup, .hold = slacks.inputs().hold, .by_class = true, .max_paths = std::numeric_limits<std::size_t>::max()};
+        if (failing)
+            mixed.slack_lesser_than = 0.0;
         for (std::size_t i = 0; i < all.size();)
         {
             const VertexId v = all[i].endpoint;
@@ -998,7 +1013,7 @@ namespace sta::search
                 continue;
             }
             for (std::size_t k = first; k < i; ++k)
-                if (classes[k])
+                if (classes[k] && (!failing || all[k].slack < 0))
                     out.push_back({v, all[k].mm, static_cast<CheckClass>(std::countr_zero(classes[k])), all[k].slack});
         }
         if (mixed.to)

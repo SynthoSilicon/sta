@@ -951,6 +951,35 @@ def _result_enums():
             ("ARRIVAL", "From the deck's first pin to one after it"),
             ("MARGIN", "A setup, hold, recovery or removal time"),
         ], persistent=False),
+        enum("StaViolationKind", "What a violation fails", [
+            ("SETUP", "As StaCheckKind's, with OUTPUT_SETUP's"),
+            ("RECOVERY", "As StaCheckKind's"),
+            ("CLOCK_GATING_SETUP", "As StaCheckKind's"),
+            ("DATA_SETUP", "As StaCheckKind's"),
+            ("NOCHANGE_SETUP", "As StaCheckKind's"),
+            ("HOLD", "As StaCheckKind's, with OUTPUT_HOLD's"),
+            ("REMOVAL", "As StaCheckKind's"),
+            ("CLOCK_GATING_HOLD", "As StaCheckKind's"),
+            ("DATA_HOLD", "As StaCheckKind's"),
+            ("NOCHANGE_HOLD", "As StaCheckKind's"),
+            ("HIGH_PULSE_WIDTH", "How long a clock stays high"),
+            ("LOW_PULSE_WIDTH", "How long a clock stays low"),
+            ("PERIOD", "How long until a clock's next edge alike"),
+            ("SKEW", "How long after another pin of the cell a clock gets there"),
+            ("MAX_TRANSITION", "The slowest transition"),
+            ("MAX_CAPACITANCE", "The largest load"),
+            ("MIN_CAPACITANCE", "The smallest load"),
+            ("MAX_FANOUT", "The largest fanout"),
+            ("GLITCH_LOW_UP", "As StaGlitchType's LOW_UP"),
+            ("GLITCH_HIGH_DOWN", "As StaGlitchType's HIGH_DOWN"),
+            ("GLITCH_HIGH_UP", "As StaGlitchType's HIGH_UP"),
+            ("GLITCH_LOW_DOWN", "As StaGlitchType's LOW_DOWN"),
+        ], persistent=False),
+        enum("StaMessageSeverity", "How serious a message is", [
+            ("INFO", "It says what was done"),
+            ("WARNING", "Results may not be what is wanted"),
+            ("ERROR", "Something couldn't be done"),
+        ], persistent=False),
     ]
 
 
@@ -998,6 +1027,8 @@ def _result_classes():
         _children("clock_checks", "StaClockCheck", "Its checks of the clocks' pulses, periods and skews: by scenario, by kind, by clock, the worst first"),
         Field(name="glitch_scenarios", description="The scenarios whose glitches were worked out", type="StaScenario", is_list=True),
         _children("glitches", "StaGlitch", "The glitches that are higher than their receivers bear: by scenario, the least slack first"),
+        number("max_violations", "The most violations it has for each scenario and kind"),
+        _children("violations", "StaViolation", "Everything that fails: by scenario, by kind, the least slack first"),
     ], tcl_update=True)
     for field in snapshot.fields:
         if field.name != "keep" and not field.is_child:
@@ -1150,6 +1181,48 @@ def _result_classes():
         Field(name="capacitance", description="What the pin drives, wire and pins (unset: it drives no net)", type="capacitance",
               example=2e-15, is_optional=True),
         number("fanout", "How many pins the net it drives goes to"),
+        Field(name="delay_calculation", description="How delay was worked out, after sta_run -delay_calculation (unset: a way's first step, and an ideal clock network)",
+              type="StaDelayCalculation", is_child=True, is_optional=True),
+    ])
+
+    def farads(name, description):
+        return Field(name=name, description=description, type="capacitance", example=2e-15)
+
+    def ohms(name, description):
+        return Field(name=name, description=description, type="resistance", example=1200.0)
+
+    calculation = result_class("StaDelayCalculation", "How the delay from one step of a path to the next was worked out", [
+        Field(name="step", description="The step the delay is to", type="StaPathStep", parent="delay_calculation"),
+        rf("from_rf", "The transition at the step before"),
+        time("input_slew", "The transition time there, as a step's slew"),
+        time("delay", "The delay, before derates and what an override adds"),
+        time("slew", "The transition time it gives at this step"),
+        text("arc", "rising_edge", "Of a cell's delay, the timing type of its arc in the library; empty for a net's"),
+        text("when", "!B", "That arc's condition"),
+        farads("load", "Of a cell's delay, all the capacitance it drives; 0 for a net's, as the next ones"),
+        farads("load_near", "The part of it before wire_resistance"),
+        farads("load_far", "The part of it behind wire_resistance"),
+        ohms("wire_resistance", "The resistance between them; 0 for a net timed without"),
+        farads("delay_capacitance", "The one capacitance the delay was looked up at"),
+        farads("slew_capacitance", "The one the transition time was looked up at"),
+        number("delay_passes", "How many passes it took to find the first; 0 without wire resistance"),
+        number("slew_passes", "How many it took to find the second"),
+        flag("settled", "Whether both settled; if not, the last pass counts"),
+        flag("extrapolated", "Whether a table was read outside its range"),
+        ohms("driver_resistance", "The resistance the cell drives like"),
+        time("elmore", "Of a net's delay, its Elmore delay (unset: no wire resistance)", is_optional=True),
+        text("wire_response", "one pole", "How the wire was modelled from its moments; empty without wire resistance"),
+        time("crosstalk_delay", "The part of delay that is crosstalk"),
+        time("crosstalk_slew", "The part of slew that is crosstalk"),
+        _children("neighbours", "StaDelayNeighbour", "The nets whose switching disturbs it, the one with the most noise first"),
+    ])
+    delay_neighbour = result_class("StaDelayNeighbour", "A net whose switching disturbs a delay", [
+        Field(name="calculation", description="The delay's calculation", type="StaDelayCalculation", parent="neighbours"),
+        ref("net", "Net", "The net (unset: the unknown ones, all together)", occurrence=True),
+        text("net_name", "n2", "That net's name"),
+        farads("coupling", "Its coupling capacitance to the disturbed net"),
+        Field(name="noise", description="The height of its noise alone, as a fraction of the disturbed net's swing", type="double", example=0.12),
+        time("start", "When it starts to switch for the worst delay, after the net's driver does (unset: never during this transition)", is_optional=True),
     ])
 
     def volts(name, description):
@@ -1182,6 +1255,27 @@ def _result_classes():
         Field(name="coupling", description="Its coupling capacitance to the glitch's net", type="capacitance", example=2e-15),
     ])
 
+    def amount(name, description, **extra):
+        return Field(name=name, description=description, type="double", example=0.25, **extra)
+
+    violation = result_class("StaViolation", "One check that fails in a scenario, at its endpoint, pin or receiver", [
+        Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="violations"),
+        scenario,
+        Field(name="kind", description="What fails", type="StaViolationKind", example="MAX_FANOUT"),
+        text("name", "r1/D", "The name of the pin or port where it fails"),
+        ref("pin", "Pin", "That pin", occurrence=True),
+        ref("port", "Port", "That port"),
+        ref("net", "Net", "The net it is on", occurrence=True),
+        text("net_name", "n1", "That net's name"),
+        amount("slack", "Its slack, in unit: negative"),
+        amount("actual", "What there is, in unit (unset: a path's check)", is_optional=True),
+        amount("limit", "What it has to keep to, in unit (unset: a path's check)", is_optional=True),
+        text("unit", "ns", "The unit of these three: the session's when it was stored; empty for a fanout"),
+        ref("path", "StaPath", "The worst path to it, where the snapshot has that"),
+        ref("clock_check", "StaClockCheck", "The clock's check, where the snapshot has that"),
+        ref("glitch", "StaGlitch", "The glitch"),
+    ])
+
     run = result_class("StaCorrelationRun", "What the SPICE decks of one directory measured, beside STA's values", [
         text("name", "decks_1", "Its name: decks_ and a number", index=True),
         text("directory", "/work/decks", "The decks' directory"),
@@ -1210,7 +1304,18 @@ def _result_classes():
         time("slack", "For a margin, the path's slack with the simulator's value in place of the library's", is_optional=True),
         text("message", "no measurement", "Why there is no value"),
     ])
-    return [snapshot, summary, path, clock_check, point, glitch, neighbour, run, result]
+
+    message = result_class("StaMessage", "One kind of message that STA's commands gave, by its id", [
+        text("name", "STA-DLY-002", "Its id", index=True),
+        Field(name="severity", description="How serious it is", type="StaMessageSeverity", example="WARNING"),
+        number("count", "How often it was given, printed or not"),
+        number("printed", "How often it was printed"),
+        text("first_text", "3 of 18 nets have no RC", "What the first one says"),
+        text("first_source", "top.sdc:12", "The file and line the first one is about; empty for none"),
+        flag("muted", "Whether sta_mute stops it from being printed"),
+        number("limit", "How often it is printed at most", example=100),
+    ])
+    return [snapshot, summary, path, clock_check, point, calculation, delay_neighbour, glitch, neighbour, violation, run, result, message]
 
 
 def _children(name, type, description):
