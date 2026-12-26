@@ -88,7 +88,7 @@ namespace sta::report
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
             Settings out;
-            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1, .unconstrained = options.timing_report_unconstrained}, true);
+            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1, .unconstrained = options.timing_report_unconstrained}, CheckChoice::unconstrained);
             if (!check)
                 return std::unexpected(check.error());
             out.setup = check->setup;
