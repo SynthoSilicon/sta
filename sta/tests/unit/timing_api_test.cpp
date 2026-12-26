@@ -106,7 +106,7 @@ namespace
         for (const le::StaSummaryId s : root.get_sta_snapshot_summaries(*id))
         {
             const le::StaSummaryData &stored = *root.get_sta_summary(s);
-            const Analysis analysis = stored.check == le::StaPathCheck::SETUP ? Analysis::setup : Analysis::hold;
+            const Analysis analysis = stored.check == le::StaSummaryCheck::SETUP ? Analysis::setup : Analysis::hold;
             const auto groups = r.groups(analysis, stored.scenario);
             const auto g = std::ranges::find(groups, stored.group, &sta::GroupSummary::name);
             EXPECT_NE(g, groups.end());
