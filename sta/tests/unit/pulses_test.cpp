@@ -517,6 +517,23 @@ TEST(Pulses, Skew)
     EXPECT_LT(f.at("t/C2", PulseKind::skew).slack(), base);
     f.undo();
     expect_near(f.at("t/C2", PulseKind::skew).slack(), base);
+    // With statistical timing it is taken as large as it may come: what the buffer
+    // both ways go through varies by isn't in it.
+    f.option("statistical_timing", "1");
+    f.vary(0.1);
+    const PulseCheck varied = f.at("t/C2", PulseKind::skew);
+    const auto clocks = f.arrivals();
+    const auto variance = [&](const char *pin, int mm)
+    { return clocks->variance(0, clocks->network().point(0, vertex(clocks->network(), pin)), mm, rise, rise); };
+    const double common = variance("c0/Z", late) + variance("c0/Z", early);
+    EXPECT_GT(common, 0);
+    expect_near(varied.variation, 3 * std::sqrt(variance("t/C2", late) + variance("t/C1", early) - common));
+    expect_near(varied.slack(), base - varied.variation);
+    f.option("crpr_enabled", "0");
+    expect_near(f.at("t/C2", PulseKind::skew).variation, 3 * std::sqrt(variance("t/C2", late) + variance("t/C1", early)));
+    for (int i = 0; i < 3; ++i)
+        f.undo();
+    expect_near(f.at("t/C2", PulseKind::skew).slack(), base);
     std::string words = f.report({"-kinds", "skew"});
     words.erase(std::ranges::unique(words, [](char a, char b) { return a == ' ' && b == ' '; }).begin(), words.end());
     EXPECT_TRUE(words.contains("Slack Actual Maximum Ideal")) << words;

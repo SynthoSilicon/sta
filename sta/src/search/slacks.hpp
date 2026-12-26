@@ -10,6 +10,12 @@
 // output delay's value and the uncertainty. The mode's exceptions (exceptions.hpp)
 // leave checks out, move the edges, or put a delay in the relation's place.
 //
+// With statistical timing a path's slack is taken ClockArrivals::sigmas()
+// standard deviations below its mean. Its variance is the sum of its own, the
+// capturing clock's and the check's, less what both clocks share. Deviations don't
+// add up along a path, so what is kept at a pin is a bound (the worst time and
+// the largest variance), and an endpoint's slack comes from single paths.
+//
 // Immutable once run: share it.
 
 #include "graph/timing_graph.hpp"
@@ -22,6 +28,7 @@
 #include <le/extension.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -105,15 +112,32 @@ namespace sta::search
         /// @brief The most `credit` a path can get before that limit counts.
         double most_credit = std::numeric_limits<double>::infinity();
 
+        /// @brief How many standard deviations the slack is taken below its mean; 0:
+        /// timing isn't statistical. The variances of `arrival`, `clock_arrival` and
+        /// `value`, and the part of them both clocks share, which is taken out again
+        /// (like `credit`, only for one path's check).
+        double sigmas = 0;
+        double arrival_variance = 0;
+        double clock_variance = 0;
+        double value_variance = 0;
+        double shared_variance = 0;
+
+        /// @brief The slack's variance, and what it takes off the mean slack.
+        double variance() const { return std::max(0.0, arrival_variance + clock_variance + value_variance - shared_variance); }
+        double margin() const { return sigmas == 0 ? 0 : sigmas * std::sqrt(variance()); }
+
         bool at_latch() const { return opens == opens; }
         /// @brief How long after the latch opened the data came; 0 when it waited.
-        double borrowed() const { return at_latch() ? std::max(0.0, arrival - opens) : 0.0; }
+        /// With statistical timing, as late as it may come.
+        double borrowed() const { return at_latch() ? std::max(0.0, arrival + (sigmas == 0 ? 0 : sigmas * std::sqrt(arrival_variance)) - opens) : 0.0; }
 
-        double slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
-        void add_credit(double more)
+        double mean_slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
+        double slack() const { return sigmas == 0 ? mean_slack() : mean_slack() - margin(); }
+        void add_credit(double more, double shared)
         {
             credit += more;
             required += mm == delaycalc::late ? more : -more;
+            shared_variance += shared;
         }
     };
 
@@ -194,7 +218,8 @@ namespace sta::search
         /// @brief The required time of arrivals().at(v)[i], after its launch
         /// edge: the latest a late arrival may be, or the earliest an early one.
         /// NaN where nothing constrains it. Clock reconvergence pessimism is still
-        /// in it and in slack(): what paths get back differs from path to path.
+        /// in it and in slack(): what paths get back differs from path to path. With
+        /// statistical timing it is the mean, and slack() is a bound no path is worse than.
         double required(graph::VertexId v, std::size_t i, int mm, int rf) const { return required_[in_.arrivals->first(v) + i].v[mm][rf]; }
         /// @brief A vertex's worst slack over its arrivals; NaN for none.
         double slack(graph::VertexId v, int mm, int rf) const;
@@ -202,8 +227,9 @@ namespace sta::search
 
         /// @brief Each endpoint's worst slack per analysis and path group, by
         /// endpoint, then analysis, then group. Without clock reconvergence
-        /// pessimism where that slack is below crpr_threshold or may be the worst of
-        /// its analysis and group; others may have some left.
+        /// pessimism, and with statistical timing its worst path's own, where that slack
+        /// is below crpr_threshold or may be the worst of its analysis and group; others
+        /// may be better than it says.
         const std::vector<EndpointSlack> &endpoints() const { return endpoints_; }
         /// @brief Of one path group; or of them all (-1), where an endpoint
         /// counts once, with its worst.
@@ -222,6 +248,11 @@ namespace sta::search
         /// @brief Every check of a vertex's arrivals, in a fixed order.
         void for_each_check(graph::VertexId v, const std::function<void(const Check &)> &fn) const;
 
+        struct Credit
+        {
+            double time = 0;
+            double variance = 0;
+        };
         /// @brief What clock reconvergence pessimism removal gives back to the
         /// paths of one check, by where they start.
         class Credits
@@ -231,11 +262,11 @@ namespace sta::search
             /// @brief False when no path of the check gets any.
             bool any() const { return crpr_ != nullptr; }
             /// @brief For a path that starts by `start`, never negative.
-            double of(const Fanin &start);
+            Credit of(const Fanin &start);
 
         private:
             const Crpr *crpr_ = nullptr;
-            bool late_ = false, same_edge_ = false;
+            bool late_ = false, same_edge_ = false, varied_ = false;
             double most_ = 0;
             Crpr::Way capture_, launch_;
         };
@@ -267,6 +298,7 @@ namespace sta::search
             int clock;
             int edge;
             double reference[2];
+            double variance[2]; // of `reference`
             Value value;
         };
 
@@ -301,7 +333,7 @@ namespace sta::search
             return (2 * static_cast<std::size_t>(clock + 1) + static_cast<std::size_t>(edge)) * n + 2 * static_cast<std::size_t>(to_clock + 1) +
                    static_cast<std::size_t>(to_edge);
         }
-        // Calls fn(clock, edge, arrival) for what a clock launches that gets to `from`,
+        // Calls fn(clock, edge, arrival, its variance) for what a clock launches that gets to `from`,
         // as data or as the clock itself.
         template <typename Fn>
         void each_reference(graph::VertexId from, int only_clock, int mm, int rf, Fn fn) const;
@@ -337,10 +369,16 @@ namespace sta::search
         std::vector<double> clock_borrow_;
         double borrow_limit(graph::VertexId data, graph::VertexId enable, int clock) const;
         std::vector<Value> required_;
+        // The largest variance from there on, with the check's and its clock's; empty
+        // when timing isn't statistical.
+        std::vector<Value> required_variance_;
         std::vector<EndpointSlack> endpoints_;
         // Beside endpoints_: the slack with all pessimism in it, and with none
         // (NaN: not worked out).
         std::vector<double> plain_, exact_;
+        // Where exact_ is only a bound: its paths are too many (statistical timing).
+        std::vector<std::uint8_t> bound_;
+        void report_bounds(util::MessageLog *messages) const;
         // What was said about the constraints: the same until they change.
         util::HeldMessages said_;
     };

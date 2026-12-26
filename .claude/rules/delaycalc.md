@@ -36,6 +36,9 @@ a case in `rc_delay_test.cpp`'s `FollowsEverythingItDependsOn`.
 `report::delay_calculation` works an arc out again with the same functions; keep it on
 them so it can't disagree.
 
+Statistical timing (STA-112, plan §5.9.3): `sigma(edge, mm, in, out)` is each cell delay's standard deviation, from
+`variation.hpp`: LVF tables, else the corner's ratios. It is kept only with `Options::statistical`.
+
 `DelayCalc::update` makes the next result from the last one, bit for bit what `run` gives
 (plan §5.12.2). It compares every input with what the last result read: a new input is kept in
 the result and compared there, queueing the vertices it is for, or makes `update` run in full.

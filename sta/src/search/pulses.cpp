@@ -3,6 +3,7 @@
 #include "delaycalc/nldm.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <memory>
@@ -305,6 +306,9 @@ namespace sta::search
                                  .start = {edge, here.point, open}, .end = {ends, here.point, close}};
                     if (!is_set(c.opens) || !is_set(c.closes))
                         continue;
+                    if (clocks_.sigmas() != 0)
+                        c.variation = clocks_.sigmas() * std::sqrt(clocks_.variance(here.clock, here.point, late, edge, open) +
+                                                                   clocks_.variance(here.clock, here.point, early, ends, close));
                     if (crpr_)
                     {
                         crpr_->way({.clock = here.clock, .point = here.point, .edge = edge, .rf = open}, late, opens);
@@ -408,6 +412,11 @@ namespace sta::search
                                             skew_crpr_->way({.clock = here.clock, .point = here.point, .edge = edge, .rf = rf}, late, closes);
                                             skew_crpr_->way({.clock = here.clock, .point = from, .edge = from_edge, .rf = from_rf}, early, opens);
                                             s.credit = skew_crpr_->credit(closes, opens, same);
+                                        }
+                                        if (clocks_.sigmas() != 0)
+                                        {
+                                            const double varies = clocks_.variance(here.clock, here.point, late, edge, rf) + clocks_.variance(here.clock, from, early, from_edge, from_rf);
+                                            s.variation = clocks_.sigmas() * std::sqrt(std::max(0.0, varies - (skew_crpr_ ? skew_crpr_->shared_variance(closes, opens) : 0.0)));
                                         }
                                         if (!worst || s.slack() < worst->slack())
                                             worst = s;
