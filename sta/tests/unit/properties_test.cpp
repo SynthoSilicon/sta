@@ -76,7 +76,7 @@ namespace
         {
             if (!v)
                 return std::nullopt;
-            return v->type == le::PropertyValue::Type::INT ? static_cast<double>(v->int_value) : v->double_value;
+            return v->type == le::PropertyValue::Type::DOUBLE ? v->double_value : static_cast<double>(v->int_value);
         }
         static std::string text(const std::optional<le::PropertyValue> &v) { return v ? v->string_value : "none"; }
     };

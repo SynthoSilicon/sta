@@ -71,15 +71,15 @@ foreach s [get_sta_summaries -filter {.worst_slack < 0}] {
 expect "a pin's paths" [lsort [get_properties [get_sta_paths -filter {.end == r3/D}] .end_pin]] pin:r3/D
 
 # Edits, undo, and a report in between.
-expect "fresh" [get_properties $snapshot .stale] 0
-expect "a fresh path" [get_properties $worst .stale] 0
+expect "fresh" [string is false -strict [get_properties $snapshot .stale]] 1
+expect "a fresh path" [string is false -strict [get_properties $worst .stale]] 1
 set slack [get_properties $worst .slack]
 sta_sdc_eval { set_clock_uncertainty 0.05 [get_clocks clk] }
-expect "stale" [get_properties $snapshot .stale] 1
-expect "a stale path" [get_properties $worst .stale] 1
+expect "stale" [string is true -strict [get_properties $snapshot .stale]] 1
+expect "a stale path" [string is true -strict [get_properties $worst .stale]] 1
 sta_paths
 expect "a report stores nothing" [get_sta_snapshots] $snapshot
-expect "still stale" [get_properties $snapshot .stale] 1
+expect "still stale" [string is true -strict [get_properties $snapshot .stale]] 1
 expect "and still reads" [get_properties $worst .slack] $slack
 sta_paths -stored $worst
 expect "says so" [regexp {Stored as update_1 by sta_run -check setup -count 10; the design or its constraints changed since} [sta_last_result_cmd]] 1
@@ -150,7 +150,7 @@ expect "all that fails" [llength [get_sta_violations]] $total
 expect "of the snapshot" [get_sta_violations -of $snapshot] [get_sta_violations]
 set fanout [lindex [get_sta_violations -filter {.kind == MAX_FANOUT}] 0]
 expect "a limit" [get_properties $fanout {.limit .unit}] {1 {}}
-expect "fresh" [get_properties $fanout .stale] 0
+expect "fresh" [string is false -strict [get_properties $fanout .stale]] 1
 set setup [lindex [get_sta_violations -filter {.kind == SETUP}] 0]
 expect "its path" [get_properties [get_properties $setup .path] .end] [get_properties $setup .name]
 expect "tables" [sta_write_report_tables] {report_table:sta_summary report_table:sta_failures report_table:sta_paths}
@@ -195,7 +195,7 @@ proc typed {} {
     delete_sta_snapshot $s
     return $stale
 }
-expect "in one line" [le_repl_eval typed] {0 1}
+expect "in one line" [lmap stale [le_repl_eval typed] {string is true -strict $stale}] {0 1}
 
 # Not saved.
 set file [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_snapshots_[pid].led"]

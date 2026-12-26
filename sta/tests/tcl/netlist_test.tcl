@@ -41,7 +41,7 @@ expect "no STA object for the defaults" [get_sta_analyses] ""
 # -top and -allow_black_boxes are saved; linking without them clears them.
 expect "-top" [sta_bind -top design:mid -allow_black_boxes] "design:mid"
 expect "top saved" [get_properties sta_analysis:sta .top] "design:mid"
-expect "black boxes saved" [get_properties sta_analysis:sta .link_allow_black_boxes] 1
+expect "black boxes saved" [string is true -strict [get_properties sta_analysis:sta .link_allow_black_boxes]] 1
 undo
 expect "undo restores" [get_sta_analyses] ""
 expect "-top again" [sta_bind -top design:mid] "design:mid"

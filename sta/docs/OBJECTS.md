@@ -577,7 +577,7 @@ On a **Pin** of a leaf cell and a **Port** of the design:
 | `sta_setup_crosstalk`, `sta_hold_crosstalk` | The most that crosstalk adds to the net's delay to it, and takes off, as a negative time |
 | `sta_clocks` | List of the clocks whose network it is in |
 | `sta_constant` | 0 or 1 where case analysis or a tie cell holds it there |
-| `sta_starts_paths`, `sta_ends_paths` | 1 where paths start (inputs, registers' clock pins), and where checked ones end; else 0 |
+| `sta_starts_paths`, `sta_ends_paths` | Whether paths start here (inputs, registers' clock pins), and whether checked ones end here |
 | `sta_capacitance` | Its own capacitance |
 | `sta_load` | What it drives, wire and pins |
 | `sta_liberty_pin` | Pins only: its `liberty_pin` token |

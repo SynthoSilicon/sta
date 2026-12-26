@@ -397,8 +397,8 @@ namespace sta::results
         ComputedValue whether(const std::vector<TimedPtr> &all, Index pin, bool (*is)(const Timed &, Index))
         {
             if (std::ranges::any_of(all, [&](const TimedPtr &t) { return is(*t, pin); }))
-                return std::int64_t{1};
-            return std::ranges::all_of(all, [&](const TimedPtr &t) { return no_library(*t, pin); }) ? ComputedValue() : ComputedValue(std::int64_t{0});
+                return true;
+            return std::ranges::all_of(all, [&](const TimedPtr &t) { return no_library(*t, pin); }) ? ComputedValue() : ComputedValue(false);
         }
 
         // A pin's own capacitance.
@@ -503,9 +503,9 @@ namespace sta::results
                  return names.empty() ? ComputedValue() : ComputedValue(names);
              }},
             {"sta_constant", "0 or 1 where case analysis or a tie cell holds it there", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) { return shown(constant(all, pin)); }},
-            {"sta_starts_paths", "Whether paths start here: 1 or 0", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) -> ComputedValue
+            {"sta_starts_paths", "Whether paths start here", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) -> ComputedValue
              { return whether(all, pin, &starts_paths); }},
-            {"sta_ends_paths", "Whether checked paths end here: 1 or 0", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) -> ComputedValue
+            {"sta_ends_paths", "Whether checked paths end here", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) -> ComputedValue
              { return whether(all, pin, &ends_paths); }},
             {"sta_capacitance", "Its own capacitance", [](const ReadView &view, const std::vector<TimedPtr> &all, Index pin)
              { return shown(view, worst(all, late, [&](const Timed &t) { return own_capacitance(t, pin); }), Unit::CAPACITANCE); }},

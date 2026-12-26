@@ -35,7 +35,7 @@ sta_sdc_eval -mode func {}
 sta_sdc_eval -mode test {}
 create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow
 create_sta_scenario -name test_fast -mode sta_mode:test -corner sta_corner:fast -hold false
-expect "on when left out" [active func_slow] 1
+expect "on when left out" [string is true -strict [active func_slow]] 1
 expect "scenarios" [llength [get_sta_scenarios]] 2
 expect "supply" [get_properties sta_supply_voltage:slow/VDDL .voltage] 0.72
 expect "process default" [get_properties sta_corner:fast .process] 1
@@ -60,15 +60,15 @@ expect "still there" [llength [get_sta_corners]] 2
 
 # Activation is one undo step.
 sta_use_scenarios {test_fast}
-expect "func_slow off" [active func_slow] 0
-expect "test_fast on" [active test_fast] 1
+expect "func_slow off" [string is false -strict [active func_slow]] 1
+expect "test_fast on" [string is true -strict [active test_fast]] 1
 undo
-expect "undone" [active func_slow] 1
+expect "undone" [string is true -strict [active func_slow]] 1
 expect_error "unknown" {*STA-SCN-005*} { sta_use_scenarios {nope} }
 update_sta_scenario sta_scenario:func_slow -active false
-expect "update" [active func_slow] 0
+expect "update" [string is false -strict [active func_slow]] 1
 undo
-expect "update undone" [active func_slow] 1
+expect "update undone" [string is true -strict [active func_slow]] 1
 
 # A corner lists libraries by name: liberty_read returns the libraries read,
 # and update_sta_corner lists them (early and late lists too).
