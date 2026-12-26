@@ -279,7 +279,7 @@ namespace sta::report
         const auto a = request(engine, view, spec, "sta_shared_clock", args);
         if (!a)
             return std::unexpected(a.error());
-        const auto wanted = checks(a->args, {.setup = true, .hold = true});
+        const auto wanted = checks(a->args, {.setup = true, .hold = true}, CheckChoice::paths);
         if (!wanted)
             return std::unexpected(wanted.error());
         // One register, latch or clock pin.
