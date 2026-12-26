@@ -488,6 +488,8 @@ namespace sta
                 return std::unexpected(rc.error());
             in.rc_corner[late] = *rc;
         }
+        if (auto one = check_one_model(*corner, s->corner.index); !one)
+            return std::unexpected(one.error());
         auto rc = parasitics(view);
         if (!rc)
             return std::unexpected(rc.error());
@@ -992,7 +994,7 @@ namespace sta
         if (!changes)
         {
             auto bound = graph::bind_corners(**timing, *leaves, {*chosen}, &messages_);
-            cache = {corner.generation, *timing, *leaves, *chosen, libs, std::make_shared<const graph::CornerBinding>(std::move(bound.front()))};
+            cache = {corner.generation, *timing, *leaves, *chosen, libs, std::make_shared<const graph::CornerBinding>(std::move(bound.front())), delaycalc::mixed_models(*chosen)};
         }
         else if (changes->any() || cache.leaves != *leaves)
         {
@@ -1001,6 +1003,27 @@ namespace sta
             cache.leaves = *leaves;
         }
         return cache.binding;
+    }
+
+    Result<void> Engine::check_one_model(const le::StaCornerData &corner, std::uint32_t index)
+    {
+        std::lock_guard lock(binding_mutex_);
+        for (const bool late : {true, false})
+        {
+            const auto it = bindings_.find({index, late});
+            if (it == bindings_.end() || it->second.mixed.empty())
+                continue;
+            for (const liberty::CompiledCell *cell : it->second.binding->cells)
+                if (const auto found = it->second.mixed.find(cell); found != it->second.mixed.end())
+                {
+                    const delaycalc::MixedModels &m = found->second;
+                    return fail("STA-DLY-012",
+                                std::format("delays aren't worked out: corner {} has cell {} in two libraries that model it differently: {} ({}) and {} ({}). Read only one of these files, "
+                                            "or name the one to use with update_sta_corner -library_names",
+                                            corner.name, cell->name, m.first->name(), delaycalc::models(*cell), m.second->name(), delaycalc::models(*m.second->cell(cell->name))));
+                }
+        }
+        return {};
     }
 
     std::shared_ptr<const sdc::CompiledSdc> Engine::compiled_sdc(const le::ReadView &view, le::StaModeId mode)
