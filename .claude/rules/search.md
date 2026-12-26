@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,statistical,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -62,6 +62,14 @@ Derates (STA-110, plan §5.9.1): `ClockArrivals::derates()` is the scenario's `s
 required times or paths takes `ClockArrivals::clock_delay()` (a clock's network) or `data_delay()`
 (from the launching clock pin on), never the raw delay, or a way traced back won't match its arrival.
 A new input to the factors needs a case in `derates_test.cpp`'s `FollowEachDependency`.
+
+Statistical timing (STA-112, plan §5.9.3): `Derates::sigmas()` is 0 unless it is on; variances then stand beside every
+time (`clock_variance()`, `data_variance()`, `variance()` of an arrival) and are empty otherwise. A path's slack isn't a
+sum along it: only `Check::slack()` has it, from the path's own mean and variances. Data arrivals keep the worst
+mean and the largest variance, which may be two paths', so `slack(vertex)` is a bound; `Slacks::exact_varied()` and
+`find_paths()` find the real worst path. `ClockArrivals` keeps one real way. Anything new that adds a delay to an
+arrival adds its variance there too, in `path_listing.hpp` as well. A new input needs a case in `statistical_test.cpp`'s
+`FollowsEachDependency`.
 
 CRPR (STA-066, plan §5.8.8): `search::Crpr` (`src/search/crpr.hpp`) gives what a launching and a
 capturing clock's ways share. The credit belongs to a path, not to an arrival:

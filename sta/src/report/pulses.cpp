@@ -164,6 +164,9 @@ namespace sta::report
             numbers({"Slack", "Actual", skew ? "Maximum" : "Minimum", "Ideal"});
             if (width)
                 numbers({"Starts", "Ends", "Credit"});
+            const bool varied = width && std::ranges::any_of(scenarios, [](const Scenario &s) { return s.slacks->arrivals().clocks().sigmas() != 0; });
+            if (varied)
+                numbers({"Variation"});
             numbers({"Jitter"});
             columns.push_back({.title = skew ? "From pin" : "Minimum from"});
             columns.push_back({.title = "Clock"});
@@ -178,6 +181,8 @@ namespace sta::report
                 if (width)
                     for (const double x : {c.opens, c.closes, c.credit})
                         cells.push_back(value(x));
+                if (varied)
+                    cells.push_back(value(c.variation));
                 cells.push_back(value(c.jitter));
                 cells.push_back(skew ? n.pin_name(c.from) : source(c, scenarios[scenario]));
                 cells.push_back(scenarios[scenario].network().clocks()[static_cast<std::size_t>(c.clock)].name);

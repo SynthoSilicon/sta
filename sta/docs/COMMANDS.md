@@ -809,8 +809,9 @@ they mean together, so these are STA's choices:
 - `sta_explain_delay` shows delays before derates; `sta_paths -columns derate` shows the factors.
 
 STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, for:
-- `-min_period`, `-min_pulse_width`, `-aocvm_guardband`, `-pocvm_guardband`,
-  `-pocvm_coefficient_scale_factor` and `-pocvm_subtract_sigma_factor_from_nominal`;
+- `-min_period`, `-min_pulse_width`, `-aocvm_guardband` and `-pocvm_subtract_sigma_factor_from_nominal`;
+- `-pocvm_guardband` and `-pocvm_coefficient_scale_factor` without statistical timing, both together, on
+  nets, or with `-increment`, `-static` or `-dynamic`;
 - derates on pins, `-net_delay` alone on leaf or library cells, and `-cell_delay` or `-cell_check` on nets;
 - `-cell_check` with only one of `-clock` and `-data`;
 - increments that bring a derate to 0 or less.
@@ -850,6 +851,48 @@ commands: `update_sta_delay_override $d -value 0.1`,
   sets out along the net. It wins over `set_input_transition` and `set_ideal_transition`.
 - **Reports.** `sta_paths` has "override" in the Properties column of a cell or net with one, and after
   the check's name; `sta_explain_delay` shows the values.
+
+### Statistical timing
+
+With `sta_set_option statistical_timing true` a cell's delay has a standard deviation as well as a
+mean, and each path's slack is the mean slack less `statistical_sigmas` (3) standard deviations of it. SDC
+says nothing of this, so these are STA's choices:
+
+- **How much a delay varies.** The library's LVF tables (`ocv_sigma_cell_rise` and `ocv_sigma_cell_fall`, for early
+  and late), at the arc's own input transition and load. An arc without them varies by a ratio of its delay, which you
+  give the corner: `create_sta_cell_variation -corner c -ratio 0.05`, for some cells with `-cells {INV_* LIB/BUF_X1}`,
+  and with `-early_late` and `-rf` for some delays only. A variation that names the cell counts instead of those for
+  every cell; of several, the largest ratio counts. Setup, hold, recovery and removal times vary where the library has
+  LVF tables for them. Nets don't vary, and neither do input and output delays;
+  a port's `set_driving_cell` does. A delay or check you override keeps its deviation: that of the LVF table, or
+  the ratio of the value you give. What an override adds doesn't vary.
+- **Nothing to go by is an error.** When neither the libraries nor the corner say anything of any cell of the design,
+  there is no slack (`STA-VAR-001`); when they leave some arcs out, those count as exact, with a warning (`STA-VAR-002`).
+- **Along a path** means add up, and so do the squares of the deviations: each cell varies on its own.
+- **Shared clock cells** move both clocks alike. With `crpr_enabled`, the deviation of the cells both clocks go through,
+  up to the last pin where they have the same edge and transition, is left out.
+- **Where paths meet** STA keeps the worst mean and the largest deviation, which may be two paths'. An endpoint
+  whose slack comes out below `crpr_refine_threshold`, or that may be the worst of its group, then gets the exact slack of its
+  worst path; the others' is never better than it really is, and may be worse. `sta_paths` always shows exact
+  slacks. For a clock with several ways to a pin, the way with the worst arrival at `statistical_sigmas` counts.
+- **Derates.** A plain `set_timing_derate` scales the mean only, `-pocvm_coefficient_scale_factor` the deviation
+  only, and `-pocvm_guardband` both, on top of the plain derate. The two are settled by the same rules as
+  plain ones ("Timing derates"), for cell delays and, with `-cell_check`, checks.
+- **Open latches.** Data goes on from a latch as late as it may come, at `statistical_sigmas`, and what comes after
+  counts from there. Where paths meet before the latch, that is the worst mean with the largest deviation.
+- **Pulse widths** lose the deviation of both their edges, and skews between clock pins grow by it. With crosstalk, nets may switch as early and as late as their
+  drivers may.
+- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`), transitions'
+  deviations, and LVF mean shift and skewness. Turning on `statistical_transitions`, `lvf_moments` or `aocv_enabled`
+  is an error (`STA-VAR-005`), not a slack without them.
+- **To look at it:** `sta_paths -columns sigma`.
+
+```tcl
+create_sta_cell_variation -corner sta_corner:default -ratio 0.05
+create_sta_cell_variation -corner sta_corner:default -cells CKBUF* -early_late LATE -ratio 0.03
+sta_set_option statistical_timing true
+sta_paths -columns sigma
+```
 
 ### Timing exceptions and path groups
 
@@ -934,7 +977,7 @@ sta_paths [-help]
     [-check {setup hold pulse_width period skew}] [-in_group list] [-scenarios list]
     [-count n] [-per_endpoint n] [-distinct_routes]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
-    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk}]
+    [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk sigma}]
     [-list] [-digits n] [-file name [-append]]
 sta_paths -stored paths [-with_clocks] ... [-list] [-digits n] [-file name [-append]]
 ```
@@ -1091,7 +1134,7 @@ whole report.
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
 | `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire` or `Fanout`. A net without a row, as after an ideal clock's source, has its fanout on its driver's row. |
-| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`. |
+| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`; `sigma`, the standard deviation of the row's cell delay ("Statistical timing"), 0 without statistical timing. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_significant_digits`. |
 
@@ -1357,7 +1400,7 @@ first.
 On the same object the later command counts, for `-high`, `-low` or both as it says.
 A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`).
 
-**The width** (`Actual`) is `Ideal` plus `Ends` less `Starts`, plus `Credit`, less `Jitter`:
+**The width** (`Actual`) is `Ideal` plus `Ends` less `Starts`, plus `Credit`, less `Jitter`, and with statistical timing less `Variation`:
 
 - `Ideal`: the time between the two edges at the clock's source, the shortest where its waveform has
   several pulses. 0 where a pulse generator (`set_sense -pulse`) makes both from one edge.
@@ -1366,14 +1409,16 @@ A hierarchical cell or pin gets no minimum, and a message says so (`STA-SRC-011`
 - `Credit`: with `crpr_enabled`, the part of that difference between late and early that can't be real, since both
   edges take the same way: the smaller of the two edges' own differences, whatever `crpr_mode` is.
 - `Jitter`: `set_clock_jitter -duty_cycle`. For a period, and between two pulses of a generator, `-cycle`.
+- `Variation`: `statistical_sigmas` standard deviations of the two arrivals together ("Statistical timing").
 
 `set_clock_uncertainty` doesn't count: it is between two registers. A period is that of the clock,
 the same at every pin, less its jitter.
 
-**A skew** is `Ideal` plus `Ends` less `Starts`, less `Credit`, plus `Jitter`. `Ideal` is 0 where one clock
+**A skew** is `Ideal` plus `Ends` less `Starts`, less `Credit`, plus `Jitter` and `Variation`. `Ideal` is 0 where one clock
 edge gets to both pins, else the time from its edge there to the next one here, the longest where its waveform has
 several pulses. `Starts` is the early
-arrival at the other pin and `Ends` the late one here. `Credit` is what `crpr_mode` gives back. Pins
+arrival at the other pin and `Ends` the late one here. `Credit` is what `crpr_mode` gives back, and `Variation`
+leaves out what the clock cells both ways share vary by. Pins
 that share no clock aren't checked.
 
 **Not checked:** pins with a minimum that no clock gets to, such as an asynchronous reset driven by
@@ -1502,12 +1547,12 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `crpr_enabled` | `true` | switch | Remove clock reconvergence pessimism |
 | `crpr_mode` | `same_transition` | `same_transition`, `any` | Which transitions CRPR credits |
 | `crpr_refine_threshold` | `0` | time | Refine CRPR exactly for endpoints with slack below this |
-| `aocv_enabled` | `false` | switch | Apply AOCV derates |
+| `aocv_enabled` | `false` | switch | Apply AOCV derates; not applied yet (`STA-VAR-005`) |
 | `aocv_default_distance` | `0` | ≥ 0 (microns) | AOCV distance when there is no placement (0: the table's first distance) |
-| `pocv_enabled` | `false` | switch | Statistical (POCV/LVF) timing |
-| `pocv_sigma` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
-| `pocv_slew_variation` | `false` | switch | Use the variation of transitions as well as of delays |
-| `lvf_moments` | `false` | switch | Use LVF mean shift and skewness |
+| `statistical_timing` | `false` | switch | Statistical timing: cells' delays vary ("Statistical timing") |
+| `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
+| `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
+| `lvf_moments` | `false` | switch | Use LVF mean shift and skewness; not applied yet (`STA-VAR-005`) |
 | `pba_mode` | `none` | `none`, `path`, `exhaustive` | Path-based analysis |
 | `pba_max_paths_per_endpoint` | `10000` | ≥ 1 | Most paths exhaustive path-based analysis re-times per endpoint |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |

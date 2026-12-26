@@ -19,6 +19,7 @@ le_add_extension(sta
         src/delaycalc/ceff.cpp
         src/delaycalc/delay_calc.cpp
         src/delaycalc/nldm.cpp
+        src/delaycalc/variation.cpp
         src/delaycalc/wire.cpp
         src/parasitics/cache.cpp
         src/parasitics/elimination.cpp
@@ -155,6 +156,7 @@ le_add_extension(sta
         tests/unit/spice_netlists_test.cpp
         tests/unit/spice_results_test.cpp
         tests/unit/spice_runner_test.cpp
+        tests/unit/statistical_test.cpp
         tests/unit/spice_sensitize_test.cpp
         tests/unit/spice_setup_test.cpp
         tests/unit/match_test.cpp
