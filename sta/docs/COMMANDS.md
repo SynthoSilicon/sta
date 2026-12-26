@@ -212,7 +212,7 @@ sta_run [-help] [-full] [-scenarios list] [-no_paths]
     [-from list | -rise_from list | -fall_from list]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
-    [-check setup|hold|both] [-in_group list]
+    [-check list] [-in_group list]
     [-count n] [-per_endpoint n] [-distinct_routes]
     [-slack_below time] [-keep] [-delay_calculation] [-max_violations n]
 ```
@@ -221,33 +221,35 @@ Brings timing up to date in the active scenarios, or only those named (which mus
 active: `STA-SCN-009`): links the design, then works out delays, clock arrivals, data
 arrivals, required times and slack. Only what a change since the last update affects is done again; `-full` links and
 times everything again. With no scenario defined it makes the default one first
-(an undo step). It prints two lines per scenario: what it timed
+(an undo step). It prints up to three lines per scenario: what it timed
 (`STA-SRC-018`), then for setup and hold the worst slack, the sum of the negative ones and
-how many endpoints are violated (`STA-SRC-025`). An endpoint counts once, with its worst
+how many endpoints are violated (`STA-SRC-025`), then the same for the clocks' pulse widths,
+periods and skews (`STA-SRC-033`), where there is a limit on any. An endpoint counts once, with its worst
 slack. "How slack is worked out" below says what is compared with what.
 
 In a scenario with glitch analysis (the option `glitches`, or the scenario's `noise`) it also works out
-the glitches, as `sta_glitches` does. A third line says how many receivers fail and how many nets have
+the glitches, as `sta_glitches` does. Another line says how many receivers fail and how many nets have
 coupling capacitances (`STA-SRC-032`), or a warning that none has (`STA-SI-003`).
 
 **What it stores.** The result is a snapshot, which the command returns: a `StaSnapshot` object
 such as `sta_snapshot:update_3`, with a `StaSummary` for each scenario, check and path group,
-and the worst paths as `StaPath` and `StaPathStep` objects. `get_sta_snapshots`,
-`get_sta_summaries` and `get_sta_paths` find them, `get_properties` reads them
-(`OBJECTS.md`, Results), and `sta_paths -stored` prints them. The glitches that are higher than their
+the worst paths as `StaPath` and `StaPathStep` objects, and the worst checks of the clocks' pulse
+widths, periods and skews as `StaClockCheck` objects. `get_sta_snapshots`,
+`get_sta_summaries`, `get_sta_paths` and `get_sta_clock_checks` find them, `get_properties` reads them
+(`OBJECTS.md`, Results), and `sta_paths -stored $snapshot` prints them. The glitches that are higher than their
 receivers bear are `StaGlitch` objects (`get_sta_glitches`), whatever paths were asked for.
 
 Everything that fails is also a `StaViolation` (`get_sta_violations`), whichever paths were asked for: what
 `sta_failures` reports of one scenario. Each endpoint, pin or receiver has one for each kind of check
-it fails in a scenario. One of a stored path or glitch refers to it.
+it fails in a scenario. One of a stored path, clock check or glitch refers to it.
 
 | Option | |
 |---|---|
-| `-from`, `-through`, `-to`, `-in_group`, `-distinct_routes`, `-slack_below` | Which paths to store, as in `sta_paths`. The summaries cover every path group whatever these say. |
-| `-check` | Paths for `setup`, `hold` or `both`; by default what the option `path_delay_type` says. |
-| `-count` | The most paths for each scenario, kind of check (setup, recovery, clock gating setup and so on, as `sta_paths` lists them) and path group. By default the option `path_max_paths`, or `-per_endpoint` where that is more. |
+| `-from`, `-through`, `-to`, `-in_group`, `-distinct_routes`, `-slack_below` | Which paths and clock checks to store, as in `sta_paths`: with `-from` or `-through` no clock check. The summaries cover every path group whatever these say. |
+| `-check` | A list of `setup`, `hold`, `both` (those two), `pulse_width`, `period` and `skew`. By default what the option `path_delay_type` says, and the last three. The clocks' checks have summaries only where they are asked for; setup and hold always have. |
+| `-count` | The most paths or clock checks for each scenario, kind of check (setup, recovery, clock gating setup and so on, as `sta_paths` lists them) and path group. By default the option `path_max_paths`, or `-per_endpoint` where that is more. |
 | `-per_endpoint` | The most of those to one endpoint; by default the option `path_nworst`. |
-| `-no_paths` | Store no paths and, without `-max_violations`, no violations: only the summaries and glitches. The quickest after an edit. Not with the options above or `-delay_calculation`. |
+| `-no_paths` | Store no paths or clock checks and, without `-max_violations`, no violations: only the summaries and glitches. The quickest after an edit. Not with the options above or `-delay_calculation`. |
 | `-delay_calculation` | Store how each delay on the paths was worked out, as `sta_explain_delay` shows it: a `StaDelayCalculation` on every `StaPathStep` that has a delay. |
 | `-max_violations` | The most violations to store for each scenario and kind (default: the option `max_violations`, or none with `-no_paths`; 0: none). |
 | `-keep` | Later updates don't delete this snapshot. |
@@ -259,7 +261,7 @@ keep (by default 1: only the new one is left) and those marked to keep, with `-k
 
 Snapshots aren't saved with the design and `undo` doesn't touch them. No other command makes or
 changes one. When the design, its constraints or an option changes, a snapshot stays as it was, and
-its `.stale` and that of its paths read 1.
+its `.stale` and that of its paths and clock checks read 1.
 
 ```tcl
 sta_run -count 100 -per_endpoint 3
@@ -1055,7 +1057,7 @@ sta_paths [-help]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
     [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk sigma}]
     [-list] [-digits n] [-file name [-append]]
-sta_paths -stored paths [-with_clocks] ... [-list] [-digits n] [-file name [-append]]
+sta_paths -stored list [-with_clocks] ... [-list] [-digits n] [-file name [-append]]
 ```
 
 Brings timing up to date and prints the worst paths and clock checks of the active scenarios. By
@@ -1227,12 +1229,12 @@ net's factor there is the one for its delay without crosstalk.
 `-file` writes the report to a file instead of printing it, and `-append` adds it to the end of
 that file; when the command fails, the file is left as it was.
 
-**Stored paths:** `-stored` prints paths that `sta_run` stored, given as a list of
-`StaPath` objects, instead of looking for paths. They are printed as they were then, kind by
+**Stored paths:** `-stored` prints what `sta_run` stored, instead of looking for paths. It takes a list
+of snapshots, for all they have, and of `StaPath` and `StaClockCheck` objects. They are printed as they were then, kind by
 kind and otherwise in the list's order, and timing isn't brought up to date. The report says
 which update they are from, and when the design or its constraints changed since. It goes with the
-layout options, not with those that choose paths, nor with `-split_by`. A clock's pulse widths,
-periods and skews aren't stored: the report says so, and `sta_paths` without `-stored` has them.
+layout options, not with those that choose paths, nor with `-split_by`. For a whole snapshot it also
+says how many clock pins weren't checked.
 
 **Units:** times and loads, `-slack_...` limits included, are in the units of the
 mode's `set_units` where that chose other than ns and pF, else in the session's

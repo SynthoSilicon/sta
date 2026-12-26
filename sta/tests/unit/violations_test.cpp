@@ -234,6 +234,37 @@ TEST(Violations, ReferToTheirPath)
     EXPECT_EQ(paths({"-check", "setup", "-from", "a", "-count", "20"}), 0u);
 }
 
+// One of a clock's pulse, period or skew refers to that check, when it is stored.
+TEST(Violations, ReferToTheirClockCheck)
+{
+    TextReports f("reg2reg");
+    constrain(f);
+    const auto checks = [&](const Args &args)
+    {
+        std::size_t with = 0;
+        const auto all = violations(f, update(f, args));
+        const le::ext::ReadView view = f.session.read();
+        for (const le::StaViolationData &v : all)
+        {
+            if (!v.clock_check.valid())
+                continue;
+            ++with;
+            EXPECT_FALSE(v.path.valid());
+            const le::StaClockCheckData &c = *view.root().get_sta_clock_check(v.clock_check);
+            EXPECT_EQ(c.end, v.name);
+            EXPECT_NEAR(c.slack / ns, v.slack, 1e-9);
+            EXPECT_EQ(c.scenario, v.scenario);
+            EXPECT_EQ(static_cast<int>(c.kind), static_cast<int>(v.kind) - static_cast<int>(Kind::HIGH_PULSE_WIDTH));
+        }
+        EXPECT_EQ(of_kind(all, Kind::HIGH_PULSE_WIDTH), 3u);
+        return with;
+    };
+    EXPECT_EQ(checks({"-count", "20"}), 3u);
+    EXPECT_EQ(checks({"-count", "2"}), 2u);
+    EXPECT_EQ(checks({"-check", "setup"}), 0u);
+    EXPECT_EQ(checks({"-no_paths", "-max_violations", "100"}), 0u);
+}
+
 TEST(Violations, AsManyAsAskedFor)
 {
     TextReports f("reg2reg");

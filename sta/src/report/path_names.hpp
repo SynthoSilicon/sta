@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <string>
 
 namespace sta::report
@@ -85,4 +86,16 @@ namespace sta::report
         const search::ClockNetwork &network_;
         const graph::TimingGraph &graph_;
     };
+
+    /// @brief A clock's check with what a report says of it.
+    struct NamedPulse
+    {
+        std::shared_ptr<const PathNames> names;
+        search::PulseCheck check;
+        /// @brief Its pins, and the cell its limit was set on.
+        std::string start, end, limit_cell;
+        search::PulseWays ways;
+    };
+    /// @brief One of the scenario's timing. `ways`: with the clock's ways.
+    NamedPulse named(const search::Slacks &slacks, std::shared_ptr<const LiveNames> names, const search::PulseCheck &check, bool ways);
 }
