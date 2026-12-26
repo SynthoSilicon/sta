@@ -142,10 +142,10 @@ def _analysis_enums():
             ("SAME", "Only those with the same transition at the last shared pin"),
             ("EITHER", "Either transition; the smaller credit is taken"),
         ]),
-        enum("StaPathRecalc", "Timing a path again with its own transitions", [
-            ("OFF", "Every path keeps the worst transition at each pin"),
-            ("LISTED", "Time the reported paths again"),
-            ("WORST", "Time paths again until the worst one of each endpoint is found"),
+        enum("StaPathRecalc", "Which paths are timed again on their own, with the transitions they really have", [
+            ("OFF", "None: a path has the worst transition of all the paths through each pin"),
+            ("LISTED", "The paths a list has, chosen by their slack without it"),
+            ("WORST", "As many as it takes to find each endpoint's worst paths by their own slack"),
         ]),
         enum("StaKeptChecks", "Which checks sta_run stores paths for by default", [
             ("BOTH", "Setup and hold"),
@@ -211,9 +211,8 @@ def _analysis():
         o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
         o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
         o("lvf_moments", "bool", False, True, "Use LVF mean shift and skewness"),
-        o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again with their own transitions"),
-        o("path_recalc_limit", "int", 10000, 100,
-          "Most paths timed again per endpoint with path_recalc worst"),
+        o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again on their own, with the transitions and derates they really have"),
+        o("path_recalc_limit", "int", 10000, 100, "The most paths timed again at one endpoint with path_recalc worst"),
         # Signal integrity (§5.10)
         o("crosstalk", "bool", False, True, "Crosstalk delta delay and slew"),
         o("crosstalk_passes", "int", 2, 3, "Most passes of timing windows and crosstalk deltas"),
@@ -1044,6 +1043,7 @@ def _result_classes():
         Field(name="groups", description="The only path groups its paths are from (empty: all)", type="str", example="clk", is_list=True),
         time("slack_below", "Its paths' slack is below this (unset: any)", is_optional=True),
         flag("distinct_routes", "Of paths over the same pins, it has only the worst"),
+        Field(name="path_recalc", description="Which of its paths were timed again on their own", type="StaPathRecalc", example="LISTED"),
         flag("keep", "Not deleted by later updates, whatever the option result_retention says"),
         _children("summaries", "StaSummary", "The slack of each scenario, check and path group"),
         _children("paths", "StaPath", "Its paths: by scenario, setup before hold, by path group, the worst first"),
@@ -1096,6 +1096,7 @@ def _result_classes():
         Field(name="check", description="SETUP or HOLD", type="StaPathCheck", example="HOLD"),
         Field(name="check_kind", description="What it is checked for", type="StaCheckKind", example="RECOVERY"),
         time("slack", "Its slack"),
+        time("graph_slack", "The slack it had before it was timed again on its own (unset: it wasn't, see the option path_recalc)", is_optional=True),
         time("arrival", "When data arrives at its end, after the launching edge"),
         time("required", "When it has to be there: the latest for setup, the earliest for hold; after the launching edge"),
         *end("start", "start"),

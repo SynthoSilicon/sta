@@ -327,6 +327,7 @@ reference to it empty; the names stay.
 | `groups` | list of string | `-in_group`; empty for all path groups |
 | `slack_below` | time, optional | `-slack_below` |
 | `distinct_routes` | bool | `-distinct_routes` |
+| `path_recalc` | `StaPathRecalc` | Which of its paths were timed again on their own: OFF, LISTED or WORST |
 | `keep` | bool | Later updates don't delete it |
 | `summaries`, `paths`, `clock_checks` | child lists | Its `StaSummary`, `StaPath` and `StaClockCheck` objects |
 | `glitch_scenarios` | list of StaScenario | The scenarios whose glitches were worked out: those with glitch analysis on and coupling capacitances |
@@ -373,6 +374,7 @@ Times are after the launching edge unless the table says otherwise.
 | `input_delay`, `uncertainty`, `shared_clock_credit` | time | |
 | `check_value`, `check_derate`, `library_check` | time, number, bool | The library's setup or hold time with its derate, or the output delay |
 | `check_overridden` | bool | Whether a `StaCheckOverride` gave `check_value` or added to it |
+| `graph_slack` | time, optional | The slack it had before it was timed again on its own (`COMMANDS.md`, "Paths timed on their own"), which summaries and violations go by; no value when it wasn't |
 | `sigmas`, `slack_sigma` | number, time | With statistical timing, how many standard deviations worse than its mean the slack is, and its standard deviation; else 0 |
 | `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` | time | The standard deviations of `arrival`, `end_clock_arrival` and `check_value`, and the part both clocks share, which `slack_sigma` leaves out |
 | `borrowed`, `borrowed_before` | time | How long after the latch at the end, and at the start, opened its data came |

@@ -213,7 +213,7 @@ sta_run [-help] [-full] [-scenarios list] [-no_paths]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
     [-check list] [-in_group list]
-    [-count n] [-per_endpoint n] [-distinct_routes]
+    [-count n] [-per_endpoint n] [-distinct_routes] [-path_recalc off|listed|worst]
     [-slack_below time] [-keep] [-delay_calculation] [-max_violations n]
 ```
 
@@ -246,6 +246,7 @@ it fails in a scenario. One of a stored path, clock check or glitch refers to it
 | Option | |
 |---|---|
 | `-from`, `-through`, `-to`, `-in_group`, `-distinct_routes`, `-slack_below` | Which paths and clock checks to store, as in `sta_paths`: with `-from` or `-through` no clock check. The summaries cover every path group whatever these say. |
+| `-path_recalc` | Time the stored paths again on their own ("Paths timed on their own"); by default what the option `path_recalc` says. Summaries and violations stay as they are without it. |
 | `-check` | A list of `setup`, `hold`, `both` (those two), `pulse_width`, `period` and `skew`. By default what the option `keep_checks` says, and the last three. The clocks' checks have summaries only where they are asked for; setup and hold always have. |
 | `-count` | The most paths or clock checks for each scenario, kind of check (setup, recovery, clock gating setup and so on, as `sta_paths` lists them) and path group. By default the option `keep_paths_per_group`, or `-per_endpoint` where that is more. |
 | `-per_endpoint` | The most of those to one endpoint; by default the option `keep_paths_per_endpoint`. |
@@ -1002,6 +1003,36 @@ create_sta_cell_variation -corner sta_corner:default -cells CKBUF* -early_late L
 sta_paths -columns sigma
 ```
 
+### Paths timed on their own
+
+Where paths meet, STA goes on with the worst transition of them all, so a path that comes there fast gets the delays of
+a slow one. Its slack is safe but may be worse than it really is. With `path_recalc`, an option and a flag of
+`sta_paths` and `sta_run`, paths are timed again with what they have on their own:
+
+| `path_recalc` | |
+|---|---|
+| `off` | Nothing is timed again. The default |
+| `listed` | The paths are chosen by their slack as it is without this, then timed again and sorted by what comes out. Fast, but a path that isn't in the list may now be worse than one that is |
+| `worst` | Paths are timed again until none that is left can be worse: these are each endpoint's worst paths by their own slack. It takes longer the more paths come close together |
+
+- **What changes:** each cell and wire of the data path has the transition that comes down this path, and the check at the end the
+  path's own transition too. With `aocv_enabled` the cells' derates are for the path's own depth and distance, and in statistical
+  timing the deviations are those at its own transitions.
+- **What stays:** the clocks' paths, what was borrowed before an open latch, crosstalk, overridden delays and transitions, and
+  ideal nets. With CCS, a cell's current starts from a ramp with the path's transition.
+- **No path gets worse by it.** Where a delay of its own would be worse, as in a table that falls while the transition grows, the path
+  keeps the one it had.
+- **The report** shows both: `Slack: 0.705 ns, with its own transitions; 0.652 with the worst at each pin`. With `-list` the second
+  is in the column `Before`. Stored paths have it as `graph_slack`.
+- **Everything else** goes by slack without it: `sta_summary`, `sta_failures`, a snapshot's summaries and violations, and the
+  properties of pins. An endpoint can so be among the violations though its worst path passes when it is timed on its own.
+- **The limit.** `worst` stops at an endpoint after `path_recalc_limit` paths (10000). `STA-SRC-034` then says at how many
+  endpoints, and how bad a path there may still be.
+
+```tcl
+sta_paths -check setup -slack_below 0 -count 100 -path_recalc worst
+```
+
 ### Timing exceptions and path groups
 
 Each command makes a `StaException` with one `StaExceptionPoint` per point set
@@ -1107,7 +1138,7 @@ sta_paths [-help]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
     [-check {setup hold pulse_width period skew unconstrained}] [-in_group list] [-scenarios list]
-    [-count n] [-per_endpoint n] [-distinct_routes]
+    [-count n] [-per_endpoint n] [-distinct_routes] [-path_recalc off|listed|worst]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
     [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk sigma}]
     [-list] [-digits n] [-file name [-append]]
@@ -1158,6 +1189,7 @@ where it is worst.
 | `-count` | The most paths in each list: one for each kind of check, and more with `-split_by`. Default: `-per_endpoint`. |
 | `-per_endpoint` | The most paths to each endpoint in a list. Default 1. |
 | `-distinct_routes` | Of paths over the same pins with other transitions, only the worst. |
+| `-path_recalc` | Time paths again on their own: `off`, `listed` or `worst` ("Paths timed on their own"). By default what the option `path_recalc` says. |
 | `-slack_below`, `-slack_above` | Only paths with slack below or above this. |
 
 Objects are tokens (`[get_pins u1/Z]`, `sta_clock:func/CLK`) or full names. A name is looked
@@ -1874,8 +1906,8 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
 | `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness; not applied yet (`STA-VAR-005`) |
-| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again with their own transitions: those listed, or until the worst one of each endpoint is found |
-| `path_recalc_limit` | `10000` | ≥ 1 | Most paths timed again per endpoint with `path_recalc worst` |
+| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions ("Paths timed on their own") |
+| `path_recalc_limit` | `10000` | ≥ 1 | The most paths timed again at one endpoint with `path_recalc worst` |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
 | `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
 | `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |

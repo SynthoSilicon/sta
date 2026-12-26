@@ -276,6 +276,14 @@ namespace sta::search
         /// @brief With statistical timing, whether the library doesn't say how one of the graph's
         /// setup, hold, recovery, removal or other data checks varies: it counts as exact.
         bool lacks_variation(std::uint32_t check) const;
+        /// @brief The library's time for one of the graph's checks, with its derate or as overridden,
+        /// for data that switches with `slew` (canonical): Check::value and value_variance. NaN: it has none.
+        struct LibraryCheck
+        {
+            double value = std::numeric_limits<double>::quiet_NaN();
+            double variance = 0;
+        };
+        LibraryCheck library_check(std::uint32_t check, int mm, int rf, int clock_rf, double slew) const;
 
         /// @brief Whether a clock's edge checks the data at a vertex, any clock's, whatever clock
         /// groups and exceptions make of it.

@@ -1,5 +1,7 @@
 #include "search/paths.hpp"
 
+#include "search/path_recalc.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -37,8 +39,11 @@ namespace sta::search
         public:
             PathFinder(const Slacks &slacks, const PathQuery &query, util::Executor *executor)
                 : slacks_(slacks), query_(query), data_(slacks.arrivals()), clocks_(data_.clocks()), delays_(*clocks_.delays_ptr()), graph_(data_.graph()),
-                  through_(static_cast<int>(query.through.size())), filtered_(query.from || through_ > 0), sigmas_(clocks_.sigmas())
+                  through_(static_cast<int>(query.through.size())), filtered_(query.from || through_ > 0), sigmas_(clocks_.sigmas()),
+                  waits_(sigmas_ != 0 || query.recalc == Recalc::worst)
             {
+                if (query.recalc != Recalc::off)
+                    recalc_.emplace(slacks);
                 if (filtered_)
                     filter(executor);
             }
@@ -61,6 +66,11 @@ namespace sta::search
                 VertexId example = graph::none;
                 for (auto &[key, endpoints] : lists)
                     search(endpoints, out, gave_up, example);
+                if (unsure_ && messages)
+                    messages->report("STA-SRC-034", util::Severity::warning,
+                                     std::format("path_recalc worst timed {} paths again at each of {} endpoint(s) and stopped there: the worst listed may not be the worst. Slack of the "
+                                                 "others may be as low as {:.4g} ns at {}; raise path_recalc_limit to look at more",
+                                                 query_.recalc_limit, unsure_, 1e9 * unsure_slack_, graph_.netlist().pin_name(graph_.vertices()[unsure_at_].pin)));
                 if (gave_up && messages)
                     messages->report("STA-SRC-026", util::Severity::warning,
                                      std::format("paths are missing: the search gave up on {} endpoint(s) (first {}) after {} paths there that the "
@@ -170,6 +180,7 @@ namespace sta::search
             // A path found, waiting for those that may be worse.
             struct Ready
             {
+                Candidate candidate;
                 TimingPath path;
                 std::vector<VertexId> pins;
             };
@@ -186,6 +197,7 @@ namespace sta::search
                 std::size_t order = 0;
                 std::size_t found = 0;
                 std::size_t skipped = 0;
+                std::size_t timed = 0; // again, by Recalc::worst
 
                 void push(Candidate c)
                 {
@@ -219,6 +231,13 @@ namespace sta::search
             const int through_;
             const bool filtered_;
             const double sigmas_; // 0: timing isn't statistical
+            const bool waits_;    // paths come in another order than their slacks
+            std::optional<PathRecalc> recalc_;
+            // Endpoints where Recalc::worst came to its limit, and the lowest slack a path it
+            // didn't look at may have.
+            std::size_t unsure_ = 0;
+            double unsure_slack_ = std::numeric_limits<double>::infinity();
+            VertexId unsure_at_ = graph::none;
             // The worst arrival over the paths that match -from and have met
             // `matched` of the -through sets: [arrival][matched].
             struct Value
@@ -430,9 +449,9 @@ namespace sta::search
                 }
                 if (root.slack() < same->check.slack())
                     std::swap(same->check, root);
-                // The looser one can be the tighter with credit, or for a path
-                // that varies less.
-                if (root.clock_vertex != same->check.clock_vertex || root.clock_rf != same->check.clock_rf ||
+                // The looser one can be the tighter with credit, for a path that varies less, or
+                // for one that switches faster.
+                if (recalc_ || root.clock_vertex != same->check.clock_vertex || root.clock_rf != same->check.clock_rf ||
                     root.clock_variance != same->check.clock_variance || root.value_variance != same->check.value_variance)
                     same->others.push_back(root);
             }
@@ -673,6 +692,8 @@ namespace sta::search
                         e.ready.erase(e.ready.begin());
                         if (accept(e, found.path.slack(), std::move(found.pins)))
                         {
+                            if (query_.recalc == Recalc::listed)
+                                found.path = path(e.roots[found.candidate.root], steps(e, found.candidate), true);
                             out.push_back(std::move(found.path));
                             if (++e.found == query_.nworst)
                             {
@@ -685,18 +706,32 @@ namespace sta::search
                         go_on(e, i, heap, gave_up, example);
                         continue;
                     }
+                    if (query_.recalc == Recalc::worst && e.timed >= query_.recalc_limit)
+                    {
+                        ++unsure_;
+                        if (e.next.top().slack < unsure_slack_)
+                        {
+                            unsure_slack_ = e.next.top().slack;
+                            unsure_at_ = e.vertex;
+                        }
+                        // Those it has are still paths, and most likely the worst.
+                        e.next = {};
+                        go_on(e, i, heap, gave_up, example);
+                        continue;
+                    }
                     const Candidate c = e.next.top();
                     e.next.pop();
                     const std::vector<Step> back = steps(e, c);
-                    if (sigmas_ != 0)
+                    if (waits_)
                     {
-                        TimingPath found = path(e.roots[c.root], back);
+                        TimingPath found = path(e.roots[c.root], back, query_.recalc == Recalc::worst);
+                        ++e.timed;
                         const std::pair key{found.slack(), e.order++};
-                        e.ready.emplace(key, Ready{std::move(found), pins(back)});
+                        e.ready.emplace(key, Ready{c, std::move(found), pins(back)});
                     }
                     else if (accept(e, c.slack, pins(back)))
                     {
-                        out.push_back(path(e.roots[c.root], back));
+                        out.push_back(path(e.roots[c.root], back, recalc_.has_value()));
                         if (++e.found == query_.nworst)
                         {
                             e.done();
@@ -724,13 +759,15 @@ namespace sta::search
                             }
                     go_on(e, i, heap, gave_up, example);
                 }
+                if (query_.recalc == Recalc::listed && query_.slack_lesser_than)
+                    out.erase(std::remove_if(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), [&](const TimingPath &p) { return !(p.slack() < *query_.slack_lesser_than); }), out.end());
                 // Adding a path up can round differently from its place in the search.
                 std::stable_sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
                                  [](const TimingPath &a, const TimingPath &b) { return a.slack() < b.slack(); });
             }
 
             // Whether so many paths wait that the search isn't getting anywhere.
-            bool too_many(std::size_t ready, std::size_t wanted) const { return ready >= query_.skip_limit && ready - query_.skip_limit >= wanted; }
+            bool too_many(std::size_t ready, std::size_t wanted) const { return query_.recalc != Recalc::worst && ready >= query_.skip_limit && ready - query_.skip_limit >= wanted; }
 
             // Puts an endpoint back in the queue for its next path, unless there is none.
             template <typename Heap>
@@ -845,11 +882,11 @@ namespace sta::search
                 return out;
             }
 
-            // The tightest of a root's checks for one path.
-            Check tightest(Root &from, const Fanin &start, double arrival, double variance) const
+            // The tightest of a root's checks for one path; `end`: timed again up to there.
+            Check tightest(Root &from, const Fanin &start, double arrival, double variance, const PathPoint *end = nullptr) const
             {
                 std::optional<Check> out;
-                for (std::size_t i = 0; i <= (from.credits.empty() ? 0 : from.others.size()); ++i)
+                for (std::size_t i = 0; i <= (from.credits.empty() && !recalc_ ? 0 : from.others.size()); ++i)
                 {
                     Check c = check(from, i);
                     c.arrival = arrival;
@@ -859,13 +896,15 @@ namespace sta::search
                         const Slacks::Credit credit = from.credits[i].of(start);
                         c.add_credit(credit.time, credit.variance);
                     }
+                    if (end)
+                        recalc_->check(c, *end);
                     if (!out || c.slack() < out->slack())
                         out = c;
                 }
                 return *out;
             }
 
-            TimingPath path(Root &from, const std::vector<Step> &back) const
+            TimingPath path(Root &from, const std::vector<Step> &back, bool again = false)
             {
                 const State &first = back.back().state;
                 const Fanin &start = back.back().ways[back.back().way].fanin;
@@ -910,6 +949,13 @@ namespace sta::search
                     variance = varied;
                 }
                 out.check = tightest(from, start, arrival, variance);
+                if (again)
+                {
+                    out.slack_before = out.check.slack();
+                    recalc_->time(out.points, first.mm);
+                    const PathPoint &end = out.points.back();
+                    out.check = tightest(from, start, end.arrival, sigmas_ == 0 ? 0 : end.variance, &end);
+                }
                 if (const Check &c = out.check; c.clock_vertex != graph::none && c.clock >= 0 && !c.no_latency)
                 {
                     out.capture_clock = clock_way(c.clock, clocks_.network().point(c.clock, c.clock_vertex), 1 - c.mm, c.clock_edge, c.clock_rf, c.clock_arrival);

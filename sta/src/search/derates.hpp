@@ -89,6 +89,20 @@ namespace sta::search
             const double sigma = delays.sigma(e, mm, in, out);
             return sigma == 0 ? 0 : varied(sigma, e, mm, out, use);
         }
+        /// @brief delay() of another delay than the graph's (one of a single path, with
+        /// the same crosstalk in it), by another factor().
+        double delay_of(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const
+        {
+            const double with_derate = plain_ ? delay : derated(delays, delay, e, mm, rf, use, factor);
+            return with_derate + delays.added(e, mm, rf);
+        }
+        /// @brief The variance() of a delay with this standard deviation.
+        double variance_of(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const { return sigmas_ == 0 || sigma == 0 ? 0 : varied(sigma, e, mm, rf, use); }
+        /// @brief With depth derates: factor() for one path that has this depth and
+        /// distance. `choice`: of the edge's cell or net, from depth_tables().
+        double factor_at(graph::EdgeId e, int mm, int rf, PathUse use, const DepthTables::Choice &choice, const Extent &extent) const;
+        const std::vector<DepthTable> &depth_tables() const { return tables_; }
+        const PathExtents &extents() const { return extents_; }
         /// @brief The part of delay() that is crosstalk, with its derate (-dynamic).
         double crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const;
         /// @brief A library check's: late for setup and recovery, early for hold
@@ -127,8 +141,9 @@ namespace sta::search
         const Factors &factors(graph::EdgeId e) const;
         double arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const;
         std::span<const double, 8> arcs(bool net, netlist::Index i) const;
+        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const { return derated(delays, delay, e, mm, rf, use, arc_factor(e, mm, rf, use)); }
         // Not inline, so that every caller's product is rounded alike.
-        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const;
+        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const;
         double varied(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const;
 
         std::shared_ptr<const graph::TimingGraph> graph_;
@@ -142,6 +157,16 @@ namespace sta::search
         // Depth derates: they take the place of Factors::arc. No nets without a table for them.
         bool by_depth_ = false, no_tables_ = false;
         std::vector<Own> own_cells_, own_nets_;
+        // What an Own comes from beside its table; of each of sets_.
+        struct Parts
+        {
+            double base[8], guardband[8], increment[8];
+            bool operator==(const Parts &) const = default;
+            double factor(int k, std::optional<double> table) const { return table.value_or(base[k]) * guardband[k] + increment[k]; }
+        };
+        std::vector<Parts> parts_;
+        std::vector<DepthTable> tables_;
+        bool same_parts(const Derates &other, const graph::GraphChanges &changes) const;
         PathExtents extents_;
         // Each leaf's source()s, two bits each in the order of Own.
         std::vector<std::uint16_t> sources_;

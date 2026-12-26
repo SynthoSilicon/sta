@@ -2386,16 +2386,19 @@ derates"):
   is limited to |γ_p| ≤ 1 for stability, with a warning count.
 - Validation against Monte-Carlo SPICE is RES-08.
 
-#### 5.9.5 PBA (STA-114)
+#### 5.9.5 Paths timed on their own (STA-114)
 
-- `path_recalc off|listed|worst` (also `-path_recalc` on reports).
-- **`listed`:** recalculate each reported path. Slews follow the path (not worst-merged), so
-  each stage's delay and slew are recomputed. AOCV uses path depth and distance; POCV is
-  summed along the path; CRPR is exact; SI deltas are kept from GBA (RES-10 covers
+- `path_recalc off|listed|worst` (also `-path_recalc` of `sta_paths` and `sta_run`), in
+  `search/path_recalc.hpp`.
+- **listed:** time each reported path again. Slews follow the path (not worst-merged), so
+  each stage's delay and slew are worked out again, and so is the check at its end. AOCV uses the path's depth and distance; POCV is
+  summed along the path; CRPR is exact; clocks' ways, borrowed time, overrides and SI deltas are kept from the graph (RES-10 covers
   path-specific windows).
-- **`worst`:** per endpoint, enumerate GBA paths until the next GBA slack ≥ the best
-  PBA slack found (PBA slack ≥ GBA slack), with a cap `path_recalc_limit`
-  (default 10 000; report endpoints that hit it).
+- **worst:** per endpoint, enumerate paths by their graph slack until the next one's ≥ the best
+  own slack found (own slack ≥ graph slack), with a cap `path_recalc_limit`
+  (default 10 000; `STA-SRC-034` reports endpoints that hit it).
+- A delay never gets worse than the graph's, which keeps that bound where a table isn't monotonic.
+- Summaries, violations and pins' properties stay the graph's; a `StaPath` has both slacks.
 
 ### 5.10 Signal integrity (STA-120…124)
 

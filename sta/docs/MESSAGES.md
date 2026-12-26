@@ -206,6 +206,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-031` | error | The design changed while `sta_run` timed it, so that what it found names an object that is gone. No snapshot is made. | Run it again. |
 | `STA-SRC-032` | info | A scenario's glitches, with glitch analysis on: how many receivers get a higher one than they bear, the worst slack, how many nets have coupling capacitances, and how many couldn't be checked. | None needed; `get_sta_glitches` finds the failing ones, and `sta_glitches` prints them. |
 | `STA-SRC-033` | info | A scenario's checks of the clocks' pulse widths, periods and skews, after `sta_run`: for each kind the worst slack and how many pins are violated, and how many clock pins couldn't be checked. | None needed; `sta_paths` and `sta_clock_pulses` show them. |
+| `STA-SRC-034` | warning | With `path_recalc worst`, so many paths of some endpoints come close to their worst that `path_recalc_limit` of them were timed again without being sure which is the worst. The paths listed are right, but another may be worse; the message says how low its slack may be. | Raise `path_recalc_limit`, or ask for fewer paths with `-from`, `-through` or `-to`. |
 
 ## VAR: Variation
 

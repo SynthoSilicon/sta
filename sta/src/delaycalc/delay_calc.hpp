@@ -305,6 +305,11 @@ namespace sta::delaycalc
         /// @brief A net edge's delay and slew without crosstalk and overrides, on a net that isn't
         /// ideal, for a driver that gives `slew`, with a waveform unless `wave` is null.
         WireTiming net_case(graph::EdgeId e, int mm, int rf, double slew, const Wave *wave) const;
+        /// @brief The standard deviation of a cell_case(), as sigma(): 0 where nothing says it.
+        double case_sigma(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &delay) const;
+        /// @brief Whether a vertex's slew() is given rather than worked out: an override's, an ideal
+        /// net's, or an ideal clock network's.
+        bool slew_given(graph::VertexId v, int mm, int rf) const;
         /// @brief The thresholds of a leaf's library in the early or late
         /// binding; a top port's (`netlist::none`) are 50% for delays and the
         /// transition_*_pct options for slews.

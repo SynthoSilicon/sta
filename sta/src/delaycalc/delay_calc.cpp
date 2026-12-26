@@ -1568,6 +1568,22 @@ namespace sta::delaycalc
                            slew, wave);
     }
 
+    double DelayCalc::case_sigma(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &delay) const
+    {
+        if (!options_.statistical)
+            return 0;
+        const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[graph_->edges()[e].from].pin].instance;
+        const double sigma = arc_sigma(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]));
+        return sigma == sigma ? sigma : 0;
+    }
+
+    bool DelayCalc::slew_given(graph::VertexId v, int mm, int rf) const
+    {
+        const netlist::Index net = graph_->netlist().pins()[graph_->vertices()[v].pin].net;
+        const double given = overrides_ ? overrides_->transition(v, mm, rf) : no_value;
+        return given == given || (net != netlist::none && nets_[net].ideal) || std::ranges::binary_search(clock_slews_, v, {}, &IdealSlew::vertex);
+    }
+
     WireTiming DelayCalc::net_case(graph::EdgeId e, int mm, int rf, double slew, const Wave *wave) const
     {
         const graph::Edge &edge = graph_->edges()[e];

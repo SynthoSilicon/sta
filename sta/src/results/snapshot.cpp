@@ -203,6 +203,9 @@ namespace sta::results
             const auto count = report::count(args, "-count", std::max<std::int64_t>(options.keep_paths_per_group, static_cast<std::int64_t>(*per_endpoint)));
             if (!count)
                 return std::unexpected(count.error());
+            const auto recalc = report::path_recalc(args, options);
+            if (!recalc)
+                return std::unexpected(recalc.error());
             // They cost more than all the rest of an update without paths.
             const auto most_violations = report::count(args, "-max_violations", args.has("-no_paths") ? 0 : options.max_violations, 0);
             if (!most_violations)
@@ -252,6 +255,7 @@ namespace sta::results
                                      .groups = args.list("-in_group"),
                                      .slack_below = args.has("-slack_below") ? std::optional(args.number("-slack_below") * time) : std::nullopt,
                                      .distinct_routes = args.has("-distinct_routes"),
+                                     .path_recalc = paths ? *recalc : le::StaPathRecalc::OFF,
                                      .keep = args.has("-keep"),
                                      .max_violations = static_cast<int>(*most_violations)},
                         .timing = {.version = version, .netlist = *netlist, .scenarios = *ids, .slacks = timing}};
@@ -283,6 +287,7 @@ namespace sta::results
                                     .nworst = *per_endpoint,
                                     .unique_pins = out.snapshot.distinct_routes,
                                     .slack_lesser_than = out.snapshot.slack_below};
+                report::set_recalc(q, *recalc, options);
                 std::vector<search::TimingPath> found;
                 std::vector<const search::PulseCheck *> clock_checks;
                 if (paths && selection->narrow(q, slacks, data.mode))

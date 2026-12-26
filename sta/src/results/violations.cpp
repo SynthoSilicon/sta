@@ -138,13 +138,13 @@ namespace sta::results
         const le::UserUnits units = view.user_units();
         Collector out(n, units, most);
 
-        // The worst path given to each endpoint, by kind.
+        // The worst path given to each endpoint, by kind: as the graph has it, which violations go by.
         const report::LiveNames names(slacks);
         std::map<std::pair<std::size_t, graph::VertexId>, std::size_t> worst;
         for (std::size_t i = 0; i < paths.size(); ++i)
         {
             const auto [at, fresh] = worst.try_emplace({names.kind(paths[i].check), paths[i].check.endpoint}, i);
-            if (!fresh && paths[i].slack() < paths[at->second].slack())
+            if (!fresh && paths[i].graph_slack() < paths[at->second].graph_slack())
                 at->second = i;
         }
         for (const search::ClassSlack &s : search::class_slacks(slacks, &engine.executor(), &engine.messages(), true))
@@ -152,7 +152,7 @@ namespace sta::results
             const std::size_t kind = (s.mm == delaycalc::late ? 0 : search::check_classes) + static_cast<std::size_t>(s.check);
             const auto path = worst.find({kind, s.endpoint});
             // A path that isn't the endpoint's worst isn't this one: -from may have left that out.
-            const bool same = path != worst.end() && paths[path->second].slack() <= s.slack + 1e-16;
+            const bool same = path != worst.end() && paths[path->second].graph_slack() <= s.slack + 1e-16;
             out.add(timing_kinds[kind], graph.vertices()[s.endpoint].pin, Unit::TIME, s.slack, std::nullopt, std::nullopt, same ? std::optional(path->second) : std::nullopt);
         }
 

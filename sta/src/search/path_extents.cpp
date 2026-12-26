@@ -22,6 +22,7 @@ namespace sta::search
         struct Box
         {
             std::int32_t x0 = std::numeric_limits<std::int32_t>::max(), y0 = x0, x1 = std::numeric_limits<std::int32_t>::min(), y1 = x1;
+            static Box of(const LeafPlace &p) { return p.known() ? Box{p.x, p.y, p.x, p.y} : Box{}; }
             bool empty() const { return x0 > x1; }
             void add(const Box &b)
             {
@@ -75,7 +76,7 @@ namespace sta::search
                     gather(use);
                 }
                 for (Index i = 0; i < out_.used.size(); ++i)
-                    if (out_.used[i] && places_[i].empty())
+                    if (out_.used[i] && !out_.places[i].known())
                         if (out_.unplaced++ == 0)
                             out_.first_unplaced = i;
             }
@@ -88,8 +89,6 @@ namespace sta::search
             const ClockNetwork &network_;
             const graph::TimingGraph &graph_;
             const netlist::FlatNetlist &n_;
-            double metres_ = 1e-9; // a database unit
-            std::vector<Box> places_;               // by leaf
             std::vector<std::uint8_t> starts_, ends_; // by vertex
             std::vector<Reach> before_, after_;     // by vertex
 
@@ -124,19 +123,18 @@ namespace sta::search
             {
                 if (const auto ids = root_.get_technology_ids(); !ids.empty())
                     if (const auto *technology = root_.get_technology(ids.front()); technology && technology->database_units_microns > 0)
-                        metres_ = 1e-6 / technology->database_units_microns;
-                places_.resize(n_.instances().size());
-                each_index(places_.size(),
+                        out_.unit = 1e-6 / technology->database_units_microns;
+                out_.default_distance = in_.default_distance;
+                out_.places.resize(n_.instances().size());
+                each_index(out_.places.size(),
                            [&](Index i)
                            {
                                const le::PlacementData *placement = root_.get_placement(n_.instances()[i].placement);
                                if (!placement || !placement->location)
                                    return;
                                const auto fit = [](auto x)
-                               { return static_cast<std::int32_t>(std::clamp<std::int64_t>(x, std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::max())); };
-                               Box &b = places_[i];
-                               b.x0 = b.x1 = fit(placement->location->x);
-                               b.y0 = b.y1 = fit(placement->location->y);
+                               { return static_cast<std::int32_t>(std::clamp<std::int64_t>(x, LeafPlace::none + std::int64_t{1}, std::numeric_limits<std::int32_t>::max())); };
+                               out_.places[i] = {fit(placement->location->x), fit(placement->location->y)};
                            });
             }
 
@@ -164,22 +162,10 @@ namespace sta::search
             Box place(VertexId v) const
             {
                 const Index i = leaf(v);
-                return i == netlist::none ? Box{} : places_[i];
+                return i == netlist::none ? Box{} : Box::of(out_.places[i]);
             }
 
-            // An arc's own depth: the smaller where the early and late library differ.
-            double depth(EdgeId e) const
-            {
-                const graph::Edge &edge = graph_.edges()[e];
-                if (edge.kind == graph::EdgeKind::net)
-                    return 0;
-                const Index i = leaf(edge.to);
-                double out = never;
-                for (const graph::CornerBinding *binding : in_.binding)
-                    if (const liberty::CompiledCell *cell = binding->cells[i]; cell && binding->enabled(e))
-                        out = std::min(out, cell->arcs[static_cast<std::size_t>(binding->edge_arc(e))].ocv_arc_depth);
-                return out == never ? 1 : out;
-            }
+            double depth(EdgeId e) const { return arc_depth(graph_, in_.binding, e); }
 
             bool latch(EdgeId e) const { return graph_.edges()[e].latch_d_q && !network_.arcs_ptr()->disabled(e); }
 
@@ -377,9 +363,31 @@ namespace sta::search
 
             Extent extent(const Reach &all, double own) const
             {
-                return {all.depth == never ? own : all.depth, all.box.empty() ? in_.default_distance : all.box.diagonal() * metres_};
+                return {all.depth == never ? own : all.depth, all.box.empty() ? in_.default_distance : all.box.diagonal() * out_.unit};
             }
         };
+    }
+
+    double arc_depth(const graph::TimingGraph &graph, const graph::CornerBinding *const (&binding)[2], EdgeId e)
+    {
+        const graph::Edge &edge = graph.edges()[e];
+        if (edge.kind == graph::EdgeKind::net)
+            return 0;
+        const Index leaf = graph.netlist().pins()[graph.vertices()[edge.to].pin].instance;
+        double out = never;
+        for (const graph::CornerBinding *b : binding)
+            if (const liberty::CompiledCell *cell = b->cells[leaf]; cell && b->enabled(e))
+                out = std::min(out, cell->arcs[static_cast<std::size_t>(b->edge_arc(e))].ocv_arc_depth);
+        return out == never ? 1 : out;
+    }
+
+    double PathExtents::distance(std::span<const Index> leaves) const
+    {
+        Box all;
+        for (const Index i : leaves)
+            if (i != netlist::none)
+                all.add(Box::of(places[i]));
+        return all.empty() ? default_distance : all.diagonal() * unit;
     }
 
     PathExtents path_extents(const le::Root &root, const ExtentInputs &in, util::Executor *executor)

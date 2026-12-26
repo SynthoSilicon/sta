@@ -346,6 +346,7 @@ namespace sta::results
                     .check = c.mm == delaycalc::late ? le::StaPathCheck::SETUP : le::StaPathCheck::HOLD,
                     .check_kind = check_type(c, gate),
                     .slack = path.slack(),
+                    .graph_slack = path.slack_before,
                     .arrival = c.arrival,
                     .required = c.required,
                     .start = names.name(start.vertex),
@@ -424,6 +425,7 @@ namespace sta::results
         p.input_reference = d.start_type == le::StaPathStart::INPUT ? d.start_clock_arrival : 0;
         p.input_external = d.input_delay;
         p.borrowed = d.borrowed_before;
+        p.slack_before = d.graph_slack;
         // The capturing clock first: only its period is stored.
         const int capture = r.clock(d.end_clock, d.end_clock_period);
         const int launch = r.clock(d.start_clock, 0);
