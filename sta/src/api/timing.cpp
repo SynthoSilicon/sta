@@ -4,6 +4,7 @@
 #include "engine/engine.hpp"
 #include "model/scenario.hpp"
 #include "results/snapshot.hpp"
+#include "search/what_if.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -364,6 +365,53 @@ namespace sta
         le::ext::ExtensionContext ctx = ctx_;
         const auto engine = existing_engine(ctx);
         return engine && engine->timing_version() == results.data_->version && engine->design_to_time(view) == results.design();
+    }
+
+    Result<ResizeEstimate> Timing::estimate_resize(const TimingResults &results, const le::ext::ReadView &view, Pin pin, std::string_view lib_cell,
+                                                   le::StaScenarioId scenario) const
+    {
+        const Slacks *slacks = results.data_->of(scenario);
+        if (!slacks || !up_to_date(results, view))
+            return fail("STA-API-007", slacks ? "the timing results are out of date" : "the timing results are without that scenario");
+        const netlist::FlatNetlist &netlist = *results.data_->netlist;
+        const netlist::Index instance = pin.index < netlist.pins().size() ? netlist.pins()[pin.index].instance : netlist::none;
+        if (instance == netlist::none)
+            return fail("STA-API-008", std::format("{} isn't a cell's pin", pin.index < netlist.pins().size() ? netlist.pin_name(pin.index) : "that"));
+        const std::string &name = netlist.instances()[instance].name;
+        if (search::drives_clock(slacks->arrivals().clocks().network(), instance))
+            return fail("STA-API-008", std::format("{} is in a clock's network", name));
+
+        le::ext::ExtensionContext ctx = ctx_;
+        const auto engine = existing_engine(ctx);
+        const le::Root &root = view.root();
+        const auto libraries = engine->libraries(root);
+        delaycalc::OtherCell other{.instance = instance};
+        for (const int mm : {delaycalc::early, delaycalc::late})
+        {
+            const auto of_corner = model::corner_libraries(*root.get_sta_corner(root.get_sta_scenario(scenario)->corner), *libraries, mm == delaycalc::late);
+            if (!of_corner)
+                return std::unexpected(of_corner.error());
+            for (const liberty::CompiledLibrary *library : *of_corner)
+                if (const liberty::CompiledCell *cell = library->cell(lib_cell))
+                {
+                    other.cell[mm] = cell;
+                    other.library[mm] = library;
+                    break;
+                }
+            if (!other.cell[mm])
+                return fail("STA-API-008", std::format("the scenario's libraries have no cell {}", lib_cell));
+            const liberty::CompiledCell *own = slacks->inputs().binding[mm]->cells[instance];
+            if (!own || !netlist::alike(*own, *other.cell[mm]))
+                return fail("STA-API-008", std::format("{} can't take the place of {} ({}): it has other pins, functions or arcs", lib_cell, name, own ? own->name : "no library cell"));
+        }
+        const auto rc = engine->parasitics(view);
+        if (!rc)
+            return std::unexpected(rc.error());
+        const auto local = search::what_if(root, *slacks, **rc, std::move(other));
+        if (!local)
+            return std::unexpected(local.error());
+        const auto slack = [&](int mm) { return ResizeEstimate::Slack{.now = local->now[mm], .resized = local->then[mm]}; };
+        return ResizeEstimate{.setup = slack(delaycalc::late), .hold = slack(delaycalc::early)};
     }
 
     Timing::ListenerId Timing::on_update(Listener updated)

@@ -731,6 +731,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
 | 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 | 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
+| 2026-12-26 | STA-100 | `estimate_resize` of one gate, 1M cells (the same rows) | 0.016 ms, against 29 ms to make the change and update. In `Incremental.BenchEditToSlack` |
 | 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
 | 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
@@ -2872,14 +2873,11 @@ Public headers (`include/sta/`) include only the standard library and
 - **Consumer test:** `sta_tests` goes through `Timing::of(session.handle())`. `examples/slack_history`, a
   small extension that depends on sta, exercises `Timing::of(ctx)`, the include path and linking; CI adds it to
   the project with `le add` after sta's own tests.
-- Not built yet: `estimate_resize`, below.
-
-```cpp
-std::expected<WhatIf, Error> estimate_resize(const InstanceRef &, std::string_view lib_cell, ScenarioId);
-```
-
-- `estimate_resize` re-times the instance's local cone in a scratch copy of the affected
-  values (driver, fanin nets, one level of fanout). It's an estimate, documented as such.
+- **`estimate_resize`** needs a view and results that are up to date: the RC networks are the engine's, which follow
+  the database, and not part of the results. `delaycalc::WhatIf` times the drivers and loads of the cell's nets, the
+  cell and one more level of cells again, with the same functions as `DelayCalc` (`delaycalc/edge_timing.hpp`), so near the cell it is what the resize
+  gives. `search::what_if()` takes the changes through the arrivals there and compares them with the required times as they are.
+  The other cell must be `netlist::alike()`, so the graph and its arcs hold for it too.
 
 ### 5.15 Tcl command catalogue
 

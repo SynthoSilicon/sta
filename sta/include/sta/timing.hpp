@@ -106,6 +106,20 @@ namespace sta
         double slack = 0;
     };
 
+    /// @brief The worst slacks near a cell, with the cell it has and with another
+    /// (Timing::estimate_resize()).
+    struct ResizeEstimate
+    {
+        /// @brief None where no checked path goes.
+        struct Slack
+        {
+            std::optional<double> now;
+            std::optional<double> resized;
+        };
+        Slack setup;
+        Slack hold;
+    };
+
     /// @brief The timing of some scenarios as it was at one moment. Nothing changes it, and it
     /// takes no lock: read it from any thread, with or without a view open. Copies share
     /// the same data. An update while somebody holds results can't reuse their
@@ -189,6 +203,17 @@ namespace sta
 
         /// @brief Whether nothing that timing depends on has changed since. Works nothing out.
         bool up_to_date(const TimingResults &results, const le::ext::ReadView &view) const;
+
+        /// @brief What another cell, `lib_cell`, in the place of `pin`'s would do to the slack near it, without
+        /// changing anything. It has to have the same pins and functions. The delays of the cell, of what drives
+        /// it and of everything on its nets are worked out as an update would, and the
+        /// transition times they give one cell further. It is an estimate: beyond that, and in
+        /// the clocks and in crosstalk, everything is taken to stay as it is. Not for a cell in a clock's network.
+        ///
+        /// `results` must be up_to_date(). `view` is an open one, made by an ExtensionContext; several
+        /// threads may ask at once.
+        Result<ResizeEstimate> estimate_resize(const TimingResults &results, const le::ext::ReadView &view, Pin pin, std::string_view lib_cell,
+                                               le::StaScenarioId scenario) const;
 
         /// @brief Calls `updated` with the results after each update(), run() or sta_run that timed something
         /// it hasn't been given yet: on the thread that updated and with no lock held, so it

@@ -1926,19 +1926,21 @@ namespace sta::search
         return clock_borrow_[static_cast<std::size_t>(clock)];
     }
 
+    double Slacks::slack_of(VertexId v, std::size_t i, int mm, int rf) const
+    {
+        const Arrival &arrival = in_.arrivals->at(v)[i];
+        const double r = required(v, i, mm, rf), a = arrival.v[mm][rf];
+        const double s = mm == late ? r - a : a - r;
+        return required_variance_.empty() ? s
+                                          : s - in_.arrivals->clocks().sigmas() * std::sqrt(in_.arrivals->variance(arrival, mm, rf) + required_variance_[in_.arrivals->first(v) + i].v[mm][rf]);
+    }
+
     double Slacks::slack(VertexId v, int mm, int rf) const
     {
-        const auto arrivals = in_.arrivals->at(v);
         double worst = unset;
-        for (std::size_t i = 0; i < arrivals.size(); ++i)
-        {
-            const double r = required(v, i, mm, rf), a = arrivals[i].v[mm][rf];
-            double s = mm == late ? r - a : a - r;
-            if (!required_variance_.empty())
-                s -= in_.arrivals->clocks().sigmas() * std::sqrt(in_.arrivals->variance(arrivals[i], mm, rf) + required_variance_[in_.arrivals->first(v) + i].v[mm][rf]);
-            if (is_set(s) && !(worst <= s))
+        for (std::size_t i = 0; i < in_.arrivals->at(v).size(); ++i)
+            if (const double s = slack_of(v, i, mm, rf); is_set(s) && !(worst <= s))
                 worst = s;
-        }
         return worst;
     }
 
