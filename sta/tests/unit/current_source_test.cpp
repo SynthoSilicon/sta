@@ -8,6 +8,7 @@
 #include "model/analysis.hpp"
 #include "report/delay_calculation.hpp"
 #include "rc_timing.hpp"
+#include "search/paths.hpp"
 
 #include <gtest/gtest.h>
 
@@ -426,6 +427,15 @@ namespace
             return out;
         }
     };
+    // The library with variation (LVF), by the name of the usual one, which it takes the place of.
+    std::string varied_library()
+    {
+        std::ifstream in(sta::test::liberty_data_dir / "sta_tt_0p9v_ocv.lib");
+        std::string text{std::istreambuf_iterator<char>(in), {}};
+        const std::string name = "library (sta_tt_0p9v_ocv)";
+        EXPECT_NE(text.find(name), std::string::npos);
+        return text.replace(text.find(name), name.size(), "library (sta_tt_0p9v)");
+    }
     const std::pair<const char *, const char *> chain_arcs[] = {{"u1/A", "u1/Z"}, {"u2/A", "u2/Z"}, {"u3/A", "u3/Z"}, {"u4/A", "u4/Z"}};
 
     // The most the cells' delays and transitions differ, of the first.
@@ -694,6 +704,160 @@ TEST(CurrentSourceDesign, OneModelOfTheDesignsCells)
     EXPECT_TRUE(f.try_calc());
 }
 
+// One library with both currents and variation: its cells use both together. One with the same
+// cells and only one of them beside it is an error.
+TEST(CurrentSourceDesign, LibraryWithCurrentsAndVariation)
+{
+    const std::string both = sta::test::with_currents(varied_library(), {}), standard = "library (sta_tt_0p9v)";
+    const auto named = [&](std::string text, const std::string &name) { return text.replace(text.find(standard), standard.size(), "library (" + name + ")"); };
+    RcTiming f("chain", {}, {both, named(sta::test::with_currents(sta::test::standard_library(), {}), "only_ccs"), named(varied_library(), "only_lvf")});
+    f.wire("n1", "u1/Z", "u2/A", 3, 2000, 18);
+    const auto use = [&](std::vector<std::string> names)
+    {
+        le::ext::WriteView view = f.session.write("use");
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = std::move(names)}));
+    };
+    use({"sta_tt_0p9v"});
+    const auto delays = f.calc();
+    ASSERT_TRUE(delays);
+    EXPECT_EQ(delays->stats().current_edges, 4u);
+    EXPECT_EQ(delays->stats().table_edges, 0u);
+    EXPECT_EQ(delays->stats().varied_edges, 4u);
+    EXPECT_EQ(delays->stats().unvaried_edges, 0u);
+    use({"only_ccs"});
+    const auto currents = f.calc();
+    use({"only_lvf"});
+    const auto varied = f.calc();
+    ASSERT_TRUE(currents && varied);
+    for (int out : {rise, fall})
+    {
+        const auto delay = [&](const DelayCalc &d) { return f.edge("u1/A", "u1/Z", d).delay[late][1 - out][out]; };
+        const auto sigma = [&](const DelayCalc &d) { return d.sigma(f.edge_id("u1/A", "u1/Z", d), late, 1 - out, out); };
+        EXPECT_EQ(delay(*delays), delay(*currents));
+        EXPECT_NE(delay(*delays), delay(*varied));
+        EXPECT_GT(sigma(*delays), 0);
+        EXPECT_EQ(sigma(*currents), 0);
+        // The library's table (its formula is in its comments), for no more than the whole load.
+        const auto z = f.vertex("u1/Z", *delays);
+        const double slew = 0.6 * delays->slew(f.vertex("u1/A", *delays), late, 1 - out), load = delays->load(z, late, out);
+        const double whole = out == rise ? 0.00115 * ns + 0.0105 * slew + 0.105 * ns / pf * load : 0.00126 * ns + 0.0096 * slew + 0.102 * ns / pf * load;
+        EXPECT_LE(sigma(*delays), whole * (1 + 1e-9));
+        EXPECT_GE(sigma(*delays), sigma(*varied));
+    }
+    for (const auto &[other, models] : {std::pair{"only_ccs", "only_ccs (CCS)"}, std::pair{"only_lvf", "only_lvf (LVF)"}})
+        for (const bool first : {false, true})
+        {
+            use(first ? std::vector<std::string>{other, "sta_tt_0p9v"} : std::vector<std::string>{"sta_tt_0p9v", other});
+            const auto refused = f.try_calc();
+            ASSERT_FALSE(refused) << other;
+            EXPECT_TRUE(refused.error().id == "STA-DLY-012" && refused.error().text.contains("sta_tt_0p9v (CCS and LVF)") && refused.error().text.contains(models)) << refused.error().text;
+        }
+}
+
+// One corner with cells whose library has variation (LVF) and a memory whose library has currents
+// (CCS): each is timed by what its own library has.
+TEST(CurrentSourceDesign, MemoryWithCurrentsAmongCellsWithVariation)
+{
+    const std::string cells = varied_library(), standard = "library (sta_tt_0p9v)";
+    std::string memories = sta::test::with_currents(sta::test::standard_library(), {.receivers = true, .before = 1.5, .after = 2});
+    memories.replace(memories.find(standard), standard.size(), "library (memories)");
+    for (std::size_t at = 0; (at = memories.find("  cell (", at)) != std::string::npos; at += 8)
+        memories.insert(at + 8, "M_");
+    RcTiming f("mix", R"(
+module M_DFF_X1 (D, CK, Q);
+  input D, CK;
+  output Q;
+endmodule
+module mix (clk, d, q);
+  input clk, d;
+  output q;
+  wire a, b, c, e;
+  DFF_X1 r1 (.D(d), .CK(clk), .Q(a));
+  INV_X1 g (.A(a), .Z(b));
+  M_DFF_X1 m (.D(b), .CK(clk), .Q(c));
+  INV_X1 h (.A(c), .Z(e));
+  DFF_X1 r2 (.D(e), .CK(clk), .Q(q));
+endmodule
+)",
+               {cells, memories});
+    ASSERT_TRUE(f.run("create_clock -name clk -period 1 [get_ports clk]"));
+    f.wire("b", "g/Z", "m/D", 2, 1500, 5);
+    f.wire("c", "m/Q", "h/A", 2, 1500, 25);
+    const std::pair<const char *, const char *> of_cells[] = {{"r1/CK", "r1/Q"}, {"g/A", "g/Z"}, {"h/A", "h/Z"}};
+    const auto sigma = [&](const char *from, const char *to, const DelayCalc &d, int out) { return d.sigma(f.edge_id(from, to, d), late, std::string_view(from).ends_with("CK") ? rise : 1 - out, out); };
+    const auto delay = [&](const char *from, const char *to, const DelayCalc &d, int out) { return f.edge(from, to, d).delay[late][std::string_view(from).ends_with("CK") ? rise : 1 - out][out]; };
+    const auto worst = [&](const char *to)
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto slacks = f.engine->slacks(view, f.scenario);
+        EXPECT_TRUE(slacks) << (slacks ? "" : slacks.error().text);
+        sta::search::Check out;
+        double least = std::numeric_limits<double>::infinity();
+        if (slacks)
+            for (const sta::search::TimingPath &p : sta::search::find_paths(**slacks, {.max_paths = 1000}))
+                if (p.check.endpoint == (*slacks)->arrivals().graph().vertex(f.netlist->find_pin(to), false) && p.check.mm == late && p.slack() < least)
+                {
+                    out = p.check;
+                    least = p.slack();
+                }
+        EXPECT_LT(least, 1) << to;
+        return out;
+    };
+
+    // Both turn on by themselves, for their own cells.
+    const auto both = f.calc();
+    ASSERT_TRUE(both);
+    EXPECT_EQ(both->stats().current_edges, 1u);
+    EXPECT_EQ(both->stats().varied_edges, 4u);
+    EXPECT_EQ(both->stats().unvaried_edges, 1u);
+    for (const char *id : {"STA-DLY-011", "STA-VAR-012", "STA-VAR-002"})
+        EXPECT_EQ(f.reported(id), 1u) << id;
+    f.option("delay_calc_model", "nldm");
+    const auto tables = f.calc();
+    f.option("delay_calc_model", "auto");
+    f.option("statistical_timing", "off");
+    const auto exact = f.calc();
+    f.option("statistical_timing", "auto");
+    for (int out : {rise, fall})
+    {
+        for (const auto &[from, to] : of_cells)
+        {
+            EXPECT_GT(sigma(from, to, *both, out), 0) << from;
+            EXPECT_EQ(sigma(from, to, *exact, out), 0) << from;
+        }
+        // A cell that drives the memory is timed by its tables, into the memory's plain pin capacitance.
+        EXPECT_EQ(delay("g/A", "g/Z", *both, out), delay("g/A", "g/Z", *tables, out));
+        // The memory by its currents, whatever varies around it; exactly, as nothing says how it varies.
+        EXPECT_GT(std::abs(delay("m/CK", "m/Q", *both, out) / delay("m/CK", "m/Q", *tables, out) - 1), 0.005);
+        EXPECT_EQ(delay("m/CK", "m/Q", *both, out), delay("m/CK", "m/Q", *exact, out));
+        EXPECT_EQ(sigma("m/CK", "m/Q", *both, out), 0);
+    }
+    const auto to_memory = worst("m/D"), from_memory = worst("r2/D");
+    EXPECT_EQ(to_memory.value_variance, 0);
+    EXPECT_GT(to_memory.arrival_variance, 0);
+    EXPECT_GT(from_memory.value_variance, 0);
+    EXPECT_EQ(f.reported("STA-VAR-013"), 1u);
+
+    // A ratio for every cell is only for those without tables: the memory's.
+    {
+        le::ext::WriteView view = f.session.write("ratio");
+        ASSERT_TRUE(view.create_sta_cell_variation({.corner = view.root().get_sta_scenario(f.scenario)->corner, .early_late = le::StaEarlyLate::BOTH, .rf = le::StaRiseFall::BOTH, .ratio = 0.05}));
+    }
+    const auto given = f.calc();
+    EXPECT_EQ(given->stats().unvaried_edges, 0u);
+    for (int out : {rise, fall})
+    {
+        near_rel(sigma("m/CK", "m/Q", *given, out), 0.05 * delay("m/CK", "m/Q", *both, out), 1e-12);
+        for (const auto &[from, to] : of_cells)
+            EXPECT_EQ(sigma(from, to, *given, out), sigma(from, to, *both, out)) << from;
+    }
+    EXPECT_LT(worst("r2/D").slack(), from_memory.slack());
+    // Its setup time has no ratio: a derate allows for it.
+    EXPECT_EQ(worst("m/D").slack(), to_memory.slack());
+    ASSERT_TRUE(f.run("set_timing_derate -late -cell_check 1.1 [get_cells m]"));
+    near_rel(worst("m/D").slack(), to_memory.slack() - 0.1 * to_memory.value, 1e-9);
+}
+
 // The currents are read from the libraries once: another library's count from then on.
 TEST(CurrentSourceDesign, FollowsTheLibrarysCurrents)
 {
@@ -756,7 +920,9 @@ TEST(CurrentSourceDesign, FollowsTheLibrariesRead)
         le::ext::WriteView view = f.session.write("hot");
         for (const le::LibertyLibraryId id : view.root().get_liberty_library_ids())
             if (view.root().get_liberty_library(id)->name == "sta_other")
+            {
                 ASSERT_TRUE(view.update_liberty_library(id, {.nom_temperature = 125}));
+            }
     }
     EXPECT_TRUE(f.try_calc());
 }

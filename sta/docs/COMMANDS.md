@@ -870,6 +870,11 @@ with the tables: `sta_set_option delay_calc_model nldm` goes back to those for e
   corner's libraries and only one has currents, or variation, there is no slack (`STA-DLY-012`), whichever
   `delay_calc_model` is set. Different corners may use different ones (`-library_names`), and a corner may have the same
   cells for several voltages, processes or temperatures: then the first of its libraries counts.
+- **A library with both** currents and variation gives its cells both: delays from the currents, and deviations from the LVF tables.
+  So do two libraries for different cells, such as CCS memories among LVF cells: each cell has what its own library has. A cell
+  timed by its tables sees a CCS receiver's plain pin capacitance. Give the memories a deviation, or they count as exact:
+  `create_sta_cell_variation -corner c -ratio 0.05` is only for arcs without LVF tables, and `set_timing_derate -late -cell_check 1.05
+  [get_cells mem*]` is for their setup times (`-early` for hold).
 - **Arcs without currents**, such as those of a memory whose library has only tables, are timed by their tables.
   `sta_audit -only cell_without_currents` lists the cells. When every cell should have currents,
   `sta_set_option delay_calc_model ccs` makes those that don't a warning (`STA-DLY-010`).
