@@ -311,10 +311,10 @@ TEST(SpiceConstraint, ASky130RegisterInNgspice)
     const char *directory = std::getenv("STA_PDK_DIR"), *run = std::getenv("STA_SPICE");
     if (!directory || !run || std::string_view(run) != "1" || !has_ngspice())
         GTEST_SKIP() << "STA_SPICE=1, STA_PDK_DIR and ngspice are needed";
-    const std::string sky = std::string(directory) + "/sky130/sky130A/", cells = sky + "libs.ref/sky130_fd_sc_hd/";
-    if (!std::filesystem::exists(cells))
-        GTEST_SKIP() << "no SKY130 in " << directory;
-    Cells f(cells + "lib/sky130_fd_sc_hd__tt_025C_1v80.lib", cells + "spice/sky130_fd_sc_hd.spice", {{sky + "libs.tech/ngspice/sky130.lib.spice", "tt"}});
+    const std::string library = std::string(directory) + "/sky130/sky130A/libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib", extracted = std::string(directory) + "/sky130-extracted/";
+    if (!std::filesystem::exists(library) || !std::filesystem::exists(extracted))
+        GTEST_SKIP() << "no sky130 or no sky130-extracted in " << directory;
+    Cells f(library, extracted + "cells.spice", {{extracted + "models.spice", "tt"}});
     std::vector<ConstraintDeck> decks;
     std::vector<std::string> names;
     for (const T type : {T::SETUP_RISING, T::HOLD_RISING})

@@ -84,6 +84,11 @@ A new simulator is an enum value in `schema_ext.py`, a case in `default_command`
 file from a vendor or a customer (§0).
 
 `tools/fetch_pdk.sh` puts SKY130, GF180MCU and IHP SG13G2 into `STA_PDK_DIR`; the tests
-that need one skip without it. ngspice reads SKY130's and GF180MCU's models as they
+that need one skip without it. Compare delays only with `sky130-extracted`, which it makes
+with Magic from the layouts: the netlists in SKY130 and GF180MCU have no parasitics, so the
+cells are too fast. After a change to what it makes, count up the number at the end of
+`sky130_extracted_source`, or a directory that is there already stays as it is.
+`tests/tcl/sky130_correlation_test.tcl` (with `STA_SPICE=1`) holds STA to limits against
+ngspice, nightly in the CI job `spice`; the limits and why are in the plan's RES-09. ngspice reads SKY130's and GF180MCU's models as they
 are; IHP's MOS models need its Verilog-A compact models compiled first (its
 `libs.tech/verilog-a/openvaf-compile-va.sh`, with OpenVAF).

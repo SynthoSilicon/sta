@@ -3150,15 +3150,20 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.8 CI correlation (STA-085)
 
-- `tools/fetch_pdk.sh` (written in STA-080, so every SPICE issue can test locally;
-  §7.3a) fetches SKY130 `sky130_fd_sc_hd` Liberty and cell SPICE netlists and the
+- `tools/fetch_pdk.sh` (§7.3a) fetches SKY130 `sky130_fd_sc_hd` Liberty and the
   `sky130_fd_pr` models into `STA_PDK_DIR`; the same script fetches GF180MCU and IHP
-  SG13G2. Correlation runs on SKY130 in CI and on the other two locally.
-- A small structural Verilog design (a few register-to-register paths, a clock tree,
-  inverters, NANDs, a mux, a latch, an async-reset flop) with a hand-written SPEF.
-- An optional CI job (cached) runs ngspice correlation and checks the tolerances. Locally
-  it is skipped unless `STA_SPICE=1` and ngspice is on `PATH`.
-
+  SG13G2. The PDK's cell netlists have no wire or junction capacitance, which made ngspice
+  25 to 32 % faster than the library at small loads. So `fetch_pdk.sh sky130-extracted`
+  builds Magic at a fixed commit and extracts every cell from its layout, with the
+  capacitances; wire resistance inside a cell is left out. It also writes a models file with
+  only the devices that the cells have: the same results, 25 times faster.
+- `tests/data/sky130`: a small structural Verilog design (register-to-register paths, a
+  clock tree, inverters, NANDs, a mux, a latch, async-reset flops) with a hand-written SPEF.
+- `tests/tcl/sky130_correlation_test.tcl` writes, runs and reads the decks of all its paths
+  with the user's commands, and holds the errors to the limits in RES-09. It runs with
+  `STA_SPICE=1` only.
+- The CI job `spice`, nightly and on demand, runs it with the tests of the library's arcs,
+  puts the errors on its summary page and every value into an artifact.
 
 #### 5.16.9 Library check (STA-086)
 
@@ -3287,7 +3292,7 @@ results are compared across commits.
 ### 7.3a Open PDKs (fetched, not committed)
 
 Three open PDKs, all Apache-2.0, provide real libraries and SPICE models.
-`tools/fetch_pdk.sh sky130|gf180mcu|ihp-sg13g2 ...` downloads them
+`tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|ihp-sg13g2 ...` downloads them
 into a cache directory, `STA_PDK_DIR`, one directory each with its source in `SOURCE`.
 Tests that need one skip when it's absent.
 
@@ -3332,8 +3337,8 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   (`version = ">=0.3, <0.4"`).
 - **tsan** (nightly): `-DCMAKE_BUILD_TYPE=Debug -fsanitize=thread`, with
   `max_concurrency 8` tests.
-- **spice** (nightly and on demand): ngspice from apt, cached SKY130 (§5.16.8, §7.3a),
-  `STA_SPICE=1`.
+- **spice** (nightly and on demand): ngspice from apt, cached SKY130 with its extracted
+  cells (§5.16.8, §7.3a), `STA_SPICE=1`.
 - **consumer** (after LE-2/3): builds the consumer extension.
 
 ---
@@ -3353,7 +3358,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so the 5 % of STA-085 needs netlists with parasitics |
+| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. Open: other corners, GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
