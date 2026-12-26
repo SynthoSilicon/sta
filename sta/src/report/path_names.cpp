@@ -1,5 +1,7 @@
 #include "report/path_names.hpp"
 
+#include <utility>
+
 namespace sta::report
 {
     using graph::VertexId;
@@ -39,5 +41,18 @@ namespace sta::report
         const delaycalc::Overrides *overrides = slacks_.arrivals().clocks().delays_ptr()->overrides();
         const delaycalc::Overrides::Given *given = check.check != graph::none && overrides ? overrides->check(check.check) : nullptr;
         return given && given->any(check.mm, check.rf);
+    }
+
+    NamedPulse named(const search::Slacks &slacks, std::shared_ptr<const LiveNames> names, const search::PulseCheck &check, bool ways)
+    {
+        const netlist::FlatNetlist &n = names->netlist();
+        NamedPulse out{.check = check,
+                       .start = n.pin_name(check.kind == search::PulseKind::skew ? check.from : check.pin),
+                       .end = n.pin_name(check.pin),
+                       .limit_cell = check.source == search::PulseSource::cell ? n.instances()[check.on].name : ""};
+        if (ways)
+            out.ways = search::pulse_ways(slacks, check);
+        out.names = std::move(names);
+        return out;
     }
 }

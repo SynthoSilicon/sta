@@ -193,18 +193,11 @@ namespace sta::report
         spec.exclusive.push_back({"-to", "-rise_to", "-fall_to"});
     }
 
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool pulses)
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback)
     {
         using search::PulseKind;
         if (!args.has("-check"))
             return fallback;
-        if (!pulses)
-        {
-            const auto on = chosen(args, "-check", std::array{"setup", "hold", "both"});
-            if (!on)
-                return std::unexpected(on.error());
-            return Checks{.setup = (*on)[0] || (*on)[2], .hold = (*on)[1] || (*on)[2]};
-        }
         const auto on = chosen(args, "-check", std::array{"setup", "hold", "both", "pulse_width", "period", "skew"});
         if (!on)
             return std::unexpected(on.error());

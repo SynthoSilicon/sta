@@ -111,6 +111,9 @@ sta_paths -stored $path
 expect "none made" [get_sta_scenarios] {}
 undo
 expect "back" [get_sta_scenarios] sta_scenario:default
+foreach check [get_sta_clock_checks -filter {.slack < 0}] {
+    if {[get_properties $check .stale]} { error "$check is stale" }
+}
 expect_error "not a path" {*STA-RPT-003*} { sta_paths -stored r3/D }
 expect_error "chosen already" {*STA-SDC-007*} { sta_paths -stored $path -count 2 }
 
@@ -132,4 +135,4 @@ write_db $file
 set info [db_info $file]
 file delete $file
 expect "its inputs are saved" [regexp {StaClock } $info] 1
-expect "its results aren't" [regexp {Sta(Snapshot|Summary|Path|PathStep|Glitch|Neighbour) } $info] 0
+expect "its results aren't" [regexp {Sta(Snapshot|Summary|Path|ClockCheck|PathStep|Glitch|Neighbour) } $info] 0
