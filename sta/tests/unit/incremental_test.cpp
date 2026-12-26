@@ -2340,6 +2340,20 @@ static void bench_edits(bool local)
             EXPECT_TRUE(timing.estimate_resize(*results, view, *results->pin(std::format("g{}_2/A", i)), "NAND2_X4", f.scenario));
         std::cout << std::format("one resize estimated     {:15.4f} ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / count);
     }
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto filter = [&](const char *what, const char *expression)
+        {
+            const auto start = std::chrono::steady_clock::now();
+            const auto pins = view.get_pins({.filter = expression});
+            EXPECT_TRUE(pins);
+            std::cout << std::format("{:24} {:8.1f} ms, {} pins\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(), pins ? pins->size() : 0);
+        };
+        filter("all pins by a field", ".name == A");
+        filter("all pins by slack", ".sta_setup_slack < 0.3");
+        filter("again", ".sta_setup_slack < 0.3");
+        filter("by where paths end", ".sta_ends_paths == 1");
+    }
     int made = 0;
     bench("one buffer inserted",
           [&](int i)

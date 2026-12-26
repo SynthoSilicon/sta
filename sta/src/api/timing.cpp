@@ -73,34 +73,43 @@ namespace sta
         };
         thread_local bool telling = false;
 
+        // The active scenarios'.
         Result<TimingResults> work_out(Engine &engine, const le::ext::ReadView &view)
+        {
+            auto ids = model::timed_scenarios(view.root(), {});
+            if (!ids)
+                return std::unexpected(ids.error());
+            auto data = api::work_out(engine, view, std::move(*ids));
+            if (!data)
+                return std::unexpected(data.error());
+            return TimingResults(std::make_shared<const TimingResults::Data>(std::move(*data)));
+        }
+    }
+
+    namespace api
+    {
+        Result<TimingResults::Data> work_out(Engine &engine, const le::ReadView &view, std::vector<le::StaScenarioId> scenarios)
         {
             const le::Root &root = view.root();
             TimingResults::Data out;
             // Before anything is read: a change that comes meanwhile makes it stale.
             out.version = engine.timing_version();
             engine.sync_concurrency(view);
-            auto ids = model::timed_scenarios(root, {});
-            if (!ids)
-                return std::unexpected(ids.error());
             auto netlist = engine.netlist(view);
             if (!netlist)
                 return std::unexpected(netlist.error());
             out.netlist = std::move(*netlist);
-            for (const le::StaScenarioId id : *ids)
+            for (const le::StaScenarioId id : scenarios)
             {
                 auto slacks = engine.slacks(view, id);
                 if (!slacks)
                     return fail(slacks.error().id, std::format("scenario {}: {}", root.get_sta_scenario(id)->name, slacks.error().text));
                 out.slacks.push_back(std::move(*slacks));
             }
-            out.scenarios = std::move(*ids);
-            return TimingResults(std::make_shared<const TimingResults::Data>(std::move(out)));
+            out.scenarios = std::move(scenarios);
+            return out;
         }
-    }
 
-    namespace api
-    {
         void tell(le::ext::ExtensionContext &ctx, const TimingResults::Data &timing)
         {
             if (telling)
