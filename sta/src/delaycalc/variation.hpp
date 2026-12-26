@@ -8,6 +8,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sta::delaycalc
@@ -50,6 +51,11 @@ namespace sta::delaycalc
         std::unordered_map<const liberty::CompiledCell *, Ratios> cells_;
         std::vector<std::string> unmatched_;
     };
+
+    /// @brief Whether a library says how an arc's delay varies.
+    bool varies(const liberty::CompiledArc &arc);
+    /// @brief The libraries that say how some cell's delay varies (LVF tables).
+    std::unordered_set<const liberty::CompiledLibrary *> with_variation(const liberty::CompiledLibraries &libraries);
 
     /// @brief The standard deviation of one arc case whose timing is `delay`,
     /// looked up at the same input slew and effective capacitance; NaN when

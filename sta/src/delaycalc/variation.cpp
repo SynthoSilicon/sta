@@ -67,6 +67,25 @@ namespace sta::delaycalc
                 unmatched_.push_back(n.pattern);
     }
 
+    bool varies(const liberty::CompiledArc &arc)
+    {
+        using Kind = le::LibertyTableKind;
+        for (const Kind kind : {Kind::CELL_RISE, Kind::CELL_FALL})
+            for (const bool late : {false, true})
+                if (arc.variation(kind, le::LibertyTableStatistic::SIGMA, late))
+                    return true;
+        return false;
+    }
+
+    std::unordered_set<const liberty::CompiledLibrary *> with_variation(const liberty::CompiledLibraries &libraries)
+    {
+        std::unordered_set<const liberty::CompiledLibrary *> out;
+        for (const auto &library : libraries.libraries())
+            if (std::ranges::any_of(library->cells(), [&](const liberty::CompiledCell &cell) { return std::ranges::any_of(cell.arcs, varies); }))
+                out.insert(&*library);
+        return out;
+    }
+
     double arc_sigma(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
                      const LoadedArcDelay &delay, const CellRatios::Ratios *ratios)
     {

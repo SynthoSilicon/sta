@@ -207,7 +207,7 @@ namespace sta::search
                 if (d.pocvm_guardband && d.pocvm_coefficient_scale_factor)
                     refuse(std::format("set_timing_derate -pocvm_guardband with -pocvm_coefficient_scale_factor{}: give them one at a time", at));
                 else if (out_.sigmas_ == 0)
-                    refuse(std::format("set_timing_derate {}{}: it is for statistical timing, and statistical_timing is off", flag, at));
+                    refuse(std::format("set_timing_derate {}{}: it is for statistical timing, and timing isn't statistical (sta_set_option statistical_timing)", flag, at));
                 else if (d.net_delay || !d.nets.empty())
                     refuse(std::format("set_timing_derate {} for nets{}: only cells have variation", flag, at));
                 else if (d.increment || d.static_delay || d.dynamic_delay)

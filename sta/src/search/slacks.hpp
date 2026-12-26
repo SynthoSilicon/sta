@@ -273,6 +273,10 @@ namespace sta::search
         /// @brief Every check of a vertex's arrivals, in a fixed order.
         void for_each_check(graph::VertexId v, const std::function<void(const Check &)> &fn) const;
 
+        /// @brief With statistical timing, whether the library doesn't say how one of the graph's
+        /// setup, hold, recovery, removal or other data checks varies: it counts as exact.
+        bool lacks_variation(std::uint32_t check) const;
+
         /// @brief Whether a clock's edge checks the data at a vertex, any clock's, whatever clock
         /// groups and exceptions make of it.
         bool captures(graph::VertexId v) const;
@@ -412,6 +416,7 @@ namespace sta::search
         // Where exact_ is only a bound: its paths are too many (statistical timing).
         std::vector<std::uint8_t> bound_;
         void report_bounds(util::MessageLog *messages) const;
+        void report_exact_checks(util::MessageLog *messages) const;
         // What was said about the constraints: the same until they change.
         util::HeldMessages said_;
     };

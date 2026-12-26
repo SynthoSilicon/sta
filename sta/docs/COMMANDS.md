@@ -914,9 +914,11 @@ commands: `update_sta_delay_override $d -value 0.1`,
 
 ### Statistical timing
 
-With `sta_set_option statistical_timing true` a cell's delay has a standard deviation as well as a
-mean, and each path's slack is the mean slack less `statistical_sigmas` (3) standard deviations of it. SDC
-says nothing of this, so these are STA's choices:
+In statistical timing a cell's delay has a standard deviation as well as a mean, and each path's slack is the
+mean slack less `statistical_sigmas` (3) standard deviations of it. It turns itself on: reading a library with LVF
+tables of cells' delays is enough, for the corners that use it, and so is a `create_sta_cell_variation` for a corner. `STA-VAR-012`
+then says so. `sta_set_option statistical_timing off` makes every delay exact again, and `on` makes it an error when
+nothing says how cells vary. SDC says nothing of this, so these are STA's choices:
 
 - **How much a delay varies.** The library's LVF tables (`ocv_sigma_cell_rise` and `ocv_sigma_cell_fall`, for early
   and late), at the arc's own input transition and load. An arc without them varies by a ratio of its delay, which you
@@ -926,8 +928,11 @@ says nothing of this, so these are STA's choices:
   LVF tables for them. Nets don't vary, and neither do input and output delays;
   a port's `set_driving_cell` does. A delay or check you override keeps its deviation: that of the LVF table, or
   the ratio of the value you give. What an override adds doesn't vary.
-- **Nothing to go by is an error.** When neither the libraries nor the corner say anything of any cell of the design,
-  there is no slack (`STA-VAR-001`); when they leave some arcs out, those count as exact, with a warning (`STA-VAR-002`).
+- **What nothing is said of is exact.** Cell arcs with neither a table nor a ratio, such as those of a memory whose library has no
+  LVF tables, count as exact, with a warning (`STA-VAR-002`); so do setup, hold, recovery and removal times without LVF tables
+  (`STA-VAR-013`), which no ratio is for. When a corner has several libraries with a cell, the first counts: list the one with
+  LVF tables first (`STA-VAR-014`). `sta_audit -only cell_without_variation` lists the cells. With `statistical_timing on`, there is no slack
+  when neither the libraries nor the corner say anything of any cell of the design (`STA-VAR-001`).
 - **Along a path** means add up, and so do the squares of the deviations: each cell varies on its own.
 - **Shared clock cells** move both clocks alike. With `crpr_enabled`, the deviation of the cells both clocks go through,
   up to the last pin where they have the same edge and transition, is left out.
@@ -950,7 +955,6 @@ says nothing of this, so these are STA's choices:
 ```tcl
 create_sta_cell_variation -corner sta_corner:default -ratio 0.05
 create_sta_cell_variation -corner sta_corner:default -cells CKBUF* -early_late LATE -ratio 0.03
-sta_set_option statistical_timing true
 sta_paths -columns sigma
 ```
 
@@ -1555,6 +1559,7 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `black_box` | Cells that no library, or none of the corner's, has |
 | `net_without_rc` | Nets without parasitics in the scenario's corner. Not ideal nets |
 | `cell_without_currents` | Where some library has output currents (CCS): cells with an arc that is timed by its delay tables, because the library has no output currents for it that can be used |
+| `cell_without_variation` | In statistical timing: cells with a delay, or a setup, hold, recovery or removal time, that neither a library (LVF) nor a `StaCellVariation` says the variation of, so it counts as exact |
 
 Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
@@ -1797,7 +1802,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `crpr_refine_threshold` | `0` | time | Refine CRPR exactly for endpoints with slack below this |
 | `aocv_enabled` | `false` | switch | Apply AOCV derates; not applied yet (`STA-VAR-005`) |
 | `aocv_default_distance` | `0` | ≥ 0 (microns) | AOCV distance when there is no placement (0: the table's first distance) |
-| `statistical_timing` | `false` | switch | Statistical timing: cells' delays vary ("Statistical timing") |
+| `statistical_timing` | `auto` | `auto`, `off`, `on` | Statistical timing: cells' delays vary ("Statistical timing"). `auto`: in corners whose libraries have LVF tables of cells' delays, or that have a `StaCellVariation`. `true` and `false` mean `on` and `off` |
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
 | `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness; not applied yet (`STA-VAR-005`) |

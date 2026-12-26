@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "2b2a3a20c6149c09",
+  "fingerprint": "d0a4f808dd27a9df",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -21,6 +21,24 @@
           },
           {
             "name": "CCS",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "name": "StaStatisticalTiming",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "AUTO",
+            "value": 0
+          },
+          {
+            "name": "OFF",
+            "value": 1
+          },
+          {
+            "name": "ON",
             "value": 2
           }
         ]
@@ -229,9 +247,9 @@
           },
           {
             "name": "statistical_timing",
-            "kind": "scalar",
-            "type": "bool",
-            "default": false
+            "kind": "enum",
+            "type": "StaStatisticalTiming",
+            "default": "AUTO"
           },
           {
             "name": "statistical_sigmas",
