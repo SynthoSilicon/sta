@@ -51,6 +51,10 @@ namespace sta::search
         std::vector<int> groups;
         bool setup = true;
         bool hold = true;
+        /// @brief Instead of checked paths those that nothing checks where they end, latest
+        /// first: `setup` and `hold` don't count, and a path's slack is less its arrival.
+        /// Paths no clock launches are there only with ArrivalOptions::unconstrained.
+        bool unconstrained = false;
         /// @brief Count the limits below for each CheckClass on its own.
         bool by_class = false;
         /// @brief The most paths per path group and analysis, and per
@@ -96,6 +100,10 @@ namespace sta::search
         bool rc = false;
         /// @brief The edge's delay is overridden, or added to (StaDelayOverride).
         bool overridden = false;
+        /// @brief The edge's delay isn't in `incr`: an ideal clock network.
+        bool ideal = false;
+        /// @brief Which of the edge's delays and the pin's slews it has: early or late.
+        int mm = 0;
     };
 
     /// @brief What a clock's way to a pin starts from.
@@ -148,6 +156,19 @@ namespace sta::search
     /// first. The same for the same input every time.
     std::vector<TimingPath> find_paths(const Slacks &slacks, const PathQuery &query, util::Executor *executor = nullptr,
                                        util::MessageLog *messages = nullptr);
+
+    /// @brief An endpoint's worst slack over its checks of one class.
+    struct ClassSlack
+    {
+        graph::VertexId endpoint = graph::none;
+        int mm = delaycalc::late;
+        CheckClass check{};
+        double slack = 0;
+    };
+    /// @brief Slacks::endpoints() by class rather than path group: by endpoint, setup
+    /// first, then class. Finds paths only where one group has checks of several classes.
+    /// `failing`: only those below 0, without a look at endpoints that have none.
+    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr, bool failing = false);
 
     /// @brief The clock's ways to the two ends of a pulse check, as a TimingPath has
     /// them; empty for a period, which is the same everywhere.

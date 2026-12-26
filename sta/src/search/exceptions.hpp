@@ -75,13 +75,21 @@ namespace sta::search
         int group = -1;
     };
 
+    /// @brief The exceptions that match paths with one state between two clock edges, and
+    /// of those the ones whose Effect it is; numbers in Exceptions::all(), maybe repeated.
+    struct Matches
+    {
+        std::vector<std::uint32_t> all, deciding;
+    };
+
     class Exceptions
     {
     public:
         /// @brief `starts`: vertices where an input delay starts paths. `root` is
-        /// only read while it runs.
+        /// only read while it runs. `every`: false paths go on to their end like others, and
+        /// equal ones stay apart, to tell which exceptions match paths (Matches).
         static std::shared_ptr<const Exceptions> build(const le::Root &root, const ClockNetwork &network,
-                                                       const std::function<bool(graph::VertexId)> &starts);
+                                                       const std::function<bool(graph::VertexId)> &starts, bool every = false);
 
         /// @brief Whether they are the same, of what the graphs have in common where
         /// they differ by `changes`.
@@ -136,7 +144,7 @@ namespace sta::search
         /// @brief What applies to a path that ends at `v` as `rf`; `between` is
         /// between()'s for the same edges.
         Effect effect(const PathState &state, std::span<const std::uint32_t> between, int from, int from_edge, int to, int to_edge, graph::VertexId v, int rf,
-                      int mm) const;
+                      int mm, Matches *matches = nullptr) const;
 
     private:
         friend class ExceptionBuilder;
@@ -171,5 +179,6 @@ namespace sta::search
         // False paths that differ only in what is behind a path once it has
         // met all their -through sets: the first of them.
         std::vector<std::uint32_t> same_false_;
+        bool every_ = false;
     };
 }
