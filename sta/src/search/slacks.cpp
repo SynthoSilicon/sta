@@ -530,6 +530,56 @@ namespace sta::search
                      });
     }
 
+    bool Slacks::captures(VertexId v) const
+    {
+        bool out = false;
+        each_capture(v, [&](const Capture &c) { out |= c.clock >= 0; });
+        return out;
+    }
+
+    std::vector<ExceptionUse> Slacks::exception_uses() const
+    {
+        const Exceptions &exceptions = in_.arrivals->exceptions();
+        std::vector<ExceptionUse> out(exceptions.all().size());
+        // The last endpoint each was counted at.
+        std::vector<VertexId> matched(out.size(), graph::none), decided(matched);
+        for (VertexId v = 0; v < in_.arrivals->graph().vertices().size() && !out.empty(); ++v)
+        {
+            const auto arrivals = in_.arrivals->at(v);
+            if (arrivals.empty())
+                continue;
+            each_capture(v,
+                         [&](const Capture &c)
+                         {
+                             for (const Arrival &a : arrivals)
+                             {
+                                 const Tag tag = Arrivals::tag(a.tag);
+                                 const bool clocked = tag.clock >= 0 && c.clock >= 0;
+                                 if (!clocked && (c.against != graph::none || !exceptions.has_delays(c.mm)))
+                                     continue;
+                                 if (!pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, c.edge)]].timed)
+                                     continue;
+                                 const int to_edge = c.still_from >= 0 ? c.still_from : c.edge;
+                                 const Pair &opening = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, to_edge)]];
+                                 for (int rf : {rise, fall})
+                                 {
+                                     if (!is_set(a.v[c.mm][rf]) || !is_set(c.value[rf]))
+                                         continue;
+                                     Matches matches;
+                                     const Effect effect = exceptions.effect(in_.arrivals->state(a.tag), opening.exceptions, tag.clock, tag.edge, c.clock, to_edge, v, rf, c.mm, &matches);
+                                     if (!clocked && !effect.delay)
+                                         continue;
+                                     for (const std::uint32_t e : matches.all)
+                                         out[e].matched += std::exchange(matched[e], v) != v;
+                                     for (const std::uint32_t e : matches.deciding)
+                                         out[e].decided += std::exchange(decided[e], v) != v;
+                                 }
+                             }
+                         });
+        }
+        return out;
+    }
+
     class SlackBuilder
     {
     public:
@@ -1886,19 +1936,21 @@ namespace sta::search
         return clock_borrow_[static_cast<std::size_t>(clock)];
     }
 
+    double Slacks::slack_of(VertexId v, std::size_t i, int mm, int rf) const
+    {
+        const Arrival &arrival = in_.arrivals->at(v)[i];
+        const double r = required(v, i, mm, rf), a = arrival.v[mm][rf];
+        const double s = mm == late ? r - a : a - r;
+        return required_variance_.empty() ? s
+                                          : s - in_.arrivals->clocks().sigmas() * std::sqrt(in_.arrivals->variance(arrival, mm, rf) + required_variance_[in_.arrivals->first(v) + i].v[mm][rf]);
+    }
+
     double Slacks::slack(VertexId v, int mm, int rf) const
     {
-        const auto arrivals = in_.arrivals->at(v);
         double worst = unset;
-        for (std::size_t i = 0; i < arrivals.size(); ++i)
-        {
-            const double r = required(v, i, mm, rf), a = arrivals[i].v[mm][rf];
-            double s = mm == late ? r - a : a - r;
-            if (!required_variance_.empty())
-                s -= in_.arrivals->clocks().sigmas() * std::sqrt(in_.arrivals->variance(arrivals[i], mm, rf) + required_variance_[in_.arrivals->first(v) + i].v[mm][rf]);
-            if (is_set(s) && !(worst <= s))
+        for (std::size_t i = 0; i < in_.arrivals->at(v).size(); ++i)
+            if (const double s = slack_of(v, i, mm, rf); is_set(s) && !(worst <= s))
                 worst = s;
-        }
         return worst;
     }
 
@@ -1918,16 +1970,18 @@ namespace sta::search
             for (; i < endpoints_.size() && endpoints_[i].endpoint == v; ++i)
                 if (const EndpointSlack &e = endpoints_[i]; e.mm == mm && (group < 0 || e.group == group))
                     worst = std::min(worst.value_or(e.slack), e.slack);
-            if (!worst)
-                continue;
-            ++out.endpoints;
-            out.worst = std::min(out.worst, *worst);
-            if (*worst < 0)
-            {
-                ++out.violations;
-                out.total_negative += *worst;
-            }
+            if (worst)
+                out.add(*worst);
         }
+        return out;
+    }
+
+    std::vector<SlackSummary> Slacks::summaries(int mm) const
+    {
+        std::vector<SlackSummary> out(static_cast<std::size_t>(group_count()));
+        for (const EndpointSlack &e : endpoints_)
+            if (e.mm == mm)
+                out[static_cast<std::size_t>(e.group)].add(e.slack);
         return out;
     }
 

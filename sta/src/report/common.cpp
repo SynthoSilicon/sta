@@ -1,5 +1,6 @@
 #include "report/common.hpp"
 
+#include "model/mode.hpp"
 #include "model/scenario.hpp"
 #include "report/version.hpp"
 #include "util/tcl_list.hpp"
@@ -36,6 +37,16 @@ namespace sta::report
         if (args.has("-scenarios") && args.list("-scenarios").empty())
             return fail("STA-RPT-001", "-scenarios is empty");
         return model::timed_scenarios(root, args.list("-scenarios"));
+    }
+
+    util::UserUnits shown_units(const le::ext::ReadView &view, std::span<const le::StaScenarioId> scenarios, std::initializer_list<util::Quantity> quantities)
+    {
+        const le::Root &root = view.root();
+        const le::StaModeData &mode = *root.get_sta_mode(root.get_sta_scenario(scenarios.front())->mode);
+        util::UserUnits units;
+        for (const util::Quantity q : quantities)
+            units.set_scale(q, model::shown_unit(q, mode, view.user_units()));
+        return units;
     }
 
     Result<std::size_t> count(const sdc::ParsedArgs &args, const char *flag, std::int64_t fallback, std::int64_t least)

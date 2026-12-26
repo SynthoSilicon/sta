@@ -129,7 +129,7 @@ namespace sta::search
                     out_.unresolved_.push_back(std::format("{}{}", command(e.kind), d->source.empty() ? "" : std::format(" ({})", d->source)));
                 if (e.from_pins && !e.from_clocks.empty())
                     out_.mixed_from_.push_back(index);
-                out_.same_false_.push_back(e.kind != Kind::FALSE_PATH
+                out_.same_false_.push_back(e.kind != Kind::FALSE_PATH || out_.every_
                                                ? index
                                                : false_classes.try_emplace(Class{to, to_rf, e.rf, e.on[early], e.on[late], e.has_to}, index).first->second);
                 shapes.push_back(sdc::shape(root_, id));
@@ -320,9 +320,10 @@ namespace sta::search
                ignore_latency_ == other.ignore_latency_ && same_false_ == other.same_false_;
     }
 
-    std::shared_ptr<const Exceptions> Exceptions::build(const le::Root &root, const ClockNetwork &network, const std::function<bool(VertexId)> &starts)
+    std::shared_ptr<const Exceptions> Exceptions::build(const le::Root &root, const ClockNetwork &network, const std::function<bool(VertexId)> &starts, bool every)
     {
         auto out = std::make_shared<Exceptions>();
+        out->every_ = every;
         ExceptionBuilder(root, network, starts, *out).run();
         return out;
     }
@@ -419,7 +420,8 @@ namespace sta::search
 
     bool Exceptions::all_false(const PathState &state, int mm) const
     {
-        return std::ranges::any_of(state,
+        return !every_ &&
+               std::ranges::any_of(state,
                                    [&](const auto &entry)
                                    {
                                        const Exception &e = all_[entry.first];
@@ -448,7 +450,7 @@ namespace sta::search
     }
 
     Effect Exceptions::effect(const PathState &state, std::span<const std::uint32_t> between, int from, int from_edge, int to, int to_edge, VertexId v, int rf,
-                              int mm) const
+                              int mm, Matches *seen) const
     {
         Effect out;
         const Exception *setup = nullptr, *hold = nullptr, *group = nullptr;
@@ -461,6 +463,12 @@ namespace sta::search
         {
             if (!(e.rf & (1u << rf)))
                 return;
+            // (A setup multicycle moves the hold edge too, which follows the setup edge.)
+            const auto index = static_cast<std::uint32_t>(&e - all_.data());
+            if (seen && (e.on[mm] || (e.kind == Kind::MULTICYCLE && mm == early) || e.kind == Kind::GROUP_PATH))
+                seen->all.push_back(index);
+            if (seen && e.kind == Kind::FALSE_PATH && e.on[mm])
+                seen->deciding.push_back(index);
             switch (e.kind)
             {
             case Kind::FALSE_PATH:
@@ -511,6 +519,22 @@ namespace sta::search
         }
         if (group)
             out.group = group->group;
+        if (seen && out.timed)
+        {
+            const auto decides = [&](const Exception *e)
+            {
+                if (e)
+                    seen->deciding.push_back(static_cast<std::uint32_t>(e - all_.data()));
+            };
+            decides(group);
+            decides(out.delay);
+            if (!out.delay)
+            {
+                decides(setup);
+                if (mm == early && hold && !hold->on[late])
+                    decides(hold);
+            }
+        }
         return out;
     }
 }

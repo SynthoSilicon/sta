@@ -26,6 +26,28 @@ namespace sta::search
     inline constexpr Passes pass_bit(int in, int out) { return static_cast<Passes>(1u << (2 * in + out)); }
     inline constexpr Passes pass_all = 0b1111;
 
+    /// @brief Why an arc isn't timed in a mode.
+    struct ArcCut
+    {
+        enum class Why : std::uint8_t
+        {
+            none,         ///< it is timed
+            disabled,     ///< set_disable_timing (`by`)
+            constant,     ///< one of its pins is constant (`pin`)
+            condition,    ///< constants at its cell's other pins, or the one transition a pin makes, leave nothing to pass
+            loop,         ///< the place where a combinational loop is cut
+            preset_clear, ///< a preset or clear arc, without timing_enable_preset_clear_arcs
+        };
+        Why why = Why::none;
+        graph::VertexId pin = graph::none;
+        le::StaDisableTimingId by;
+    };
+    struct ArcCuts
+    {
+        /// @brief By edge, and by check.
+        std::vector<ArcCut> edges, checks;
+    };
+
     class ModeArcs
     {
     public:
@@ -36,6 +58,9 @@ namespace sta::search
         /// preset and clear arcs (timing_enable_preset_clear_arcs).
         static std::shared_ptr<const ModeArcs> build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves,
                                                      util::MessageLog *messages = nullptr, bool preset_clear = false);
+        /// @brief Why each arc that build() disables, or `graph` cuts a loop at, is; where there
+        /// are several reasons, the user's own command first. The same arguments as build()'s.
+        static ArcCuts cuts(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves, bool preset_clear = false);
 
         /// @brief The transitions an edge may pass; its arc may have fewer.
         Passes passes(graph::EdgeId e) const { return (*passes_)[e]; }

@@ -18,6 +18,8 @@ namespace sta::results
         le::StaGlitchData glitch;
         /// @brief Those that add most first. Their glitch isn't set yet.
         std::vector<le::StaNeighbourData> neighbours;
+        /// @brief The receiver's flat pin.
+        netlist::Index pin = netlist::none;
     };
     struct FailingGlitches
     {

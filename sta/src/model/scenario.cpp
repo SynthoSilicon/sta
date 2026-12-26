@@ -114,6 +114,22 @@ namespace sta::model
         return out;
     }
 
+    Result<void> ensure_scenarios(le::ext::ExtensionContext &ctx, const std::string &label)
+    {
+        {
+            const le::ext::ReadView view = ctx.read();
+            if (!scenarios(view.root()).empty())
+                return {};
+        }
+        le::ext::WriteView view = ctx.write(label);
+        if (const auto made = ensure_scenarios(view); !made)
+        {
+            view.fail();
+            return std::unexpected(made.error());
+        }
+        return {};
+    }
+
     Result<std::vector<le::StaScenarioId>> ensure_scenarios(le::ext::WriteView &view)
     {
         if (auto existing = scenarios(view.root()); !existing.empty())
