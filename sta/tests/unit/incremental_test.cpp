@@ -542,7 +542,7 @@ namespace
             switch (pick(6))
             {
             case 0:
-                ASSERT_TRUE(sta::model::set_option(view, "statistical_timing", pick(4) ? "1" : "0"));
+                ASSERT_TRUE(sta::model::set_option(view, "statistical_timing", pick(4) ? pick(2) ? "on" : "auto" : "off"));
                 break;
             case 1:
                 ASSERT_TRUE(sta::model::set_option(view, "statistical_sigmas", pick(2) ? "3" : "1.5"));

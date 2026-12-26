@@ -1305,7 +1305,7 @@ namespace sta::delaycalc
             extrapolated = 1,
             unsettled = 2,
             varied = 4,
-            unvaried = 8,
+            unvaried = 8, // DelayCalc::lacks_variation() reads it
             distance = 16,
             tabled = 32, // DelayCalc::lacks_currents() reads it
             by_currents = 64,
@@ -1383,7 +1383,7 @@ namespace sta::delaycalc
         Result<void> check_variation() const
         {
             const Stats &stats = out_.stats_;
-            if (stats.varied_edges || !stats.unvaried_edges)
+            if (stats.varied_edges || !stats.unvaried_edges || !in_.options.variation_expected)
                 return {};
             return fail("STA-VAR-001", "statistical_timing is on, but nothing says how much any cell's delay varies: its libraries have no LVF tables "
                                        "(ocv_sigma_cell_rise and ocv_sigma_cell_fall), and the corner has no StaCellVariation that fits");
@@ -1404,14 +1404,12 @@ namespace sta::delaycalc
                 stats.nets_without_rc += without_rc(load);
         }
 
-        // Cells timed by their tables that a later library of the corner has currents for.
-        void report_unused_currents() const
+        // Cells that lack what a later library of the corner has for them: reports how many, given
+        // the first, its cell and the names of the two libraries.
+        template <typename Has, typename Say> void report_unused(std::string_view id, const Has &has, const Say &say) const
         {
             const graph::CornerBinding &binding = *in_.binding[late];
-            const auto has_currents = [&](const liberty::CompiledCell *cell)
-            {
-                return cell && std::ranges::any_of(cell->arcs, [&](const liberty::CompiledArc &arc) { return in_.currents->find(arc, rise) || in_.currents->find(arc, fall); });
-            };
+            const auto cell_has = [&](const liberty::CompiledCell *cell) { return cell && std::ranges::any_of(cell->arcs, has); };
             std::unordered_map<const liberty::CompiledCell *, const liberty::CompiledLibrary *> better; // null: none
             std::size_t instances = 0;
             std::optional<netlist::Index> first;
@@ -1421,19 +1419,17 @@ namespace sta::delaycalc
                 if (!cell)
                     continue;
                 const auto [at, added] = better.try_emplace(cell, nullptr);
-                if (added && !has_currents(cell))
-                    if (const auto it = std::ranges::find_if(in_.libraries, [&](const auto *library) { return has_currents(library->cell(cell->name)); }); it != in_.libraries.end())
+                if (added && !cell_has(cell))
+                    if (const auto it = std::ranges::find_if(in_.libraries, [&](const auto *library) { return cell_has(library->cell(cell->name)); }); it != in_.libraries.end())
                         at->second = *it;
                 if (at->second && instances++ == 0)
                     first = i;
             }
             if (first)
-                messages_->report("STA-DLY-012", util::Severity::warning,
-                                  std::format("{} cell(s) are timed from their delay tables though another library has output currents (CCS) for them (first {}: {} is in {} "
-                                              "and, with currents, in {}): a corner takes a cell from the first library that has it; give the order with "
-                                              "update_sta_corner -library_names",
-                                              instances, n_.instances()[*first].name, binding.cells[*first]->name, binding.libraries[*first]->name(),
-                                              better.at(binding.cells[*first])->name()));
+                messages_->report(id, util::Severity::warning,
+                                  std::format("{}: a corner takes a cell from the first library that has it; give the order with update_sta_corner -library_names",
+                                              say(instances, n_.instances()[*first].name, binding.cells[*first]->name, binding.libraries[*first]->name(),
+                                                  better.at(binding.cells[*first])->name())));
         }
 
         void report() const
@@ -1458,7 +1454,11 @@ namespace sta::delaycalc
                                               "passes{}; the last value is used",
                                               stats.unsettled_edges, unsettled_drives_, max_ceff_iterations,
                                               !stats.unsettled_edges ? "" : std::format(" (first {})", first(unsettled))));
-            if (stats.unvaried_edges)
+            if (stats.varied_edges && !in_.options.variation_expected)
+                messages_->report("STA-VAR-012", util::Severity::info,
+                                  "timing is statistical, as the libraries (LVF) or the corner say how much cells vary: slack is statistical_sigmas standard deviations "
+                                  "worse than its mean; sta_set_option statistical_timing off turns it off");
+            if (stats.unvaried_edges && out_.varies())
                 messages_->report("STA-VAR-002", util::Severity::warning,
                                   std::format("statistical timing has no variation for {} of {} cell arc(s) (first {}): their delays count as exact",
                                               stats.unvaried_edges, stats.unvaried_edges + stats.varied_edges, first(unvaried)));
@@ -1482,7 +1482,21 @@ namespace sta::delaycalc
                                               "their delay tables time them",
                                               stats.table_edges, stats.table_edges + stats.current_edges, first(tabled)));
             if (stats.table_edges)
-                report_unused_currents();
+                report_unused(
+                    "STA-DLY-012", [&](const liberty::CompiledArc &arc) { return in_.currents->find(arc, rise) || in_.currents->find(arc, fall); },
+                    [](std::size_t cells, const std::string &first, const std::string &cell, const std::string &used, const std::string &better)
+                    {
+                        return std::format("{} cell(s) are timed from their delay tables though another library has output currents (CCS) for them (first {}: {} is in {} "
+                                           "and, with currents, in {})",
+                                           cells, first, cell, used, better);
+                    });
+            if (stats.unvaried_edges)
+                report_unused("STA-VAR-014", varies,
+                              [](std::size_t cells, const std::string &first, const std::string &cell, const std::string &used, const std::string &better)
+                              {
+                                  return std::format("{} cell(s) are timed without LVF tables though another library has them (first {}: {} is in {} and, with such tables, in {})",
+                                                     cells, first, cell, used, better);
+                              });
             if (stats.nets_without_rc)
                 messages_->report("STA-DLY-002", util::Severity::info,
                                   std::format("{} of {} net(s) have no RC (no NetParasitics at the RC corner, no set_load): "

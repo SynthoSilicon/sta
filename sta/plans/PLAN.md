@@ -2349,8 +2349,9 @@ derates"):
   at the same (slew, load), or `ratio × |μ|` from the corner's `StaCellVariation` objects
   (`create_sta_cell_variation -corner c ?-cells list? ?-early_late e? ?-rf r? -ratio x`).
   LVF tables win over a ratio for the same arc; a ratio naming the cell beats one for every
-  cell; of several, the largest counts. Neither for any cell of the design is an error
-  (`STA-VAR-001`), and for some arcs a warning. Not done yet: when the
+  cell; of several, the largest counts. `statistical_timing auto` (the default) makes timing
+  statistical when either says anything of some cell; with `on`, neither for any cell is an
+  error (`STA-VAR-001`). Arcs and checks they leave out are exact, with a warning. Not done yet: when the
   cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), σ is
   multiplied by that table at the path distance (GBA: the bounding-box distance of
   §5.9.2; PBA: the path's). Side-file POCV
@@ -2955,7 +2956,7 @@ generated commands make simple inputs and read everything.
 - Clocks and checks: `clock_lcm_limit 1000`, `latch_max_iterations 10`,
   `timing_report_unconstrained false`.
 - CRPR: `crpr_enabled true`, `crpr_mode same_transition`, `crpr_refine_threshold 0`.
-- Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing false`,
+- Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing auto`,
   `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments false`, `pba_mode none`,
   `pba_max_paths_per_endpoint 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,

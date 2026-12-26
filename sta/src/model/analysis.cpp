@@ -114,7 +114,7 @@ namespace sta::model
                 // Variation (§5.9)
                 boolean(field<STA_FIELD(aocv_enabled)>("aocv_enabled", K::boolean, "False")),
                 range(field<STA_FIELD(aocv_default_distance)>("aocv_default_distance", K::number, "0.0"), 0),
-                boolean(field<STA_FIELD(statistical_timing)>("statistical_timing", K::boolean, "False")),
+                choice(field<STA_FIELD(statistical_timing)>("statistical_timing", K::choice, "\"AUTO\""), le::all_sta_statistical_timing_values),
                 range(field<STA_FIELD(statistical_sigmas)>("statistical_sigmas", K::number, "3.0"), 0, unbounded, true),
                 boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "False")),
                 boolean(field<STA_FIELD(lvf_moments)>("lvf_moments", K::boolean, "False")),
@@ -272,20 +272,28 @@ namespace sta::model
     Result<double> parse_option_value(const Option &option, std::string_view text, double time_scale)
     {
         const std::string id(bad_option_value_id);
+        const auto as_switch = [](const std::string &word) -> std::optional<bool>
+        {
+            if (word == "true" || word == "1" || word == "yes" || word == "on")
+                return true;
+            if (word == "false" || word == "0" || word == "no" || word == "off")
+                return false;
+            return std::nullopt;
+        };
         switch (option.kind)
         {
         case OptionKind::boolean:
         {
-            const std::string word = lower(text);
-            if (word == "true" || word == "1" || word == "yes" || word == "on")
-                return 1.0;
-            if (word == "false" || word == "0" || word == "no" || word == "off")
-                return 0.0;
+            if (const auto on = as_switch(lower(text)))
+                return *on ? 1.0 : 0.0;
             return fail(id, std::format("{} is true or false, not \"{}\"", option.name, text));
         }
         case OptionKind::choice:
         {
-            const auto it = std::ranges::find(option.choices, lower(text));
+            auto it = std::ranges::find(option.choices, lower(text));
+            // A choice between on, off and more is a switch too.
+            if (const auto on = as_switch(lower(text)); on && it == option.choices.end())
+                it = std::ranges::find(option.choices, *on ? "on" : "off");
             if (it != option.choices.end())
                 return static_cast<double>(it - option.choices.begin());
             std::string list;

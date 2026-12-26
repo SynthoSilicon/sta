@@ -78,6 +78,9 @@ namespace sta::search
                 case AuditKind::cell_without_currents:
                     cells_without_currents();
                     break;
+                case AuditKind::cell_without_variation:
+                    cells_without_variation();
+                    break;
                 }
                 return std::move(out_);
             }
@@ -455,6 +458,34 @@ namespace sta::search
                 }
             }
 
+            // Its delays that nothing says the variation of, or else its checks.
+            void cells_without_variation()
+            {
+                struct Exact
+                {
+                    std::string first;
+                    std::size_t more = 0;
+                };
+                std::map<Index, Exact> cells;
+                const auto add = [&](VertexId from, VertexId to, const char *what)
+                {
+                    const Index cell = n_.pins()[pin_of(to)].instance;
+                    if (const auto [at, added] = cells.try_emplace(cell); added)
+                        at->second.first = std::format("{} from {} to {}", what, name(from), name(to));
+                    else
+                        ++at->second.more;
+                };
+                for (graph::EdgeId e = 0; e < graph_.edges().size() && in_.delays->varies(); ++e)
+                    if (!graph_.edges()[e].removed && in_.delays->lacks_variation(e))
+                        add(graph_.edges()[e].from, graph_.edges()[e].to, "the delay");
+                for (std::uint32_t c = 0; c < graph_.checks().size() && in_.slacks; ++c)
+                    if (in_.slacks->lacks_variation(c))
+                        add(graph_.checks()[c].related, graph_.checks()[c].constrained, "the check");
+                for (const auto &[cell, exact] : cells)
+                    found(Object::cell, cell,
+                          std::format("nothing says how {} varies{}", exact.first, exact.more ? std::format(", nor {} more", count_of(exact.more, "arc")) : ""));
+            }
+
             void cells_without_currents()
             {
                 std::map<Index, std::pair<graph::EdgeId, std::size_t>> cells; // the first such arc of each, and how many
@@ -481,6 +512,7 @@ namespace sta::search
             return in.slacks != nullptr;
         case AuditKind::net_without_rc:
         case AuditKind::cell_without_currents:
+        case AuditKind::cell_without_variation:
             return in.delays != nullptr;
         default:
             return true;
