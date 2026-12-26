@@ -89,6 +89,6 @@ with Magic from the layouts: the netlists in SKY130 and GF180MCU have no parasit
 cells are too fast. After a change to what it makes, count up the number at the end of
 `sky130_extracted_source`, or a directory that is there already stays as it is.
 `tests/tcl/sky130_correlation_test.tcl` (with `STA_SPICE=1`) holds STA to limits against
-ngspice, nightly in the CI job `spice`; the limits and why are in the plan's RES-09. ngspice reads SKY130's and GF180MCU's models as they
+ngspice at a typical, a slow and a fast corner, nightly in the CI job `spice`; the limits and why are in the plan's RES-09. ngspice reads SKY130's and GF180MCU's models as they
 are; IHP's MOS models need its Verilog-A compact models compiled first (its
 `libs.tech/verilog-a/openvaf-compile-va.sh`, with OpenVAF).
