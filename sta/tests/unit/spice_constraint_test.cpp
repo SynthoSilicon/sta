@@ -237,6 +237,13 @@ TEST(SpiceConstraint, SlackWithAMeasuredTime)
     EXPECT_NEAR(slack_with(c, 30 * ps), 50 * ps, 1e-18);
     EXPECT_NEAR(slack_with(c, 50 * ps), 50 * ps, 1e-18);
     EXPECT_NEAR(slack_with(c, 70 * ps), 40 * ps, 1e-18);
+    // With statistical timing, less the deviations: 3 of 5 ps.
+    c.sigmas = 3;
+    c.arrival_variance = 9 * ps * ps;
+    c.clock_variance = 16 * ps * ps;
+    EXPECT_NEAR(slack_with(c, c.value), c.slack(), 1e-18);
+    EXPECT_NEAR(slack_with(c, 30 * ps), 35 * ps, 1e-18);
+    EXPECT_NEAR(slack_with(c, 70 * ps), 25 * ps, 1e-18);
     const sta::search::Check hold{.mm = sta::delaycalc::early, .value = 10 * ps, .arrival = 100 * ps, .required = 60 * ps};
     EXPECT_NEAR(slack_with(hold, 25 * ps), 25 * ps, 1e-18);
 }
