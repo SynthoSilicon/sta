@@ -463,11 +463,12 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 
 | Class | Parent | Key fields and children |
 |---|---|---|
-| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_run` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; child lists `summaries`, `paths`, `glitches`, later `violations`. Computed: `stale` |
-| `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaPathCheck`), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
+| `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_run` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `setup`, `hold`, `pulse_width`, `period`, `skew`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; `unchecked_clock_pins`; child lists `summaries`, `paths`, `clock_checks`, `glitches`, later `violations`. Computed: `stale` |
+| `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaSummaryCheck`: setup, hold and each kind of clock check), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
 | `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `sigmas`, `slack_sigma`, `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` (statistical timing), `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `pba` (STA-110 on). Computed: `stale` |
-| `StaPathStep` | StaPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
-| `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath) and `glitch` (StaGlitch) where stored |
+| `StaClockCheck` | StaSnapshot | a clock's pulse width, period or skew at a pin, with what `sta_paths` prints of it: `scenario`, `group`, `kind`, `clock`, the two ends (`start`, `end` and their edges), the amounts of the slack (with `variation`, for statistical timing), `limit` and `limit_from`, and the clock's ways as `StaPathStep` lists. Computed: `stale` |
+| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
+| `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath), `clock_check` (StaClockCheck) and `glitch` (StaGlitch) where stored |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
 | `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
 | `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
@@ -2222,7 +2223,7 @@ reconvergence pessimism"):
 
   ```
   sta_run ?-full? ?-scenarios list? ?-no_paths?
-      ?-count n? ?-per_endpoint n? ?-check setup|hold|both? ?-in_group names?
+      ?-count n? ?-per_endpoint n? ?-check list? ?-in_group names?
       ?-from|-rise_from|-fall_from objs? ?-through|-rise_through|-fall_through objs?...
       ?-to|-rise_to|-fall_to objs? ?-slack_below v? ?-distinct_routes?
       ?-pba none|path|exhaustive? ?-delay_calculation? ?-max_violations n? ?-keep?
@@ -2231,7 +2232,7 @@ reconvergence pessimism"):
   The snapshot holds: a `StaSummary` per active scenario, path group and check;
   per scenario, path group and kind of check (as `sta_paths` lists them), the worst `-count` paths with at most
   `-per_endpoint` per endpoint, filtered by the other options, as `StaPath` and
-  `StaPathStep` objects in report order; every violating check and DRV limit as a
+  `StaPathStep` objects in report order, and as many of each clock's pulse width, period and skew checks as `StaClockCheck` objects; every violating check and DRV limit as a
   `StaViolation`, worst first, up to `-max_violations`; noise violations for scenarios
   with noise analysis (§5.10.4); and with `-delay_calculation`, a `StaDelayCalculation`
   on every cell-arc point. Missing options take their defaults from `StaAnalysis`
