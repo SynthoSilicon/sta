@@ -90,7 +90,7 @@ endmodule
 current_schematic [get_schematics -of design:mixed]
 sta_bind -top design:mixed
 expect "a port's slew is 0 unless set" [value pin:g1/A sta_setup_slew_rise] 0
-expect "no path is checked there" [value pin:g1/A sta_ends_paths] 0
+expect "no path is checked there" [string is false -strict [value pin:g1/A sta_ends_paths]] 1
 if {[value pin:u1/A sta_setup_slew_rise] <= 0} { error "the slew g1 gives isn't at u1/A" }
 expect "its capacitance" [value pin:u1/A sta_capacitance] {}
 expect "whether paths end there" [value pin:u1/A sta_ends_paths] {}

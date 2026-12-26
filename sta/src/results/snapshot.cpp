@@ -549,40 +549,40 @@ namespace sta::results
 
     void register_properties(le::ext::Registry &registry)
     {
-        const std::string description = "Whether the design, its constraints or its parasitics changed since: 1 or 0";
+        const std::string description = "Whether the design, its constraints or its parasitics changed since";
         registry.add_property<le::StaSnapshotId>({.name = "stale", .description = description},
                                                  [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaSnapshotId id) -> le::ext::ComputedValue
                                                  {
                                                      const auto engine = existing_engine(ctx);
-                                                     return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(id))};
+                                                     return !engine || stale(*engine, view, *view.root().get_sta_snapshot(id));
                                                  });
         registry.add_property<le::StaPathId>({.name = "stale", .description = description},
                                                    [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaPathId id) -> le::ext::ComputedValue
                                                    {
                                                        const auto engine = existing_engine(ctx);
                                                        const le::StaSnapshotId snapshot = view.root().get_sta_path(id)->snapshot;
-                                                       return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                                       return !engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot));
                                                    });
         registry.add_property<le::StaViolationId>({.name = "stale", .description = description},
                                                   [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaViolationId id) -> le::ext::ComputedValue
                                                   {
                                                       const auto engine = existing_engine(ctx);
                                                       const le::StaSnapshotId snapshot = view.root().get_sta_violation(id)->snapshot;
-                                                      return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                                      return !engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot));
                                                   });
         registry.add_property<le::StaClockCheckId>({.name = "stale", .description = description},
                                                    [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaClockCheckId id) -> le::ext::ComputedValue
                                                    {
                                                        const auto engine = existing_engine(ctx);
                                                        const le::StaSnapshotId snapshot = view.root().get_sta_clock_check(id)->snapshot;
-                                                       return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                                       return !engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot));
                                                    });
         registry.add_property<le::StaGlitchId>({.name = "stale", .description = description},
                                                [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaGlitchId id) -> le::ext::ComputedValue
                                                {
                                                    const auto engine = existing_engine(ctx);
                                                    const le::StaSnapshotId snapshot = view.root().get_sta_glitch(id)->snapshot;
-                                                   return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                                   return !engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot));
                                                });
     }
 }

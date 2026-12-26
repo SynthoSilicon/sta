@@ -261,7 +261,7 @@ keep (by default 1: only the new one is left) and those marked to keep, with `-k
 
 Snapshots aren't saved with the design and `undo` doesn't touch them. No other command makes or
 changes one. When the design, its constraints or an option changes, a snapshot stays as it was, and
-its `.stale` and that of its paths and clock checks read 1.
+its `.stale` and that of its paths and clock checks are true.
 
 ```tcl
 sta_run -count 100 -per_endpoint 3

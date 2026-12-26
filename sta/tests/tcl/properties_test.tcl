@@ -29,7 +29,7 @@ foreach path [get_sta_paths] {
     lassign [get_properties $path {.end_pin .end_port .slack}] pin port slack
     set end [expr {$pin ne "" ? $pin : $port}]
     if {abs([get_properties $end .sta_setup_slack] - $slack) > 1e-9} { error "$end: [get_properties $end .sta_setup_slack] isn't $slack" }
-    expect "an end" [get_properties $end .sta_ends_paths] 1
+    expect "an end" [string is true -strict [get_properties $end .sta_ends_paths]] 1
 }
 
 # Filters, over pins, cells and nets.

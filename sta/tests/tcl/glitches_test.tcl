@@ -65,11 +65,11 @@ set snapshot [sta_run -no_paths]
 set found [get_sta_glitches -of $snapshot -filter {.type == LOW_UP && .slack < 0}]
 if {[llength $found] != 2 || [llength [get_sta_glitches]] <= 2} { error "low_up: $found of [get_sta_glitches]" }
 set at [get_sta_glitches -filter {.type == LOW_UP && .receiver == u2/A}]
-expect_match "what is stored" [get_properties $at {.net .receiver_pin .limit_from .neighbours.net_name .stale}] {net:n1 pin:u2/A GLITCH_MIN_HEIGHT n2 0}
+expect_match "what is stored" [get_properties $at {.net .receiver_pin .limit_from .neighbours.net_name .stale}] {net:n1 pin:u2/A GLITCH_MIN_HEIGHT n2 (0|false)}
 lassign [get_properties $at {.slack .height .limit}] slack height limit
 if {abs($limit - $height - $slack) > 1e-9 || $slack >= 0} { error "$limit - $height isn't $slack" }
 undo
-expect_match "stale" [get_properties $at .stale] {^1$}
+expect_match "stale" [get_properties $at .stale] {^(1|true)$}
 if {[catch {create_sta_glitch}] == 0} { error "a glitch made by hand" }
 undo
 expect_match "undone" [report sta_glitches] {\n *0 +2 +[0-9.]+ +low_up *\n}

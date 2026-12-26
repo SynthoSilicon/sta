@@ -150,7 +150,7 @@ expect "two clocks" [llength $made] 2
 expect "clock names" [lsort [get_properties $made .name]] "core half"
 set half [lindex [get_sta_clocks -of sta_mode:clk -filter {.name == half}] 0]
 expect "derived period" [get_properties $half .period] 4
-expect "generated" [get_properties $half .generated] 1
+expect "generated" [string is true -strict [get_properties $half .generated]] 1
 expect "uncertainty" [llength [get_sta_clock_uncertainties -of sta_mode:clk]] 1
 expect_error "update checks" {*STA-SDC-031*} { update_sta_clock $half -multiply_by 3 }
 expect "unchanged" [get_properties $half .multiply_by] 0
