@@ -163,7 +163,7 @@ jobs:
   spice:
     if: github.event_name == 'schedule' || inputs.spice
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       STA_SPICE: 1
       STA_PDK_DIR: ${{ github.workspace }}/.pdk
@@ -210,11 +210,12 @@ jobs:
       - name: Build the tests
         run: cmake --build .le/build --target sta_tests -j 2
 
+      # Three corners take most of an hour, more than ctest gives a test on its own.
       - name: Compare with ngspice
         run: |
           set -o pipefail
           mkdir -p correlation
-          ctest --test-dir .le/build -R 'InNgspice|sky130_correlation' --no-tests=error -V 2>&1 | tee correlation/log.txt
+          ctest --test-dir .le/build -R 'InNgspice|sky130_correlation' --no-tests=error --timeout 7200 -V 2>&1 | tee correlation/log.txt
 
       - name: Report
         if: always()
