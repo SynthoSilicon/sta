@@ -6,6 +6,7 @@
 
 #include "model/analysis.hpp"
 #include "report/paths.hpp"
+#include "results/snapshot.hpp"
 #include "si/crosstalk.hpp"
 #include "util/same_bits.hpp"
 
@@ -2171,6 +2172,37 @@ TEST(Incremental, BenchEditToSlack) { bench_edits(true); }
 
 // Nearly every edit is next to a net with loads in every row, which are added up again.
 TEST(Incremental, BenchEditToSlackHugeNet) { bench_edits(false); }
+
+// What sta_run adds to the update after an edit, by what it stores.
+TEST(Incremental, BenchStoredResults)
+{
+    if (!std::getenv("STA_BENCH"))
+        GTEST_SKIP() << "a benchmark: set STA_BENCH=1";
+    const char *size = std::getenv("STA_BENCH_ROWS");
+    const int n = size ? std::atoi(size) : 10000;
+    Edited f("bench_stored", rows("bench_stored", n, "DFF_X1", "CK", true), sizes());
+    constrain_rows(f, 2);
+    bool big = false;
+    using Args = std::vector<std::string>;
+    std::cout << std::format("{} cells\n", 7 * n + 4);
+    for (const Args &args : {Args{"-no_paths"}, Args{"-no_paths", "-max_violations", "10000"}, Args{"-max_violations", "0"}, Args{}, Args{"-delay_calculation"}})
+    {
+        std::vector<double> took;
+        for (int i = 0; i < 10; ++i)
+        {
+            f.swap("g9_2", (big = !big) ? "NAND2_X4" : "NAND2_X1");
+            const auto start = std::chrono::steady_clock::now();
+            ASSERT_TRUE(sta::results::run(f.ctx, *f.engine, args));
+            if (i > 0) // the first links the design
+                took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::ranges::sort(took);
+        std::string what;
+        for (const std::string &a : args)
+            what += " " + a;
+        std::cout << std::format("sta_run{}: {:.2f} ms (worst {:.2f})\n", what, took[4], took.back());
+    }
+}
 
 // What crosstalk costs: every net of a row next to the same one of the row before.
 TEST(Incremental, BenchCrosstalk)

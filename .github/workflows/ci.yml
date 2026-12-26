@@ -1,6 +1,6 @@
 # STA's CI (plan §8). build-test runs on every push and pull request, coverage
-# and spice nightly or on demand; the other jobs are placeholders, switched on by
-# the issues named beside them.
+# and spice nightly or on demand; tsan is a placeholder, switched on by the
+# issue named beside it.
 name: CI
 
 on:
@@ -76,6 +76,13 @@ jobs:
 
       - name: Test
         run: le test sta
+
+      # An extension that depends on sta: its headers, linking and C++ API (sta/docs/API.md).
+      - name: Build and test the example extension
+        run: |
+          le add slack_history --path examples/slack_history
+          le install
+          le test slack_history
 
   # Line and branch coverage of sta's own code by its tests, nightly or on
   # demand: a table on the run's summary page, the full report as an artifact.
@@ -232,11 +239,3 @@ jobs:
           name: correlation
           path: correlation
           retention-days: 30
-
-  # Builds the example consumer extension against the C++ API (plan §8).
-  # Switched on by STA-100, after LE-2 and LE-3.
-  consumer:
-    if: false
-    runs-on: ubuntu-24.04
-    steps:
-      - run: echo "enabled by STA-100"

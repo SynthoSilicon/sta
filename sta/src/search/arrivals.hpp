@@ -121,6 +121,9 @@ namespace sta::search
         /// @brief latch_max_iterations: passes around loops of latches before the
         /// data still getting later there counts as coming when they close.
         int latch_passes = 10;
+        /// @brief Paths go on whether or not an exception makes them false, for
+        /// Slacks::exception_uses().
+        bool every_exception = false;
 
         bool operator==(const ArrivalOptions &) const = default;
     };
