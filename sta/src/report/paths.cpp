@@ -88,13 +88,13 @@ namespace sta::report
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
             Settings out;
-            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1, .unconstrained = options.timing_report_unconstrained}, CheckChoice::unconstrained);
+            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1, .unconstrained = options.time_unconstrained_data}, CheckChoice::unconstrained);
             if (!check)
                 return std::unexpected(check.error());
             out.setup = check->setup;
             out.hold = check->hold;
-            if (check->unconstrained && !options.timing_report_unconstrained)
-                return fail("STA-RPT-001", "-check unconstrained needs the option timing_report_unconstrained");
+            if (check->unconstrained && !options.time_unconstrained_data)
+                return fail("STA-RPT-001", "-check unconstrained needs the option time_unconstrained_data");
             // They have no slack to choose by, and are in no path group.
             out.unconstrained = check->unconstrained && args.all_of({"-slack_below", "-slack_above", "-in_group"}).empty();
             // Those are at one pin of a clock, on no path from or through anything.

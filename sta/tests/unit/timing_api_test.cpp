@@ -489,7 +489,7 @@ TEST(TimingApi, ListenersMayEdit)
             t.remove_listener(other);
             {
                 le::ext::WriteView view = f.ctx.write("fix");
-                ASSERT_TRUE(sta::model::set_option(view, "crpr_enabled", calls % 2 ? "0" : "1"));
+                ASSERT_TRUE(sta::model::set_option(view, "shared_clock_credit", calls % 2 ? "0" : "1"));
             }
             const auto again = t.update();
             ASSERT_TRUE(again);

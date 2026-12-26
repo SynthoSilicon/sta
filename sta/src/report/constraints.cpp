@@ -232,7 +232,7 @@ namespace sta::report
     {
         constexpr std::array<const char *, 5> reasons{"disabled", "constant", "condition", "loop", "preset_clear"};
         constexpr std::array<const char *, 5> meaning{"by set_disable_timing", "one of its pins is constant", "constants at other pins, or a pin that makes one transition only, leave nothing to pass",
-                                                      "a combinational loop is cut there", "preset and clear arcs, without timing_enable_preset_clear_arcs"};
+                                                      "a combinational loop is cut there", "preset and clear arcs, without async_pin_to_output_paths"};
         static const sdc::ArgSpec spec = request_spec({{.name = "-reasons", .type = sdc::ArgType::list}, {.name = "-count", .type = sdc::ArgType::integer}}, {}, false);
         const auto r = request(engine, view, spec, "sta_cut_arcs", args);
         if (!r)
@@ -260,7 +260,7 @@ namespace sta::report
                 return std::unexpected(network.error());
             const graph::TimingGraph &graph = (*network)->graph();
             const netlist::FlatNetlist &n = *r->netlist;
-            const search::ArcCuts cuts = search::ModeArcs::cuts(root, (*network)->sdc_ptr().get(), graph, **cells, model::options(root).timing_enable_preset_clear_arcs);
+            const search::ArcCuts cuts = search::ModeArcs::cuts(root, (*network)->sdc_ptr().get(), graph, **cells, model::options(root).async_pin_to_output_paths);
             const search::ModeArcs &arcs = *(*network)->arcs_ptr();
             const auto name = [&](VertexId v) { return n.pin_name(graph.vertices()[v].pin); };
             const auto type_of = [&](netlist::Index instance, int arc) { return lower(le::to_string(n.instances()[instance].shape->arcs[static_cast<std::size_t>(arc)].timing_type)); };

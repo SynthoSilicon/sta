@@ -279,7 +279,7 @@ namespace sta::report
                 missing("no clock starts data at", "-from");
                 continue;
             }
-            const std::shared_ptr<Crpr> crpr = Crpr::build(*arrivals, options.crpr_mode == le::StaCrprMode::ANY, &engine.executor(), true);
+            const std::shared_ptr<Crpr> crpr = Crpr::build(*arrivals, options.shared_clock_credit_edges == le::StaSharedClockEdges::EITHER, &engine.executor(), true);
             bool captures = false;
             for (const int mm : {late, early})
                 for (const Crpr::Pin &capture : edges(*to, triggers.capture[mm]))
@@ -309,7 +309,7 @@ namespace sta::report
                         const auto shares = [&](const Crpr::Place &p) -> const Crpr::Place *
                         {
                             const auto found = std::ranges::find_if(early_way.places, [&](const Crpr::Place &q)
-                                                                    { return p.same(q) && (p.rf == q.rf || options.crpr_mode == le::StaCrprMode::ANY); });
+                                                                    { return p.same(q) && (p.rf == q.rf || options.shared_clock_credit_edges == le::StaSharedClockEdges::EITHER); });
                             return found == early_way.places.end() ? nullptr : &*found;
                         };
                         double last = 0;
@@ -327,7 +327,7 @@ namespace sta::report
                         {
                             const bool other = std::ranges::any_of(late_way.places, [&](const Crpr::Place &p)
                                                                    { return std::ranges::any_of(early_way.places, [&](const Crpr::Place &q) { return p.same(q); }); });
-                            table.row({"", "", "", "", other ? "(both go through pins, but with opposite edges: only crpr_mode any counts that)" : "(no pin that both go through)"});
+                            table.row({"", "", "", "", other ? "(both go through pins, but with opposite edges: only shared_clock_credit_edges either counts that)" : "(no pin that both go through)"});
                         }
                         text += table.text();
                         text.pop_back();
@@ -335,7 +335,7 @@ namespace sta::report
                         text += std::format("Launch {} at {}, capture {} at {}\n", end(launch, mm), name(vertex(launch)), end(capture, 1 - mm), name(vertex(capture)));
                         text += std::format("Credit {}{}{}\n\n", a->time(credit),
                                             !at.empty() && credit < last * (1 - 1e-9) ? ", as crosstalk or latency may differ between the two edges" : "",
-                                            options.crpr_enabled ? "" : " (not in slacks: crpr_enabled is off)");
+                                            options.shared_clock_credit ? "" : " (not in slacks: shared_clock_credit is off)");
                     }
                 }
             if (captures)

@@ -189,28 +189,6 @@ TEST(SdcWriter, UnitsAndEdits)
     EXPECT_EQ(write(g), text);
 }
 
-// Fields that hold settings SDC has no option for aren't written.
-TEST(SdcWriter, WritesOnlySdc)
-{
-    SdcFixture f;
-    ASSERT_TRUE(f.run("group_path -name g -weight 2 -to q1"));
-    ASSERT_TRUE(f.run("set_false_path -to q1"));
-    const std::string before = write(f);
-    {
-        le::ext::WriteView view = f.session.write("edit");
-        le::StaPathGroupChanges group;
-        group.critical_range = 1e-10;
-        ASSERT_TRUE(view.update_sta_path_group(view.root().get_sta_mode_path_groups(f.mode).front(), group));
-        le::StaExceptionChanges exception;
-        exception.reset_path = true;
-        ASSERT_TRUE(view.update_sta_exception(view.root().get_sta_mode_exceptions(f.mode).back(), exception));
-    }
-    EXPECT_EQ(write(f), before);
-    SdcFixture g;
-    read(g, before);
-    EXPECT_EQ(write(g), before);
-}
-
 TEST(SdcWriter, DeletedClock)
 {
     SdcFixture f;

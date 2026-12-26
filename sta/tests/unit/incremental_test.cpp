@@ -738,7 +738,7 @@ namespace
             f.option("coupling_cap_factor", pick(2) ? "1.5" : "1");
             break;
         case 24:
-            f.option("crpr_enabled", pick(3) ? "1" : "0");
+            f.option("shared_clock_credit", pick(3) ? "1" : "0");
             break;
         case 25:
         {
@@ -1016,7 +1016,7 @@ TEST_P(FollowsEach, Dependency)
     constrain_rows(f);
     f.option("inc_full_threshold", "1");
     // Every endpoint's slack without pessimism, not only the worst one's.
-    f.option("crpr_refine_threshold", "9");
+    f.option("shared_clock_credit_below", "9");
     f.wire("a0_2", 500, 8 * ff);
     f.wire("k1", 300, 8 * ff);
     const auto see = [&]
@@ -1112,8 +1112,8 @@ TEST_P(FollowsEach, Dependency)
                 ASSERT_TRUE(f.session.write("override").create_sta_check_override(
                     {.scenario = f.scenario, .check = le::StaLibraryCheck::SETUP, .from = pin("e1/CK"), .to = pin("e1/D"), .value = 0.07 * ns}));
             });
-    follows("crpr_enabled", option("crpr_enabled", "false"));
-    follows("crpr_refine_threshold", option("crpr_refine_threshold", "0"));
+    follows("shared_clock_credit", option("shared_clock_credit", "false"));
+    follows("shared_clock_credit_below", option("shared_clock_credit_below", "0"));
     follows("the wire model", option("wire_delay_model", "elmore"));
     follows("a gate's size", [&] { f.swap("g1_2", "NAND2_X4"); });
     follows("a gate's size, measured another way", [&] { f.swap("g0_1", "NAND2_X3"); });
@@ -1226,7 +1226,7 @@ TEST(Incremental, SettingsOnWhatWasAdded)
     Edited f("added", rows("added", 4), sizes());
     constrain_rows(f);
     f.option("inc_full_threshold", "1");
-    f.option("crpr_refine_threshold", "9");
+    f.option("shared_clock_credit_below", "9");
     f.wire("a1_2", 500, 8 * ff);
     f.wire("a2_2", 400, 6 * ff);
     const auto see = [&]
@@ -1318,7 +1318,7 @@ TEST(Incremental, FollowsWhatOtherConstraintsMakeCount)
     f.sdc({"create_clock -name clk -period 0.9 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports {d e}]", "set_output_delay 0.1 -clock clk [get_ports y0]",
            "set_output_delay 0.1 -clock clk [get_ports y1]", "set_ideal_network -no_propagate [get_nets a1_2]", "set_input_transition 0.05 [get_ports {d e}]"});
     f.option("inc_full_threshold", "1");
-    f.option("crpr_refine_threshold", "9");
+    f.option("shared_clock_credit_below", "9");
     const auto see = [&]
     {
         std::vector<double> out;

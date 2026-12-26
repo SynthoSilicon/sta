@@ -36,7 +36,7 @@ namespace sta::search
             constant,     ///< one of its pins is constant (`pin`)
             condition,    ///< constants at its cell's other pins, or the one transition a pin makes, leave nothing to pass
             loop,         ///< the place where a combinational loop is cut
-            preset_clear, ///< a preset or clear arc, without timing_enable_preset_clear_arcs
+            preset_clear, ///< a preset or clear arc, without async_pin_to_output_paths
         };
         Why why = Why::none;
         graph::VertexId pin = graph::none;
@@ -55,7 +55,7 @@ namespace sta::search
         /// on library cells. `sdc` may be null (no constraints: tie cells only). `root` is
         /// read while it runs; nothing is kept from it. Objects no longer in
         /// the design are reported as STA-SRC-011. `preset_clear`: data passes
-        /// preset and clear arcs (timing_enable_preset_clear_arcs).
+        /// preset and clear arcs (async_pin_to_output_paths).
         static std::shared_ptr<const ModeArcs> build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves,
                                                      util::MessageLog *messages = nullptr, bool preset_clear = false);
         /// @brief Why each arc that build() disables, or `graph` cuts a loop at, is; where there
@@ -66,7 +66,7 @@ namespace sta::search
         Passes passes(graph::EdgeId e) const { return (*passes_)[e]; }
         const std::shared_ptr<const std::vector<Passes>> &passes_ptr() const { return passes_; }
         /// @brief Passes nothing: disabled by the user, by a constant, or a
-        /// preset or clear arc without timing_enable_preset_clear_arcs.
+        /// preset or clear arc without async_pin_to_output_paths.
         bool disabled(graph::EdgeId e) const { return (*passes_)[e] == 0; }
         /// @brief Whether a library cell is disabled, so that the leaves' cells count.
         bool by_library_cell() const { return by_library_cell_; }

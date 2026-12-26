@@ -43,7 +43,7 @@ endmodule
         explicit Gating(const char *waves = clock) : Checks("gates", design)
         {
             sdc({waves, "set_propagated_clock [all_clocks]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"});
-            option("crpr_enabled", "0");
+            option("shared_clock_credit", "0");
         }
         // The clock's own `edge` at a pin, as its transition `rf`.
         double at_clock(const char *pin, int mm, int edge, int rf)
@@ -253,7 +253,7 @@ TEST(Gating, Credit)
         return s.summary(late, s.clock_gating_group()).worst;
     };
     const double before = endpoint();
-    f.option("crpr_enabled", "1");
+    f.option("shared_clock_credit", "1");
     // The buffer's rise, early and late: both branch off after it.
     expect_near(endpoint(), before + f.at_clock("c0/Z", late, rise, rise) - f.at_clock("c0/Z", early, rise, rise));
 }

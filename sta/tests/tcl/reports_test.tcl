@@ -73,10 +73,10 @@ undo
 expect_match "undone" [report sta_cut_arcs -reasons disabled] {\n *0 +disabled}
 expect_match "units" [report sta_units] {time}
 
-expect_error "without the option" {*STA-RPT-001*timing_report_unconstrained*} { sta_paths -check unconstrained }
-sta_set_option timing_report_unconstrained true
+expect_error "without the option" {*STA-RPT-001*time_unconstrained_data*} { sta_paths -check unconstrained }
+sta_set_option time_unconstrained_data true
 sta_paths -check unconstrained
-sta_set_option timing_report_unconstrained false
+sta_set_option time_unconstrained_data false
 
 set file [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_reports_[pid].rpt"]
 sta_clocks -file $file

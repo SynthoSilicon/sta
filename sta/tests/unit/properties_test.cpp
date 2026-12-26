@@ -251,7 +251,7 @@ TEST(TimingProperties, FilterGivesTheFailingCone)
 {
     TextReports f("reg2reg");
     constrain(f);
-    f.option("crpr_enabled", "0"); // else a pin's slack has the pessimism that endpoints' are without
+    f.option("shared_clock_credit", "0"); // else a pin's slack has the pessimism that endpoints' are without
     f.crpr = false;
     f.slacks();
     std::set<std::string> failing, all;

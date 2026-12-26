@@ -217,7 +217,6 @@ namespace sta::sdc
             d.value = 0;
             d.ignore_clock_latency = args.has("-ignore_clock_latency");
             d.probe = args.has("-probe");
-            d.reset_path = false;
             d.comment = args.text("-comment");
             d.default_group = false;
             if (kind == Kind::MULTICYCLE)
@@ -265,7 +264,6 @@ namespace sta::sdc
                     le::StaPathGroupData g{};
                     g.name = name;
                     g.weight = args.number("-weight", 1.0);
-                    g.critical_range = 0;
                     if (auto s = stamp(context, g); !s)
                         return std::unexpected(s.error());
                     if (auto made = context.view().create_sta_path_group(g); !made)
@@ -283,7 +281,7 @@ namespace sta::sdc
             d.kind = Kind::GROUP_PATH;
             d.setup_hold = le::StaSetupHold::BOTH;
             d.rf = RF::BOTH;
-            d.start = d.end = d.ignore_clock_latency = d.probe = d.reset_path = false;
+            d.start = d.end = d.ignore_clock_latency = d.probe = false;
             d.multiplier = 0;
             d.value = 0;
             d.comment = args.text("-comment");

@@ -338,7 +338,7 @@ Arcs    Reason        Meaning
 19      constant      one of its pins is constant
  1      condition     constants at other pins, or a pin that makes one transition only, leave nothing to pass
  0      loop          a combinational loop is cut there
- 1      preset_clear  preset and clear arcs, without timing_enable_preset_clear_arcs
+ 1      preset_clear  preset and clear arcs, without async_pin_to_output_paths
 =============================
 
 disabled
@@ -634,7 +634,7 @@ TEST(ReportUnconstrained, Paths)
     f.sdc({clock2, "set_input_delay 0.1 -clock clk [get_ports a]"});
     const std::string before = f.body(report_paths, {"-count", "10", "-list"});
     EXPECT_EQ(f.refused(report_paths, {"-check", "unconstrained"}), "STA-RPT-001");
-    f.option("timing_report_unconstrained", "true");
+    f.option("time_unconstrained_data", "true");
     EXPECT_EQ(f.body(report_paths, {"-check", "unconstrained", "-count", "10", "-list"}), R"(Unconstrained paths
 ====================================================
 Path  Arrival  Check          Group  Start       End
@@ -712,7 +712,7 @@ TEST(ReportUnconstrained, NotWhatIsMeant)
 {
     TextReports f("multiclock");
     f.sdc({"create_clock -name a -period 2 [get_ports clk_a]", "create_clock -name b -period 2 [get_ports clk_b]"});
-    f.option("timing_report_unconstrained", "true");
+    f.option("time_unconstrained_data", "true");
     const auto listed = [&](const std::string &pin)
     {
         const std::string all = f.body(report_paths, {"-check", "unconstrained", "-count", "100", "-list"});
@@ -733,6 +733,6 @@ TEST(ReportUnconstrained, NotWhatIsMeant)
     // No clock at all at the register: nothing could be checked.
     TextReports g("multiclock");
     g.sdc({"create_clock -name a -period 2 [get_ports clk_a]"});
-    g.option("timing_report_unconstrained", "true");
+    g.option("time_unconstrained_data", "true");
     EXPECT_TRUE(g.body(report_paths, {"-check", "unconstrained", "-to", "rb/D"}).contains("rb/D"));
 }

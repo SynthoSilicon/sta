@@ -272,7 +272,7 @@ Credit 0.018
 =====================================
 Late    Early   Difference  Edge  Pin
 =====================================
-                                  (both go through pins, but with opposite edges: only crpr_mode any counts that)
+                                  (both go through pins, but with opposite edges: only shared_clock_credit_edges either counts that)
 =====================================
 Launch 0.107 at r1/CK, capture 0.060 at r3/CK
 Credit 0.000
@@ -301,8 +301,8 @@ TEST(ReportSharedClock, OppositeEdges)
     constrain(f);
     const std::vector<std::string> args{"-from", "r1", "-to", "r3", "-check", "setup"};
     const std::string same = f.body(shared_clock, args);
-    EXPECT_TRUE(same.contains("only crpr_mode any counts that") && same.contains("\nCredit 0.000\n")) << same;
-    f.option("crpr_mode", "any");
+    EXPECT_TRUE(same.contains("only shared_clock_credit_edges either counts that") && same.contains("\nCredit 0.000\n")) << same;
+    f.option("shared_clock_credit_edges", "either");
     const std::string any = f.body(shared_clock, args);
     EXPECT_EQ(f.row(any, "c0/Z")[3], "both") << any;
     EXPECT_FALSE(any.contains("Credit 0.000")) << any;
@@ -316,9 +316,9 @@ TEST(ReportSharedClock, NoCredit)
     const std::string none = f.body(shared_clock, {"-from", "r1", "-to", "r2", "-check", "setup"});
     EXPECT_TRUE(none.contains(" c0/Z\n") && none.contains("\nCredit 0.000\n")) << none;
     f.sdc({"set_timing_derate -late 1.2"});
-    f.option("crpr_enabled", "false");
+    f.option("shared_clock_credit", "false");
     const std::string off = f.body(shared_clock, {"-from", "r1", "-to", "r2", "-check", "setup"});
-    EXPECT_TRUE(off.contains("(not in slacks: crpr_enabled is off)") && !off.contains("Credit 0.000")) << off;
+    EXPECT_TRUE(off.contains("(not in slacks: shared_clock_credit is off)") && !off.contains("Credit 0.000")) << off;
 }
 
 // Two clocks without a common pin, and two that are kept apart.

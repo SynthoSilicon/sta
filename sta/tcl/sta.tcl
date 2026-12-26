@@ -455,11 +455,11 @@ register_command_help sta_run \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {Any of setup, hold, pulse_width, period and skew; both is setup and hold. Default: what the option path_delay_type says, and the last three}}}
+        {-check {type str required 0 description {Any of setup, hold, pulse_width, period and skew; both is setup and hold. Default: what the option keep_checks says, and the last three}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-count {type int required 0 description {The most paths or clock checks of each scenario, kind of check and path group (default: the option path_max_paths)}}}
-        {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option path_nworst)}}}
+        {-count {type int required 0 description {The most paths or clock checks of each scenario, kind of check and path group (default: the option keep_paths_per_group)}}}
+        {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option keep_paths_per_endpoint)}}}
         {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_below {type double required 0 description {Only slack below this}}}
         {-keep {type flag required 0 description {Keep this snapshot when later ones are made}}}
@@ -547,7 +547,7 @@ register_command_help sta_paths \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {Any of setup, hold, pulse_width, period, skew and unconstrained; both is setup and hold. Default: all, unconstrained only with timing_report_unconstrained}}}
+        {-check {type str required 0 description {Any of setup, hold, pulse_width, period, skew and unconstrained; both is setup and hold. Default: all, unconstrained only with time_unconstrained_data}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most paths, or with -split_by the most in each part (default: -per_endpoint)}}}
@@ -562,7 +562,7 @@ register_command_help sta_paths \
         {-columns {type str required 0 description {More columns: any of slew, load, derate (which splits the nets too) and crosstalk}}}
         {-list {type flag required 0 description {One line per path}}}
         {-stored {type str required 0 description {Print what these snapshots, or these paths and clock checks of one ([get_sta_paths], [get_sta_clock_checks]), have as they were stored, instead of looking for paths}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -582,7 +582,7 @@ register_command_help sta_crosstalk_nets \
         {-check {type str required 0 description {setup (the default), hold or both}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most nets for each check (default 10)}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -605,7 +605,7 @@ register_command_help sta_glitches \
         {-count {type int required 0 description {The most receivers (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list receivers that bear their glitch}}}
         {-neighbours {type flag required 0 description {For each receiver listed, also list the neighbours behind its glitch}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -623,7 +623,7 @@ register_command_help sta_summary \
     "Prints, after bringing timing up to date, each active scenario's worst setup and hold slack, the total of the negative ones and how many endpoints fail, and how many pins fail a check of the clocks' pulses, an electrical limit or, where glitches are worked out, a glitch; then the slacks of each path group. Docs: COMMANDS.md." \
     {
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -642,7 +642,7 @@ register_command_help sta_failures \
     {
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most to list for each kind (default 10; 0: only the summary)}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -661,7 +661,7 @@ register_command_help sta_clocks \
     {
         {-clocks {type str required 0 description {Only these clocks, by name or object}}}
         {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -681,7 +681,7 @@ register_command_help sta_clock_skew \
         {-clocks {type str required 0 description {Only these clocks, by name or object}}}
         {-count {type int required 0 description {The most pins of each kind (default 3; 0: only the summary)}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -696,13 +696,13 @@ proc sta_shared_clock {args} {
 }
 register_command_help sta_shared_clock \
     "sta_shared_clock \[-help\] -from register -to register \[-check value\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
-    "Prints the pins that the clock paths to two registers have in common, with the late and early arrival at each, and the credit that a path between the two gets for it (crpr_enabled). Docs: COMMANDS.md." \
+    "Prints the pins that the clock paths to two registers have in common, with the late and early arrival at each, and the credit that a path between the two gets for it (shared_clock_credit). Docs: COMMANDS.md." \
     {
         {-from {type str required 1 description {The register that launches, or its clock pin}}}
         {-to {type str required 1 description {The register that captures, or its clock pin}}}
         {-check {type str required 0 description {setup, hold or both (the default)}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -721,7 +721,7 @@ register_command_help sta_net \
     {
         {nets {type str required 1 description {Nets, or pins on them, by name or object}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -741,7 +741,7 @@ register_command_help sta_exceptions \
         {-unused {type flag required 0 description {Only those that decide nothing}}}
         {-count {type int required 0 description {The most to list (default 10)}}}
         {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -816,7 +816,7 @@ register_command_help sta_limits \
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list pins that meet their limit}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -837,7 +837,7 @@ register_command_help sta_clock_pulses \
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most pins for each kind (default 10; 0: only the summary)}}}
         {-with_passing {type flag required 0 description {Also list pins that meet their minimum}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
@@ -976,7 +976,7 @@ register_command_help sta_show_spice_correlation \
         {-tolerance {type double required 0 description {A value is outside when it is off by more than this fraction of SPICE's (default 0.05), and by more than -time_tolerance}}}
         {-time_tolerance {type double required 0 description {The same as a time, in user units (default 5 ps); alone for setup and hold times}}}
         {-count {type int required 0 description {The most differences and failures to list (default 10)}}}
-        {-digits {type int required 0 description {Digits after the decimal point (default: 3 more than the option report_significant_digits)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: 3 more than the option report_digits)}}}
         {-csv {type str required 0 description {Also write every value to this file, comma-separated, in seconds}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}

@@ -196,7 +196,7 @@ TEST(Statistical, PathByHand)
         expect_near(f.endpoint("r2/D", mm), p.slack());
         expect_near(p.points.back().variance, p.check.arrival_variance);
 
-        f.option("crpr_enabled", "false");
+        f.option("shared_clock_credit", "false");
         expect_near(f.path("r2/D", mm).slack(), plain.slack() - 3 * std::sqrt(launch + data + capture));
         f.option("statistical_sigmas", "1.5");
         expect_near(f.path("r2/D", mm).slack(), plain.slack() - 1.5 * std::sqrt(launch + data + capture));
@@ -353,7 +353,7 @@ endmodule
     // Exact: neither path has the worst mean with the largest variance.
     expect_near(f.endpoint("r3/D"), p.slack());
     // Above the threshold the slack is a bound, which is that.
-    f.option("crpr_refine_threshold", "-9");
+    f.option("shared_clock_credit_below", "-9");
     f.sdc({"set_max_delay 0.01 -to [get_ports q]"}); // worse, so that r3/D isn't worked out
     f.sdc({"group_path -name out -to [get_ports q]"});
     f.sdc({"group_path -name out -to [get_pins r3/D]"});
@@ -440,7 +440,7 @@ endmodule
 )";
     Varied f("two", design, {library});
     f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", propagated, "set_timing_derate -late 1.4", "set_timing_derate -early 0.6"});
-    f.option("crpr_refine_threshold", "100");
+    f.option("shared_clock_credit_below", "100");
     f.statistical();
     f.vary(0);
     f.vary(0.1, {"CKBUF_X1"});
@@ -575,7 +575,7 @@ TEST(Statistical, Pulses)
 {
     Varied f("tree", tree);
     f.sdc({clk2, propagated, "set_min_pulse_width 0.1 [get_clocks clk]"});
-    f.option("crpr_enabled", "false");
+    f.option("shared_clock_credit", "false");
     const auto high = [&]
     {
         const Slacks &s = f.slacks();
@@ -846,7 +846,7 @@ TEST(Statistical, FollowsEachDependency)
     follows("a plain derate", [&] { f.sdc({"set_timing_derate -late 1.1 [get_cells u]"}); });
     follows("a guardband", [&] { f.sdc({"set_timing_derate -late -pocvm_guardband 1.1 [get_cells u]"}); });
     follows("a scale of the deviation", [&] { f.sdc({"set_timing_derate -late -pocvm_coefficient_scale_factor 1.1 [get_cells u]"}); });
-    follows("the shared part", [&] { f.option("crpr_enabled", "false"); });
+    follows("the shared part", [&] { f.option("shared_clock_credit", "false"); });
     follows("a cell", [&] { f.swap("u", "INV_X2"); });
     // Off, a variation is no input: nothing is worked out again.
     f.option("statistical_timing", "false");

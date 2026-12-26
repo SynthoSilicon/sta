@@ -143,7 +143,7 @@ namespace sta::results
         else if (snapshot = newest(root); !snapshot.valid())
             return refused("STA-RPT-008", "sta_write_report_tables: there is no snapshot to write; sta_run makes one");
 
-        const Tables tables(root, view.user_units(), model::options(root).report_significant_digits + 3);
+        const Tables tables(root, view.user_units(), model::options(root).report_digits + 3);
         std::vector<le::ReportTableData> made{tables.summary(snapshot), tables.failures(snapshot), tables.paths(snapshot)};
         if (const auto gone = view.delete_report_tables(report_source); !gone)
             return refused("STA-RPT-009", "sta_write_report_tables: " + gone.error());

@@ -379,9 +379,9 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_TRUE(d.setup && d.hold && d.pulse_width && d.period && d.skew);
     EXPECT_EQ(d.count, 10);
     EXPECT_EQ(d.per_endpoint, 1);
-    f.option("path_max_paths", "2");
-    f.option("path_nworst", "5");
-    f.option("path_delay_type", "min");
+    f.option("keep_paths_per_group", "2");
+    f.option("keep_paths_per_endpoint", "5");
+    f.option("keep_checks", "hold");
     const le::StaSnapshotId id = f.update();
     d = f.data(id);
     EXPECT_TRUE(!d.setup && d.hold && d.pulse_width && d.period && d.skew);
@@ -389,7 +389,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(d.per_endpoint, 5);
     for (const le::StaPathData &p : f.paths(id))
         EXPECT_EQ(p.check, le::StaPathCheck::HOLD);
-    f.option("path_delay_type", "max");
+    f.option("keep_checks", "setup");
     d = f.data(f.update({"-count", "1"}));
     EXPECT_TRUE(d.setup && !d.hold);
     d = f.data(f.update({"-check", "period"}));
@@ -406,7 +406,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(f.refused({"-check", "unconstrained"}), "STA-RPT-001"); // for reports only
     EXPECT_EQ(f.refused({"-in_group", "nope"}), "STA-RPT-004");
     EXPECT_EQ(f.refused({"-to", "nope"}), "STA-RPT-003");
-    EXPECT_EQ(f.refused({"-pba", "path"}), "STA-SDC-002");
+    EXPECT_EQ(f.refused({"-path_recalc", "listed"}), "STA-SDC-002");
     // What was there stays when an update fails.
     EXPECT_EQ(f.names(), std::vector<std::string>{"update_5"});
 }
@@ -486,7 +486,7 @@ TEST(Snapshot, IsStaleAfterAChange)
              le::ext::WriteView view = f.session.write("period");
              ASSERT_TRUE(view.update_sta_clock(view.root().get_sta_mode_clocks(f.mode).front(), {.period = 0.9 * ns}));
          }},
-        {"an option", [](Snapshots &f) { f.option("crpr_enabled", "0"); }},
+        {"an option", [](Snapshots &f) { f.option("shared_clock_credit", "0"); }},
         {"the scenario", [](Snapshots &f) { ASSERT_TRUE(f.session.write("hold").update_sta_scenario(f.scenario, {.hold = false})); }},
         {"the corner",
          [](Snapshots &f)
@@ -942,7 +942,7 @@ TEST(Snapshot, ClockChecksFollowWhatTheyDependOn)
         {"a cycle's jitter", K::PERIOD, sdc("set_clock_jitter -clock clk -cycle 0.02 -duty_cycle 0.02")},
         {"latency", K::HIGH_PULSE_WIDTH, sdc("set_clock_latency -source -late 0.06 clk")},
         {"a derate", K::SKEW, sdc("set_timing_derate -late 1.2")},
-        {"pessimism's credit", K::HIGH_PULSE_WIDTH, [](EveryCheck &f) { f.option("crpr_enabled", "0"); }},
+        {"pessimism's credit", K::HIGH_PULSE_WIDTH, [](EveryCheck &f) { f.option("shared_clock_credit", "0"); }},
         {"statistical timing", K::SKEW, [](EveryCheck &f) { f.vary_all(); }, false},
         {"parasitics", K::SKEW, [](EveryCheck &f) { wire(f, "k1", "c1/Z", "c2/A"); }},
         {"an override", K::SKEW,
