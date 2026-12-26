@@ -21,12 +21,14 @@ namespace sta::spice
         bool path = true;
         /// @brief The capturing clock's way, for paths that have one.
         bool clock = false;
+        /// @brief The endpoint's setup, hold, recovery or removal, for paths that end at one.
+        bool constraint = false;
     };
 
     struct NamedDeck
     {
-        /// @brief The file's name without its .sp: `p<path>_s<stage>`, `p<path>_path` or
-        /// `p<path>_clock`, counted from 1.
+        /// @brief The file's name without its .sp: `p<path>_s<stage>`, `p<path>_path`,
+        /// `p<path>_clock` or `p<path>_constraint`, counted from 1.
         std::string name;
         Result<Deck> deck;
     };

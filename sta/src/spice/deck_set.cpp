@@ -55,6 +55,9 @@ namespace sta::spice
             // A clock made at the register's own pin has no way there.
             if (types.clock && path.capture_clock.size() > 1)
                 p.decks.push_back({name + "_clock", writer.capture_clock(path)});
+            // An output delay, or a limit from the constraints, has nothing to simulate.
+            if (types.constraint && path.check.check != graph::none)
+                p.decks.push_back({name + "_constraint", writer.constraint(path)});
         }
         return out;
     }
@@ -64,7 +67,8 @@ namespace sta::spice
         const auto edge = [](bool rise) { return std::string(rise ? "rise" : "fall"); };
         std::string out = "# STA's SPICE decks: what each one measures, and STA's nominal values.\n"
                           "# Times are in seconds. A measure is a name, what it is, from which pin and edge,\n"
-                          "# to which pin and edge, and STA's value.\n";
+                          "# to which pin and edge, and STA's value. A margin is found with many values of the\n"
+                          "# deck's sta_margin; -search says between which, and what passes.\n";
         for (const PathDecks &p : paths)
             for (const NamedDeck &d : p.decks)
             {
@@ -90,6 +94,11 @@ namespace sta::spice
                         measures.push_back(util::join_tcl_list(
                             std::vector<std::string>{q.name, std::string(to_string(q.kind)), q.from, edge(q.from_rise), q.to, edge(q.to_rise), number(q.value)}));
                     add("-measures", util::join_tcl_list(measures));
+                    if (const auto &c = d.deck->constraint)
+                        add("-search", util::join_tcl_list(std::vector<std::string>{"ample", number(c->ample), "none", number(c->none), "resolution", number(c->resolution), "pushout",
+                                                                                    number(c->pushout), "glitch_threshold", number(c->glitch_threshold), "switches",
+                                                                                    c->switches ? "1" : "0", "low", number(c->low), "high", number(c->high), "ends_high",
+                                                                                    c->ends_high ? "1" : "0"}));
                 }
                 else
                     add("-error", d.deck.error().id + " " + d.deck.error().text);

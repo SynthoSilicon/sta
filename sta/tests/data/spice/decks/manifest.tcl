@@ -1,6 +1,7 @@
 # STA's SPICE decks: what each one measures, and STA's nominal values.
 # Times are in seconds. A measure is a name, what it is, from which pin and edge,
-# to which pin and edge, and STA's value.
+# to which pin and edge, and STA's value. A margin is found with many values of the
+# deck's sta_margin; -search says between which, and what passes.
 sta_spice_deck -deck p1_s1.sp -type stage -scenario default -check setup -startpoint r1/CK -start_edge rise -endpoint r2/D -end_edge fall -slack 1.55571911e-09 -measures {{d_0 delay r1/CK rise r1/Q rise 1.09995732e-10} {s_0 slew r1/Q rise r1/Q rise 3.44498883e-11} {d_1 delay r1/CK rise u1/A rise 1.09995732e-10} {s_1 slew u1/A rise u1/A rise 3.44498883e-11} {d_2 delay r1/CK rise u2/A2 rise 1.09995732e-10} {s_2 slew u2/A2 rise u2/A2 rise 3.44498883e-11}}
 sta_spice_deck -deck p1_s2.sp -type stage -scenario default -check setup -startpoint r1/CK -start_edge rise -endpoint r2/D -end_edge fall -slack 1.55571911e-09 -measures {{d_0 delay u1/A rise u1/Z fall 5.93293274e-11} {s_0 slew u1/Z fall u1/Z fall 5.99551992e-11} {d_1 delay u1/A rise side/A fall 6.33791749e-11} {s_1 slew side/A fall side/A fall 5.99977634e-11} {d_2 delay u1/A rise u2/A1 fall 6.54291587e-11} {s_2 slew u2/A1 fall u2/A1 fall 6.00023203e-11}}
 sta_spice_deck -deck p1_s3.sp -type stage -scenario default -check setup -startpoint r1/CK -start_edge rise -endpoint r2/D -end_edge fall -slack 1.55571911e-09 -measures {{d_0 delay side/A fall side/Z rise 4.04295303e-11} {s_0 slew side/Z rise side/Z rise 2.79597652e-11} {d_1 delay side/A fall u2/B rise 4.04295303e-11} {s_1 slew u2/B rise u2/B rise 2.79597652e-11}}
