@@ -558,6 +558,10 @@ current_sta_scenario sta_scenario:slow        ;# of this scenario from now on
 - An object has no value when there is no scenario, when it isn't in the design being timed, or when timing fails.
   `sta_message_counts` then has the reason, and the next sta command prints it. So look there before
   taking an empty `-filter` for a clean design.
+- Without a Liberty cell nothing says how a pin switches, what it weighs or whether paths end there, though
+  timing goes on with 0. Slews, crosstalk, capacitances, `sta_load`, `sta_starts_paths` and
+  `sta_ends_paths` have no value then rather than a 0, unless something else gives one (a `set_load`,
+  extracted wires, an override). A slew also has none behind such a cell.
 - Values are in user units, numbers in `-filter` too. Late analysis (setup) and early analysis (hold) are named
   after their checks.
 
