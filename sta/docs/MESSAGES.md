@@ -30,7 +30,7 @@ liberty extension's `LIB-<nnn>` messages
 | Id | Severity | Meaning | What to do |
 |---|---|---|---|
 | `STA-API-001` | error | A unit (such as `1ns`, `1pf`, `1kohm`) isn't one of the quantity's units. | Use an SI prefix (`f p n u m k M`) and the quantity's symbol (`s`, `F`, `ohm`, `V`, `A`, `W`). |
-| `STA-API-002` | error | A `-regexp` pattern isn't a valid regular expression. | Fix the pattern (ECMAScript syntax; it must match the whole name). |
+| `STA-API-002` | error | A `-regexp` pattern isn't a valid regular expression, or has thousands of characters in a row or parentheses in each other. | Fix the pattern (ECMAScript syntax; it must match the whole name). |
 | `STA-API-003` | error | A Tcl list is malformed: an unmatched brace or quote, or text right after a closing brace or quote. | Fix the quoting of the list. |
 | `STA-API-004` | error | `sta_set_option` was given an option it doesn't have. | Use one of the options listed in `COMMANDS.md` (`report_properties sta_analysis:sta` shows them once one is set). |
 | `STA-API-005` | error | An option's value is of the wrong kind or out of its range, from `sta_set_option` or `update_sta_analysis`. | Give a value of the kind and range listed in `COMMANDS.md`. |
@@ -85,7 +85,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-030` | error | A clock's period isn't positive, or its waveform has an odd number of edges, edges that don't increase, or doesn't fit in one period. | Fix `-period` or `-waveform`. |
 | `STA-SDC-031` | error | A generated clock without exactly one of `-divide_by`, `-multiply_by` and `-edges`, or with `-duty_cycle` without `-multiply_by`, `-edge_shift` without `-edges` or of another length, or bad edges. | Fix the options. |
 | `STA-SDC-032` | error | A generated clock without one master pin (`-source`), or with more than one `-master_clock`. | Give one `-source` pin or port. |
-| `STA-SDC-033` | error | A clock without a name: a virtual clock needs `-name`. | Add `-name`. |
+| `STA-SDC-033` | error | A clock without a name: a virtual clock needs `-name`, and so does a generated clock with an empty list of sources, as from a `[get_pins ...]` that found nothing. | Add `-name`, or fix the pattern. |
 | `STA-SDC-034` | info or warning | A clock was redefined (same name; info), or replaced another on the same source (warning). | Use `-add` to keep both. |
 | `STA-SDC-035` | error | `set_clock_latency -early` or `-late` without `-source`. | Add `-source`. |
 | `STA-SDC-036` | error | `set_clock_uncertainty` with only one of `-from`/`-to`, with both objects and `-from`/`-to`, or with neither. | Use one form. |

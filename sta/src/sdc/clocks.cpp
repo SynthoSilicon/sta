@@ -185,7 +185,11 @@ namespace sta::sdc
             clock.generated = true;
             clock.name = args.text("-name");
             if (clock.name.empty())
+            {
+                if (t.objects.empty())
+                    return fail("STA-SDC-033", "create_generated_clock: the list of sources is empty, so there is no pin or port to name the clock after");
                 clock.name = t.objects.front();
+            }
             clock.source_pins = t.pins;
             clock.source_ports = t.ports;
             clock.source_objects = t.objects;

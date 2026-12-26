@@ -1,7 +1,9 @@
 #include "util/match.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <format>
+#include <vector>
 
 namespace sta::util
 {
@@ -107,6 +109,44 @@ namespace sta::util
         }
     }
 
+    namespace
+    {
+        // std::regex calls itself for each term after another and each parenthesis in another: how
+        // deep that gets, about. It has no limit of its own, and the stack has.
+        std::size_t regexp_depth(std::string_view text)
+        {
+            std::vector<std::size_t> groups{0}; // the depth where each open one starts
+            std::size_t here = 0, most = 0;
+            for (std::size_t i = 0; i < text.size(); ++i)
+            {
+                switch (text[i])
+                {
+                case '(':
+                    groups.push_back(here += 3);
+                    break;
+                case ')':
+                    if (groups.size() > 1)
+                    {
+                        here = groups.back() - 2;
+                        groups.pop_back();
+                    }
+                    break;
+                case '|':
+                    here = groups.back();
+                    break;
+                case '\\':
+                    ++i;
+                    [[fallthrough]];
+                default:
+                    ++here;
+                }
+                most = std::max(most, here);
+            }
+            return most;
+        }
+        constexpr std::size_t max_regexp_depth = 5000;
+    }
+
     bool glob_match(std::string_view pattern, std::string_view text, bool nocase) { return glob(pattern, text, nocase); }
 
     bool has_glob(std::string_view pattern) { return pattern.find_first_of("*?[\\") != std::string_view::npos; }
@@ -118,6 +158,8 @@ namespace sta::util
         pattern.nocase_ = nocase;
         if (regexp)
         {
+            if (regexp_depth(text) > max_regexp_depth)
+                return fail("STA-API-002", std::format("bad regular expression '{}...': it is too long or nested too deep", text.substr(0, 200)));
             auto flags = std::regex::ECMAScript | std::regex::optimize;
             if (nocase)
                 flags |= std::regex::icase;
@@ -127,7 +169,7 @@ namespace sta::util
             }
             catch (const std::regex_error &e)
             {
-                return fail("STA-API-002", std::format("bad regular expression '{}': {}", text, e.what()));
+                return fail("STA-API-002", std::format("bad regular expression '{}{}': {}", text.substr(0, 200), text.size() > 200 ? "..." : "", e.what()));
             }
             pattern.kind_ = Kind::regexp;
         }

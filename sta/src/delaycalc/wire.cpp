@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace sta::delaycalc
 {
@@ -133,7 +134,8 @@ namespace sta::delaycalc
         while (at.volts < fraction)
         {
             low = high;
-            high += high - driver;
+            // (A time constant too short to show beside the driver's time adds nothing to it.)
+            high = high > driver ? high + (high - driver) : std::nextafter(high, std::numeric_limits<double>::infinity());
             at = sample(high);
         }
         // Newton, bisecting when a step leaves the bracket.

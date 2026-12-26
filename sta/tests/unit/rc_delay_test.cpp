@@ -366,6 +366,14 @@ TEST(WireDelay, FitsAndFallbacks)
 // The far end of a line, where the fit's zero is negative: the response dips
 // below 0 at first, and every fraction is still crossed once, where the exact
 // response crosses it.
+// A time constant that doesn't show in the driver's time: the load follows the driver.
+TEST(WireDelay, TinyTimeConstants)
+{
+    for (const double tau : {1e-24, 1e-26, 1e-30, 1e-300})
+        for (const double x : {0.2, 0.5, 0.8})
+            near_rel(WireModel::elmore(tau).crossing(x, 1e-9), x * 1e-9, 1e-9);
+}
+
 TEST(WireDelay, FarEndOfALine)
 {
     Tree line;

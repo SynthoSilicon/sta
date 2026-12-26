@@ -157,6 +157,7 @@ le_add_extension(sta
         tests/unit/constraint_reports_test.cpp
         tests/unit/limits_test.cpp
         tests/unit/incremental_test.cpp
+        tests/unit/hardening_test.cpp
         tests/unit/paths_test.cpp
         tests/unit/properties_test.cpp
         tests/unit/pulses_test.cpp
