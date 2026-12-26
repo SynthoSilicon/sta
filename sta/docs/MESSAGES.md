@@ -116,7 +116,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_use_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_audit` or `sta_explain_delay` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_use_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_explain_delay` or another report names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner`, `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
@@ -216,7 +216,7 @@ liberty extension's `LIB-<nnn>` messages
 | Id | Severity | When | What to do |
 |---|---|---|---|
 | `STA-RPT-001` | error | A report option has a value it can't have, or an empty list. | The message gives the values it takes. |
-| `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
+| `STA-RPT-003` | error | A report's option or argument names something that isn't in the timed design, that isn't of the kind it takes (paths don't start, end or pass there; no clock starts or checks data there), or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
 | `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
 | `STA-RPT-006` | error | `sta_crosstalk_nets` with no crosstalk in any scenario it is for. | Turn it on with `sta_set_option crosstalk true`, or in one scenario with `update_sta_scenario -crosstalk true`. |

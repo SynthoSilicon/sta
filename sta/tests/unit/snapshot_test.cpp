@@ -403,6 +403,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(f.refused({"-no_paths", "-count", "1"}), "STA-SDC-007");
     EXPECT_EQ(f.refused({"-count", "0"}), "STA-RPT-001");
     EXPECT_EQ(f.refused({"-check", "late"}), "STA-RPT-001");
+    EXPECT_EQ(f.refused({"-check", "unconstrained"}), "STA-RPT-001"); // for reports only
     EXPECT_EQ(f.refused({"-in_group", "nope"}), "STA-RPT-004");
     EXPECT_EQ(f.refused({"-to", "nope"}), "STA-RPT-003");
     EXPECT_EQ(f.refused({"-pba", "path"}), "STA-SDC-002");

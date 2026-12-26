@@ -13,7 +13,7 @@ namespace sta::search
         using delaycalc::rise;
     }
 
-    std::shared_ptr<Crpr> Crpr::build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor)
+    std::shared_ptr<Crpr> Crpr::build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor, bool for_ways)
     {
         const ClockNetwork &network = clocks->network();
         const int count = static_cast<int>(network.clocks().size());
@@ -36,7 +36,7 @@ namespace sta::search
                                      clocks->variance(c, static_cast<int>(p), late, edge, rf) > 0 || clocks->variance(c, static_cast<int>(p), early, edge, rf) > 0)
                                      spreads = true;
                  });
-        if (!spreads)
+        if (!spreads && !for_ways)
             return nullptr;
 
         auto out = std::make_shared<Crpr>();

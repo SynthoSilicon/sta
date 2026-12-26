@@ -2785,8 +2785,8 @@ Rules:
 
 **How STA-070 builds it** (`src/report/`): `table.hpp` has the tables and
 number format every report uses; `paths.hpp` prints `search::find_paths()`' paths.
-Unconstrained paths come with
-STA-071. Units are the mode's `set_units` where it chose other than the defaults, else the
+Unconstrained paths
+(`timing_report_unconstrained`) end where nothing is checked: `PathQuery::unconstrained`. Units are the mode's `set_units` where it chose other than the defaults, else the
 session's: Layout Engine has units of its own that `set_units` doesn't change.
 `-count` defaults to `-per_endpoint`, and both count in each
 list. There is one, over all scenarios and path groups and ordered by slack, unless
@@ -2798,9 +2798,9 @@ Each command is named after what it shows (§4.9):
 
 | Command | Shows |
 |---|---|
-| to be chosen | All failing checks by kind (setup, hold, pulse width, period, clock gating, recovery, removal, noise) |
+| `sta_failures` | Everything that fails, by kind of check |
 | `sta_summary` | Per scenario and path group: worst slack, the sum of the negative ones, violating endpoints, worst hold; limits broken; glitches |
-| `sta_limits`, `sta_audit` | §5.8.9, done |
+| `sta_limits`, `sta_audit` | §5.8.9, done; nets without RC and unchecked endpoints are kinds of the audit |
 | `sta_clock_pulses` | §5.8.7, done |
 | `sta_clocks` | The clocks: period, edges, sources, and what they were generated from |
 | `sta_clock_skew` | Each clock's latencies and the skew between its registers |
@@ -2809,8 +2809,6 @@ Each command is named after what it shows (§4.9):
 | `sta_exceptions ?-unused?` | The timing exceptions and what each one covers |
 | `sta_constants` | Pins held at a constant, and where it comes from |
 | `sta_cut_arcs` | Arcs that aren't timed, and why |
-| `sta_missing_rc` | Nets without RC of their own, and where theirs comes from |
-| `sta_unchecked` | Which checks and endpoints aren't timed, and why |
 | `sta_units` | The user units |
 | `sta_show_scenarios` | §5.5, done |
 | `sta_shared_clock -from -to` | The clock path two registers share, and the credit for it |
@@ -2818,6 +2816,15 @@ Each command is named after what it shows (§4.9):
 | `sta_glitches`, `sta_crosstalk_nets` | §5.10, done |
 | `sta_voltages` | Supplies, domains and interpolated timing (§5.11) |
 | `sta_message_counts`, `liberty_report` | Done |
+
+**How STA-071 builds it:** `sta_depth_derates` and `sta_voltages` come with what they show; the others are done.
+- `request.hpp` has the options and first lines the small reports share. Those per mode use the mode's
+  first active scenario.
+- `sta_failures` and `sta_summary` take the lists of `limits`, `pulses` and `glitches` (`CheckLists`) and
+  `search::class_slacks()`: each endpoint's worst slack by class of check.
+- Nothing is saved: each report works its own part out when asked. `ModeArcs::cuts()` builds the mode's arcs again
+  with a record of why, and `sta_exceptions` times the mode again with `ArrivalOptions::every_exception`, where a
+  false path is a tag like others instead of an end, so that what it matches can be counted.
 
 #### 5.13.4 LE integration (STA-072)
 

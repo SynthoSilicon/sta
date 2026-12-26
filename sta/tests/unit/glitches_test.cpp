@@ -1,7 +1,9 @@
 // Glitches on a scenario's nets (STA-123, plan §5.10.4): their height, what each
 // receiver bears, what they follow, and sta_glitches.
 
+#include "report/failures.hpp"
 #include "report/glitches.hpp"
+#include "report/summary.hpp"
 #include "results/snapshot.hpp"
 #include "rows_fixture.hpp"
 #include "si/glitches.hpp"
@@ -408,6 +410,28 @@ TEST(Glitches, CouplingsPerScenario)
     f.wire("v", "u1/Z", "u2/A", a, 6);
     const std::string both = f.text({"-with_passing"});
     EXPECT_TRUE(both.contains(std::format("Nets with coupling capacitances: 2 of {0} in default; 3 of {0} in second\n", nets))) << both;
+}
+
+// sta_failures and sta_summary have them only where they are worked out unasked.
+TEST(Glitches, AmongFailures)
+{
+    Noisy f;
+    f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 0.001);
+    const auto text = [&](auto &report)
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto made = report(*f.engine, view, std::vector<std::string>{}, "now");
+        EXPECT_TRUE(made) << (made ? "" : made.error().text);
+        return made.value_or("");
+    };
+    EXPECT_FALSE(text(report::failures).contains("glitch"));
+    EXPECT_TRUE(text(report::summary).contains("  -         default\n")) << text(report::summary);
+    ASSERT_TRUE(f.session.write("on").update_sta_scenario(f.scenario, {.noise = true}));
+    f.option("glitch_min_height", "0.01");
+    const std::string failures = text(report::failures);
+    EXPECT_TRUE(failures.contains("V     low_up glitch\n")) << failures;
+    EXPECT_TRUE(failures.contains("\nGlitches: ")) << failures;
+    EXPECT_FALSE(text(report::summary).contains("  -         default\n")) << text(report::summary);
 }
 
 // Early and late analysis see other loads: the worse counts.

@@ -51,6 +51,7 @@ namespace sta::search
         data_hold,
         nochange_setup, ///< a library's no-change check: data settles before the clock's pulse
         nochange_hold,  ///< and holds until after it
+        unconstrained,  ///< nothing: the path ends where nothing is checked (PathQuery::unconstrained)
     };
 
     /// @brief One arrival against one check: every number a report shows.
@@ -158,6 +159,26 @@ namespace sta::search
         double worst = std::numeric_limits<double>::infinity();
         /// @brief The sum of the endpoints' negative slacks.
         double total_negative = 0;
+
+        /// @brief Counts one more endpoint.
+        void add(double slack)
+        {
+            ++endpoints;
+            worst = std::min(worst, slack);
+            if (slack < 0)
+            {
+                ++violations;
+                total_negative += slack;
+            }
+        }
+    };
+
+    /// @brief At how many endpoints an exception matches a path that is checked, and at how
+    /// many it decides anything there: no other one wins.
+    struct ExceptionUse
+    {
+        std::size_t matched = 0;
+        std::size_t decided = 0;
     };
 
     struct SlackInputs
@@ -234,6 +255,8 @@ namespace sta::search
         /// @brief Of one path group; or of them all (-1), where an endpoint
         /// counts once, with its worst.
         SlackSummary summary(int mm, int group = -1) const;
+        /// @brief Of each path group, by its number.
+        std::vector<SlackSummary> summaries(int mm) const;
 
         /// @brief Path groups: each clock's (its index), for the paths it
         /// captures, then those below, then group_path's.
@@ -247,6 +270,14 @@ namespace sta::search
 
         /// @brief Every check of a vertex's arrivals, in a fixed order.
         void for_each_check(graph::VertexId v, const std::function<void(const Check &)> &fn) const;
+
+        /// @brief Whether a clock's edge checks the data at a vertex, any clock's, whatever clock
+        /// groups and exceptions make of it.
+        bool captures(graph::VertexId v) const;
+
+        /// @brief Of each of arrivals().exceptions().all(). The arrivals have to be with
+        /// ArrivalOptions::every_exception; without it false paths aren't seen.
+        std::vector<ExceptionUse> exception_uses() const;
 
         struct Credit
         {

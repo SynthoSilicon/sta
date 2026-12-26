@@ -1,7 +1,6 @@
 #include "report/limits.hpp"
 
 #include "model/analysis.hpp"
-#include "model/mode.hpp"
 #include "model/scenario.hpp"
 #include "report/common.hpp"
 #include "report/table.hpp"
@@ -95,25 +94,44 @@ namespace sta::report
         const auto ids = report::scenarios(root, *parsed);
         if (!ids)
             return std::unexpected(ids.error());
-
         std::uint8_t wanted = 0;
         for (std::size_t k = 0; k < kinds->size(); ++k)
             wanted |= (*kinds)[k] ? search::limit_bit(static_cast<LimitKind>(k)) : 0;
 
+        const util::UserUnits units = shown_units(view, *ids, {Quantity::time, Quantity::capacitance});
+        const auto found = list_limits(engine, view, {.scenarios = *ids, .units = units, .digits = *decimals, .most = *most, .passing = parsed->has("-with_passing")}, wanted);
+        if (!found)
+            return std::unexpected(found.error());
+        if (found->scenarios.empty())
+            return fail("STA-RPT-007", std::format("limits aren't checked in {}: drv is off", joined(found->off)));
+        std::string out = header("sta_limits", args, engine.linked_netlist()->top_name(), found->scenarios, std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date);
+        if (!found->off.empty())
+            out += std::format("Not checked (drv is off): {}\n", joined(found->off));
+        Table summary({{.title = "Fail", .number = true, .min_width = 6}, {.title = "Checked", .number = true}, {.title = "Worst slack", .number = true}, {.title = "Limit"}});
+        summary.section("Summary");
+        for (const KindSummary &k : found->kinds)
+            summary.row({std::to_string(k.failing), std::to_string(k.checked), k.worst, k.name});
+        return out + "\n" + summary.text() + found->notes + found->tables;
+    }
+
+    Result<CheckLists> list_limits(Engine &engine, const le::ext::ReadView &view, const CheckOptions &options, std::uint8_t kinds)
+    {
+        const le::Root &root = view.root();
+        CheckLists out;
+
         std::vector<Scenario> scenarios;
-        std::vector<std::string> names, off;
         // Each pin's worst of each kind over the scenarios: by kind, in pin order.
         std::array<std::vector<WorstCheck<LimitCheck>>, search::limit_kinds> worst;
         std::array<double, search::limit_kinds> least;
         least.fill(std::numeric_limits<double>::infinity());
         std::vector<std::uint8_t> limited, ideal;
-        for (const le::StaScenarioId id : *ids)
+        for (const le::StaScenarioId id : options.scenarios)
         {
             const le::StaScenarioData &data = *root.get_sta_scenario(id);
             const auto failed = [&](const Error &error) { return fail(error.id, std::format("scenario {}: {}", data.name, error.text)); };
             if (!data.drv)
             {
-                off.push_back(data.name);
+                out.off.push_back(data.name);
                 continue;
             }
             auto slacks = engine.slacks(view, id);
@@ -125,7 +143,7 @@ namespace sta::report
                 return failed(libraries.error());
             const search::LimitChecks checks =
                 search::check_limits(root,
-                                     {.arrivals = (*slacks)->arrivals(), .binding = {in.binding[early], in.binding[late]}, .libraries = *libraries, .kinds = wanted, .passing = parsed->has("-with_passing")},
+                                     {.arrivals = (*slacks)->arrivals(), .binding = {in.binding[early], in.binding[late]}, .libraries = *libraries, .kinds = kinds, .passing = options.passing},
                                      &engine.executor(), &engine.messages());
             limited.resize(checks.limited.size(), 0);
             ideal.resize(checks.ideal.size(), 0);
@@ -139,52 +157,42 @@ namespace sta::report
                 least[k] = std::min(least[k], checks.worst[k]);
                 keep_worst(worst[k], scenarios.size(), checks.checks, static_cast<LimitKind>(k));
             }
-            names.push_back(data.name);
+            out.scenarios.push_back(data.name);
             scenarios.push_back({data.name, std::move(*slacks)});
         }
         if (scenarios.empty())
-            return fail("STA-RPT-007", std::format("limits aren't checked in {}: drv is off", joined(off)));
+            return out;
 
-        const le::StaModeData &mode = *root.get_sta_mode(root.get_sta_scenario(ids->front())->mode);
-        util::UserUnits units;
-        for (const Quantity q : {Quantity::time, Quantity::capacitance})
-            units.set_scale(q, model::shown_unit(q, mode, view.user_units()));
+        const util::UserUnits &units = options.units;
         const netlist::FlatNetlist &n = scenarios.front().network().graph().netlist();
-        std::string out = header("sta_limits", args, n.top_name(), names, std::format("times in {}, loads in {}", units.name(Quantity::time), units.name(Quantity::capacitance)), date);
-        if (!off.empty())
-            out += std::format("Not checked (drv is off): {}\n", joined(off));
-        out += "\n";
-
         const auto value = [&](LimitKind kind, double x)
         {
             if (kind != LimitKind::max_fanout)
-                return number(x / units.scale(kind == LimitKind::max_transition ? Quantity::time : Quantity::capacitance), *decimals);
+                return number(x / units.scale(kind == LimitKind::max_transition ? Quantity::time : Quantity::capacitance), options.digits);
             // Mostly whole numbers.
-            return number(x, x == std::round(x) ? 0 : *decimals);
+            return number(x, x == std::round(x) ? 0 : options.digits);
         };
         std::array<std::size_t, search::limit_kinds> failing{};
-        Table summary({{.title = "Fail", .number = true, .min_width = 6}, {.title = "Checked", .number = true}, {.title = "Worst slack", .number = true}, {.title = "Limit"}});
-        summary.section("Summary");
         for (std::size_t k = 0; k < search::limit_kinds; ++k)
         {
-            if (!(*kinds)[k])
-                continue;
             const auto kind = static_cast<LimitKind>(k);
-            const auto checked = std::ranges::count_if(limited, [&](std::uint8_t bits) { return (bits & search::limit_bit(kind)) != 0; });
+            if (!(kinds & search::limit_bit(kind)))
+                continue;
+            const auto checked = static_cast<std::size_t>(std::ranges::count_if(limited, [&](std::uint8_t bits) { return (bits & search::limit_bit(kind)) != 0; }));
             failing[k] = static_cast<std::size_t>(std::ranges::count_if(worst[k], [](const auto &r) { return r.check.slack() < 0; }));
-            summary.row({std::to_string(failing[k]), std::to_string(checked), checked ? value(kind, least[k]) : "-", kind_names[k]});
+            out.kinds.push_back({.name = kind_names[k], .failing = failing[k], .checked = checked, .worst = checked ? value(kind, least[k]) : "-",
+                                 .unit = kind == LimitKind::max_fanout ? "" : units.name(kind == LimitKind::max_transition ? Quantity::time : Quantity::capacitance)});
         }
-        out += summary.text();
         if (const auto skipped = std::ranges::count(ideal, std::uint8_t{1}))
-            out += std::format("Not checked: {} pin{} on ideal nets or the networks of ideal clocks{}.\n\n", skipped, skipped == 1 ? "" : "s", scenarios.size() > 1 ? " in some scenario" : "");
+            out.notes = std::format("Not checked: {} pin{} on ideal nets or the networks of ideal clocks{}.\n\n", skipped, skipped == 1 ? "" : "s", scenarios.size() > 1 ? " in some scenario" : "");
 
         for (std::size_t k = 0; k < search::limit_kinds; ++k)
         {
             std::vector<WorstCheck<LimitCheck>> &rows = worst[k];
-            if (rows.empty() || !*most)
+            if (rows.empty() || !options.most)
                 continue;
             const auto kind = static_cast<LimitKind>(k);
-            const std::size_t shown = std::min(rows.size(), *most), all = rows.size();
+            const std::size_t shown = std::min(rows.size(), options.most), all = rows.size();
             std::ranges::partial_sort(rows, rows.begin() + static_cast<std::ptrdiff_t>(shown),
                                       [](const auto &a, const auto &b) { return std::pair(a.check.slack(), a.check.pin) < std::pair(b.check.slack(), b.check.pin); });
             std::vector<Column> columns;
@@ -210,9 +218,9 @@ namespace sta::report
                 cells.push_back(n.pin_name(c.pin));
                 table.row(std::move(cells));
             }
-            out += table.text();
+            out.tables += table.text();
             if (shown < all)
-                out += std::format("{} more; -count shows more of them\n\n", all - shown);
+                out.tables += std::format("{} more; -count shows more of them\n\n", all - shown);
         }
         return out;
     }

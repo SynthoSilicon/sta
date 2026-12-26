@@ -5,6 +5,7 @@
 #include "model/analysis.hpp"
 #include "sdc/args.hpp"
 #include "util/error.hpp"
+#include "util/units.hpp"
 
 #include <le/extension.hpp>
 
@@ -12,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <utility>
@@ -37,6 +39,53 @@ namespace sta::report
     Result<std::size_t> count(const sdc::ParsedArgs &args, const char *flag, std::int64_t fallback, std::int64_t least = 1);
     /// @brief -digits, or the option report_significant_digits.
     Result<int> digits(const sdc::ParsedArgs &args, const le::StaAnalysisData &options);
+
+    /// @brief The units a report of these scenarios is in: the first one's (model::shown_unit()).
+    util::UserUnits shown_units(const le::ext::ReadView &view, std::span<const le::StaScenarioId> scenarios, std::initializer_list<util::Quantity> quantities);
+
+    /// @brief What a list of checks is made for.
+    struct CheckOptions
+    {
+        std::span<const le::StaScenarioId> scenarios;
+        util::UserUnits units;
+        int digits = 3;
+        /// @brief The most rows of each kind; 0: only the numbers.
+        std::size_t most = 10;
+        /// @brief Rows for those that pass too.
+        bool passing = false;
+        /// @brief Names for the kinds that say what is checked, among other reports' kinds.
+        bool full_names = false;
+    };
+    /// @brief One kind of check over the scenarios; a pin counts once, with its worst.
+    struct KindSummary
+    {
+        std::string name;
+        std::size_t failing = 0;
+        std::size_t checked = 0;
+        /// @brief The least slack, in `unit`; "-" where nothing is checked.
+        std::string worst = "-";
+        std::string unit;
+    };
+    /// @brief Checks as text: what sta_limits, sta_clock_pulses and sta_glitches print
+    /// after their first lines, and sta_failures among others.
+    struct CheckLists
+    {
+        std::vector<KindSummary> kinds;
+        /// @brief What wasn't checked, each with an empty line after it.
+        std::string notes;
+        /// @brief A table for each kind with something to list.
+        std::string tables;
+        /// @brief The scenarios checked, and those that don't ask for these checks.
+        std::vector<std::string> scenarios, off;
+
+        std::size_t failing() const
+        {
+            std::size_t out = 0;
+            for (const KindSummary &k : kinds)
+                out += k.failing;
+            return out;
+        }
+    };
 
     /// @brief A check with where its scenario is among the report's.
     template <typename Check>

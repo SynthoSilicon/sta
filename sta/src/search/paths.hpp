@@ -51,6 +51,10 @@ namespace sta::search
         std::vector<int> groups;
         bool setup = true;
         bool hold = true;
+        /// @brief Instead of checked paths those that nothing checks where they end, latest
+        /// first: `setup` and `hold` don't count, and a path's slack is less its arrival.
+        /// Paths no clock launches are there only with ArrivalOptions::unconstrained.
+        bool unconstrained = false;
         /// @brief Count the limits below for each CheckClass on its own.
         bool by_class = false;
         /// @brief The most paths per path group and analysis, and per
@@ -148,6 +152,18 @@ namespace sta::search
     /// first. The same for the same input every time.
     std::vector<TimingPath> find_paths(const Slacks &slacks, const PathQuery &query, util::Executor *executor = nullptr,
                                        util::MessageLog *messages = nullptr);
+
+    /// @brief An endpoint's worst slack over its checks of one class.
+    struct ClassSlack
+    {
+        graph::VertexId endpoint = graph::none;
+        int mm = delaycalc::late;
+        CheckClass check{};
+        double slack = 0;
+    };
+    /// @brief Slacks::endpoints() by class rather than path group: by endpoint, setup
+    /// first, then class. Finds paths only where one group has checks of several classes.
+    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor = nullptr, util::MessageLog *messages = nullptr);
 
     /// @brief The clock's ways to the two ends of a pulse check, as a TimingPath has
     /// them; empty for a period, which is the same everywhere.

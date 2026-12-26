@@ -25,8 +25,9 @@ namespace sta::search
     {
     public:
         /// @brief `any_transition`: crpr_mode any. Null when no clock gets
-        /// anywhere earlier than it may be late, so that no path has a credit.
-        static std::shared_ptr<Crpr> build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor);
+        /// anywhere earlier than it may be late, so that no path has a credit, unless
+        /// `for_ways`: only way() is wanted then.
+        static std::shared_ptr<Crpr> build(std::shared_ptr<const ClockArrivals> clocks, bool any_transition, util::Executor *executor, bool for_ways = false);
 
         /// @brief Reads the arrivals from `clocks` from now on, which have the same
         /// ways and values; null to let go of them.

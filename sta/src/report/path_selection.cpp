@@ -193,18 +193,42 @@ namespace sta::report
         spec.exclusive.push_back({"-to", "-rise_to", "-fall_to"});
     }
 
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback)
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, CheckChoice choice)
     {
         using search::PulseKind;
         if (!args.has("-check"))
             return fallback;
-        const auto on = chosen(args, "-check", std::array{"setup", "hold", "both", "pulse_width", "period", "skew"});
-        if (!on)
-            return std::unexpected(on.error());
-        return Checks{.setup = (*on)[0] || (*on)[2],
-                      .hold = (*on)[1] || (*on)[2],
-                      .pulses = static_cast<std::uint8_t>(((*on)[3] ? search::pulse_bit(PulseKind::high) | search::pulse_bit(PulseKind::low) : 0) |
-                                                          ((*on)[4] ? search::pulse_bit(PulseKind::period) : 0) | ((*on)[5] ? search::pulse_bit(PulseKind::skew) : 0))};
+        const auto read = [&](const auto &names) -> Result<Checks>
+        {
+            const auto chose = chosen(args, "-check", names);
+            if (!chose)
+                return std::unexpected(chose.error());
+            const auto on = [&](std::size_t i) { return i < chose->size() && (*chose)[i]; };
+            return Checks{.setup = on(0) || on(2),
+                          .hold = on(1) || on(2),
+                          .pulses = static_cast<std::uint8_t>((on(3) ? search::pulse_bit(PulseKind::high) | search::pulse_bit(PulseKind::low) : 0) |
+                                                              (on(4) ? search::pulse_bit(PulseKind::period) : 0) | (on(5) ? search::pulse_bit(PulseKind::skew) : 0)),
+                          .unconstrained = on(6)};
+        };
+        switch (choice)
+        {
+        case CheckChoice::paths:
+            return read(std::array{"setup", "hold", "both"});
+        case CheckChoice::clocks:
+            return read(std::array{"setup", "hold", "both", "pulse_width", "period", "skew"});
+        case CheckChoice::unconstrained:
+            break;
+        }
+        return read(std::array{"setup", "hold", "both", "pulse_width", "period", "skew", "unconstrained"});
+    }
+
+    Result<Named> name_objects(const le::ext::ReadView &view, const FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios, std::string_view flag,
+                               const std::vector<std::string> &words, bool through)
+    {
+        std::set<le::StaModeId> modes;
+        for (const le::StaScenarioId id : scenarios)
+            modes.insert(view.root().get_sta_scenario(id)->mode);
+        return Resolver(view, netlist, std::move(modes))(flag, words, through);
     }
 
     Result<PathSelection> PathSelection::of(const le::ext::ReadView &view, const FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios,

@@ -99,3 +99,8 @@ too, and saves nothing; it has no part in the slack.
 Limits and audit (STA-068, plan §5.8.9): `check_limits()` (`limits.hpp`) and `audit()` (`audit.hpp`) read a
 finished `Slacks` or `ClockNetwork` and save nothing. A new `AuditKind` needs its row in `audit_kinds`, `audit_possible()` if it
 needs slacks or delays, a fixture in `audit_test.cpp` and its row in `COMMANDS.md`.
+
+For reports (STA-071): `ModeArcs::cuts()` builds a mode's arcs again and records why each arc is cut, so a new
+reason to cut one needs its `ArcCut::Why`; `constants()` (`constants.hpp`) says where constants come from;
+`ArrivalOptions::every_exception` keeps false paths as tags, for `Slacks::exception_uses()` only;
+`class_slacks()` has each endpoint's worst by class of check; `PathQuery::unconstrained` lists paths that end unchecked.
