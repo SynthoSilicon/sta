@@ -413,7 +413,7 @@ TEST(ReportTables, HoldTheSnapshot)
     EXPECT_EQ(failures.rows.size(), root.get_sta_snapshot_violations(id).size());
     EXPECT_EQ(summary.columns[3].units, "ns");
     const auto failing = [](const le::ReportTableData &t) { return std::ranges::count(t.rows, "fail", &le::ReportRow::status); };
-    EXPECT_EQ(failing(summary), 2); // setup in clk, removal in auto_async
+    EXPECT_EQ(failing(summary), 3); // setup and high pulse width in clk, removal in auto_async
     EXPECT_EQ(failing(failures), static_cast<std::ptrdiff_t>(failures.rows.size()));
     EXPECT_EQ(failing(paths), 3);
     const le::StaViolationData &worst = *root.get_sta_violation(root.get_sta_snapshot_violations(id).front());
