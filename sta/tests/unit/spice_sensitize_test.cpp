@@ -591,7 +591,7 @@ TEST(SpiceSensitize, TheOpenPdksArcs)
 }
 
 // The same vectors on the PDKs' transistors: ngspice gives each output the level that
-// the logic model says, after every change. It takes 25 minutes, so only with STA_SPICE=1.
+// the logic model says, after every change. It takes minutes, so only with STA_SPICE=1.
 TEST(SpiceSensitize, TheOpenPdksArcsInNgspice)
 {
     const char *directory = std::getenv("STA_PDK_DIR"), *wanted = std::getenv("STA_SPICE");
@@ -604,11 +604,11 @@ TEST(SpiceSensitize, TheOpenPdksArcsInNgspice)
         double supply;
     };
     const std::filesystem::path root = directory;
-    const std::string sky = (root / "sky130/sky130A").string(), gf = (root / "gf180mcu/gf180mcuD").string();
+    const std::string sky = (root / "sky130-extracted").string(), gf = (root / "gf180mcu/gf180mcuD").string();
     const std::vector<Models> all{
         {pdks[1], gf + "/libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice/gf180mcu_fd_sc_mcu7t5v0.spice",
          ".include " + gf + "/libs.tech/ngspice/design.ngspice\n.lib " + gf + "/libs.tech/ngspice/sm141064.ngspice typical\n", "_1", 5},
-        {pdks[0], sky + "/libs.ref/sky130_fd_sc_hd/spice/sky130_fd_sc_hd.spice", ".lib " + sky + "/libs.tech/ngspice/sky130.lib.spice tt\n", "_1", 1.8},
+        {pdks[0], sky + "/cells.spice", ".lib " + sky + "/models.spice tt\n", "_1", 1.8},
     };
     const std::filesystem::path scratch = std::filesystem::temp_directory_path() / std::format("sta_spice_sensitize_{}", getpid());
     std::filesystem::create_directories(scratch);
