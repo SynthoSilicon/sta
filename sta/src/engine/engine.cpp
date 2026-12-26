@@ -205,6 +205,33 @@ namespace sta
 
         bool with_crosstalk(const le::StaAnalysisData &options, const le::StaScenarioData &scenario) { return options.crosstalk || scenario.crosstalk; }
 
+        // An option that isn't applied would leave the slacks wrong without a word.
+        Result<void> check_applied(const le::StaAnalysisData &options)
+        {
+            for (const auto &[on, name] : {std::pair(options.aocv_enabled, "aocv_enabled"), std::pair(options.lvf_moments, "lvf_moments"),
+                                           std::pair(options.statistical_transitions, "statistical_transitions")})
+                if (on)
+                    return fail("STA-VAR-005", std::format("slack isn't worked out: STA doesn't apply the option {} yet; turn it off", name));
+            return {};
+        }
+
+        std::vector<delaycalc::CellVariation> cell_variations(const le::Root &root, le::StaCornerId corner)
+        {
+            std::vector<delaycalc::CellVariation> out;
+            for (const le::StaCellVariationId id : root.get_sta_corner_cell_variations(corner))
+            {
+                const le::StaCellVariationData *d = root.get_sta_cell_variation(id);
+                if (!d)
+                    continue;
+                delaycalc::CellVariation &v = out.emplace_back(delaycalc::CellVariation{.cells = d->cells, .ratio = d->ratio});
+                for (const int mm : {delaycalc::early, delaycalc::late})
+                    for (const int rf : {delaycalc::rise, delaycalc::fall})
+                        v.applies[mm][rf] = d->early_late != (mm == delaycalc::early ? le::StaEarlyLate::LATE : le::StaEarlyLate::EARLY) &&
+                                            d->rf != (rf == delaycalc::rise ? le::StaRiseFall::FALL : le::StaRiseFall::RISE);
+            }
+            return out;
+        }
+
         si::CrosstalkOptions crosstalk_options(const le::StaAnalysisData &options)
         {
             return {.limits = {.min_ratio = options.crosstalk_min_share, .most = static_cast<int>(options.crosstalk_max_neighbours)},
@@ -493,6 +520,18 @@ namespace sta
         in.options.transition_lower = options.transition_lower_pct / 100.0;
         in.options.transition_upper = options.transition_upper_pct / 100.0;
         in.options.elmore = options.wire_delay_model == le::StaWireDelayModel::ELMORE;
+        if (options.delay_calc_model != le::StaDelayCalcModel::NLDM)
+        {
+            in.options.currents_expected = options.delay_calc_model == le::StaDelayCalcModel::CCS;
+            if (auto tables = current_tables(libs); in.options.currents_expected || !tables->empty())
+            {
+                in.options.currents = true;
+                in.currents = std::move(tables);
+            }
+        }
+        in.options.statistical = options.statistical_timing;
+        if (in.options.statistical)
+            in.options.variations = cell_variations(root, s->corner);
         std::uint64_t seen = 0;
         {
             std::lock_guard lock(delay_mutex_);
@@ -556,6 +595,12 @@ namespace sta
             const auto active = model::active_scenarios(root);
             scenario = active.empty() ? le::StaScenarioId{} : active.front();
         }
+        return rc_source(view, flat, scenario);
+    }
+
+    std::optional<std::string> Engine::rc_source(const le::ReadView &view, netlist::Index net, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
         // With no scenario, timing would make the default corner, or use it.
         const le::StaScenarioData *s = root.get_sta_scenario(scenario);
         const auto id = s ? std::optional(s->corner) : model::find_corner(root, model::default_corner_name);
@@ -565,13 +610,24 @@ namespace sta
             return std::nullopt;
         auto cache = parasitics(view);
         if (*corner && cache)
-            if (auto rc = (*cache)->find(flat, **corner))
+            if (auto rc = (*cache)->find(net, **corner))
                 if (const le::NetParasiticsData *object = root.get_net_parasitics(rc->id))
                     return "parasitics:" + object->source;
         return std::string("none");
     }
 
     std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
+
+    std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
+    {
+        std::lock_guard lock(currents_mutex_);
+        if (!currents_ || currents_of_ != libraries)
+        {
+            currents_ = delaycalc::CurrentTables::of(*libraries, &executor_);
+            currents_of_ = libraries;
+        }
+        return currents_;
+    }
 
     namespace
     {
@@ -751,9 +807,11 @@ namespace sta
         }
         const auto &sdc = (*network)->sdc_ptr();
         const auto &graph = (*network)->graph_ptr();
+        const le::StaAnalysisData analysis = model::options(view.root());
+        const double sigmas = analysis.statistical_timing ? analysis.statistical_sigmas : 0;
         const auto same_derates = [&](const Timing &t)
         {
-            return t.derates && t.derates_sdc == sdc && t.derates_graph == graph &&
+            return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates->sigmas() == sigmas &&
                    (!t.derates->by_library_cell() || (t.derates_binding[0] == binding[0] && t.derates_binding[1] == binding[1]));
         };
         {
@@ -765,7 +823,7 @@ namespace sta
         Timing timing = take_timing(scenario, pass);
         if (!same_derates(timing))
         {
-            auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_);
+            auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_, sigmas);
             // Most constraint edits change no derate.
             if (!timing.derates || timing.derates_graph != graph || !timing.derates->same_as(*derates, {}))
                 timing.derates = std::move(derates);
@@ -837,6 +895,8 @@ namespace sta
 
     Result<std::shared_ptr<const search::Slacks>> Engine::slacks(const le::ReadView &view, le::StaScenarioId scenario)
     {
+        if (auto applied = check_applied(model::options(view.root())); !applied)
+            return std::unexpected(applied.error());
         auto pass_made = crosstalk_pass(view, scenario);
         if (!pass_made)
             return std::unexpected(pass_made.error());

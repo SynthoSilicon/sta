@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "b580a6a4cee32cfd",
+  "fingerprint": "2b2a3a20c6149c09",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -12,12 +12,16 @@
         "kind": "enum",
         "values": [
           {
-            "name": "NLDM",
+            "name": "AUTO",
             "value": 0
           },
           {
-            "name": "CCS",
+            "name": "NLDM",
             "value": 1
+          },
+          {
+            "name": "CCS",
+            "value": 2
           }
         ]
       },
@@ -36,51 +40,51 @@
         ]
       },
       {
-        "name": "StaSharedClockEdges",
+        "name": "StaCrprMode",
         "kind": "enum",
         "values": [
           {
-            "name": "SAME",
+            "name": "SAME_TRANSITION",
             "value": 0
           },
           {
-            "name": "EITHER",
+            "name": "ANY",
             "value": 1
           }
         ]
       },
       {
-        "name": "StaPathRecalc",
+        "name": "StaPbaMode",
         "kind": "enum",
         "values": [
           {
-            "name": "OFF",
+            "name": "NONE",
             "value": 0
           },
           {
-            "name": "LISTED",
+            "name": "PATH",
             "value": 1
           },
           {
-            "name": "WORST",
+            "name": "EXHAUSTIVE",
             "value": 2
           }
         ]
       },
       {
-        "name": "StaKeptChecks",
+        "name": "StaPathDelayType",
         "kind": "enum",
         "values": [
           {
-            "name": "BOTH",
+            "name": "MIN_MAX",
             "value": 0
           },
           {
-            "name": "HOLD",
+            "name": "MIN",
             "value": 1
           },
           {
-            "name": "SETUP",
+            "name": "MAX",
             "value": 2
           }
         ]
@@ -125,7 +129,7 @@
             "name": "delay_calc_model",
             "kind": "enum",
             "type": "StaDelayCalcModel",
-            "default": "NLDM"
+            "default": "AUTO"
           },
           {
             "name": "wire_delay_model",
@@ -146,13 +150,13 @@
             "default": 1.0
           },
           {
-            "name": "ignore_tristate_enables",
+            "name": "timing_disable_tristate_arcs",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "async_pin_to_output_paths",
+            "name": "timing_enable_preset_clear_arcs",
             "kind": "scalar",
             "type": "bool",
             "default": false
@@ -188,25 +192,25 @@
             "default": 10
           },
           {
-            "name": "time_unconstrained_data",
+            "name": "timing_report_unconstrained",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "shared_clock_credit",
+            "name": "crpr_enabled",
             "kind": "scalar",
             "type": "bool",
             "default": true
           },
           {
-            "name": "shared_clock_credit_edges",
+            "name": "crpr_mode",
             "kind": "enum",
-            "type": "StaSharedClockEdges",
-            "default": "SAME"
+            "type": "StaCrprMode",
+            "default": "SAME_TRANSITION"
           },
           {
-            "name": "shared_clock_credit_below",
+            "name": "crpr_refine_threshold",
             "kind": "scalar",
             "type": "time",
             "default": 0.0
@@ -224,19 +228,19 @@
             "default": 0.0
           },
           {
-            "name": "pocv_enabled",
+            "name": "statistical_timing",
             "kind": "scalar",
             "type": "bool",
             "default": false
           },
           {
-            "name": "pocv_sigma",
+            "name": "statistical_sigmas",
             "kind": "scalar",
             "type": "double",
             "default": 3.0
           },
           {
-            "name": "pocv_slew_variation",
+            "name": "statistical_transitions",
             "kind": "scalar",
             "type": "bool",
             "default": false
@@ -248,13 +252,13 @@
             "default": false
           },
           {
-            "name": "path_recalc",
+            "name": "pba_mode",
             "kind": "enum",
-            "type": "StaPathRecalc",
-            "default": "OFF"
+            "type": "StaPbaMode",
+            "default": "NONE"
           },
           {
-            "name": "path_recalc_limit",
+            "name": "pba_max_paths_per_endpoint",
             "kind": "scalar",
             "type": "int",
             "default": 10000
@@ -314,7 +318,7 @@
             "default": 0.3
           },
           {
-            "name": "report_digits",
+            "name": "report_significant_digits",
             "kind": "scalar",
             "type": "int",
             "default": 3
@@ -326,22 +330,22 @@
             "default": 1
           },
           {
-            "name": "keep_paths_per_group",
+            "name": "path_max_paths",
             "kind": "scalar",
             "type": "int",
             "default": 10
           },
           {
-            "name": "keep_paths_per_endpoint",
+            "name": "path_nworst",
             "kind": "scalar",
             "type": "int",
             "default": 1
           },
           {
-            "name": "keep_checks",
+            "name": "path_delay_type",
             "kind": "enum",
-            "type": "StaKeptChecks",
-            "default": "BOTH"
+            "type": "StaPathDelayType",
+            "default": "MIN_MAX"
           },
           {
             "name": "max_violations",
@@ -2834,6 +2838,11 @@
             "type": "bool"
           },
           {
+            "name": "reset_path",
+            "kind": "scalar",
+            "type": "bool"
+          },
+          {
             "name": "comment",
             "kind": "scalar",
             "type": "str"
@@ -2888,6 +2897,11 @@
             "kind": "scalar",
             "type": "double",
             "default": 1.0
+          },
+          {
+            "name": "critical_range",
+            "kind": "scalar",
+            "type": "time"
           }
         ]
       },
@@ -3332,6 +3346,12 @@
             "kind": "child",
             "type": "StaSupplyVoltage",
             "list": true
+          },
+          {
+            "name": "cell_variations",
+            "kind": "child",
+            "type": "StaCellVariation",
+            "list": true
           }
         ]
       },
@@ -3356,6 +3376,39 @@
             "name": "voltage",
             "kind": "scalar",
             "type": "voltage"
+          }
+        ]
+      },
+      {
+        "name": "StaCellVariation",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "corner",
+            "kind": "parent",
+            "type": "StaCorner",
+            "parent_field": "cell_variations"
+          },
+          {
+            "name": "cells",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "early_late",
+            "kind": "enum",
+            "type": "StaEarlyLate"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall"
+          },
+          {
+            "name": "ratio",
+            "kind": "scalar",
+            "type": "double"
           }
         ]
       },

@@ -91,14 +91,21 @@ namespace sta::spice
         body_ += statement(words);
     }
 
-    void Circuit::source(const std::string &node, std::span<const std::pair<double, double>> points)
+    void Circuit::source(const std::string &node, std::span<const std::pair<double, double>> points) { source(node, points, {}, {}, 1); }
+
+    void Circuit::source(const std::string &node, std::span<const std::pair<double, double>> points, std::span<const std::pair<double, double>> moving, const std::string &parameter,
+                         int sign)
     {
         std::vector<std::string> words{"V_" + node, node, "0", "PWL("};
         for (const auto &[time, volts] : points)
             words.push_back(number(time) + " " + number(volts));
+        for (const auto &[time, volts] : moving)
+            words.push_back(std::format("'{}{}{}' {}", number(time), sign < 0 ? '-' : '+', parameter, number(volts)));
         words.push_back(")");
         body_ += statement(words);
     }
+
+    void Circuit::parameter(const std::string &name, double value) { supply_text_ += std::format(".param {}={}\n", name, number(value)); }
 
     void Circuit::measure(const std::string &name, const Crossing &from, const Crossing &to, double start)
     {
@@ -106,6 +113,18 @@ namespace sta::spice
         saved_.insert(to.node);
         const auto at = [&](const Crossing &c) { return std::format("v({}) VAL={} TD={} {}=1", c.node, number(c.volts), number(start), c.rise ? "RISE" : "FALL"); };
         measures_ += std::format(".meas tran {} TRIG {}\n+ TARG {}\n", name, at(from), at(to));
+    }
+
+    void Circuit::voltage(const std::string &name, const std::string &node, double time)
+    {
+        saved_.insert(node);
+        measures_ += std::format(".meas tran {} FIND v({}) AT={}\n", name, node, number(time));
+    }
+
+    void Circuit::extreme(const std::string &name, const std::string &node, bool most, double from, double to)
+    {
+        saved_.insert(node);
+        measures_ += std::format(".meas tran {} {} v({}) FROM={} TO={}\n", name, most ? "MAX" : "MIN", node, number(from), number(to));
     }
 
     std::string Circuit::text(std::span<const std::string> title, double stop) const

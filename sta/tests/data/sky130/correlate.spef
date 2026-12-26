@@ -1,0 +1,101 @@
+*SPEF "IEEE 1481-1998"
+*DESIGN "correlate"
+*DATE "Sat Dec 26 12:00:00 2026"
+*VENDOR "written by hand"
+*PROGRAM "none"
+*VERSION "1"
+*DESIGN_FLOW "PIN_CAP NONE"
+*DIVIDER /
+*DELIMITER :
+*BUS_DELIMITER [ ]
+*T_UNIT 1 NS
+*C_UNIT 1 FF
+*R_UNIT 1 OHM
+*L_UNIT 1 HENRY
+
+// Wires of tests/data/sky130/correlate.v, from 20 to 200 um long. The other nets have none.
+
+*D_NET ck 14
+*CONN
+*I ckroot:X O
+*I ckl0:A I
+*I ckl1:A I
+*I ckl2:A I
+*CAP
+1 ckroot:X 1
+2 ck:1 6
+3 ckl0:A 3
+4 ckl1:A 3
+5 ckl2:A 1
+*RES
+1 ckroot:X ck:1 60
+2 ck:1 ckl0:A 90
+3 ck:1 ckl1:A 90
+4 ck:1 ckl2:A 30
+*END
+
+*D_NET cka 6
+*CONN
+*I ckl0:X O
+*I r1:CLK I
+*I r4:CLK I
+*CAP
+1 ckl0:X 1
+2 r1:CLK 3
+3 r4:CLK 2
+*RES
+1 ckl0:X r1:CLK 80
+2 r1:CLK r4:CLK 60
+*END
+
+*D_NET q1 9
+*CONN
+*I r1:Q O
+*I g1:A I
+*I g3:S I
+*CAP
+1 r1:Q 1
+2 g1:A 3
+3 g3:S 5
+*RES
+1 r1:Q g1:A 120
+2 g1:A g3:S 250
+*END
+
+*D_NET n1 30
+*CONN
+*I g1:Y O
+*I g2:A I
+*I side:A I
+*CAP
+1 g1:Y 5
+2 n1:1 15
+3 g2:A 6
+4 side:A 4
+*RES
+1 g1:Y n1:1 400
+2 n1:1 g2:A 400
+3 n1:1 side:A 150
+*END
+
+*D_NET n3 5
+*CONN
+*I g3:X O
+*I r3:D I
+*CAP
+1 g3:X 2
+2 r3:D 3
+*RES
+1 g3:X r3:D 150
+*END
+
+*D_NET n4 16
+*CONN
+*I g4:Y O
+*I r4:D I
+*CAP
+1 g4:Y 4
+2 r4:D 12
+*RES
+1 g4:Y r4:D 700
+*END

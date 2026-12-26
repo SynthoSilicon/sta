@@ -34,6 +34,9 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-API-003` | error | A Tcl list is malformed: an unmatched brace or quote, or text right after a closing brace or quote. | Fix the quoting of the list. |
 | `STA-API-004` | error | `sta_set_option` was given an option it doesn't have. | Use one of the options listed in `COMMANDS.md` (`report_properties sta_analysis:sta` shows them once one is set). |
 | `STA-API-005` | error | An option's value is of the wrong kind or out of its range, from `sta_set_option` or `update_sta_analysis`. | Give a value of the kind and range listed in `COMMANDS.md`. |
+| `STA-API-006` | error | C++ only: `sta::Timing::of` in a program that the sta extension isn't built into. | Add `sta` to the project's extensions. |
+| `STA-API-007` | error | C++ only: `estimate_resize` was given timing results that are out of date, or that don't have the scenario. | Call `update()` and use the results it gives. |
+| `STA-API-008` | error | C++ only: `estimate_resize` can't say what that cell would do: the pin is a port, the cell is in a clock's network, the scenario's libraries don't have the other cell, or that one has other pins, functions or arcs. | Give a pin of a data cell or register, and another size of its cell. |
 
 ## LNK: Linking
 
@@ -116,7 +119,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
 | `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
-| `STA-SCN-005` | error | `sta_use_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_audit` or `sta_explain_delay` names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
+| `STA-SCN-005` | error | `sta_use_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_explain_delay` or another report names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
 | `STA-SCN-008` | error | A corner's `rc_corner`, `rc_corner_early` or `rc_corner_late` names an RC corner that doesn't exist. | Fix the name (`get_rc_corners`), or unset it to use the only RC corner. |
@@ -125,6 +128,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
 | `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `liberty_read`. |
+| `STA-SCN-014` | error | A cell variation's ratio isn't a fraction from 0 to 1, or its `-cells` has an empty name. Nothing is changed. | Give the standard deviation as a fraction of the delay, such as 0.05. For every cell, leave `-cells` out. |
 
 ## PAR: Parasitics
 
@@ -154,6 +158,9 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-DLY-007` | warning | The effective capacitance of some arcs into RC nets didn't settle to 0.1 % in 10 passes; the last value is used. | See the passes with `sta_explain_delay`; check the cell's transition tables, which should rise with load. |
 | `STA-DLY-008` | error | `sta_explain_delay` names something that isn't a leaf pin or top port of the linked design, or two pins no arc joins. | Name a cell's input and output pin, or a net's driver and one of its loads. |
 | `STA-DLY-009` | warning | Overridden delays, transitions or checks aren't used, as nothing in the linked design is what they name any more: a cell was deleted or resized to one without the arc, or a net connected elsewhere. | Delete them (`delete_sta_delay_override` and so on), or make them for the new pins. |
+| `STA-DLY-010` | warning | `delay_calc_model` is `ccs`, but some cell arcs have no output currents in their library (`output_current_rise`, `output_current_fall`), or ones that can't be used: a slew and load without a waveform, times that go back, a charge of the wrong sign. Their delay tables time them. Says how many arcs and the first. | List the cells with `sta_audit -only cell_without_currents`; load CCS libraries for them. |
+| `STA-DLY-011` | info | Some libraries have output currents (CCS), and the cells that have them are timed from these. Says how many arcs are, and how many have none and are timed by their delay tables. | None needed. `sta_set_option delay_calc_model nldm` times every cell by its delay tables. |
+| `STA-DLY-012` | warning | A cell is in several of the corner's libraries, and the first of them has no output currents (CCS) for it but a later one has: the first counts, so its delay tables time the cell. Says how many cells of the design, and the first with both libraries. | Put the library with currents first: `update_sta_corner sta_corner:c -library_names {lib_ccs lib_nldm}`. Or read only that one: it has the delay tables too. |
 
 ## SI: Crosstalk and glitch
 
@@ -190,7 +197,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-022` | warning | What the slack leaves out: what has no clock (an output delay without one, a data check between pins that no clock's data gets to), and clock gates whose function doesn't say when they are open. | Give output delays a `-clock`, or a `set_max_delay`; the gates `set_clock_gating_check -high` or `-low`. |
 | `STA-SRC-023` | warning | `set_clock_uncertainty` on a pin no clock gets to; it is ignored. | Set it on a pin of the clock's network, or on the clock. |
 | `STA-SRC-025` | info | A scenario's setup and hold slack: the worst, the sum of the negative ones, and how many endpoints are violated. | None needed. |
-| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
+| `STA-SRC-026` | warning | A list of worst paths misses some: at the endpoints it counts, the search passed over 10000 paths that `-distinct_routes` or `-slack_above` leaves out, or with statistical timing found 10000 more than asked for without being sure which are the worst, and stopped there. The paths listed are right. | Narrow the query with `-from`, `-through` or `-to`. |
 | `STA-SRC-027` | warning | A `set_false_path`, `set_multicycle_path` or `group_path` names a pin or cell in `-from` or `-to` where no path starts or ends. That object is ignored. | Name what the message suggests. |
 | `STA-SRC-028` | warning | Data going round a loop of open latches still got later after `latch_max_iterations` passes. At the latches named it counts as coming when they close, so their paths may be worse than they really are, never better. | Usually the loop is too slow: look at the setup violations in it. Else raise `latch_max_iterations`. |
 | `STA-SRC-029` | warning | `set_max_time_borrow` names a cell that isn't a latch, or a pin that isn't a latch's data or enable pin. That object is ignored. A latch that a constant holds open doesn't borrow either. | Name the latch, one of those pins, or its clock. |
@@ -199,16 +206,29 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-032` | info | A scenario's glitches, with glitch analysis on: how many receivers get a higher one than they bear, the worst slack, how many nets have coupling capacitances, and how many couldn't be checked. | None needed; `get_sta_glitches` finds the failing ones, and `sta_glitches` prints them. |
 | `STA-SRC-033` | info | A scenario's checks of the clocks' pulse widths, periods and skews, after `sta_run`: for each kind the worst slack and how many pins are violated, and how many clock pins couldn't be checked. | None needed; `sta_paths` and `sta_clock_pulses` show them. |
 
+## VAR: Variation
+
+| Id | Severity | Meaning | What to do |
+|---|---|---|---|
+| `STA-VAR-001` | error | `statistical_timing` is on, but neither the libraries nor the corner say how much any cell of the design varies. | Load libraries with LVF tables, or give the corner ratios: `create_sta_cell_variation -corner c -ratio 0.05`. Or turn the option off. |
+| `STA-VAR-002` | warning | Some of the design's cell arcs have no LVF table and no ratio: statistical timing takes their delays as exact. | Give the corner a ratio for those cells; 0 when they really are exact. |
+| `STA-VAR-003` | warning | Names in the corner's cell variations match none of its library cells. | Correct them with `update_sta_cell_variation -cells`. |
+| `STA-VAR-004` | warning | The library has a table that makes some cells' variation grow with the path's distance (`ocv_derate_distance_group`), which STA doesn't use yet: their variation may be too small. | Scale it up with `set_timing_derate -pocvm_coefficient_scale_factor`. |
+| `STA-VAR-005` | error | An option that STA doesn't apply yet is on: `aocv_enabled`, `lvf_moments` or `statistical_transitions`. There is no slack, as it would be one without what the option asks for. | Turn it off. |
+| `STA-VAR-006` | warning | At some endpoints too many paths have different variations to follow them all, so their slack is a bound: it may be better than it says, never worse. | `sta_paths -to` such an endpoint shows the worst path it finds, with its exact slack. |
+
 ## RPT: Reports
 
 | Id | Severity | When | What to do |
 |---|---|---|---|
 | `STA-RPT-001` | error | A report option has a value it can't have, or an empty list. | The message gives the values it takes. |
-| `STA-RPT-003` | error | `-from`, `-through` or `-to` names something that isn't in the timed design, that paths don't start, end or pass at, or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
+| `STA-RPT-003` | error | A report's option or argument names something that isn't in the timed design, that isn't of the kind it takes (paths don't start, end or pass there; no clock starts or checks data there), or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
 | `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
 | `STA-RPT-006` | error | `sta_crosstalk_nets` with no crosstalk in any scenario it is for. | Turn it on with `sta_set_option crosstalk true`, or in one scenario with `update_sta_scenario -crosstalk true`. |
 | `STA-RPT-007` | error | `sta_limits` when `drv` is off in every scenario it is for. | Turn it on with `update_sta_scenario -drv true`, or name other scenarios. |
+| `STA-RPT-008` | error | `sta_write_report_tables` when no snapshot is stored. | Run `sta_run` first, with `result_retention` above 0 or `-keep`. |
+| `STA-RPT-009` | error | Layout Engine refused one of the tables of `sta_write_report_tables`, such as when another table has its name. No table is changed. | Delete or rename the other table. |
 
 ## SPC: SPICE correlation
 
@@ -223,8 +243,16 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SPC-007` | error | A simulator's results can't be read, have no measurements, or aren't in the format of the setup's `simulator`. | Look at the simulation's log; check `simulator`, and that the command leaves the results beside the deck. |
 | `STA-SPC-008` | error | A SPICE setup or corner that doesn't exist, asked for by the engine. | Make it with `create_sta_spice_setup` or `create_sta_corner`. |
 | `STA-SPC-009` | error | What a cell does can't be worked out for a simulation: a function or condition that doesn't parse, a function that names something other than the cell's pins and stored values (such as a bundle), a statetable row that doesn't fit its nodes, a latch with `enable_also`, more than 20 inputs that matter to one arc, or too many stored states. | Correct the library. For the last two, constants on the cell's pins (`set_case_analysis`) leave less to go through. |
-| `STA-SPC-010` | error | An arc can't be simulated or has nothing to measure: the corner's library doesn't have it or has no delay for it, it switches its output off, or no values of a cell's other pins make an arc switch, or a check end otherwise. The message says whether the scenario's constants, the arc's `when` or the function is in the way. | Often nothing: a path through such an arc may be a false one. Otherwise compare the cell's `function` with its `timing` groups. |
+| `STA-SPC-010` | error | An arc can't be simulated or has nothing to measure: the corner's library doesn't have it or has no delay for it, it switches its output off, or no values of a cell's other pins make an arc switch, or a check end otherwise; or a path's end has no check in the library, or its data and its clock share a cell or a net just before it. The message says whether the scenario's constants, the arc's `when` or the function is in the way. | Often nothing: a path through such an arc may be a false one. Otherwise compare the cell's `function` with its `timing` groups. |
 | `STA-SPC-011` | error | The cells of a path can't be made ready to switch one after another from one source, such as a register clocked by another register's output. | Look at the path's stage decks instead, or start the path at the register's clock pin. |
 | `STA-SPC-012` | error | A cell in a deck has no `.subckt` in the setup's `cell_netlists`. | Add the file that has it. For a cell that is only a load, its pin's capacitance can stand in. |
 | `STA-SPC-013` | error | Nothing says what voltage a cell's supply has: neither the corner nor the library, or no cell is on a port's net. | Give it: `create_sta_supply_voltage -corner <corner> -name <supply> -voltage <volts>`. |
 | `STA-SPC-014` | error | A deck, the manifest or their directory can't be written. | Check the directory, its permissions and the space left. |
+| `STA-SPC-015` | error | A setup, hold, recovery or removal time wasn't found: the cell fails even with the data far from the clock, or still passes with it far on the wrong side. | Simulate the last deck and look at the output. A cell netlist that isn't the library's cell, or a supply without its voltage, makes it fail always. |
+| `STA-SPC-016` | error | A simulation in the search for a setup, hold, recovery or removal time didn't end well, so the search stopped. The message says why. | Look at the simulator's log beside the deck. |
+| `STA-SPC-017` | error | A directory's `manifest.tcl` or `results.tcl` can't be read, has something STA doesn't write, or the two don't belong together; or a deck is gone or was changed so that its margin can't be set. | Write the decks again with `sta_write_spice_decks`, then `sta_run_spice_correlation`. |
+| `STA-SPC-018` | error | `sta_write_spice_decks` can't use a path: it isn't one of a snapshot, timing changed since it was stored, or it isn't on the timing graph as stored. Or there is no SPICE setup of that name, or it is for another simulator than the decks. | Run `sta_run` and take its paths. For a setup that changed, write the decks again. |
+| `STA-SPC-019` | info | How many decks `sta_write_spice_decks` wrote, for how many paths, and where. | |
+| `STA-SPC-020` | warning | Some decks couldn't be made; the message has the first reason. | `manifest.tcl` has a reason (`-error`) for each. |
+| `STA-SPC-021` | info, warning | How many values `sta_run_spice_correlation` measured; a warning when some failed, with the first reason. | Look at `.message` of the results, and at the simulator's log beside the deck. |
+| `STA-SPC-022` | error | The results can't be stored as objects. `results.tcl` was written. | The message says why. |

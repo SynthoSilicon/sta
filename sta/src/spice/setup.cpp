@@ -140,6 +140,16 @@ namespace sta::spice
         return {};
     }
 
+    Result<std::vector<std::string>> command_of(const le::StaSpiceSetupData &data)
+    {
+        if (data.command)
+            return util::split_tcl_list(*data.command);
+        std::vector<std::string> out = default_command(data.simulator);
+        if (out.empty())
+            return fail("STA-SPC-003", std::format("SPICE setup {} needs a command: STA knows only ngspice's and Xyce's", data.name));
+        return out;
+    }
+
     Result<Setup> setup_at(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner)
     {
         const le::StaSpiceSetupData *data = root.get_sta_spice_setup(setup);
@@ -147,17 +157,10 @@ namespace sta::spice
         if (!data || !at)
             return fail("STA-SPC-008", data ? "the corner doesn't exist" : "the SPICE setup doesn't exist");
         Setup out{.data = *data, .command = {}, .cell_netlists = {}, .models = {}, .temperature = at->temperature, .supply_nodes = {}, .pin_maps = {}};
-        if (data->command)
-        {
-            auto words = util::split_tcl_list(*data->command);
-            if (!words)
-                return std::unexpected(words.error());
-            out.command = std::move(*words);
-        }
-        else
-            out.command = default_command(data->simulator);
-        if (out.command.empty())
-            return fail("STA-SPC-003", std::format("SPICE setup {} needs a command: STA knows only ngspice's and Xyce's", data->name));
+        auto command = command_of(*data);
+        if (!command)
+            return std::unexpected(command.error());
+        out.command = std::move(*command);
         for (const std::string &file : data->cell_netlists)
             out.cell_netlists.push_back(absolute(file));
 

@@ -79,6 +79,7 @@ expect_error "a negative transition" "*STA-SCN-013*can't be negative*" {
 delete_sta_delay_override [get_sta_delay_overrides -of $s]
 delete_sta_transition_override [get_sta_transition_overrides -of $s]
 delete_sta_check_override [get_sta_check_overrides -of $s]
-proc body {text} { regsub -all -line {^.*(Date|Time|Generated).*$} $text "" text; return $text }
+# Without the line that says when it was made.
+proc body {text} { regsub -line {^sta [0-9.]+, .*$} $text "" text; return $text }
 expect "all taken away" [body [report sta_paths -to r3/D]] [body $before]
 puts "overrides_test passed"

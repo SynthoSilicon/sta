@@ -554,7 +554,7 @@ TEST(Latches, EveryPathOfRandomDesigns)
     std::mt19937 random(38);
     const auto pick = [&](int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
     std::size_t borrowed = 0;
-    for (int round = 0; round < 120; ++round)
+    for (int round = 0; round < 240; ++round)
     {
         const std::string name = std::format("rand{}", round);
         std::string body = "  wire kn, k2n, kb;\n  CKBUF_X1 cb (.A(ck), .Z(kb));\n  INV_X1 cn (.A(kb), .Z(kn));\n  INV_X1 c2n (.A(c2), .Z(k2n));\n";
@@ -584,6 +584,8 @@ TEST(Latches, EveryPathOfRandomDesigns)
             f.sdc({"set_propagated_clock [all_clocks]", "set_timing_derate -late 1.1", "set_timing_derate -early 0.9"});
         if (pick(2))
             f.sdc({"set_clock_latency -source -early 0.02 a", "set_clock_latency -source -late 0.05 a"});
+        if (round >= 120)
+            f.vary_all();
         compare(f, name, borrowed);
         if (testing::Test::HasFatalFailure())
             return;

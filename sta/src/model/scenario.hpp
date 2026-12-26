@@ -37,6 +37,8 @@ namespace sta::model
     /// @brief The scenarios, making the `default` mode, corner and scenario
     /// when there is none (edits of `view`).
     Result<std::vector<le::StaScenarioId>> ensure_scenarios(le::ext::WriteView &view);
+    /// @brief The same with views of its own, and an undo step named `label` if it makes them.
+    Result<void> ensure_scenarios(le::ext::ExtensionContext &ctx, const std::string &label);
 
     /// @brief Makes exactly the named scenarios active (STA-SCN-005 for an unknown name).
     Result<void> use_scenarios(le::ext::WriteView &view, const std::vector<std::string> &names);

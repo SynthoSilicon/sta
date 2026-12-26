@@ -73,6 +73,7 @@ namespace sta::report
         {
             bool setup = true, hold = true;
             std::uint8_t pulses = 0; // search::pulse_bit()s
+            bool unconstrained = false;
             std::size_t count = 1, per_endpoint = 1;
             bool distinct_routes = false;
             // The lists the paths are in, besides one per check.
@@ -80,18 +81,22 @@ namespace sta::report
             int digits = 3;
             bool list = false;
             bool clocks = false, master_clocks = false;
-            bool split_nets = false, slew = false, load = false, derate = false, crosstalk = false;
+            bool split_nets = false, slew = false, load = false, derate = false, crosstalk = false, sigma = false;
             std::optional<double> below, above;
         };
 
         Result<Settings> settings(const sdc::ParsedArgs &args, const le::StaAnalysisData &options, double time)
         {
             Settings out;
-            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1});
+            const auto check = checks(args, {.setup = true, .hold = true, .pulses = (1U << search::pulse_kinds) - 1, .unconstrained = options.time_unconstrained_data}, CheckChoice::unconstrained);
             if (!check)
                 return std::unexpected(check.error());
             out.setup = check->setup;
             out.hold = check->hold;
+            if (check->unconstrained && !options.time_unconstrained_data)
+                return fail("STA-RPT-001", "-check unconstrained needs the option time_unconstrained_data");
+            // They have no slack to choose by, and are in no path group.
+            out.unconstrained = check->unconstrained && args.all_of({"-slack_below", "-slack_above", "-in_group"}).empty();
             // Those are at one pin of a clock, on no path from or through anything.
             if (args.all_of({"-from", "-rise_from", "-fall_from", "-through", "-rise_through", "-fall_through"}).empty())
                 out.pulses = check->pulses;
@@ -100,13 +105,14 @@ namespace sta::report
                 return std::unexpected(split.error());
             out.by_group = (*split)[0];
             out.by_scenario = (*split)[1];
-            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate", "crosstalk"});
+            const auto columns = chosen(args, "-columns", std::array{"slew", "load", "derate", "crosstalk", "sigma"});
             if (!columns)
                 return std::unexpected(columns.error());
             out.slew = (*columns)[0];
             out.load = (*columns)[1];
             out.derate = (*columns)[2];
             out.crosstalk = (*columns)[3];
+            out.sigma = (*columns)[4];
             const auto per_endpoint = report::count(args, "-per_endpoint", 1);
             if (!per_endpoint)
                 return std::unexpected(per_endpoint.error());
@@ -174,6 +180,10 @@ namespace sta::report
             std::size_t size() const { return paths.size() + pulses.size(); }
         };
 
+        // Section::kind of paths that nothing checks, after those in kind_names.
+        constexpr std::size_t unconstrained_kind = kind_names.size();
+        const char *kind_title(std::size_t kind) { return kind == unconstrained_kind ? "unconstrained" : kind_names[kind]; }
+
         double slack(const Reported &r) { return r.path.slack(); }
         double slack(const ReportedPulse &r) { return r.pulse.check.slack(); }
         double slack(const FoundPulse &r) { return r.check.slack(); }
@@ -209,6 +219,21 @@ namespace sta::report
                     print_clock(table, t, "End clock path", end, shared);
                 }
 
+                if (c.kind == CheckKind::unconstrained)
+                {
+                    std::vector<std::pair<double, std::string>> lines;
+                    if (tag.clock >= 0 || some(launch))
+                        lines.emplace_back(launch, "clock latency at start");
+                    if (p.start == Fanin::Kind::start && (tag.clock >= 0 || some(outside)))
+                        lines.emplace_back(outside, "input delay");
+                    if (p.start == Fanin::Kind::borrow)
+                        lines.emplace_back(outside, "time borrowed before the start");
+                    lines.emplace_back(c.arrival - launch - outside, "data path");
+                    lines.emplace_back(c.arrival, "arrival");
+                    return block(index, table,
+                                 {.start = t.name(p.points.front().vertex), .end = t.name(c.endpoint), .clocks = t.clock_edge(tag.clock, tag.edge) + " to none", .check = "none", .slack = p.slack(), .scenario = r.scenario, .group = "", .arrival = c.arrival},
+                                 amounts(lines));
+                }
                 return block(index, table,
                              {.start = t.name(p.points.front().vertex),
                               .end = t.name(c.endpoint),
@@ -249,13 +274,13 @@ namespace sta::report
             // One line per path; the first is number `index`.
             std::string list(const Section &section, std::size_t index) const
             {
-                std::vector<Column> columns{{.title = "Path", .number = true}, {.title = "Slack", .number = true}, {.title = "Check"}, {.title = "Group"}};
+                std::vector<Column> columns{{.title = "Path", .number = true}, {.title = section.kind == unconstrained_kind ? "Arrival" : "Slack", .number = true}, {.title = "Check"}, {.title = "Group"}};
                 if (many_)
                     columns.push_back({.title = "Scenario"});
                 columns.push_back({.title = "Start"});
                 columns.push_back({.title = "End"});
                 Table table(columns);
-                std::string title = kind_names[section.kind] + std::string(section.pulses.empty() ? " paths" : " checks");
+                std::string title = kind_title(section.kind) + std::string(section.pulses.empty() ? " paths" : " checks");
                 title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(title[0])));
                 if (s_.by_group)
                     title += " in group " + section.group;
@@ -264,7 +289,7 @@ namespace sta::report
                 table.section(title);
                 const auto row = [&](const std::string &scenario, double slack, std::string group, std::string start, std::string end)
                 {
-                    std::vector<std::string> cells{std::to_string(index++), value(slack), kind_names[section.kind], std::move(group)};
+                    std::vector<std::string> cells{std::to_string(index++), value(slack), kind_title(section.kind), std::move(group)};
                     if (many_)
                         cells.push_back(scenario);
                     cells.push_back(std::move(start));
@@ -275,7 +300,8 @@ namespace sta::report
                 {
                     const TimingPath &p = r.path;
                     const PathNames &t = *r.names;
-                    row(r.scenario, p.slack(), t.group(p.check.group), t.name(p.points.front().vertex) + " " + edge_name(p.points.front().rf),
+                    const bool checked = section.kind != unconstrained_kind;
+                    row(r.scenario, checked ? p.slack() : p.check.arrival, checked ? t.group(p.check.group) : "none", t.name(p.points.front().vertex) + " " + edge_name(p.points.front().rf),
                         t.name(p.check.endpoint) + " " + edge_name(p.check.rf));
                 }
                 for (const ReportedPulse &r : section.pulses)
@@ -308,7 +334,7 @@ namespace sta::report
                     return "";
                 Table table({{.title = "Worst slack", .number = true}, {.title = "Status"}, {.title = "Path", .number = true}, {.title = "Check"}});
                 table.section("Summary");
-                for (std::size_t kind = 0; kind < kind_names.size(); ++kind)
+                for (std::size_t kind = 0; kind <= unconstrained_kind; ++kind)
                 {
                     std::optional<double> worst;
                     std::size_t index = 0, at = 0;
@@ -329,7 +355,7 @@ namespace sta::report
                             add(section.kind, slack(r));
                     }
                     if (worst)
-                        table.row({value(*worst), *worst < 0 ? "fail" : "pass", std::to_string(at), kind_names[kind]});
+                        table.row({kind == unconstrained_kind ? "-" : value(*worst), kind == unconstrained_kind ? "not checked" : *worst < 0 ? "fail" : "pass", std::to_string(at), kind_title(kind)});
                 }
                 return table.text();
             }
@@ -352,6 +378,8 @@ namespace sta::report
                 std::string start, end, clocks, check, borrows = {};
                 double slack;
                 std::string scenario, group;
+                // Instead of the slack, where nothing is checked.
+                std::optional<double> arrival = {};
             };
             std::string block(std::size_t index, const Table &table, const Head &head, const std::string &amounts) const
             {
@@ -364,8 +392,13 @@ namespace sta::report
                 field("Check:", head.check);
                 if (!head.borrows.empty())
                     field("Borrows:", head.borrows);
-                field("Slack:", value(head.slack) + " " + unit_);
+                field(head.arrival ? "Arrival:" : "Slack:", value(head.arrival.value_or(head.slack)) + " " + unit_);
                 field("Scenario:", head.scenario);
+                if (head.arrival)
+                {
+                    field("Status:", "not checked");
+                    return out + rule + "\n" + table.text() + "Arrival\n" + rule + amounts + rule + "\n";
+                }
                 field("Group:", head.group);
                 const bool hidden = head.slack < 0 && value(head.slack).find_first_not_of("0.") == std::string::npos;
                 field("Status:", head.slack >= 0 ? "pass" : hidden ? "fail, by less than the digits shown" : "fail");
@@ -380,6 +413,8 @@ namespace sta::report
                 numbers("Wire");
                 if (s_.derate)
                     numbers("Derate");
+                if (s_.sigma)
+                    numbers("Sigma");
                 if (s_.crosstalk)
                     numbers("Crosstalk");
                 if (s_.slew)
@@ -396,7 +431,7 @@ namespace sta::report
 
             struct Row
             {
-                std::optional<double> cell, wire, derate, crosstalk, slew, load;
+                std::optional<double> cell, wire, derate, sigma, crosstalk, slew, load; // sigma: the cell delay's
                 std::optional<std::uint32_t> fanout;
                 double total;
                 std::string properties, reference, name;
@@ -407,6 +442,8 @@ namespace sta::report
                 std::vector<std::string> cells{shown(r.cell), shown(r.wire)};
                 if (s_.derate)
                     cells.push_back(r.derate ? number(*r.derate, s_.digits) : "");
+                if (s_.sigma)
+                    cells.push_back(shown(r.sigma));
                 if (s_.crosstalk)
                     cells.push_back(shown(r.crosstalk));
                 if (s_.slew)
@@ -443,7 +480,7 @@ namespace sta::report
 
                 void pin(const PathPoint &p, std::optional<std::uint32_t> fanout, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
-                    printer.add(table, {.cell = cell, .wire = wire, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
+                    printer.add(table, {.cell = cell, .wire = wire, .sigma = cell ? std::optional(std::sqrt(p.variance)) : std::nullopt, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
                                         .load = load(p), .fanout = fanout, .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
@@ -472,7 +509,7 @@ namespace sta::report
                         }
                         else if (t.through_cell(p))
                         {
-                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
+                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .sigma = std::sqrt(p.incr_variance), .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
                                                 .fanout = fanout(points, i), .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + overridden(p.overridden || wire_overridden), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
@@ -615,6 +652,9 @@ namespace sta::report
                     lines.emplace_back(-sign * c.value, "output delay");
                 if (some(c.limited))
                     lines.emplace_back(-c.limited, "borrowing limit of " + value(c.borrow_limit));
+                if (c.sigmas != 0)
+                    lines.emplace_back(-c.margin(), std::format("{:g} standard deviation{} of {}{}", c.sigmas, c.sigmas == 1 ? "" : "s", value(std::sqrt(c.variance())),
+                                                                c.shared_variance > 0 ? ", without the shared clock path's" : ""));
                 lines.emplace_back(p.slack(), "slack");
                 return amounts(lines);
             }
@@ -656,6 +696,8 @@ namespace sta::report
                     lines.emplace_back(c.credit, "credit for the shared clock path");
                 if (some(c.jitter))
                     lines.emplace_back(-c.jitter, "clock jitter");
+                if (some(c.variation))
+                    lines.emplace_back(-c.variation, "variation of the clock latencies");
                 if (!skew)
                     lines.emplace_back(-c.limit, std::format("{}{}, {}", c.kind == PulseKind::period ? "" : "minimum ", kind_names[kind_of(c)], from));
                 lines.emplace_back(c.slack(), "slack");
@@ -861,6 +903,16 @@ namespace sta::report
             {
                 Section &section = section_of(scenario, names_here->kind(p.check), p.check.group);
                 section.paths.push_back({scenario.name, names_here, std::move(p)});
+            }
+            if (s->unconstrained)
+            {
+                q.unconstrained = true;
+                q.by_class = false;
+                for (TimingPath &p : search::find_paths(slacks, q, &engine.executor(), &engine.messages()))
+                {
+                    Section &section = section_of(scenario, unconstrained_kind, p.check.group);
+                    section.paths.push_back({scenario.name, names_here, std::move(p)});
+                }
             }
             if (!s->pulses)
                 continue;

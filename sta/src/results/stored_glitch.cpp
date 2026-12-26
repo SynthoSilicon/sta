@@ -64,7 +64,9 @@ namespace sta::results
                                          .limit = g.limit,
                                          .limit_from = source(g.from),
                                          .width = g.width,
-                                         .holding_resistance = detail.holding.ohms}};
+                                         .holding_resistance = detail.holding.ohms},
+                              .neighbours = {},
+                              .pin = f.pin};
             std::ranges::stable_sort(detail.neighbours, std::ranges::greater(), [](const auto &x) { return std::pair(x.adds, x.height); });
             out.neighbours.reserve(detail.neighbours.size());
             for (const auto &x : detail.neighbours)

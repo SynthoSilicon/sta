@@ -94,7 +94,7 @@ namespace sta::model
                 // Linking (§5.2)
                 boolean(field<STA_FIELD(link_allow_black_boxes)>("link_allow_black_boxes", K::boolean, "False")),
                 // Delay calculation (§5.7)
-                choice(field<STA_FIELD(delay_calc_model)>("delay_calc_model", K::choice, "\"NLDM\""), le::all_sta_delay_calc_model_values),
+                choice(field<STA_FIELD(delay_calc_model)>("delay_calc_model", K::choice, "\"AUTO\""), le::all_sta_delay_calc_model_values),
                 choice(field<STA_FIELD(wire_delay_model)>("wire_delay_model", K::choice, "\"TWO_POLE\""), le::all_sta_wire_delay_model_values),
                 range(field<STA_FIELD(table_extrapolation_warn)>("table_extrapolation_warn", K::number, "0.25"), 0),
                 range(field<STA_FIELD(coupling_cap_factor)>("coupling_cap_factor", K::number, "1.0"), 0),
@@ -114,9 +114,9 @@ namespace sta::model
                 // Variation (§5.9)
                 boolean(field<STA_FIELD(aocv_enabled)>("aocv_enabled", K::boolean, "False")),
                 range(field<STA_FIELD(aocv_default_distance)>("aocv_default_distance", K::number, "0.0"), 0),
-                boolean(field<STA_FIELD(pocv_enabled)>("pocv_enabled", K::boolean, "False")),
-                range(field<STA_FIELD(pocv_sigma)>("pocv_sigma", K::number, "3.0"), 0, unbounded, true),
-                boolean(field<STA_FIELD(pocv_slew_variation)>("pocv_slew_variation", K::boolean, "False")),
+                boolean(field<STA_FIELD(statistical_timing)>("statistical_timing", K::boolean, "False")),
+                range(field<STA_FIELD(statistical_sigmas)>("statistical_sigmas", K::number, "3.0"), 0, unbounded, true),
+                boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "False")),
                 boolean(field<STA_FIELD(lvf_moments)>("lvf_moments", K::boolean, "False")),
                 choice(field<STA_FIELD(path_recalc)>("path_recalc", K::choice, "\"OFF\""), le::all_sta_path_recalc_values),
                 range(field<STA_FIELD(path_recalc_limit)>("path_recalc_limit", K::integer, "10000"), 1),

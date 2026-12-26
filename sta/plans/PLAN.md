@@ -220,7 +220,7 @@ sta/
     sta.cpp             le_ext_sta_register: mutation listener, computed properties, settings
     model/              helpers over the generated database API: occurrence references,
                         batch creation of results, retention, units, update checks
-    props/              computed properties on core and STA classes (LE-5)
+    results/            snapshots, paths and violations as objects; computed properties (LE-5)
     util/               units, messages, errors, interning, glob/regexp, Tcl-list codec,
                         parallel layer, table interpolation, statistics, sparse solvers
     liberty/            lexer, parser, builder (writes Sta* library objects), compiled
@@ -334,8 +334,8 @@ database:
 - **Values that change on every timing update** (a pin's arrival, slack or slew; a
   net's load). Storing them would mean millions of database writes per update. They are
   **computed properties** (LE-5): STA registers them on core and STA classes, and they
-  are evaluated when read, so `get_properties pin:u1/A .sta_max_slack` and
-  `get_pins -of $cells -filter {.sta_max_slack < 0}` work.
+  are evaluated when read, so `get_properties pin:u1/A .sta_setup_slack` and
+  `get_pins -of $cells -filter {.sta_setup_slack < 0}` work.
 - **The engine's working structures** (flat netlist, timing graph, per-vertex arrays):
   compiled caches of the database (§3.3), invisible to users.
 
@@ -431,7 +431,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `LibertyWireLoadSelection` | LibertyLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
 | `LibertyOperatingConditions` | LibertyLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
 | `StaAocvTable` | root | made by `sta_add_depth_derates` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
-| `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cell_names` (patterns, empty = every cell), `rf`, `early_late`, `coefficient` |
+| `StaCellVariation` | StaCorner | (§5.9.3) `cells` (patterns, empty = every cell), `rf`, `early_late`, `ratio`; made by the generated `create_sta_cell_variation` |
 
 **Constraints (inputs, children of StaMode, STA-030…036)**
 
@@ -465,15 +465,16 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 |---|---|---|
 | `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_run` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `setup`, `hold`, `pulse_width`, `period`, `skew`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; `unchecked_clock_pins`; child lists `summaries`, `paths`, `clock_checks`, `glitches`, later `violations`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaSummaryCheck`: setup, hold and each kind of clock check), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
-| `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `mean`, `sigma`, `pba` (STA-110 on). Computed: `stale` |
-| `StaClockCheck` | StaSnapshot | a clock's pulse width, period or skew at a pin, with what `sta_paths` prints of it: `scenario`, `group`, `kind`, `clock`, the two ends (`start`, `end` and their edges), the amounts of the slack, `limit` and `limit_from`, and the clock's ways as `StaPathStep` lists. Computed: `stale` |
-| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`. Later `mean`, `sigma`, `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
-| `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
+| `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `sigmas`, `slack_sigma`, `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` (statistical timing), `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `pba` (STA-110 on). Computed: `stale` |
+| `StaClockCheck` | StaSnapshot | a clock's pulse width, period or skew at a pin, with what `sta_paths` prints of it: `scenario`, `group`, `kind`, `clock`, the two ends (`start`, `end` and their edges), the amounts of the slack (with `variation`, for statistical timing), `limit` and `limit_from`, and the clock's ways as `StaPathStep` lists. Computed: `stale` |
+| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
+| `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath), `clock_check` (StaClockCheck) and `glitch` (StaGlitch) where stored |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
-| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
-| `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
+| `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
+| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
+| `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
-| `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
+| `StaMessage` | root | `name` (the id), `severity`, `count`, `printed`, `first_text`, `first_source`, `muted`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_run` brings timing up to date and writes one
 `StaSnapshot` holding the results it was asked for (§5.8.10). By default only the newest
@@ -488,16 +489,30 @@ still a valid record of when it was made.
 
 #### 3.5.3 Computed properties (LE-5, STA-073)
 
-Evaluated in the current scenario (`current_sta_scenario`, LE-8), or the worst over active scenarios when none is set. Reading one brings timing up to date first, using
+Registered by `results/properties.cpp`; `docs/OBJECTS.md` ("Timing as properties") lists
+them. Evaluated in the current scenario (`current_sta_scenario`, LE-8), or the worst over
+active scenarios when none is set. Reading one brings timing up to date first, using
 the caller's open view. Names on core classes start with `sta_` (LE-5 requires the
-prefix); names on STA's own classes don't.
+prefix); names on STA's own classes don't. Analyses are named after their checks
+(`setup`, `hold`), as in `sta::Analysis`.
 
 | On | Properties |
 |---|---|
-| Pin and Port occurrences | `sta_{max,min}_{rise,fall}_arrival`, `…_required`, `…_slack`, `…_slew`; `sta_max_slack`, `sta_min_slack`; `sta_{max,min}_{rise,fall}_delta` (SI); `sta_clocks`; `sta_case_value`; `sta_is_startpoint`, `sta_is_endpoint`; `liberty_pin`; `sta_capacitance`; `sta_noise_slack`; `sta_supply`, `sta_supply_voltage`, `sta_power_domain` |
-| Instance occurrences | `liberty_cell`; `sta_max_slack`, `sta_min_slack`; `sta_power_domain`; `sta_aocv_depth` |
-| Net occurrences | `sta_total_capacitance`, `sta_wire_capacitance`, `sta_pin_capacitance`, `sta_coupling_capacitance`, `sta_fanout`, `sta_drivers`, `sta_loads`, `sta_rc_source`, `sta_max_slack`, `sta_aggressors` |
-| STA classes | `StaScenario`: `worst_slack`, `total_negative_slack`, `violations` and their `_hold` versions, `drv_violations`, `noise_violations`; `StaClock`: `max_latency`, `min_latency`, `skew`, `sinks`; `StaSnapshot`/`StaPath`: `stale`; `StaAnalysis`: `timing_version`, `linked`, `up_to_date` |
+| Pin and Port occurrences | `sta_{setup,hold}_{slack,arrival,required,slew_rise,slew_fall,crosstalk}`; `sta_clocks`; `sta_constant`; `sta_starts_paths`, `sta_ends_paths`; `sta_capacitance`, `sta_load`; `sta_liberty_pin` |
+| Instance occurrences | `sta_liberty_cell`; `sta_{setup,hold}_slack` |
+| Net occurrences | `sta_{setup,hold}_slack`; `sta_capacitance`, `sta_wire_capacitance`, `sta_pin_capacitance`, `sta_coupling_capacitance`; `sta_fanout`; `sta_rc_source` |
+| STA classes | `StaScenario`: `{setup,hold}_{worst_slack,total_negative_slack,failing_endpoints}`; `StaClock`: `sinks`, `earliest_arrival`, `latest_arrival`, `skew`; `StaSnapshot`, `StaPath`, `StaViolation`, `StaGlitch`: `stale`; `StaAnalysis`: `timing_version` |
+
+What was planned and isn't there: slack per transition (the worst is what filters need; `sta_paths`
+has the rest); supplies and power domains (with STA-130); glitch slack and limit violations, which
+are worked out anew by each call and so too slow for a property (`StaGlitch`, `StaViolation`); a net's
+drivers, loads and neighbours, since a computed property can't be a list of objects (`.pins`,
+`sta_net`); AOCV depths, which belong to paths.
+
+The timing read last is kept beside the engine (`Kept`), by timing version, design and scenario, so that
+one read costs about 0.5 µs. The mutation listener lets go of it when something timing depends on
+changes, so that the update can reuse its memory. A computed number has no unit in Layout Engine, so the
+getters convert to user units themselves.
 
 #### 3.5.4 What users can write
 
@@ -513,7 +528,7 @@ foreach path [get_sta_paths] {
 get_sta_paths -filter {.slack < 0}
 get_properties [get_sta_summaries -filter {.worst_slack < 0}] {.scenario .group .worst_slack .total_negative_slack}
 sta_paths -stored [get_sta_paths -filter {.check == HOLD}]
-get_pins -of [get_instances **] -filter {.sta_max_slack < -0.1}
+get_pins -of [get_instances **] -filter {.sta_setup_slack < -0.1}
 get_properties [get_liberty_cells slow/NAND2_X1] .pins.capacitance
 update_sta_clock [get_sta_clocks CLK] -period 1.2    ;# then: undo
 report_properties [get_sta_scenarios func_ss]
@@ -677,8 +692,9 @@ STA-130 starts the `upf` extension when M13 begins.
   and `sta_message_counts` (counts per id). Parsers report `file:line: [STA-SDC-012] …`.
 - Each message id that has occurred is a `StaMessage` object (§3.5.2) with its count,
   first text and first source, updated after each command (pipeline step 11), so
-  `get_sta_messages -filter {.severity == error}` works. Suppression and limits are
-  fields of the same object.
+  `get_sta_messages -filter {.severity == ERROR}` works. Whether it is muted and its limit are
+  fields of the same object. `results::store_messages` compares the log with the objects where a
+  command's messages are printed, and writes only when they differ.
 
 ### 4.6 Determinism
 
@@ -719,7 +735,7 @@ measurements, never by intuition. Machine: 8 cores, `max_concurrency 8`.
 | `sta_paths -count 1000` after an update | < 2 s |
 | `liberty_read` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
 | `sta_run` writing 1000 paths (about 50 points each) after an up-to-date update | < 0.5 s |
-| Computed property, e.g. `.sta_max_slack` on 1M pins with `-filter` | < 2 s |
+| Computed property, e.g. `.sta_setup_slack` on 1M pins with `-filter` | < 2 s |
 
 Measured so far (Release build, x86_64 under WSL2):
 
@@ -730,6 +746,8 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
 | 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 | 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
+| 2026-12-26 | STA-100 | `estimate_resize` of one gate, 1M cells (the same rows) | 0.016 ms, against 29 ms to make the change and update. In `Incremental.BenchEditToSlack` |
+| 2026-12-26 | STA-073 | `get_pins -filter {.sta_setup_slack < 0.3}` over every pin of the same 1M cells, timing up to date | 1.5 s, target < 2 s for 1M pins; by a field, 0.16 s. In `Incremental.BenchEditToSlack` |
 | 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
 | 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
@@ -1670,9 +1688,7 @@ timed with it; any other net is timed with its pin loads and `set_load` values o
 with no wire. The net's computed property `.sta_rc_source` says which (for the current
 scenario, else the first active one; late analysis): `parasitics:<source>` or `none`.
 Delay calculation (STA-050) implements it, and reports once per update how many nets
-had no RC. STA-050 has it as `Engine::rc_source`; the Tcl property isn't registered yet.
-LE-15 (layout_engine #493), which it waited for, is merged and pinned: a computed
-property's getter can take its `ExtensionContext`, and so reach STA's engine.
+had no RC. The property is STA-073's, from `Engine::rc_source`.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
@@ -1822,7 +1838,7 @@ threshold at the cell delay. For each load node k:
 
 #### 5.7.5 CCS (STA-052)
 
-`delay_calc_model ccs` per scenario (default `nldm`). For arcs with CCS data:
+`delay_calc_model auto` (the default) or `ccs`; `nldm` turns it off. For arcs with CCS data:
 
 1. The driver is the CCS current source: interpolate the current waveform `I(t)` in
    (input slew, load) from the four surrounding `vector`s, as the Liberty CCS
@@ -1836,8 +1852,25 @@ threshold at the cell delay. For each load node k:
    threshold, `C2` after, both looked up at the arriving slew. Their effect on the
    driver is a second Ceff pass.
 
-Arcs without CCS data fall back to NLDM in the same scenario, counted in
-`sta_unchecked`. Full waveform propagation (non-ramp waveforms carried
+As built:
+
+- Each current waveform is kept as the times by which it has given 14 fixed fractions of its
+  charge, from its reference time. On one capacitance those are the times its voltage passes the
+  fractions, so bilinear interpolation of them is that of a delay table.
+- Behind a wire the voltage is followed from one fraction to the next, instead of at one
+  effective capacitance: the current is that of the library's output which is at the same voltage at
+  the same time (found by its load, between the near capacitance and the total), and the
+  far capacitance follows as one pole. Against a resistor driving a pi load, whose answer is
+  known, one capacitance for each half of the transition was 4 % (delay) and 6 % (transition) off
+  on average, and this 0.2 to 0.5 % and 0.7 to 1.3 %.
+- Receivers: `C1` until the *driver's* output passes its delay threshold, `C2` after, at the
+  arriving slew estimated from the wire's moments. What they have more than their pins' capacitances is
+  added to the pi model's admittance to first order, so the net isn't reduced again.
+- The option is the session's, not a scenario's, as all options are.
+- Waveforms are kept for the drivers of nets with RC only.
+
+Arcs without CCS data fall back to NLDM, counted in STA-DLY-010 and listed by
+`sta_audit -only cell_without_currents`. Full waveform propagation (non-ramp waveforms carried
 between stages) is RES-03.
 
 #### 5.7.6 Clock network delays
@@ -2211,8 +2244,7 @@ reconvergence pessimism"):
   - `-distinct_routes` and `-slack_above` skip paths, which can be many: an endpoint is
     given up on after 10000, with a warning (STA-SRC-026).
   - Clock ways stop at the clock's own source: through a generated clock's master is for
-    STA-070 (`-with_master_clocks`). Delta and sigma fields come with
-    the issues that compute them, unconstrained paths with STA-071.
+    STA-070 (`-with_master_clocks`). Unconstrained paths with STA-071.
 - **`sta_run`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
   returns its token:
@@ -2235,7 +2267,9 @@ reconvergence pessimism"):
   (`keep_paths_per_group 10`, `keep_paths_per_endpoint 1`, `keep_checks both`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
 - How STA-069 builds it (`src/results/`): `-path_recalc`, `-delay_calculation` and `-max_violations` come
-  with what they store. `stored_path.hpp` turns a `TimingPath` into objects and back, and
+  with what they store: `-delay_calculation` in `stored_calculation.hpp`, which works each arc's case out
+  once for all paths through it, by the functions `sta_explain_delay` uses (`delaycalc/explain.hpp`), for cells
+  and nets. `stored_path.hpp` turns a `TimingPath` into objects and back, and
   `sta_paths -stored` prints the result with the same printer as a fresh path, so a value
   the report shows has to be a field. Paths are found under a read view and written under a
   write view; `.stale` compares `Engine::timing_version()`, read before timing, with the present
@@ -2309,12 +2343,12 @@ derates"):
 
 #### 5.9.3 POCV / SOCV / LVF (STA-112)
 
-- **Per-arc variation:** mean μ (the nominal delay, plus the LVF mean shift when
-  present) and σ_early, σ_late, from LVF tables at the same (slew, load) or
-  `coefficient × μ` from a `StaPocvCoefficient`, set with
-  `sta_set_pocv_coefficient ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
-  coefficient` (our own command; one undo step). LVF tables win over a coefficient for
-  the same arc; a coefficient naming the cell beats one for every cell. When the
+- **Per-arc variation:** mean μ (the nominal delay) and σ_early, σ_late, from LVF tables
+  at the same (slew, load), or `ratio × |μ|` from the corner's `StaCellVariation` objects
+  (`create_sta_cell_variation -corner c ?-cells list? ?-early_late e? ?-rf r? -ratio x`).
+  LVF tables win over a ratio for the same arc; a ratio naming the cell beats one for every
+  cell; of several, the largest counts. Neither for any cell of the design is an error
+  (`STA-VAR-001`), and for some arcs a warning. Not done yet: when the
   cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), σ is
   multiplied by that table at the path distance (GBA: the bounding-box distance of
   §5.9.2; PBA: the path's). Side-file POCV
@@ -2322,17 +2356,22 @@ derates"):
   derated by `set_timing_derate -pocvm_coefficient_scale_factor` and
   `-pocvm_guardband`.
 - **Propagation (GBA):** an arrival carries (μ, σ²). Sum: `μ = μa + μd`,
-  `σ² = σa² + σd²` (independent stages). Max/min of arrivals: keep the one with the worse
-  `μ ± n·σ` (n = `pocv_sigma`, default 3). This is the conventional POCV choice, cheaper
-  and more stable than Clark's max.
+  `σ² = σa² + σd²` (independent stages). Max/min of data arrivals: keep the worse
+  μ and, apart from it, the larger σ², which bounds every path at each point after (keeping
+  the one with the worse `μ ± n·σ` doesn't: another with a larger σ can overtake it).
+  Clocks keep the way with the worse `μ ± n·σ` (n = `statistical_sigmas`, default 3), one real way.
+  Endpoints below `shared_clock_credit_below`, or that may be their group's worst, get an exact slack from a
+  search of their paths (`Slacks::exact_varied`), and `find_paths` is always exact.
+- **Derates:** plain ones scale μ, `-pocvm_coefficient_scale_factor` σ, `-pocvm_guardband` both.
+- **Latches:** what goes on through an open latch starts at `μ + n·σ` with σ = 0, so loops of latches settle.
 - **Slack:** `μ_slack − n·sqrt(σ_slack²)` with
   `σ_slack² = σ_arrival² + σ_required² − 2·σ_common²`. The common clock segment appears
   fully correlated in the launch and capture paths, so its variance cancels (statistical
   CRPR). `σ_common²` is accumulated along the clock path to the common point.
 - **Constraint and transition sigma:** LVF constraint σ adds to the check's variance.
-  Transition σ is recorded and used only when `pocv_slew_variation` is on (default off).
-- **Reports:** `Mean` and `Sigma` columns; footer lines "statistical adjustment" and
-  "slack (n-sigma)".
+  Transition σ is recorded and used only when `statistical_transitions` is on (default off).
+  Until that is applied, turning it on is an error (`STA-VAR-005`).
+- **Reports:** `sta_paths -columns sigma`, and a line of the slack for its standard deviations.
 
 #### 5.9.4 LVF moments (STA-113)
 
@@ -2772,15 +2811,15 @@ Rules:
   and the slack's lines give the slack.
 - Delays include their derates. A row that shows a derate has one delay, so the
   derate column splits the nets.
-- What later issues add follows this: crosstalk deltas, annotated delays and POCV means and sigmas
+- What later issues add follows this: crosstalk deltas, annotated delays and cells' variation
   as columns or properties, and corrections to the slack (time borrowed, statistical
   adjustment) as lines of it.
 - `-list` gives one line per path.
 
 **How STA-070 builds it** (`src/report/`): `table.hpp` has the tables and
 number format every report uses; `paths.hpp` prints `search::find_paths()`' paths.
-Unconstrained paths come with
-STA-071. Units are the mode's `set_units` where it chose other than the defaults, else the
+Unconstrained paths
+(`time_unconstrained_data`) end where nothing is checked: `PathQuery::unconstrained`. Units are the mode's `set_units` where it chose other than the defaults, else the
 session's: Layout Engine has units of its own that `set_units` doesn't change.
 `-count` defaults to `-per_endpoint`, and both count in each
 list. There is one, over all scenarios and path groups and ordered by slack, unless
@@ -2792,9 +2831,9 @@ Each command is named after what it shows (§4.9):
 
 | Command | Shows |
 |---|---|
-| to be chosen | All failing checks by kind (setup, hold, pulse width, period, clock gating, recovery, removal, noise) |
+| `sta_failures` | Everything that fails, by kind of check |
 | `sta_summary` | Per scenario and path group: worst slack, the sum of the negative ones, violating endpoints, worst hold; limits broken; glitches |
-| `sta_limits`, `sta_audit` | §5.8.9, done |
+| `sta_limits`, `sta_audit` | §5.8.9, done; nets without RC and unchecked endpoints are kinds of the audit |
 | `sta_clock_pulses` | §5.8.7, done |
 | `sta_clocks` | The clocks: period, edges, sources, and what they were generated from |
 | `sta_clock_skew` | Each clock's latencies and the skew between its registers |
@@ -2803,8 +2842,6 @@ Each command is named after what it shows (§4.9):
 | `sta_exceptions ?-unused?` | The timing exceptions and what each one covers |
 | `sta_constants` | Pins held at a constant, and where it comes from |
 | `sta_cut_arcs` | Arcs that aren't timed, and why |
-| `sta_missing_rc` | Nets without RC of their own, and where theirs comes from |
-| `sta_unchecked` | Which checks and endpoints aren't timed, and why |
 | `sta_units` | The user units |
 | `sta_show_scenarios` | §5.5, done |
 | `sta_shared_clock -from -to` | The clock path two registers share, and the credit for it |
@@ -2813,10 +2850,20 @@ Each command is named after what it shows (§4.9):
 | `sta_voltages` | Supplies, domains and interpolated timing (§5.11) |
 | `sta_message_counts`, `liberty_report` | Done |
 
+**How STA-071 builds it:** `sta_depth_derates` and `sta_voltages` come with what they show; the others are done.
+- `request.hpp` has the options and first lines the small reports share. Those per mode use the mode's
+  first active scenario.
+- `sta_failures` and `sta_summary` take the lists of `limits`, `pulses` and `glitches` (`CheckLists`) and
+  `search::class_slacks()`: each endpoint's worst slack by class of check.
+- Nothing is saved: each report works its own part out when asked. `ModeArcs::cuts()` builds the mode's arcs again
+  with a record of why, and `sta_exceptions` times the mode again with `ArrivalOptions::every_exception`, where a
+  false path is a tag like others instead of an end, so that what it matches can be counted.
+
 #### 5.13.4 LE integration (STA-072)
 
-`sta_write_report_tables ?-constraint? ?-noise? ?-mv?` fills LE report tables (source
-`sta`) for the Reports panel and CSV, replacing STA's previous tables. Session-only.
+`sta_write_report_tables ?snapshot?` fills LE report tables (source
+`sta`: `sta_summary`, `sta_failures`, `sta_paths`) for the Reports panel and CSV from a stored snapshot, replacing STA's previous tables. Session-only.
+`results::violations` collects a scenario's violations for `sta_run` from the functions `sta_failures` lists its own with. `-no_paths` alone stores none: they cost more than an update after an edit.
 
 ### 5.14 C++ API for other extensions (STA-100)
 
@@ -2829,76 +2876,37 @@ Other extensions use STA through three layers:
    optimizer adding a `StaDerate`, for example), and STA picks them up through
    its listener.
 2. **Computed properties** (LE-5) through LE's property API, for the occasional value
-   (`.sta_max_slack` of one pin) in the same way Tcl reads it.
-3. **`sta::Timing`** (below) for fast, typed, bulk access to values on the engine's
-   graph (an optimizer reading slacks of a million pins), timing updates and what-if
-   estimates. This needs LE-2 and LE-3.
+   (`.sta_setup_slack` of one pin) in the same way Tcl reads it.
+3. **`sta::Timing`** (`include/sta/timing.hpp`) for fast, typed, bulk access to values on the
+   engine's graph (an optimizer reading slacks of a million pins) and timing updates.
 
 Public headers (`include/sta/`) include only the standard library and
 `<le/extension.hpp>`. Everything else is private.
 
-```cpp
-namespace sta {
-enum class RiseFall : uint8_t { Rise, Fall };
-enum class MinMax   : uint8_t { Min, Max };          // early/hold vs late/setup
-struct ScenarioId { uint16_t index; };
-struct PinRef { std::vector<le::InstanceId> path;      // hierarchical instances, leaf last;
-                std::variant<le::PinId, le::PortId, std::string> pin; }; // string = lib pin name (unconnected)
-struct InstanceRef { std::vector<le::InstanceId> path; };
-struct NetRef { std::vector<le::InstanceId> path; le::NetId net; };
-struct PinHandle { uint32_t vertex; uint64_t graph_version; };   // fast, until the graph changes
+`docs/API.md` describes the third layer. How it is built (`src/api/`):
 
-class Timing {                                   // a cheap handle to the session's engine
-public:
-  static Timing of(le::ext::ExtensionContext &any_extensions_ctx);   // needs LE-2
-  static Timing of(LeHandle *session);                               // Tcl commands, tests
-  // lifecycle
-  bool linked() const;
-  std::expected<void, Error> update();            // incremental; opens its own ReadView
-  std::expected<void, Error> update(const le::ReadView &view);   // caller already holds a view
-  uint64_t timing_version() const;                // bumps whenever results change
-  std::vector<ScenarioInfo> scenarios() const;
-  // lookups
-  std::optional<PinHandle> pin(const PinRef &) const;
-  std::optional<PinHandle> pin(std::string_view hierarchical_name) const;
-  // pin queries; nullopt if untimed. *_cached never update and are safe inside a view.
-  std::optional<double> arrival(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> required(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> slack(PinHandle, MinMax, std::optional<ScenarioId> = {}); // worst rf (and scenarios)
-  std::optional<double> slew(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> slack_cached(PinHandle, MinMax, std::optional<ScenarioId> = {}) const;
-  double criticality(PinHandle, MinMax);          // 0..1, 1 = worst path in the design
-  // nets and cells
-  std::optional<double> net_load(const NetRef &, MinMax, ScenarioId);
-  std::vector<ArcDelay> cell_arcs(const InstanceRef &, ScenarioId);
-  std::optional<double> net_delay(PinHandle drv, PinHandle load, RiseFall, MinMax, ScenarioId);
-  std::vector<TimingWindow> timing_windows(const NetRef &, ScenarioId);
-  // design level
-  Summary summary(ScenarioId, MinMax);            // WNS, TNS, #violations, per path group
-  std::vector<EndpointSlack> endpoints(const EndpointQuery &);
-  std::vector<TimingPath> paths(const PathQuery &);  // same options as sta_paths
-  // what-if without changing the database
-  std::expected<WhatIf, Error> estimate_resize(const InstanceRef &, std::string_view lib_cell, ScenarioId);
-  // notifications
-  ListenerId on_updated(std::function<void(const UpdateInfo &)>);
-  void remove_listener(ListenerId);
-};
-}
-```
-
-- **Rules (in `docs/API.md`):**
-  - Never call a method that may update (any method that is not `const` and not
-    `*_cached`) while holding an LE view on the same thread; use `update(view)` or
-    `*_cached`.
-  - Listeners run on the updating thread after the update, with no STA lock held.
-  - Results are SI.
-- **Consumer test:** a second, test-only extension can't be added inside this repository's
-  project without an extra extension directory. So the API is tested from `sta_tests`
-  through `Timing::of(session.handle())`. Once LE-2 and LE-3 land, a small consumer
-  extension under `tests/consumer_ext/`, added to the project with `le add`, exercises
-  `Timing::of(ctx)` and include paths. It runs in CI only.
-- `estimate_resize` re-times the instance's local cone in a scratch copy of the affected
-  values (driver, fanin nets, one level of fanout). It's an estimate, documented as such.
+- `Timing::update()` gives a `TimingResults`: the linked netlist and each active scenario's `Slacks`,
+  which are immutable and shared. So reading values never updates, takes no lock and needs no second
+  set of functions for use inside a view. What it costs: an update copies what somebody still holds.
+- `update()` opens its own view, `update(view)` uses one that is open. The first inside a view would deadlock; Layout
+  Engine's lock check stops debug builds there (`TimingApiDeathTest`).
+- A `Pin` is the flat pin's number. `same_pins()` compares the netlists the results hold.
+- Database places are Layout Engine's `OccurrenceOf<PinId>`; there is no type of our own for them.
+- `Timing::run()` is `sta_run`. Whole paths and violations are read as its objects, so the API has no second form of
+  them or of the options that choose them.
+- `arrivals()` gives one value for each launching clock edge, since an arrival counts from its own edge: one number over
+  several clocks would mean nothing.
+- Listeners are called by `update()` and `results::run()` once their views are closed, each with what it hasn't been given
+  yet (timing version, design, scenarios). They aren't called for updates they make themselves.
+- Results are SI.
+- **Consumer test:** `sta_tests` goes through `Timing::of(session.handle())`. `examples/slack_history`, a
+  small extension that depends on sta, exercises `Timing::of(ctx)`, the include path and linking; CI adds it to
+  the project with `le add` after sta's own tests.
+- **`estimate_resize`** needs a view and results that are up to date: the RC networks are the engine's, which follow
+  the database, and not part of the results. `delaycalc::WhatIf` times the drivers and loads of the cell's nets, the
+  cell and one more level of cells again, with the same functions as `DelayCalc` (`delaycalc/edge_timing.hpp`), so near the cell it is what the resize
+  gives. `search::what_if()` takes the changes through the arrivals there and compares them with the required times as they are.
+  The other cell must be `netlist::alike()`, so the graph and its arcs hold for it too.
 
 ### 5.15 Tcl command catalogue
 
@@ -2915,7 +2923,7 @@ generated commands make simple inputs and read everything.
 | Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
-| Variation | `sta_add_depth_derates`, `sta_set_pocv_coefficient` |
+| Variation | `sta_add_depth_derates`, `create_sta_cell_variation` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
@@ -2938,15 +2946,15 @@ generated commands make simple inputs and read everything.
 `get_properties sta_analysis:sta .crosstalk`; documented in `docs/COMMANDS.md`):
 
 - Linking: `link_allow_black_boxes false` (`sta_bind -allow_black_boxes`, STA-020).
-- Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
+- Delay calc: `delay_calc_model auto`, `wire_delay_model two_pole`,
   `table_extrapolation_warn 0.25`, `coupling_cap_factor 1.0`,
   `ignore_tristate_enables false`, `async_pin_to_output_paths false`,
   `liberty_k_factor_scaling false`.
 - Clocks and checks: `clock_lcm_limit 1000`, `latch_max_iterations 10`,
   `time_unconstrained_data false`.
 - CRPR: `shared_clock_credit true`, `shared_clock_credit_edges same`, `shared_clock_credit_below 0`.
-- Variation: `aocv_enabled false`, `aocv_default_distance 0`, `pocv_enabled false`,
-  `pocv_sigma 3.0`, `pocv_slew_variation false`, `lvf_moments false`, `path_recalc off`,
+- Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing false`,
+  `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments false`, `path_recalc off`,
   `path_recalc_limit 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
   `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
@@ -3084,19 +3092,30 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.5 Constraint decks (STA-083)
 
-- The capture register in situ: the clock path to it (ideal ramp or simulated) and the
-  data stage driving D (the last stage of the path, with its RC). The data edge offset
-  relative to the capture clock edge is a `.param`.
-- **Pass/fail criterion** (matching characterization): CK→Q delay pushout ≤
-  `-pushout 10%` vs the large-margin delay (setup/recovery); for hold/removal, the
-  captured value must stay correct and the Q glitch must stay below
-  `-glitch_threshold 10%` of VDD. Both are configurable, since libraries differ (RES-09).
-- **Bisection** on the offset in `[−T, +T]` to `-resolution 0.5ps` (about 12
-  simulations), run by STA's runner: each iteration rewrites the parameter, runs, and
-  parses. HSPICE's built-in optimizer (`.model opt`, bisection) is an optional faster
-  path (`-use_simulator_bisection`).
-- Result: the simulated constraint vs the library constraint at STA's slews, and the
-  recomposed path slack vs STA's.
+- The register in place, for setup, hold, recovery, removal and clock gating cells'
+  checks: the last cell of the data path with its RC drives the pin, and the clock comes
+  as a ramp at the clock pin with STA's slew, or with `-clock_tree simulate` through its
+  cells. What is simulated starts no further back than the output of a cell that doesn't
+  just follow its input, as a register; a clock gate that is on does. Also a library
+  cell's check on its own, at any slews and load, for STA-086. Checks without a library
+  arc (`set_data_check`, `set_clock_gating_check` on plain gates) have no deck.
+- The deck's `.param sta_margin` is how long the edge that should be first comes before
+  the other, by STA's nominal delays from the sources to the pins. The time between the
+  two edges at the pins is measured (`t_pair`), and that is the result.
+- **Pass or fail** (as cells are characterized): the output ends at the right level,
+  within 10 % of its swing; and where it switches, its delay is at most `pushout` (10 %)
+  more than with a large margin; where it stays, it moves by at most `glitch_threshold`
+  (10 %) of its swing. Which of the two follows from the output, not from the type of
+  the check. The setup object has both limits, since libraries differ (RES-09).
+- **Bisection** between a large margin on either side, from the cell's own delays and
+  slews, to `resolution` (0.5 ps; about 12 simulations), run by STA's runner: each try
+  has its own deck with its own `sta_margin`. A cell that fails at the large margin, or
+  passes on the wrong side, has no limit (`STA-SPC-015`). A simulator's own bisection
+  isn't used.
+- Result: the time found, the library's value at STA's slews without its derate, and the
+  path's slack with the one in place of the other.
+- The manifest has type `constraint`, the measure `t_pair` of kind `margin`, and
+  `-search` with the ends of the search and what passes.
 
 #### 5.16.6 SI decks (STA-124)
 
@@ -3109,39 +3128,49 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.7 Runner and report (STA-084)
 
-- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
-  ?-crosstalk?` writes decks for path objects (typically
-  `[get_sta_paths -filter {.slack < 0}]` after `sta_run`),
-  `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
-  startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
-  refused: decks must match current timing.
+- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|clock|constraint|all?
+  ?-side_loads cells|capacitances? ?-with_clocks?` writes decks for path objects (typically
+  `[get_sta_paths -filter {.slack < 0}]` after `sta_run`), `manifest.tcl` (one
+  `sta_spice_deck` command per deck: the deck, its path's scenario, startpoint, endpoint and
+  edges, the quantities, the STA values and how to search for a margin) and `run_all.sh`.
+  Stale paths are refused: decks must match current timing. A stored path is put back on the
+  graph by its pins and transitions (`results/live_path.hpp`). `-crosstalk` comes with STA-124.
 - `sta_run_spice_correlation -dir d ?-jobs n?` runs the simulator (at most
   `max_concurrency` processes at once, with a timeout each), parses measurements, does
   bisections, and writes `results.tcl` (one `sta_spice_result` command per measured
-  quantity: the deck, the quantity, the SPICE and STA values, the status and message). It also makes a `StaCorrelationRun` with one
-  `StaCorrelationResult` per measured quantity (§3.5.2), so results can be filtered
+  quantity: the deck, the quantity, the SPICE and STA values, and a message when it failed).
+  It also makes a `StaCorrelationRun` with one `StaCorrelationResult` per measured quantity
+  (§3.5.2), so results can be filtered
   (`get_sta_correlation_results -filter {.relative_error > 0.05}`) and followed to their
-  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects
-  by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
-  each deck to the current timing paths by scenario, startpoint, endpoint and edges.
-  `sta_spice_deck` and `sta_spice_result` only do anything inside it.
+  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects from a
+  directory's `manifest.tcl` and `results.tcl` in a new session, matching each deck to the
+  newest stored path with its scenario, check, startpoint, endpoint, edges and slack.
+- The two files are Tcl commands, but STA parses them and never evaluates them, so a
+  directory from someone else can't run anything; `sta_spice_deck` and `sta_spice_result`
+  aren't commands of the shell. A deck's name must be a file beside the manifest.
 - `sta_show_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
   standard deviation, max error (absolute and %), and the 10 worst outliers with their
-  decks. It flags results outside `-tolerance` (defaults in RES-09).
+  decks. It flags results off by more than `-tolerance` (5 %) and `-time_tolerance` (5 ps)
+  both; a margin has the time only (RES-09).
 - Failure handling: simulator not found, convergence failure, or a missing measurement
   is reported per deck; the rest continue.
 
 #### 5.16.8 CI correlation (STA-085)
 
-- `tools/fetch_pdk.sh` (written in STA-080, so every SPICE issue can test locally;
-  §7.3a) fetches SKY130 `sky130_fd_sc_hd` Liberty and cell SPICE netlists and the
+- `tools/fetch_pdk.sh` (§7.3a) fetches SKY130 `sky130_fd_sc_hd` Liberty and the
   `sky130_fd_pr` models into `STA_PDK_DIR`; the same script fetches GF180MCU and IHP
-  SG13G2. Correlation runs on SKY130 in CI and on the other two locally.
-- A small structural Verilog design (a few register-to-register paths, a clock tree,
-  inverters, NANDs, a mux, a latch, an async-reset flop) with a hand-written SPEF.
-- An optional CI job (cached) runs ngspice correlation and checks the tolerances. Locally
-  it is skipped unless `STA_SPICE=1` and ngspice is on `PATH`.
-
+  SG13G2. The PDK's cell netlists have no wire or junction capacitance, which made ngspice
+  25 to 32 % faster than the library at small loads. So `fetch_pdk.sh sky130-extracted`
+  builds Magic at a fixed commit and extracts every cell from its layout, with the
+  capacitances; wire resistance inside a cell is left out. It also writes a models file with
+  only the devices that the cells have: the same results, 25 times faster.
+- `tests/data/sky130`: a small structural Verilog design (register-to-register paths, a
+  clock tree, inverters, NANDs, a mux, a latch, async-reset flops) with a hand-written SPEF.
+- `tests/tcl/sky130_correlation_test.tcl` writes, runs and reads the decks of all its paths
+  with the user's commands, and holds the errors to the limits in RES-09. It runs with
+  `STA_SPICE=1` only.
+- The CI job `spice`, nightly and on demand, runs it with the tests of the library's arcs,
+  puts the errors on its summary page and every value into an artifact.
 
 #### 5.16.9 Library check (STA-086)
 
@@ -3270,7 +3299,7 @@ results are compared across commits.
 ### 7.3a Open PDKs (fetched, not committed)
 
 Three open PDKs, all Apache-2.0, provide real libraries and SPICE models.
-`tools/fetch_pdk.sh sky130|gf180mcu|ihp-sg13g2 ...` downloads them
+`tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|ihp-sg13g2 ...` downloads them
 into a cache directory, `STA_PDK_DIR`, one directory each with its source in `SOURCE`.
 Tests that need one skip when it's absent.
 
@@ -3315,9 +3344,9 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   (`version = ">=0.3, <0.4"`).
 - **tsan** (nightly): `-DCMAKE_BUILD_TYPE=Debug -fsanitize=thread`, with
   `max_concurrency 8` tests.
-- **spice** (nightly and on demand): ngspice from apt, cached SKY130 (§5.16.8, §7.3a),
-  `STA_SPICE=1`.
-- **consumer** (after LE-2/3): builds the consumer extension.
+- **spice** (nightly and on demand): ngspice from apt, cached SKY130 with its extracted
+  cells (§5.16.8, §7.3a), `STA_SPICE=1`.
+- **build-test** also adds `examples/slack_history` to the project, builds it and runs its test.
 
 ---
 
@@ -3336,7 +3365,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so the 5 % of STA-085 needs netlists with parasitics |
+| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
@@ -3946,7 +3975,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   `docs/OBJECTS.md` lists every property.
 - Acceptance: each property equals the engine's value through `sta::Timing` and the
   matching `sta_paths` column on fixtures;
-  `get_pins -filter {.sta_max_slack < 0}` returns exactly the failing endpoints' cone
+  `get_pins -filter {.sta_setup_slack < 0}` returns exactly the failing endpoints' cone
   pins; `report_properties` on a pin shows them; the 1M-pin filter benchmark of §4.8.
 
 #### M8 SPICE correlation
@@ -4045,9 +4074,9 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   precedence; the create check rejects bad axes.
 
 **STA-112 · POCV/SOCV and LVF sigma** · M11 · area:variation · depends STA-110, STA-014, STA-066
-- Scope: §5.9.3; `StaPocvCoefficient` and `sta_set_pocv_coefficient`; Mean/Sigma
-  columns and path-object fields. No side-file reader.
-- Acceptance: path σ = √Σσ² by hand; statistical CRPR; LVF tables vs coefficients
+- Scope: §5.9.3; `StaCellVariation`; the sigma
+  column and path-object fields. No side-file reader.
+- Acceptance: path σ = √Σσ² by hand; statistical CRPR; LVF tables vs ratios
   (LVF wins); n-sigma slack.
 
 **STA-113 · LVF moments (mean shift, skewness)** · M11 · area:variation · depends STA-112

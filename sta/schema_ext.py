@@ -125,8 +125,9 @@ def _option(name, type, default, example, description, **extra):
 def _analysis_enums():
     return [
         enum("StaDelayCalcModel", "How cell delays are calculated", [
-            ("NLDM", "Non-linear delay model tables"),
-            ("CCS", "Composite current source models, where the library has them"),
+            ("AUTO", "Composite current source models where the libraries have them, else tables"),
+            ("NLDM", "Non-linear delay model tables, for every cell"),
+            ("CCS", "As AUTO, with a warning for cells without current source models"),
         ]),
         enum("StaWireDelayModel", "How wire delays are calculated", [
             ("TWO_POLE", "Two-pole (D2M-style) delay and slew"),
@@ -173,7 +174,7 @@ def _analysis():
         o("link_allow_black_boxes", "bool", False, True,
           "Link placeholder instances (no design) as black boxes instead of failing (sta_bind -allow_black_boxes)"),
         # Delay calculation (§5.7)
-        o("delay_calc_model", "StaDelayCalcModel", "NLDM", "CCS", "Cell delay model"),
+        o("delay_calc_model", "StaDelayCalcModel", "AUTO", "NLDM", "Cell delay model"),
         o("wire_delay_model", "StaWireDelayModel", "TWO_POLE", "ELMORE", "Wire delay model"),
         o("table_extrapolation_warn", "double", 0.25, 0.5,
           "Warn when a table lookup extrapolates beyond its axis by more than this fraction of the axis range"),
@@ -201,9 +202,9 @@ def _analysis():
         o("aocv_enabled", "bool", False, True, "Apply AOCV derates"),
         o("aocv_default_distance", "double", 0.0, 100.0,
           "AOCV distance in microns when there is no placement (0: the table's first distance)"),
-        o("pocv_enabled", "bool", False, True, "Statistical (POCV/LVF) timing"),
-        o("pocv_sigma", "double", 3.0, 4.0, "How many standard deviations statistical slack is taken at"),
-        o("pocv_slew_variation", "bool", False, True, "Use the variation of transitions as well as of delays"),
+        o("statistical_timing", "bool", False, True, "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
+        o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
+        o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
         o("lvf_moments", "bool", False, True, "Use LVF mean shift and skewness"),
         o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again with their own transitions"),
         o("path_recalc_limit", "int", 10000, 100,
@@ -774,12 +775,22 @@ def _scenario_classes():
         Field(name="rc_corner_late", description="The RcCorner for late analysis, by name (unset: rc_corner_early)", type="str",
               example="cworst", is_optional=True),
         _children("supply_voltages", "StaSupplyVoltage", "Its supply-net voltage overrides"),
+        _children("cell_variations", "StaCellVariation", "How much cells' delays vary, where their libraries don't say"),
     ])
     supply = input_class("StaSupplyVoltage", "A corner's voltage for one supply net", [
         Field(name="corner", description="The corner", type="StaCorner", parent="supply_voltages"),
         Field(name="name", description="The supply net, by name", type="str", example="VDDL", index=True, unique_per_parent=True,
               read_only=True),
         Field(name="voltage", description="Its voltage", type="voltage", example=0.72),
+    ])
+    variation = input_class("StaCellVariation", "How much library cells' delays vary at a corner, for statistical timing: the standard "
+                            "deviation as a fraction of the delay. A library's own LVF tables count instead where it has them", [
+        Field(name="corner", description="The corner", type="StaCorner", parent="cell_variations"),
+        Field(name="cells", description="The library cells, by name or by LIB/CELL, as Tcl globs (empty: every cell)", type="str",
+              example="INV_*", is_list=True),
+        Field(name="early_late", description="The delays it is for: early, late or both", type="StaEarlyLate", example="LATE"),
+        Field(name="rf", description="The output transitions it is for", type="StaRiseFall", example="RISE"),
+        Field(name="ratio", description="The standard deviation as a fraction of the delay, from 0 to 1", type="double", example=0.05),
     ])
     scenario = input_class("StaScenario", "A mode timed at a corner, with its analyses; current_sta_scenario is the one "
                            "computed properties read", [
@@ -803,7 +814,7 @@ def _scenario_classes():
         Field(name="nets", description="The nets not disturbed", type="Net", is_list=True, occurrence=True),
         Field(name="neighbours", description="The nets that don't disturb them", type="Net", is_list=True, occurrence=True),
     ])
-    return [corner, supply, scenario, exclusion]
+    return [corner, supply, variation, scenario, exclusion]
 
 
 # ---------------------------------------------------------------------------
@@ -932,6 +943,41 @@ def _result_enums():
             ("LIBRARY_CURVE", "Its pin's hyperbolic noise curve"),
             ("GLITCH_MIN_HEIGHT", "The option glitch_min_height"),
         ], persistent=False),
+        enum("StaCorrelationQuantity", "What a SPICE deck measures", [
+            ("DELAY", "From one pin to the next"),
+            ("SLEW", "The transition time at a pin, between its library's thresholds"),
+            ("ARRIVAL", "From the deck's first pin to one after it"),
+            ("MARGIN", "A setup, hold, recovery or removal time"),
+        ], persistent=False),
+        enum("StaViolationKind", "What a violation fails", [
+            ("SETUP", "As StaCheckKind's, with OUTPUT_SETUP's"),
+            ("RECOVERY", "As StaCheckKind's"),
+            ("CLOCK_GATING_SETUP", "As StaCheckKind's"),
+            ("DATA_SETUP", "As StaCheckKind's"),
+            ("NOCHANGE_SETUP", "As StaCheckKind's"),
+            ("HOLD", "As StaCheckKind's, with OUTPUT_HOLD's"),
+            ("REMOVAL", "As StaCheckKind's"),
+            ("CLOCK_GATING_HOLD", "As StaCheckKind's"),
+            ("DATA_HOLD", "As StaCheckKind's"),
+            ("NOCHANGE_HOLD", "As StaCheckKind's"),
+            ("HIGH_PULSE_WIDTH", "How long a clock stays high"),
+            ("LOW_PULSE_WIDTH", "How long a clock stays low"),
+            ("PERIOD", "How long until a clock's next edge alike"),
+            ("SKEW", "How long after another pin of the cell a clock gets there"),
+            ("MAX_TRANSITION", "The slowest transition"),
+            ("MAX_CAPACITANCE", "The largest load"),
+            ("MIN_CAPACITANCE", "The smallest load"),
+            ("MAX_FANOUT", "The largest fanout"),
+            ("GLITCH_LOW_UP", "As StaGlitchType's LOW_UP"),
+            ("GLITCH_HIGH_DOWN", "As StaGlitchType's HIGH_DOWN"),
+            ("GLITCH_HIGH_UP", "As StaGlitchType's HIGH_UP"),
+            ("GLITCH_LOW_DOWN", "As StaGlitchType's LOW_DOWN"),
+        ], persistent=False),
+        enum("StaMessageSeverity", "How serious a message is", [
+            ("INFO", "It says what was done"),
+            ("WARNING", "Results may not be what is wanted"),
+            ("ERROR", "Something couldn't be done"),
+        ], persistent=False),
     ]
 
 
@@ -979,6 +1025,8 @@ def _result_classes():
         _children("clock_checks", "StaClockCheck", "Its checks of the clocks' pulses, periods and skews: by scenario, by kind, by clock, the worst first"),
         Field(name="glitch_scenarios", description="The scenarios whose glitches were worked out", type="StaScenario", is_list=True),
         _children("glitches", "StaGlitch", "The glitches that are higher than their receivers bear: by scenario, the least slack first"),
+        number("max_violations", "The most violations it has for each scenario and kind"),
+        _children("violations", "StaViolation", "Everything that fails: by scenario, by kind, the least slack first"),
     ], tcl_update=True)
     for field in snapshot.fields:
         if field.name != "keep" and not field.is_child:
@@ -1045,6 +1093,13 @@ def _result_classes():
         Field(name="check_derate", description="The derate in check_value", type="double", example=1.1, default=1.0),
         flag("library_check", "Whether check_value is a library's"),
         flag("check_overridden", "Whether a StaCheckOverride gave check_value or added to it"),
+        Field(name="sigmas", description="With statistical timing, how many standard deviations worse than its mean the slack is; else 0",
+              type="double", example=3.0),
+        time("slack_sigma", "The slack's standard deviation"),
+        time("arrival_sigma", "The standard deviation of arrival"),
+        time("end_clock_sigma", "That of end_clock_arrival"),
+        time("check_sigma", "That of check_value"),
+        time("shared_clock_sigma", "The part of these that both clocks share, and slack_sigma leaves out"),
         time("borrowed", "How long after the latch at its end opened the data came"),
         time("latch_opens", "When that latch opens, after the launching edge (unset: not a latch)", is_optional=True),
         time("borrow_limit", "The set_max_time_borrow there", is_optional=True),
@@ -1078,6 +1133,7 @@ def _result_classes():
         time("end_clock_arrival", "When the second gets to the end, after it; 0 for a period"),
         time("shared_clock_credit", "The clock reconvergence pessimism given back"),
         time("jitter", "The set_clock_jitter taken from the slack"),
+        time("variation", "What statistical timing takes from the slack for how much the clock's delays vary"),
         time("limit", "The shortest pulse or period, or the largest skew"),
         Field(name="limit_from", description="What the limit was set on", type="StaClockLimit", example="CELL"),
         text("limit_cell", "u1", "The cell the limit was set on; empty for anything else"),
@@ -1113,6 +1169,8 @@ def _result_classes():
         time("delay", "The delay from the point before, with its derate"),
         flag("through_cell", "Whether that is a cell's delay; else it is a net's"),
         Field(name="derate", description="The derate in delay", type="double", example=1.1, default=1.0),
+        time("arrival_sigma", "With statistical timing, the standard deviation of arrival"),
+        time("delay_sigma", "That of delay"),
         time("crosstalk", "The part of delay that is crosstalk"),
         time("ideal_latency", "The part of delay that is an ideal clock network's latency"),
         flag("parasitics", "Whether delay is over a net with parasitics"),
@@ -1121,6 +1179,48 @@ def _result_classes():
         Field(name="capacitance", description="What the pin drives, wire and pins (unset: it drives no net)", type="capacitance",
               example=2e-15, is_optional=True),
         number("fanout", "How many pins the net it drives goes to"),
+        Field(name="delay_calculation", description="How delay was worked out, after sta_run -delay_calculation (unset: a way's first step, and an ideal clock network)",
+              type="StaDelayCalculation", is_child=True, is_optional=True),
+    ])
+
+    def farads(name, description):
+        return Field(name=name, description=description, type="capacitance", example=2e-15)
+
+    def ohms(name, description):
+        return Field(name=name, description=description, type="resistance", example=1200.0)
+
+    calculation = result_class("StaDelayCalculation", "How the delay from one step of a path to the next was worked out", [
+        Field(name="step", description="The step the delay is to", type="StaPathStep", parent="delay_calculation"),
+        rf("from_rf", "The transition at the step before"),
+        time("input_slew", "The transition time there, as a step's slew"),
+        time("delay", "The delay, before derates and what an override adds"),
+        time("slew", "The transition time it gives at this step"),
+        text("arc", "rising_edge", "Of a cell's delay, the timing type of its arc in the library; empty for a net's"),
+        text("when", "!B", "That arc's condition"),
+        farads("load", "Of a cell's delay, all the capacitance it drives; 0 for a net's, as the next ones"),
+        farads("load_near", "The part of it before wire_resistance"),
+        farads("load_far", "The part of it behind wire_resistance"),
+        ohms("wire_resistance", "The resistance between them; 0 for a net timed without"),
+        farads("delay_capacitance", "The one capacitance the delay was looked up at"),
+        farads("slew_capacitance", "The one the transition time was looked up at"),
+        number("delay_passes", "How many passes it took to find the first; 0 without wire resistance"),
+        number("slew_passes", "How many it took to find the second"),
+        flag("settled", "Whether both settled; if not, the last pass counts"),
+        flag("extrapolated", "Whether a table was read outside its range"),
+        ohms("driver_resistance", "The resistance the cell drives like"),
+        time("elmore", "Of a net's delay, its Elmore delay (unset: no wire resistance)", is_optional=True),
+        text("wire_response", "one pole", "How the wire was modelled from its moments; empty without wire resistance"),
+        time("crosstalk_delay", "The part of delay that is crosstalk"),
+        time("crosstalk_slew", "The part of slew that is crosstalk"),
+        _children("neighbours", "StaDelayNeighbour", "The nets whose switching disturbs it, the one with the most noise first"),
+    ])
+    delay_neighbour = result_class("StaDelayNeighbour", "A net whose switching disturbs a delay", [
+        Field(name="calculation", description="The delay's calculation", type="StaDelayCalculation", parent="neighbours"),
+        ref("net", "Net", "The net (unset: the unknown ones, all together)", occurrence=True),
+        text("net_name", "n2", "That net's name"),
+        farads("coupling", "Its coupling capacitance to the disturbed net"),
+        Field(name="noise", description="The height of its noise alone, as a fraction of the disturbed net's swing", type="double", example=0.12),
+        time("start", "When it starts to switch for the worst delay, after the net's driver does (unset: never during this transition)", is_optional=True),
     ])
 
     def volts(name, description):
@@ -1152,7 +1252,68 @@ def _result_classes():
         volts("alone", "The height of its noise alone"),
         Field(name="coupling", description="Its coupling capacitance to the glitch's net", type="capacitance", example=2e-15),
     ])
-    return [snapshot, summary, path, clock_check, point, glitch, neighbour]
+
+    def amount(name, description, **extra):
+        return Field(name=name, description=description, type="double", example=0.25, **extra)
+
+    violation = result_class("StaViolation", "One check that fails in a scenario, at its endpoint, pin or receiver", [
+        Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="violations"),
+        scenario,
+        Field(name="kind", description="What fails", type="StaViolationKind", example="MAX_FANOUT"),
+        text("name", "r1/D", "The name of the pin or port where it fails"),
+        ref("pin", "Pin", "That pin", occurrence=True),
+        ref("port", "Port", "That port"),
+        ref("net", "Net", "The net it is on", occurrence=True),
+        text("net_name", "n1", "That net's name"),
+        amount("slack", "Its slack, in unit: negative"),
+        amount("actual", "What there is, in unit (unset: a path's check)", is_optional=True),
+        amount("limit", "What it has to keep to, in unit (unset: a path's check)", is_optional=True),
+        text("unit", "ns", "The unit of these three: the session's when it was stored; empty for a fanout"),
+        ref("path", "StaPath", "The worst path to it, where the snapshot has that"),
+        ref("clock_check", "StaClockCheck", "The clock's check, where the snapshot has that"),
+        ref("glitch", "StaGlitch", "The glitch"),
+    ])
+
+    run = result_class("StaCorrelationRun", "What the SPICE decks of one directory measured, beside STA's values", [
+        text("name", "decks_1", "Its name: decks_ and a number", index=True),
+        text("directory", "/work/decks", "The decks' directory"),
+        text("setup", "nominal", "The name of the SPICE setup they were made with"),
+        number("decks", "How many decks were simulated"),
+        number("missing", "How many decks couldn't be made: the manifest says why"),
+        _children("results", "StaCorrelationResult", "One for each value a deck measures, in the manifest's order"),
+    ])
+
+    result = result_class("StaCorrelationResult", "One value from SPICE and from STA", [
+        Field(name="run", description="The run it is in", type="StaCorrelationRun", parent="results"),
+        text("deck", "p1_path.sp", "The deck's file"),
+        text("measure", "d_1", "The value's name in the deck"),
+        Field(name="quantity", description="What it is", type="StaCorrelationQuantity", example="SLEW"),
+        text("scenario_name", "func_slow", "The name of the deck's scenario"),
+        ref("path", "StaPath", "The stored path the deck is of (unset: none matches it, or it was deleted)"),
+        text("from_name", "u1/A", "The pin it is measured from"),
+        rf("from_rf", "The transition there"),
+        text("to_name", "u1/Z", "The pin it is measured to"),
+        rf("to_rf", "The transition there"),
+        time("sta_value", "STA's value, without derates and crosstalk"),
+        time("spice_value", "The simulator's (unset: it has none)", is_optional=True),
+        time("error", "STA's value less the simulator's", is_optional=True),
+        Field(name="relative_error", description="That as a fraction of the simulator's value (unset for a margin, which may be near 0)",
+              type="double", example=0.04, is_optional=True),
+        time("slack", "For a margin, the path's slack with the simulator's value in place of the library's", is_optional=True),
+        text("message", "no measurement", "Why there is no value"),
+    ])
+
+    message = result_class("StaMessage", "One kind of message that STA's commands gave, by its id", [
+        text("name", "STA-DLY-002", "Its id", index=True),
+        Field(name="severity", description="How serious it is", type="StaMessageSeverity", example="WARNING"),
+        number("count", "How often it was given, printed or not"),
+        number("printed", "How often it was printed"),
+        text("first_text", "3 of 18 nets have no RC", "What the first one says"),
+        text("first_source", "top.sdc:12", "The file and line the first one is about; empty for none"),
+        flag("muted", "Whether sta_mute stops it from being printed"),
+        number("limit", "How often it is printed at most", example=100),
+    ])
+    return [snapshot, summary, path, clock_check, point, calculation, delay_neighbour, glitch, neighbour, violation, run, result, message]
 
 
 def _children(name, type, description):

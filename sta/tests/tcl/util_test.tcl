@@ -50,4 +50,30 @@ foreach command {sta_mute sta_unmute sta_set_message_limit sta_message_counts} {
         error "$command has no help"
     }
 }
+
+# The messages so far as objects, up to date after each command.
+set dir [liberty::test_data]
+set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
+expect "none yet" [get_sta_messages] {}
+liberty_read [file join $dir sta_tt_0p9v_nldm.lib]
+create_library -name work
+read_verilog -netlist -library work [file join $dir cells.v] [file join $data verilog reg2reg.v]
+current_schematic [get_schematics -of design:reg2reg]
+sta_bind -top design:reg2reg
+set bound sta_message:STA-LNK-010
+expect "one for the summary" [get_sta_messages STA-LNK-010] $bound
+expect "its fields" [get_properties $bound {.name .severity .count .printed .muted .limit}] {STA-LNK-010 INFO 1 1 0 50}
+if {[get_properties $bound .first_text] eq ""} { error "no text" }
+sta_mute STA-LNK-010
+expect "muted" [get_properties $bound .muted] 1
+sta_bind -top design:reg2reg
+expect "counted, not printed" [get_properties $bound {.count .printed}] {2 1}
+sta_unmute STA-LNK-010
+sta_set_message_limit -id STA-LNK-010 7
+expect "told again" [get_properties $bound {.muted .limit}] {0 7}
+expect "by severity" [lsearch [get_sta_messages -filter {.severity == INFO}] $bound] 0
+expect_error "not made by hand" {create_sta_message -name x} "*"
+expect_error "nor changed" {update_sta_message $bound -count 3} "*"
+sta_reset
+expect "a new start" [get_sta_messages] {}
 puts "sta util Tcl test passed"

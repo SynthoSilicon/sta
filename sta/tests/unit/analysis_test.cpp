@@ -37,7 +37,7 @@ namespace
     {
         le::ext::WriteView view = session.write("golden options");
         ASSERT_TRUE(set_option(view, "crosstalk", "true"));
-        ASSERT_TRUE(set_option(view, "pocv_sigma", "4.5"));
+        ASSERT_TRUE(set_option(view, "statistical_sigmas", "4.5"));
         ASSERT_TRUE(set_option(view, "shared_clock_credit_edges", "either"));
         ASSERT_TRUE(set_option(view, "shared_clock_credit_below", "0.25"));  // ns
         ASSERT_TRUE(set_option(view, "keep_paths_per_group", "7"));
@@ -64,7 +64,7 @@ namespace
     {
         const le::StaAnalysisData data = options(root);
         EXPECT_TRUE(data.crosstalk) << where;
-        EXPECT_DOUBLE_EQ(data.pocv_sigma, 4.5) << where;
+        EXPECT_DOUBLE_EQ(data.statistical_sigmas, 4.5) << where;
         EXPECT_EQ(data.shared_clock_credit_edges, le::StaSharedClockEdges::EITHER) << where;
         EXPECT_DOUBLE_EQ(data.shared_clock_credit_below, 0.25e-9) << where;
         EXPECT_EQ(data.keep_paths_per_group, 7) << where;
@@ -107,9 +107,9 @@ TEST(Analysis, NoObjectUntilAnOptionIsSet)
     EXPECT_EQ(sta::model::analysis_id(view.root()), std::nullopt);
     const le::StaAnalysisData data = options(view.root());
     EXPECT_EQ(data.name, "sta");
-    EXPECT_EQ(data.delay_calc_model, le::StaDelayCalcModel::NLDM);
+    EXPECT_EQ(data.delay_calc_model, le::StaDelayCalcModel::AUTO);
     EXPECT_TRUE(data.shared_clock_credit);
-    EXPECT_DOUBLE_EQ(data.pocv_sigma, 3.0);
+    EXPECT_DOUBLE_EQ(data.statistical_sigmas, 3.0);
     EXPECT_EQ(data.max_violations, 10000);
 }
 
@@ -206,8 +206,8 @@ TEST(Analysis, RefusesUnknownOptionsAndBadValues)
              {"path_recalc", "fast"},
              {"clock_lcm_limit", "1.5"},
              {"clock_lcm_limit", "0"},
-             {"pocv_sigma", "0"},
-             {"pocv_sigma", "nan"},
+             {"statistical_sigmas", "0"},
+             {"statistical_sigmas", "nan"},
              {"crosstalk_min_share", "1.5"},
              {"report_digits", "16"},
              {"inc_full_threshold", ""},

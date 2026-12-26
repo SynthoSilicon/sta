@@ -24,9 +24,9 @@ namespace sta::model
     Result<le::StaModeId> ensure_mode(le::ext::WriteView &view, std::string_view name);
     /// @brief The units a mode's SDC values are in (set_units).
     util::UserUnits mode_units(const le::StaModeData &mode);
-    /// @brief The SI value of the unit reports show times or capacitances of
-    /// a mode in: its set_units, where that gave another than the default ns
-    /// or pF; else the session's (Layout Engine's set_user_units).
+    /// @brief The SI value of the unit reports show times, capacitances, ... of
+    /// a mode in: its set_units, where that gave another than the default (ns,
+    /// pF, kohm, V, mA, mW); else the session's (Layout Engine's set_user_units).
     double shown_unit(util::Quantity quantity, const le::StaModeData &mode, const le::UserUnits &session);
     /// @brief Why a mode's fields are invalid, if they are (STA-SDC-012, -013).
     std::optional<Error> check_mode(const le::StaModeData &mode);

@@ -24,7 +24,8 @@ le shell         # le_shell with sta loaded
 ```
 
 The extension itself is in [`sta/`](sta/); `sta/AGENTS.md` has the conventions for
-working on it.
+working on it. Other extensions can use its timing from C++: see
+[`sta/docs/API.md`](sta/docs/API.md) and the example in [`examples/`](examples/slack_history).
 
 CI reports line and branch coverage nightly, on the run's summary page and as
 its `coverage` artifact, with no minimum. To run it on a branch:

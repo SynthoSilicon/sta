@@ -85,12 +85,20 @@ namespace
     }
 
     constexpr std::size_t every = 1000000;
+
+    // With and without statistical timing.
+    class StatisticalOrNot : public testing::TestWithParam<bool>
+    {
+    };
+    INSTANTIATE_TEST_SUITE_P(Paths, StatisticalOrNot, testing::Bool(), [](const auto &info) { return info.param ? "Statistical" : "Plain"; });
 }
 
-TEST(Paths, EveryPathOnce)
+TEST_P(StatisticalOrNot, EveryPathOnce)
 {
     Paths f("web", web);
     constrain(f);
+    if (GetParam())
+        f.vary_all();
     f.slacks();
     const auto all = f.all();
     const std::size_t n = compare(f, all, {.max_paths = every, .nworst = every}, "all");
@@ -102,10 +110,12 @@ TEST(Paths, EveryPathOnce)
     EXPECT_EQ(starts, (std::set{Fanin::Kind::start, Fanin::Kind::launch, Fanin::Kind::clock}));
 }
 
-TEST(Paths, WorstPerEndpointAndGroup)
+TEST_P(StatisticalOrNot, WorstPerEndpointAndGroup)
 {
     Paths f("web", web);
     constrain(f);
+    if (GetParam())
+        f.vary_all();
     const Slacks &s = f.slacks();
     const auto all = f.all();
     for (std::size_t max_paths : {1, 2, 7, 50, 400})
@@ -128,14 +138,20 @@ TEST(Paths, WorstPerEndpointAndGroup)
     {
         const auto it = std::ranges::find_if(worst, [&](const TimingPath &p) { return p.check.endpoint == e.endpoint && p.check.mm == e.mm && p.check.group == e.group; });
         ASSERT_NE(it, worst.end());
-        EXPECT_NEAR(it->slack(), e.slack, 1e-20);
+        // Statistical slack above the threshold is only a bound.
+        if (!GetParam() || e.slack < 0)
+            EXPECT_NEAR(it->slack(), e.slack, 1e-20);
+        else
+            EXPECT_LE(e.slack, it->slack() + 1e-20);
     }
 }
 
-TEST(Paths, Filters)
+TEST_P(StatisticalOrNot, Filters)
 {
     Paths f("web", web);
     constrain(f);
+    if (GetParam())
+        f.vary_all();
     f.slacks();
     const auto all = f.all();
     auto both = [&](PathQuery q, const std::string &what)

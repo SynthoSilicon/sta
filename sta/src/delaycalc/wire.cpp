@@ -161,4 +161,83 @@ namespace sta::delaycalc
         return {.delay = at.crossing(load.delay) - driver_fraction * ramp,
                 .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower)};
     }
+
+    namespace
+    {
+        // A load behind `model` whose driver has a waveform: straight between
+        // its samples, then at 1.
+        class WaveResponse
+        {
+        public:
+            WaveResponse(const WireModel &model, const WaveTimes &driver) : model_(model), driver_(driver)
+            {
+                for (std::size_t k = 1; k < wave_points; ++k)
+                    for (int i = 0; i < model.poles; ++i)
+                        poles_[k][i] = pole_after(poles_[k - 1][i], wave_fractions[k - 1], wave_fractions[k], driver[k] - driver[k - 1], model.tau[i]);
+            }
+
+            double crossing(double fraction) const
+            {
+                // The samples it is between: the load dips below 0 at most, and
+                // then only rises. After the last one there is no end.
+                std::size_t from = 0;
+                while (from + 1 < wave_points && volts(poles_[from + 1]) < fraction)
+                    ++from;
+                const bool last = from + 1 == wave_points;
+                double low = 0, high = last ? model_.tau[0] : driver_[from + 1] - driver_[from];
+                while (last && at(from, high) < fraction)
+                {
+                    low = high;
+                    high *= 2;
+                }
+                const double tolerance = 1e-12 * (driver_.back() - driver_.front() + model_.tau[0]);
+                // Newton, bisecting when a step leaves the bracket.
+                double t = high;
+                for (int i = 0; i < 100 && high - low > tolerance; ++i)
+                {
+                    double slope = 0;
+                    const double error = at(from, t, &slope) - fraction;
+                    (error < 0 ? low : high) = t;
+                    const double next = t - error / slope;
+                    const double to = next > low && next < high ? next : (low + high) / 2;
+                    if (std::abs(to - t) <= tolerance)
+                        return driver_[from] + to;
+                    t = to;
+                }
+                return driver_[from] + t;
+            }
+
+        private:
+            const WireModel &model_;
+            const WaveTimes &driver_;
+            double poles_[wave_points][2] = {}; // each pole's voltage at each sample
+
+            double volts(const double (&pole)[2]) const { return model_.k[0] * pole[0] + model_.k[1] * pole[1]; }
+
+            // The voltage `t` after a sample, before the next.
+            double at(std::size_t from, double t, double *slope = nullptr) const
+            {
+                const bool last = from + 1 == wave_points;
+                const double start = wave_fractions[from], width = last ? 0 : driver_[from + 1] - driver_[from];
+                const double driven = last || !(width > 0) ? start : start + (wave_fractions[from + 1] - start) * (t / width);
+                double pole[2] = {};
+                for (int i = 0; i < model_.poles; ++i)
+                {
+                    pole[i] = pole_after(poles_[from][i], start, driven, t, model_.tau[i]);
+                    if (slope)
+                        *slope += model_.k[i] * (driven - pole[i]) / model_.tau[i];
+                }
+                return volts(pole);
+            }
+        };
+    }
+
+    WireTiming wire_timing(const WireModel &model, const Wave &driver, const LoadFractions &load)
+    {
+        const WaveTimes times = driver.times();
+        if (model.fit == WireFit::none)
+            return {.delay = time_at(times, load.delay), .slew = (time_at(times, load.upper) - time_at(times, load.lower)) / (load.upper - load.lower)};
+        const WaveResponse at(model, times);
+        return {.delay = at.crossing(load.delay), .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower)};
+    }
 }

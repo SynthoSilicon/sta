@@ -3,12 +3,14 @@
 // clock's check (StaClockCheck), and back: what a report needs of one is in both.
 
 #include "report/path_names.hpp"
+#include "results/stored_calculation.hpp"
 #include "search/paths.hpp"
 
 #include <le/extension.hpp>
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sta::results
@@ -19,9 +21,13 @@ namespace sta::results
     {
         le::StaPathData path;
         std::vector<le::StaPathStepData> points, launch_clock, capture_clock, launch_master, capture_master;
+        /// @brief How the steps' delays were worked out, when asked for: by the step's place
+        /// among all of them, list after list in the order above.
+        std::vector<std::pair<std::size_t, CalculationObjects>> calculations;
     };
     /// @brief `slew`: what canonical transition times count with between the thresholds they are shown at.
-    PathObjects to_objects(const search::TimingPath &path, const report::LiveNames &names, double slew);
+    /// `calculations`: made of this path, or null for none.
+    PathObjects to_objects(const search::TimingPath &path, const report::LiveNames &names, double slew, const Calculations *calculations = nullptr);
 
     /// @brief A stored path, with its own numbers for vertices, clocks and the group.
     /// Its transition times are between the thresholds they were stored with.

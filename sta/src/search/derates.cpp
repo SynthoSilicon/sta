@@ -26,17 +26,23 @@ namespace sta::search
             net,
             check,
             crosstalk, // the nets' deltas
+            // Statistical timing's own, which multiply the ones above.
+            cell_guardband,
+            check_guardband,
+            cell_deviation,
+            check_deviation,
+            kinds,
         };
 
         // The settings that count for an object: each case's closest base, and
         // the sum of its increments.
         struct Layer
         {
-            double base[4][2][2][2], increment[4][2][2][2]; // [Kind][early/late][transition][PathUse]
+            double base[kinds][2][2][2], increment[kinds][2][2][2]; // [Kind][early/late][transition][PathUse]
             Layer()
             {
-                std::ranges::fill(std::span(&base[0][0][0][0], 32), unset);
-                std::ranges::fill(std::span(&increment[0][0][0][0], 32), 0.0);
+                std::ranges::fill(std::span(&base[0][0][0][0], kinds * 8), unset);
+                std::ranges::fill(std::span(&increment[0][0][0][0], kinds * 8), 0.0);
             }
             double total(Kind k, int mm, int rf, int use) const
             {
@@ -47,6 +53,8 @@ namespace sta::search
 
         bool any_kind(const le::StaDerateData &d) { return d.cell_delay || d.net_delay || d.cell_check; }
 
+        bool statistical(const le::StaDerateData &d) { return d.pocvm_guardband || d.pocvm_coefficient_scale_factor; }
+
         // Puts a derate over what `layer` has, for early or late analysis only.
         void apply(const le::StaDerateData &d, int mm, Layer &layer)
         {
@@ -54,8 +62,11 @@ namespace sta::search
                 return;
             // Neither -static nor -dynamic: both.
             const bool still = d.static_delay || !d.dynamic_delay, moving = d.dynamic_delay || !d.static_delay, nets = d.net_delay || !any_kind(d);
-            const bool wanted[4] = {still && (d.cell_delay || !any_kind(d)), still && nets, still && d.cell_check, moving && nets};
-            for (int k : {cell, net, check, crosstalk})
+            const bool cells = d.cell_delay || !any_kind(d), plain = !statistical(d);
+            const bool wanted[kinds] = {plain && still && cells, plain && still && nets, plain && still && d.cell_check, plain && moving && nets,
+                                        d.pocvm_guardband && cells, d.pocvm_guardband && d.cell_check,
+                                        d.pocvm_coefficient_scale_factor && cells, d.pocvm_coefficient_scale_factor && d.cell_check};
+            for (int k = 0; k < kinds; ++k)
                 for (int rf : {rise, fall})
                     for (int use : {0, 1})
                     {
@@ -88,9 +99,16 @@ namespace sta::search
         return delay * still;
     }
 
+    double Derates::varied(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        if (!plain_)
+            sigma *= factors(e).sigma[mm][rf][static_cast<int>(use)];
+        return sigma * sigma;
+    }
+
     bool Derates::same_as(const Derates &other, const graph::GraphChanges &changes) const
     {
-        if (plain_ != other.plain_ || by_library_cell_ != other.by_library_cell_ || unsupported_ != other.unsupported_)
+        if (sigmas_ != other.sigmas_ || plain_ != other.plain_ || by_library_cell_ != other.by_library_cell_ || unsupported_ != other.unsupported_)
             return false;
         // (The sets may be numbered otherwise.)
         const auto same = [&](const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, std::uint32_t kept)
@@ -180,11 +198,21 @@ namespace sta::search
             for (const auto &[given, flag] : {std::pair{d.min_period, "-min_period"},
                                               {d.min_pulse_width, "-min_pulse_width"},
                                               {d.aocvm_guardband, "-aocvm_guardband"},
-                                              {d.pocvm_guardband, "-pocvm_guardband"},
-                                              {d.pocvm_coefficient_scale_factor, "-pocvm_coefficient_scale_factor"},
                                               {d.pocvm_subtract_sigma_factor_from_nominal, "-pocvm_subtract_sigma_factor_from_nominal"}})
                 if (given)
                     refuse(std::format("set_timing_derate {}{}", flag, at));
+            if (statistical(d))
+            {
+                const std::string_view flag = d.pocvm_guardband ? "-pocvm_guardband" : "-pocvm_coefficient_scale_factor";
+                if (d.pocvm_guardband && d.pocvm_coefficient_scale_factor)
+                    refuse(std::format("set_timing_derate -pocvm_guardband with -pocvm_coefficient_scale_factor{}: give them one at a time", at));
+                else if (out_.sigmas_ == 0)
+                    refuse(std::format("set_timing_derate {}{}: it is for statistical timing, and statistical_timing is off", flag, at));
+                else if (d.net_delay || !d.nets.empty())
+                    refuse(std::format("set_timing_derate {} for nets{}: only cells have variation", flag, at));
+                else if (d.increment || d.static_delay || d.dynamic_delay)
+                    refuse(std::format("set_timing_derate {} with {}{}", flag, d.increment ? "-increment" : d.static_delay ? "-static" : "-dynamic", at));
+            }
             if (d.cell_check && d.clock != d.data)
                 refuse(std::format("set_timing_derate -cell_check with {}{}: a check is on neither path", d.clock ? "-clock" : "-data", at));
             if (!d.pins.empty())
@@ -305,11 +333,15 @@ namespace sta::search
                 {
                     for (int use : {0, 1})
                     {
-                        positive &= (out.arc[mm][rf][use] = layer.total(kind, mm, rf, use)) > 0;
+                        const double guardband = kind == cell ? layer.total(cell_guardband, mm, rf, use) : 1.0;
+                        positive &= (out.arc[mm][rf][use] = layer.total(kind, mm, rf, use) * guardband) > 0;
+                        out.sigma[mm][rf][use] = kind == cell ? layer.total(cell_deviation, mm, rf, use) * guardband : 1.0;
                         out.crosstalk[mm][rf][use] = kind == net ? layer.total(crosstalk, mm, rf, use) : 1.0;
                         positive &= out.crosstalk[mm][rf][use] > 0;
                     }
-                    out.check[mm][rf] = kind == cell ? layer.total(check, mm, rf, 0) : 1.0;
+                    const double guardband = kind == cell ? layer.total(check_guardband, mm, rf, 0) : 1.0;
+                    out.check[mm][rf] = kind == cell ? layer.total(check, mm, rf, 0) * guardband : 1.0;
+                    out.check_sigma[mm][rf] = kind == cell ? layer.total(check_deviation, mm, rf, 0) * guardband : 1.0;
                     positive &= out.check[mm][rf] > 0;
                 }
             if (!positive && non_positive_++ == 0)
@@ -319,9 +351,10 @@ namespace sta::search
     };
 
     std::shared_ptr<const Derates> Derates::build(const le::Root &root, const sdc::CompiledSdc &sdc, std::shared_ptr<const graph::TimingGraph> graph,
-                                                  const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages)
+                                                  const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages, double sigmas)
     {
         auto out = std::make_shared<Derates>();
+        out->sigmas_ = sigmas;
         out->graph_ = std::move(graph);
         DerateBuilder(root, binding, messages, *out).run(sdc);
         return out;

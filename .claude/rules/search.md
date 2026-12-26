@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,incremental,limits,audit}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,statistical,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -63,6 +63,14 @@ required times or paths takes `ClockArrivals::clock_delay()` (a clock's network)
 (from the launching clock pin on), never the raw delay, or a way traced back won't match its arrival.
 A new input to the factors needs a case in `derates_test.cpp`'s `FollowEachDependency`.
 
+Statistical timing (STA-112, plan §5.9.3): `Derates::sigmas()` is 0 unless it is on; variances then stand beside every
+time (`clock_variance()`, `data_variance()`, `variance()` of an arrival) and are empty otherwise. A path's slack isn't a
+sum along it: only `Check::slack()` has it, from the path's own mean and variances. Data arrivals keep the worst
+mean and the largest variance, which may be two paths', so `slack(vertex)` is a bound; `Slacks::exact_varied()` and
+`find_paths()` find the real worst path. `ClockArrivals` keeps one real way. Anything new that adds a delay to an
+arrival adds its variance there too, in `path_listing.hpp` as well. A new input needs a case in `statistical_test.cpp`'s
+`FollowsEachDependency`.
+
 CRPR (STA-066, plan §5.8.8): `search::Crpr` (`src/search/crpr.hpp`) gives what a launching and a
 capturing clock's ways share. The credit belongs to a path, not to an arrival:
 `Slacks::Credits(slacks, check).of(start)` is the only way to get it, `Check::credit` is set only on a
@@ -91,3 +99,8 @@ too, and saves nothing; it has no part in the slack.
 Limits and audit (STA-068, plan §5.8.9): `check_limits()` (`limits.hpp`) and `audit()` (`audit.hpp`) read a
 finished `Slacks` or `ClockNetwork` and save nothing. A new `AuditKind` needs its row in `audit_kinds`, `audit_possible()` if it
 needs slacks or delays, a fixture in `audit_test.cpp` and its row in `COMMANDS.md`.
+
+For reports (STA-071): `ModeArcs::cuts()` builds a mode's arcs again and records why each arc is cut, so a new
+reason to cut one needs its `ArcCut::Why`; `constants()` (`constants.hpp`) says where constants come from;
+`ArrivalOptions::every_exception` keeps false paths as tags, for `Slacks::exception_uses()` only;
+`class_slacks()` has each endpoint's worst by class of check; `PathQuery::unconstrained` lists paths that end unchecked.

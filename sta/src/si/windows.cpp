@@ -57,15 +57,28 @@ namespace sta::si
         for (int mm : {early, late})
             before[mm] = progress(delays.thresholds(mm, instance).output[rf], rf) * delays.slew(driver, mm, rf);
         std::map<std::pair<int, int>, std::pair<double, double>> ranges;
-        const auto add = [&](int clock, int edge, double first, double last)
+        const double sigmas = clock_arrivals.sigmas();
+        const auto add = [&](int clock, int edge, double first, double last, double first_variance, double last_variance)
         {
             if (first != first && last != last)
                 return;
             // Only one analysis has it when set_sense or a constant leaves the other out.
             if (first != first)
+            {
                 first = last;
+                first_variance = last_variance;
+            }
             if (last != last)
+            {
                 last = first;
+                last_variance = first_variance;
+            }
+            // As early and as late as it may come (statistical timing).
+            if (sigmas != 0)
+            {
+                first -= sigmas * std::sqrt(first_variance);
+                last += sigmas * std::sqrt(last_variance);
+            }
             first -= std::max(before[early], before[late]);
             last -= std::min(before[early], before[late]);
             const auto [it, added] = ranges.try_emplace({clock, edge}, first, std::max(first, last));
@@ -84,7 +97,7 @@ namespace sta::si
             if (tag.clock < 0)
                 out.any_time = true;
             else if (!tag.no_latency) // the same paths have one with it
-                add(tag.clock, tag.edge, a.v[early][rf], a.v[late][rf]);
+                add(tag.clock, tag.edge, a.v[early][rf], a.v[late][rf], arrivals_->variance(a, early, rf), arrivals_->variance(a, late, rf));
         }
         for (const search::ClockNetwork::At &at : network.at(driver))
         {
@@ -96,7 +109,8 @@ namespace sta::si
                 if (!point.propagated || !network.clocks()[static_cast<std::size_t>(at.clock)].valid)
                     out.any_time = true;
                 else
-                    add(at.clock, edge, clock_arrivals.raw(at.clock, at.point, early, edge, rf), clock_arrivals.raw(at.clock, at.point, late, edge, rf));
+                    add(at.clock, edge, clock_arrivals.raw(at.clock, at.point, early, edge, rf), clock_arrivals.raw(at.clock, at.point, late, edge, rf),
+                        clock_arrivals.variance(at.clock, at.point, early, edge, rf), clock_arrivals.variance(at.clock, at.point, late, edge, rf));
             }
         }
         // It may switch, but nothing says when.

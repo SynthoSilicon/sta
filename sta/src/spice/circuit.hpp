@@ -42,8 +42,18 @@ namespace sta::spice
         void cell(std::string_view name, const Subckt &subckt, std::span<const std::string> nodes);
         /// @brief A voltage source along (time, volts) points.
         void source(const std::string &node, std::span<const std::pair<double, double>> points);
+        /// @brief One that goes on after `points` with `moving`, whose times are later by
+        /// `sign` (1 or -1) times a parameter.
+        void source(const std::string &node, std::span<const std::pair<double, double>> points, std::span<const std::pair<double, double>> moving, const std::string &parameter,
+                    int sign);
+        void parameter(const std::string &name, double value);
         /// @brief Measures the time from one crossing to another, each the first after `start`.
         void measure(const std::string &name, const Crossing &from, const Crossing &to, double start);
+
+        /// @brief A node's voltage at a time.
+        void voltage(const std::string &name, const std::string &node, double time);
+        /// @brief A node's highest (`most`) or lowest voltage between two times.
+        void extreme(const std::string &name, const std::string &node, bool most, double from, double to);
 
         /// @brief The deck, simulated to `stop`. `title` is its first lines.
         std::string text(std::span<const std::string> title, double stop) const;

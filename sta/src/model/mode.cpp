@@ -57,7 +57,23 @@ namespace sta::model
         const double set = mode_units(mode).scale(quantity);
         if (set != util::UserUnits().scale(quantity))
             return set;
-        return quantity == util::Quantity::capacitance ? session.capacitance : session.time;
+        using Unit = le::PropertyValue::Unit;
+        switch (quantity)
+        {
+        case util::Quantity::time:
+            return session.time;
+        case util::Quantity::capacitance:
+            return session.capacitance;
+        case util::Quantity::resistance:
+            return *session.scale(Unit::RESISTANCE);
+        case util::Quantity::voltage:
+            return *session.scale(Unit::VOLTAGE);
+        case util::Quantity::current:
+            return *session.scale(Unit::CURRENT);
+        case util::Quantity::power:
+            return *session.scale(Unit::POWER);
+        }
+        return set;
     }
 
     std::optional<Error> check_mode(const le::StaModeData &mode)
