@@ -27,34 +27,13 @@
 #include <string>
 #include <vector>
 
-namespace
-{
-    // Makes the default scenario when there is none.
-    sta::Result<void> ensure_scenarios(le::ext::ExtensionContext &ctx, const char *command)
-    {
-        {
-            le::ext::ReadView view = ctx.read();
-            if (!sta::model::scenarios(view.root()).empty())
-                return {};
-        }
-        le::ext::WriteView view = ctx.write(command);
-        auto made = sta::model::ensure_scenarios(view);
-        if (!made)
-        {
-            view.fail();
-            return std::unexpected(made.error());
-        }
-        return {};
-    }
-}
-
 int sta_run_cmd(const char *args)
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto words = sta::util::split_tcl_list(args);
     if (!words)
         return sta::tcl::error(ctx, sta::model::describe(words.error()));
-    if (auto made = ensure_scenarios(ctx, "sta_run"); !made)
+    if (auto made = sta::model::ensure_scenarios(ctx, "sta_run"); !made)
         return sta::tcl::error(ctx, sta::model::describe(made.error()));
     const auto snapshot = sta::results::run(ctx, *sta::engine(ctx), *words);
     if (!snapshot)
@@ -93,7 +72,7 @@ namespace
             return sta::tcl::error(ctx, sta::model::describe(words.error()));
         // Stored paths are there already, whatever the scenarios.
         if (&report != &sta::report::report_paths || !sta::report::stored_paths_asked(*words))
-            if (auto made = ensure_scenarios(ctx, command); !made)
+            if (auto made = sta::model::ensure_scenarios(ctx, command); !made)
                 return sta::tcl::error(ctx, sta::model::describe(made.error()));
         auto engine = sta::engine(ctx);
         sta::Result<std::string> text;

@@ -60,20 +60,8 @@ int sta_explain_delay_cmd(const char *from, const char *to, const char *scenario
 {
     le::ext::ExtensionContext ctx = sta::tcl::context();
     auto engine = sta::engine(ctx);
-    bool none = false;
-    {
-        le::ext::ReadView view = ctx.read();
-        none = sta::model::scenarios(view.root()).empty();
-    }
-    if (none)
-    {
-        le::ext::WriteView view = ctx.write("sta_explain_delay");
-        if (auto made = sta::model::ensure_scenarios(view); !made)
-        {
-            view.fail();
-            return sta::tcl::error(ctx, sta::model::describe(made.error()));
-        }
-    }
+    if (const auto made = sta::model::ensure_scenarios(ctx, "sta_explain_delay"); !made)
+        return sta::tcl::error(ctx, sta::model::describe(made.error()));
     sta::Result<std::string> text;
     {
         le::ext::ReadView view = ctx.read();

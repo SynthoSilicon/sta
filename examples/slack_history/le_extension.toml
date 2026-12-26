@@ -1,0 +1,20 @@
+# An example of an extension that uses sta's C++ API (sta/docs/API.md). CI adds it to
+# this project, builds it and runs its test.
+[extension]
+name = "slack_history"
+version = "0.1.0"
+prefix = "SlackHistory"
+description = "Example: the worst setup slack after each timing update, and the endpoints that have it"
+
+[compatibility]
+layout_engine = ">=0.3, <0.4"
+extension_api = 1
+
+# Also puts sta's headers on the include path and links its library.
+[dependencies]
+sta = ">=0.1, <0.2"
+
+[contents]
+cmake = "le_extension.cmake"
+tcl_procs = ["tcl/slack_history.tcl"]
+tcl_tests = ["tests/slack_history_test.tcl"]

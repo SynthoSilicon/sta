@@ -10,6 +10,7 @@
 #include "report/path_selection.hpp"
 #include "results/stored_glitch.hpp"
 #include "results/stored_path.hpp"
+#include "api/results.hpp"
 #include "results/violations.hpp"
 #include "search/paths.hpp"
 #include "util/tcl_list.hpp"
@@ -77,6 +78,8 @@ namespace sta::results
             std::vector<GlitchObjects> glitches;
             /// By place in `paths`, `clock_checks` and `glitches`.
             std::vector<ViolationObjects> violations;
+            /// What all of it is from.
+            TimingResults::Data timing;
         };
 
         void add(const search::SlackSummary &s, le::StaScenarioId scenario, std::string group, le::StaSummaryCheck check, std::vector<le::StaSummaryData> &out)
@@ -250,7 +253,8 @@ namespace sta::results
                                      .slack_below = args.has("-slack_below") ? std::optional(args.number("-slack_below") * time) : std::nullopt,
                                      .distinct_routes = args.has("-distinct_routes"),
                                      .keep = args.has("-keep"),
-                                     .max_violations = static_cast<int>(*most_violations)}};
+                                     .max_violations = static_cast<int>(*most_violations)},
+                        .timing = {.version = version, .netlist = *netlist, .scenarios = *ids, .slacks = timing}};
             std::vector<std::uint8_t> unchecked; // by pin, in some scenario
             for (std::size_t i = 0; i < ids->size(); ++i)
             {
@@ -521,17 +525,20 @@ namespace sta::results
         words.insert(words.end(), args.begin(), args.end());
         objects->snapshot.command = util::join_tcl_list(words);
 
-        le::ext::WriteView view = ctx.write();
-        const bool wanted = objects->snapshot.keep || retention > 0;
+        const TimingResults::Data timing = std::move(objects->timing);
         le::StaSnapshotId out;
-        if (wanted)
         {
-            const auto made = write(view, engine, std::move(*objects));
-            if (!made)
-                return fail("STA-SRC-031", "the design changed while it was timed: " + made.error());
-            out = *made;
+            le::ext::WriteView view = ctx.write();
+            if (objects->snapshot.keep || retention > 0)
+            {
+                const auto made = write(view, engine, std::move(*objects));
+                if (!made)
+                    return fail("STA-SRC-031", "the design changed while it was timed: " + made.error());
+                out = *made;
+            }
+            retain(view, retention);
         }
-        retain(view, retention);
+        api::tell(ctx, timing);
         return out;
     }
 
