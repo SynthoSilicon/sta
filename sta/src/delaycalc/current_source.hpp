@@ -61,6 +61,7 @@ namespace sta::delaycalc
     public:
         static std::shared_ptr<const CurrentTables> of(const liberty::CompiledLibraries &libraries, util::Executor *executor);
 
+        bool empty() const { return arcs_.empty(); }
         /// @brief An arc's, or null: it has no currents for this transition that can be used.
         const CurrentTable *find(const liberty::CompiledArc &arc, int out_rf) const
         {

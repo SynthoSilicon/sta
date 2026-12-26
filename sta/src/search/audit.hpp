@@ -54,7 +54,7 @@ namespace sta::search
         {"loop", "combinational loops, which are cut at one place"},
         {"black_box", "cells without timing"},
         {"net_without_rc", "nets without parasitics"},
-        {"cell_without_currents", "cells timed by their delay tables though delay_calc_model is ccs"},
+        {"cell_without_currents", "cells timed by their delay tables where others have output currents"},
     }};
 
     /// @brief One thing found.

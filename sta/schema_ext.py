@@ -125,8 +125,9 @@ def _option(name, type, default, example, description, **extra):
 def _analysis_enums():
     return [
         enum("StaDelayCalcModel", "How cell delays are calculated", [
-            ("NLDM", "Non-linear delay model tables"),
-            ("CCS", "Composite current source models, where the library has them"),
+            ("AUTO", "Composite current source models where the libraries have them, else tables"),
+            ("NLDM", "Non-linear delay model tables, for every cell"),
+            ("CCS", "As AUTO, with a warning for cells without current source models"),
         ]),
         enum("StaWireDelayModel", "How wire delays are calculated", [
             ("TWO_POLE", "Two-pole (D2M-style) delay and slew"),
@@ -173,7 +174,7 @@ def _analysis():
         o("link_allow_black_boxes", "bool", False, True,
           "Link placeholder instances (no design) as black boxes instead of failing (sta_bind -allow_black_boxes)"),
         # Delay calculation (§5.7)
-        o("delay_calc_model", "StaDelayCalcModel", "NLDM", "CCS", "Cell delay model"),
+        o("delay_calc_model", "StaDelayCalcModel", "AUTO", "NLDM", "Cell delay model"),
         o("wire_delay_model", "StaWireDelayModel", "TWO_POLE", "ELMORE", "Wire delay model"),
         o("table_extrapolation_warn", "double", 0.25, 0.5,
           "Warn when a table lookup extrapolates beyond its axis by more than this fraction of the axis range"),

@@ -6,7 +6,7 @@
 // with resistance is reduced once per driver, with the pins' capacitances at
 // their nodes: to a pi model, which sets the effective capacitance its cell
 // arcs are looked up at, and to moments at each load, which give the wire's
-// delay and slew. With delay_calc_model ccs, cells with output currents are
+// delay and slew. With Options::currents, cells with output currents are
 // current sources (current_source.hpp): they drive those wires with their waveforms, not
 // ramps, and see their receivers' capacitances change as these switch. A lumped network, a set_load on the net and a net without
 // either (timed with its pins only, §5.6.4) are one capacitance.
@@ -115,8 +115,10 @@ namespace sta::delaycalc
         /// @brief Wires as one pole at the Elmore delay (wire_delay_model elmore).
         bool elmore = false;
         /// @brief Cells as current sources where their library has output currents
-        /// (delay_calc_model ccs).
+        /// (delay_calc_model ccs, or auto when a library has any).
         bool currents = false;
+        /// @brief Whether a cell without them is worth a warning (ccs).
+        bool currents_expected = false;
         /// @brief Whether delays have a standard deviation (statistical_timing),
         /// and the corner's variations for cells without LVF tables.
         bool statistical = false;
@@ -226,8 +228,8 @@ namespace sta::delaycalc
         /// be used (STA-DLY-005); and the info message STA-DLY-002 for nets
         /// without RC; and STA-DLY-007 for effective capacitances that
         /// didn't settle; with statistical timing STA-VAR-002 to STA-VAR-004,
-        /// for what has no variation; with Options::currents STA-DLY-010, for cells
-        /// without currents. Fails when a net's RC can't be timed: it
+        /// for what has no variation; with Options::currents STA-DLY-010 and STA-DLY-011, for how
+        /// many cells have currents. Fails when a net's RC can't be timed: it
         /// doesn't connect a driver to every pin (STA-DLY-006), or its moments
         /// can't be worked out (STA-PAR-001, STA-PAR-002); and with statistical
         /// timing when nothing says how any cell varies (STA-VAR-001).

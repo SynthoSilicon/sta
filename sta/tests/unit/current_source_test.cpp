@@ -579,6 +579,47 @@ TEST(CurrentSourceDesign, WithoutCurrents)
             EXPECT_EQ(g.edge(from, to, *before).delay[mm][rise][fall], g.edge(from, to, *after).delay[mm][rise][fall]);
 }
 
+// Nobody has to ask for currents: a library that has them is enough, for the cells that do.
+TEST(CurrentSourceDesign, UsedOnceRead)
+{
+    CurrentTiming f({.given = [](const std::string &cell, const std::string &) { return cell != "INV_X2"; }});
+    f.wire("n1", "u1/Z", "u2/A", 3, 2000, 18);
+    const auto asked = f.calc();
+    const auto warned = f.reported("STA-DLY-010"), told = f.reported("STA-DLY-011");
+    EXPECT_EQ(warned, 1u);
+    EXPECT_EQ(told, 1u);
+    f.option("delay_calc_model", "auto");
+    const auto automatic = f.calc();
+    ASSERT_TRUE(asked && automatic);
+    EXPECT_TRUE(automatic->options().currents);
+    EXPECT_EQ(automatic->stats().current_edges, 3u);
+    EXPECT_EQ(automatic->stats().table_edges, 1u);
+    EXPECT_EQ(difference(f, *asked, *automatic), 0);
+    // Cells without them are no surprise then.
+    EXPECT_EQ(f.reported("STA-DLY-010"), warned);
+    EXPECT_EQ(f.reported("STA-DLY-011"), told + 1);
+    // The tables are there for who wants them.
+    f.option("delay_calc_model", "nldm");
+    const auto tables = f.calc();
+    ASSERT_TRUE(tables);
+    EXPECT_FALSE(tables->options().currents);
+    EXPECT_GT(difference(f, *asked, *tables), 0);
+    EXPECT_EQ(f.reported("STA-DLY-011"), told + 1);
+
+    // It is the default.
+    RcTiming unset("chain", {}, {sta::test::with_currents(sta::test::standard_library(), {})});
+    const auto of_default = unset.calc();
+    ASSERT_TRUE(of_default);
+    EXPECT_EQ(of_default->stats().current_edges, 4u);
+
+    // Libraries without any: the tables, and nothing is said.
+    RcTiming g;
+    const auto plain = g.calc();
+    ASSERT_TRUE(plain);
+    EXPECT_FALSE(plain->options().currents);
+    EXPECT_EQ(g.reported("STA-DLY-010") + g.reported("STA-DLY-011"), 0u);
+}
+
 // The currents are read from the libraries once: another library's count from then on.
 TEST(CurrentSourceDesign, FollowsTheLibrarysCurrents)
 {

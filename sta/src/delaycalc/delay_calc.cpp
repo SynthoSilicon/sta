@@ -1437,7 +1437,13 @@ namespace sta::delaycalc
                                   std::format("{} cell arc(s) have a library table that makes their variation grow with the path's distance (first {}): "
                                               "STA doesn't use it yet, so their variation may be too small",
                                               stats.distance_edges, first(distance)));
-            if (stats.table_edges)
+            if (stats.current_edges)
+                messages_->report("STA-DLY-011", util::Severity::info,
+                                  std::format("{} of {} cell arc(s) are timed from their library's output currents (CCS){}; sta_set_option delay_calc_model nldm "
+                                              "times every cell from its delay tables, which is faster",
+                                              stats.current_edges, stats.table_edges + stats.current_edges,
+                                              !stats.table_edges ? "" : std::format(", the others, which have none, from their delay tables (first {})", first(tabled))));
+            if (stats.table_edges && in_.options.currents_expected)
                 messages_->report("STA-DLY-010", util::Severity::warning,
                                   std::format("delay_calc_model is ccs, but {} of {} cell arc(s) have no output currents in their library that can be used (first {}): "
                                               "their delay tables time them",

@@ -1840,7 +1840,7 @@ threshold at the cell delay. For each load node k:
 
 #### 5.7.5 CCS (STA-052)
 
-`delay_calc_model ccs` per scenario (default `nldm`). For arcs with CCS data:
+`delay_calc_model auto` (the default) or `ccs`; `nldm` turns it off. For arcs with CCS data:
 
 1. The driver is the CCS current source: interpolate the current waveform `I(t)` in
    (input slew, load) from the four surrounding `vector`s, as the Liberty CCS
@@ -2948,7 +2948,7 @@ generated commands make simple inputs and read everything.
 `get_properties sta_analysis:sta .crosstalk`; documented in `docs/COMMANDS.md`):
 
 - Linking: `link_allow_black_boxes false` (`sta_bind -allow_black_boxes`, STA-020).
-- Delay calc: `delay_calc_model nldm`, `wire_delay_model two_pole`,
+- Delay calc: `delay_calc_model auto`, `wire_delay_model two_pole`,
   `table_extrapolation_warn 0.25`, `coupling_cap_factor 1.0`,
   `timing_disable_tristate_arcs false`, `timing_enable_preset_clear_arcs false`,
   `liberty_k_factor_scaling false`.
