@@ -1012,6 +1012,16 @@ namespace sta::search
         return out;
     }
 
+    bool takes(const PathQuery &q, const graph::TimingGraph &graph, const PulseCheck &c)
+    {
+        if (q.from || !q.through.empty() || (q.slack_lesser_than && !(c.slack() < *q.slack_lesser_than)) || (q.slack_greater_than && !(c.slack() > *q.slack_greater_than)) ||
+            (!q.groups.empty() && std::ranges::find(q.groups, c.clock) == q.groups.end()))
+            return false;
+        const auto reaches = [&](int edge, int rf) { return q.to->has(graph.vertex(c.pin, false), rf) || q.to->has(graph.vertex(c.pin, true), rf) || q.to->has_clock(c.clock, edge); };
+        // A period is between edges of either kind.
+        return !q.to || reaches(c.end.edge, c.end.rf) || (c.kind == PulseKind::period && reaches(1 - c.end.edge, 1 - c.end.rf));
+    }
+
     std::vector<TimingPath> find_paths(const Slacks &slacks, const PathQuery &query, util::Executor *executor, util::MessageLog *messages)
     {
         return PathFinder(slacks, query, executor).run(messages);

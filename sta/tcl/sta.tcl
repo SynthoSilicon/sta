@@ -442,10 +442,10 @@ proc sta_run {args} {
 }
 register_command_help sta_run \
     "sta_run \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\]" \
-    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_paths) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows paths. With the option glitches or a scenario's noise on, it also stores the glitches that fail (get_sta_glitches). Docs: COMMANDS.md." \
+    "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths and the worst checks of the clocks' pulses, periods and skews, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_paths, get_sta_clock_checks) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack and its worst clock checks; sta_paths shows paths. With the option glitches or a scenario's noise on, it also stores the glitches that fail (get_sta_glitches). Docs: COMMANDS.md." \
     {
         {-full {type flag required 0 description {Link and time everything again, whatever changed}}}
-        {-no_paths {type flag required 0 description {Store no paths, only each path group's slack}}}
+        {-no_paths {type flag required 0 description {Store no paths or clock checks, only each path group's slack}}}
         {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
         {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
         {-fall_from {type str required 0 description {The same, falling}}}
@@ -455,10 +455,10 @@ register_command_help sta_run \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {setup, hold or both (default: the option path_delay_type)}}}
+        {-check {type str required 0 description {Any of setup, hold, pulse_width, period and skew; both is setup and hold. Default: what the option path_delay_type says, and the last three}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
-        {-count {type int required 0 description {The most paths of each scenario, kind of check and path group (default: the option path_max_paths)}}}
+        {-count {type int required 0 description {The most paths or clock checks of each scenario, kind of check and path group (default: the option path_max_paths)}}}
         {-per_endpoint {type int required 0 description {The most of those to one endpoint (default: the option path_nworst)}}}
         {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_below {type double required 0 description {Only slack below this}}}
@@ -530,7 +530,7 @@ register_command_help sta_paths \
         {-to {type str required 0 description {Endpoints: data pins, outputs or cells, or capturing clocks}}}
         {-rise_to {type str required 0 description {The same, reached by a rising transition or captured by a rising clock edge}}}
         {-fall_to {type str required 0 description {The same, falling}}}
-        {-check {type str required 0 description {Any of setup, hold, pulse_width, period and skew; both is setup and hold. Default: all}}}
+        {-check {type str required 0 description {Any of setup, hold, pulse_width, period, skew and unconstrained; both is setup and hold. Default: all, unconstrained only with timing_report_unconstrained}}}
         {-in_group {type str required 0 description {Only these path groups: clock names, auto_async, auto_clock_gating}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most paths, or with -split_by the most in each part (default: -per_endpoint)}}}
@@ -544,7 +544,7 @@ register_command_help sta_paths \
         {-split_nets {type flag required 0 description {A row for each net, apart from the cells}}}
         {-columns {type str required 0 description {More columns: any of slew, load, derate (which splits the nets too) and crosstalk}}}
         {-list {type flag required 0 description {One line per path}}}
-        {-stored {type str required 0 description {Print these paths of a snapshot ([get_sta_paths]) as they were stored, instead of looking for paths}}}
+        {-stored {type str required 0 description {Print what these snapshots, or these paths and clock checks of one ([get_sta_paths], [get_sta_clock_checks]), have as they were stored, instead of looking for paths}}}
         {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
