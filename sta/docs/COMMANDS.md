@@ -865,9 +865,16 @@ with the tables: `sta_set_option delay_calc_model nldm` goes back to those for e
   before its pin; of several, the largest late and the smallest early. A net with
   `set_load -subtract_pin_load` has its pins' capacitance in the value given, so receivers
   change nothing there.
-- **Several libraries with the same cell:** the first of the corner's counts, as for everything else. Read the library with
-  currents alone (it has the delay tables too), or list it first in the corner's `-library_names`; `STA-DLY-012` warns when
-  currents are left unused this way.
+- **One model of each library.** Libraries often come as a file each for delay tables (NLDM), currents (CCS) and variation (LVF).
+  Read one of them: those with currents or variation have the delay tables too. When a cell of the design is in two of a
+  corner's libraries and only one has currents, or variation, there is no slack (`STA-DLY-012`), whichever
+  `delay_calc_model` is set. Different corners may use different ones (`-library_names`), and a corner may have the same
+  cells for several voltages, processes or temperatures: then the first of its libraries counts.
+- **A library with both** currents and variation gives its cells both: delays from the currents, and deviations from the LVF tables.
+  So do two libraries for different cells, such as CCS memories among LVF cells: each cell has what its own library has. A cell
+  timed by its tables sees a CCS receiver's plain pin capacitance. Give the memories a deviation, or they count as exact:
+  `create_sta_cell_variation -corner c -ratio 0.05` is only for arcs without LVF tables, and `set_timing_derate -late -cell_check 1.05
+  [get_cells mem*]` is for their setup times (`-early` for hold).
 - **Arcs without currents**, such as those of a memory whose library has only tables, are timed by their tables.
   `sta_audit -only cell_without_currents` lists the cells. When every cell should have currents,
   `sta_set_option delay_calc_model ccs` makes those that don't a warning (`STA-DLY-010`).
@@ -930,8 +937,7 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   the ratio of the value you give. What an override adds doesn't vary.
 - **What nothing is said of is exact.** Cell arcs with neither a table nor a ratio, such as those of a memory whose library has no
   LVF tables, count as exact, with a warning (`STA-VAR-002`); so do setup, hold, recovery and removal times without LVF tables
-  (`STA-VAR-013`), which no ratio is for. When a corner has several libraries with a cell, the first counts: list the one with
-  LVF tables first (`STA-VAR-014`). `sta_audit -only cell_without_variation` lists the cells. With `statistical_timing on`, there is no slack
+  (`STA-VAR-013`), which no ratio is for. `sta_audit -only cell_without_variation` lists the cells. With `statistical_timing on`, there is no slack
   when neither the libraries nor the corner say anything of any cell of the design (`STA-VAR-001`).
 - **Along a path** means add up, and so do the squares of the deviations: each cell varies on its own.
 - **Shared clock cells** move both clocks alike. With `shared_clock_credit`, the deviation of the cells both clocks go through,
