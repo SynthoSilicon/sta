@@ -1,6 +1,7 @@
 #include "search/paths.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -49,9 +50,13 @@ namespace sta::search
                     return out;
                 Lists lists;
                 VertexId last = graph::none;
-                for (const EndpointSlack &e : slacks_.endpoints())
-                    if (e.endpoint != last)
-                        read_endpoint(last = e.endpoint, lists);
+                if (query_.unconstrained)
+                    for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+                        read_end(v, lists);
+                else
+                    for (const EndpointSlack &e : slacks_.endpoints())
+                        if (e.endpoint != last)
+                            read_endpoint(last = e.endpoint, lists);
                 std::size_t gave_up = 0;
                 VertexId example = graph::none;
                 for (auto &[key, endpoints] : lists)
@@ -228,7 +233,7 @@ namespace sta::search
             };
             std::vector<Variance> variances_;
 
-            bool wanted(int mm) const { return mm == late ? query_.setup : query_.hold; }
+            bool wanted(int mm) const { return query_.unconstrained ? mm == late : mm == late ? query_.setup : query_.hold; }
 
             // The sets met once the path is past `v`. Greedy, so that every path
             // has one count at each of its pins.
@@ -361,42 +366,75 @@ namespace sta::search
             // (setup first, the check's class with by_class, group) -> its endpoints.
             using Lists = std::map<std::tuple<int, int, int>, std::vector<Endpoint>>;
 
+            // A pin that data gets to and goes no further, for the data that isn't checked there:
+            // all of it without a capturing clock, else what no clock launches. (Clock groups
+            // and false paths leave out the rest on purpose.)
+            void read_end(VertexId v, Lists &lists)
+            {
+                if (data_.at(v).empty() || !graph_.vertices()[v].loads || data_.defines_clock(v))
+                    return;
+                bool ends = true;
+                const ModeArcs &arcs = *clocks_.network().arcs_ptr();
+                graph_.for_each_out(v,
+                                    [&](EdgeId e)
+                                    {
+                                        const ClockEdge kind = clocks_.network().edge_kind(e);
+                                        ends &= arcs.disabled(e) || (kind != ClockEdge::combinational && kind != ClockEdge::preset_clear);
+                                    });
+                if (!ends)
+                    return;
+                std::vector<TagId> checked;
+                slacks_.for_each_check(v, [&](const Check &c) { checked.push_back(c.launch); });
+                const bool captured = slacks_.captures(v);
+                // (The same paths may have a tag without the clock's latency too.)
+                for (const Arrival &a : data_.at(v))
+                {
+                    const Tag tag = Arrivals::tag(a.tag);
+                    if (tag.no_latency || (captured && tag.clock >= 0) || std::ranges::find(checked, a.tag) != checked.end())
+                        continue;
+                    for (const int rf : {rise, fall})
+                        if (is_set(a.v[late][rf]))
+                            read_root(v, {.kind = CheckKind::unconstrained, .mm = late, .endpoint = v, .launch = a.tag, .rf = rf, .group = slacks_.default_group(), .sigmas = sigmas_}, lists);
+                }
+            }
+
             void read_endpoint(VertexId v, Lists &lists)
             {
-                slacks_.for_each_check(v,
-                                       [&](const Check &check)
-                                       {
-                                           if (!wanted(check.mm) || (!query_.groups.empty() && std::ranges::find(query_.groups, check.group) == query_.groups.end()))
-                                               return;
-                                           if (query_.to && !query_.to->has(v, check.rf) && !query_.to->has_clock(check.clock, check.clock_edge))
-                                               return;
-                                           Check root = check;
-                                           const State state{v, check.launch, check.mm, check.rf, through_};
-                                           root.arrival = arrival(state);
-                                           root.arrival_variance = variance(state);
-                                           if (!is_set(root.arrival))
-                                               return;
-                                           std::vector<Endpoint> &list = lists[{check.mm == late ? 0 : 1, query_.by_class ? static_cast<int>(check_class(graph_, check)) : 0, check.group}];
-                                           if (list.empty() || list.back().vertex != v)
-                                               list.emplace_back().vertex = v;
-                                           // Of a cell's checks of one kind (one per
-                                           // condition), a path meets the tightest.
-                                           auto key = [](const Check &c) { return std::tuple(c.launch, c.rf, c.kind, c.clock, c.clock_edge); };
-                                           std::vector<Root> &roots = list.back().roots;
-                                           const auto same = std::ranges::find_if(roots, [&](const Root &r) { return key(r.check) == key(root); });
-                                           if (same == roots.end())
-                                           {
-                                               roots.push_back({.check = root});
-                                               return;
-                                           }
-                                           if (root.slack() < same->check.slack())
-                                               std::swap(same->check, root);
-                                           // The looser one can be the tighter with credit, or for a path
-                                           // that varies less.
-                                           if (root.clock_vertex != same->check.clock_vertex || root.clock_rf != same->check.clock_rf ||
-                                               root.clock_variance != same->check.clock_variance || root.value_variance != same->check.value_variance)
-                                               same->others.push_back(root);
-                                       });
+                slacks_.for_each_check(v, [&](const Check &check) { read_root(v, check, lists); });
+            }
+
+            void read_root(VertexId v, const Check &check, Lists &lists)
+            {
+                if (!wanted(check.mm) || (!query_.groups.empty() && std::ranges::find(query_.groups, check.group) == query_.groups.end()))
+                    return;
+                if (query_.to && !query_.to->has(v, check.rf) && !query_.to->has_clock(check.clock, check.clock_edge))
+                    return;
+                Check root = check;
+                const State state{v, check.launch, check.mm, check.rf, through_};
+                root.arrival = arrival(state);
+                root.arrival_variance = variance(state);
+                if (!is_set(root.arrival))
+                    return;
+                std::vector<Endpoint> &list = lists[{check.mm == late ? 0 : 1, query_.by_class ? static_cast<int>(check_class(graph_, check)) : 0, check.group}];
+                if (list.empty() || list.back().vertex != v)
+                    list.emplace_back().vertex = v;
+                // Of a cell's checks of one kind (one per
+                // condition), a path meets the tightest.
+                auto key = [](const Check &c) { return std::tuple(c.launch, c.rf, c.kind, c.clock, c.clock_edge); };
+                std::vector<Root> &roots = list.back().roots;
+                const auto same = std::ranges::find_if(roots, [&](const Root &r) { return key(r.check) == key(root); });
+                if (same == roots.end())
+                {
+                    roots.push_back({.check = root});
+                    return;
+                }
+                if (root.slack() < same->check.slack())
+                    std::swap(same->check, root);
+                // The looser one can be the tighter with credit, or for a path
+                // that varies less.
+                if (root.clock_vertex != same->check.clock_vertex || root.clock_rf != same->check.clock_rf ||
+                    root.clock_variance != same->check.clock_variance || root.value_variance != same->check.value_variance)
+                    same->others.push_back(root);
             }
 
             // What a variance adds to an arrival of the search.
@@ -903,6 +941,7 @@ namespace sta::search
         case CheckKind::nochange_hold:
             return CheckClass::nochange;
         case CheckKind::output:
+        case CheckKind::unconstrained:
             break;
         }
         return CheckClass::data;
@@ -912,6 +951,65 @@ namespace sta::search
     {
         const PathQuery none;
         return PathFinder(slacks, none, nullptr).pulse(check);
+    }
+
+    std::vector<ClassSlack> class_slacks(const Slacks &slacks, util::Executor *executor, util::MessageLog *messages)
+    {
+        const graph::TimingGraph &graph = slacks.arrivals().graph();
+        const std::vector<EndpointSlack> &all = slacks.endpoints();
+        // The classes behind each of those, as bits.
+        std::vector<std::uint8_t> classes(all.size(), 0);
+        auto read = [&](std::size_t begin, std::size_t end)
+        {
+            for (std::size_t i = begin; i < end; ++i)
+            {
+                const VertexId v = all[i].endpoint;
+                if (i > 0 && all[i - 1].endpoint == v)
+                    continue; // read with the first of its endpoint
+                slacks.for_each_check(v,
+                                      [&](const Check &check)
+                                      {
+                                          for (std::size_t k = i; k < all.size() && all[k].endpoint == v; ++k)
+                                              if (all[k].mm == check.mm && all[k].group == check.group)
+                                                  classes[k] |= static_cast<std::uint8_t>(1u << static_cast<int>(check_class(graph, check)));
+                                      });
+            }
+        };
+        if (executor)
+            executor->parallel_for(all.size(), 256, read);
+        else
+            read(0, all.size());
+
+        std::vector<ClassSlack> out;
+        out.reserve(all.size());
+        PathQuery mixed{.setup = slacks.inputs().setup, .hold = slacks.inputs().hold, .by_class = true, .max_paths = std::numeric_limits<std::size_t>::max()};
+        for (std::size_t i = 0; i < all.size();)
+        {
+            const VertexId v = all[i].endpoint;
+            const std::size_t first = i;
+            bool several = false;
+            for (; i < all.size() && all[i].endpoint == v; ++i)
+                several = several || std::popcount(classes[i]) > 1;
+            if (several)
+            {
+                if (!mixed.to)
+                    mixed.to.emplace().vertices.resize(graph.vertices().size(), 0);
+                mixed.to->vertices[v] = 3;
+                continue;
+            }
+            for (std::size_t k = first; k < i; ++k)
+                if (classes[k])
+                    out.push_back({v, all[k].mm, static_cast<CheckClass>(std::countr_zero(classes[k])), all[k].slack});
+        }
+        if (mixed.to)
+            for (const TimingPath &p : find_paths(slacks, mixed, executor, messages))
+                out.push_back({p.check.endpoint, p.check.mm, check_class(graph, p.check), p.slack()});
+        // Of a class in several groups, the worst.
+        const auto place = [](const ClassSlack &s) { return std::tuple(s.endpoint, s.mm == early, s.check); };
+        std::ranges::sort(out, {}, [&](const ClassSlack &s) { return std::tuple_cat(place(s), std::tuple(s.slack)); });
+        const auto rest = std::ranges::unique(out, {}, place);
+        out.erase(rest.begin(), rest.end());
+        return out;
     }
 
     bool takes(const PathQuery &q, const graph::TimingGraph &graph, const PulseCheck &c)

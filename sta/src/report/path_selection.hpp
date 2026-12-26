@@ -18,6 +18,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,9 +32,18 @@ namespace sta::report
     {
         bool setup = true, hold = false;
         std::uint8_t pulses = 0; // search::pulse_bit()s
+        bool unconstrained = false; // paths that nothing checks
+    };
+    /// @brief What -check can ask for: setup and hold; the clocks' own checks (pulse_width, period,
+    /// skew) as well; and unconstrained paths too.
+    enum class CheckChoice
+    {
+        paths,
+        clocks,
+        unconstrained,
     };
     /// @brief -check, or `fallback` without it.
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback);
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, CheckChoice choice);
 
     /// @brief What a -from, -through or -to names, in any mode.
     struct Named
@@ -52,6 +62,11 @@ namespace sta::report
             return search::PointSet::of(network, t, rf);
         }
     };
+
+    /// @brief The objects an option `flag` names, by name or token: clocks of the scenarios'
+    /// modes, ports, pins and cells; with `through`, nets rather than clocks (STA-RPT-003).
+    Result<Named> name_objects(const le::ext::ReadView &view, const netlist::FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios, std::string_view flag,
+                               const std::vector<std::string> &words, bool through);
 
     /// @brief What -from, -through, -to and -in_group choose.
     class PathSelection

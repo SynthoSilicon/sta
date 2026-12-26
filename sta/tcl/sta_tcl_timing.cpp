@@ -1,5 +1,5 @@
 // SWIG-facing C functions for timing (plan §5.8.10, §5.13.2):
-// sta_run, sta_paths, sta_crosstalk_nets, sta_limits, sta_clock_pulses and sta_audit.
+// sta_run and the text reports.
 // Built into the le_tcl module only.
 
 #include "engine/engine.hpp"
@@ -7,11 +7,16 @@
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
 #include "report/audit.hpp"
+#include "report/clocks.hpp"
+#include "report/constraints.hpp"
 #include "report/crosstalk.hpp"
+#include "report/failures.hpp"
 #include "report/glitches.hpp"
 #include "report/limits.hpp"
+#include "report/net.hpp"
 #include "report/paths.hpp"
 #include "report/pulses.hpp"
+#include "report/summary.hpp"
 #include "results/snapshot.hpp"
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
@@ -90,3 +95,13 @@ int sta_glitches_cmd(const char *args, const char *date) { return text_report("s
 int sta_limits_cmd(const char *args, const char *date) { return text_report("sta_limits", sta::report::limits, args, date); }
 int sta_clock_pulses_cmd(const char *args, const char *date) { return text_report("sta_clock_pulses", sta::report::pulses, args, date); }
 int sta_audit_cmd(const char *args, const char *date) { return text_report("sta_audit", sta::report::audit, args, date); }
+int sta_failures_cmd(const char *args, const char *date) { return text_report("sta_failures", sta::report::failures, args, date); }
+int sta_summary_cmd(const char *args, const char *date) { return text_report("sta_summary", sta::report::summary, args, date); }
+int sta_clocks_cmd(const char *args, const char *date) { return text_report("sta_clocks", sta::report::clocks, args, date); }
+int sta_clock_skew_cmd(const char *args, const char *date) { return text_report("sta_clock_skew", sta::report::clock_skew, args, date); }
+int sta_shared_clock_cmd(const char *args, const char *date) { return text_report("sta_shared_clock", sta::report::shared_clock, args, date); }
+int sta_net_cmd(const char *args, const char *date) { return text_report("sta_net", sta::report::net, args, date); }
+int sta_exceptions_cmd(const char *args, const char *date) { return text_report("sta_exceptions", sta::report::exceptions, args, date); }
+int sta_constants_cmd(const char *args, const char *date) { return text_report("sta_constants", sta::report::constants, args, date); }
+int sta_cut_arcs_cmd(const char *args, const char *date) { return text_report("sta_cut_arcs", sta::report::cut_arcs, args, date); }
+int sta_units_cmd(const char *args, const char *date) { return text_report("sta_units", sta::report::units, args, date); }

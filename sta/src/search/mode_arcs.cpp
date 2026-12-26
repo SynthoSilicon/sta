@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
 #include <set>
 #include <unordered_map>
 
@@ -19,6 +20,7 @@ namespace sta::search
         using graph::VertexId;
         using netlist::Index;
         using T = le::LibertyTimingType;
+        using Why = ArcCut::Why;
 
         bool is_combinational(T type) { return type == T::COMBINATIONAL || type == T::COMBINATIONAL_RISE || type == T::COMBINATIONAL_FALL; }
 
@@ -30,13 +32,15 @@ namespace sta::search
     {
     public:
         ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves,
-                        util::MessageLog *messages, bool preset_clear, ModeArcs &out)
-            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), leaves_(leaves), messages_(messages), preset_clear_(preset_clear), out_(out)
+                        util::MessageLog *messages, bool preset_clear, ModeArcs &out, ArcCuts *cuts = nullptr)
+            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), leaves_(leaves), messages_(messages), preset_clear_(preset_clear), out_(out), cuts_(cuts)
         {
         }
 
         void run()
         {
+            if (cuts_)
+                *cuts_ = {std::vector<ArcCut>(graph_.edges().size()), std::vector<ArcCut>(graph_.checks().size())};
             out_.values_.assign(graph_.vertices().size(), -1);
             out_.makes_.assign(graph_.vertices().size(), 0b11);
             forced_.assign(graph_.vertices().size(), 0);
@@ -60,6 +64,7 @@ namespace sta::search
         util::MessageLog *messages_;
         const bool preset_clear_;
         ModeArcs &out_;
+        ArcCuts *const cuts_; // null: not wanted
         std::vector<Passes> passes_;
         // The user set the vertex's case: what drives it doesn't count.
         std::vector<std::uint8_t> forced_;
@@ -314,7 +319,11 @@ namespace sta::search
                     const Index instance = n_.pins()[graph_.vertices()[edge.from].pin].instance;
                     const liberty::CompiledArc &a = arc(instance, edge.arc);
                     if (!preset_clear_ && (a.timing_type == T::PRESET || a.timing_type == T::CLEAR))
+                    {
+                        if (cuts_)
+                            cuts_->edges[e].why = Why::preset_clear;
                         continue;
+                    }
                     if (touched_[instance])
                         p = sensitized(a, instance);
                 }
@@ -323,7 +332,18 @@ namespace sta::search
                         if (!out_.makes(edge.from, i) || !out_.makes(edge.to, o))
                             p &= static_cast<Passes>(~pass_bit(i, o));
                 passes_[e] = p;
+                if (cuts_ && !p)
+                    cuts_->edges[e] = blocked(edge.from, edge.to);
             }
+        }
+
+        // Why nothing passes between two vertices, but for the user's commands.
+        ArcCut blocked(VertexId from, VertexId to) const
+        {
+            for (const VertexId v : {from, to})
+                if (v != graph::none && out_.value(v))
+                    return {.why = Why::constant, .pin = v};
+            return {.why = Why::condition};
         }
 
         void mask_checks()
@@ -335,6 +355,8 @@ namespace sta::search
                 const graph::CheckArc &c = checks[i];
                 out_.checks_[i] = out_.value(c.constrained) || (c.related != graph::none && out_.value(c.related)) ||
                                   (touched_[c.instance] && when_false(arc(c.instance, c.arc), c.instance));
+                if (cuts_ && out_.checks_[i])
+                    cuts_->checks[i] = blocked(c.related, c.constrained);
             }
         }
 
@@ -343,11 +365,24 @@ namespace sta::search
         struct Named
         {
             std::string from, to, pin;
+            le::StaDisableTimingId by = {};
         };
 
         // The cell edges and checks of an instance whose arc `disables`.
+        void disable_edge(EdgeId e, le::StaDisableTimingId by)
+        {
+            passes_[e] = 0;
+            if (cuts_ && !graph_.edges()[e].removed)
+                cuts_->edges[e] = {.why = Why::disabled, .by = by};
+        }
+        void disable_check(std::size_t c, le::StaDisableTimingId by)
+        {
+            out_.checks_[c] = 1;
+            if (cuts_)
+                cuts_->checks[c] = {.why = Why::disabled, .by = by};
+        }
         template <typename Fn>
-        void disable_arcs(Index instance, Fn disables)
+        void disable_arcs(Index instance, le::StaDisableTimingId by, Fn disables)
         {
             const netlist::FlatInstance &inst = n_.instances()[instance];
             if (!inst.shape)
@@ -360,11 +395,11 @@ namespace sta::search
                                     {
                                         const graph::Edge &edge = graph_.edges()[e];
                                         if (edge.kind == graph::EdgeKind::cell && disables(arc(instance, edge.arc)))
-                                            passes_[e] = 0;
+                                            disable_edge(e, by);
                                     });
                 for (std::uint32_t c : graph_.checks_at(v))
                     if (disables(arc(instance, graph_.checks()[c].arc)))
-                        out_.checks_[c] = 1;
+                        disable_check(c, by);
             }
         }
 
@@ -372,47 +407,48 @@ namespace sta::search
         {
             if (!sdc_)
                 return;
-            std::set<VertexId> pins;
+            std::map<VertexId, le::StaDisableTimingId> pins;
             // Library cells and pins, by cell name whichever library they were
             // named in: each corner's library has the cell under that name.
             std::unordered_map<std::string, std::vector<Named>> lib;
             for (const sdc::CompiledConstraint *c : sdc_->of(le::ChangeKlass::StaDisableTiming))
             {
-                const le::StaDisableTimingData *d = root_.get_sta_disable_timing(le::StaDisableTimingId{c->index, c->generation});
+                const le::StaDisableTimingId by{c->index, c->generation};
+                const le::StaDisableTimingData *d = root_.get_sta_disable_timing(by);
                 if (!d)
                     continue;
                 lost(*c, "set_disable_timing", d->objects);
                 out_.by_library_cell_ |= !d->lib_cells.empty() || !d->lib_pins.empty();
                 for (Index pin : c->targets.pins)
-                    each_vertex(pin, [&](VertexId v) { pins.insert(v); });
+                    each_vertex(pin, [&](VertexId v) { pins.try_emplace(v, by); });
                 for (Index i : c->targets.instances)
-                    disable_arcs(i, [&](const liberty::CompiledArc &a) { return names(a, i, {d->from_pin, d->to_pin, {}}); });
+                    disable_arcs(i, by, [&](const liberty::CompiledArc &a) { return names(a, i, {d->from_pin, d->to_pin, {}}); });
                 for (const std::string &name : d->lib_cells)
-                    lib[name.substr(name.rfind('/') + 1)].push_back({d->from_pin, d->to_pin, {}});
+                    lib[name.substr(name.rfind('/') + 1)].push_back({d->from_pin, d->to_pin, {}, by});
                 for (const std::string &name : d->lib_pins)
                 {
                     const std::size_t pin = name.rfind('/');
                     const std::string cell = name.substr(0, pin);
-                    lib[cell.substr(cell.rfind('/') + 1)].push_back({{}, {}, name.substr(pin + 1)});
+                    lib[cell.substr(cell.rfind('/') + 1)].push_back({{}, {}, name.substr(pin + 1), by});
                 }
             }
-            for (VertexId v : pins)
+            for (const auto &[v, by] : pins)
             {
-                graph_.for_each_in(v, [&](EdgeId e) { passes_[e] = 0; });
-                graph_.for_each_out(v, [&](EdgeId e) { passes_[e] = 0; });
+                graph_.for_each_in(v, [&](EdgeId e) { disable_edge(e, by); });
+                graph_.for_each_out(v, [&](EdgeId e) { disable_edge(e, by); });
                 for (std::uint32_t c : graph_.checks_at(v))
-                    out_.checks_[c] = 1;
+                    disable_check(c, by);
             }
             if (!pins.empty())
                 for (std::size_t i = 0; i < graph_.checks().size(); ++i)
-                    if (pins.contains(graph_.checks()[i].related))
-                        out_.checks_[i] = 1;
+                    if (const auto at = pins.find(graph_.checks()[i].related); at != pins.end())
+                        disable_check(i, at->second);
             if (!lib.empty())
                 for (Index i = 0; i < n_.instances().size(); ++i)
                     if (const liberty::CompiledCell *cell = leaves_.leaves[i].cell)
                         if (const auto found = lib.find(cell->name); found != lib.end())
                             for (const Named &l : found->second)
-                                disable_arcs(i, [&](const liberty::CompiledArc &a) { return names(a, i, l); });
+                                disable_arcs(i, l.by, [&](const liberty::CompiledArc &a) { return names(a, i, l); });
         }
 
         bool names(const liberty::CompiledArc &a, Index instance, const Named &l) const
@@ -430,6 +466,17 @@ namespace sta::search
     {
         auto out = std::make_shared<ModeArcs>();
         ModeArcsBuilder(root, sdc, graph, leaves, messages, preset_clear, *out).run();
+        return out;
+    }
+
+    ArcCuts ModeArcs::cuts(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves, bool preset_clear)
+    {
+        ArcCuts out;
+        ModeArcs arcs;
+        ModeArcsBuilder(root, sdc, graph, leaves, nullptr, preset_clear, arcs, &out).run();
+        for (const graph::LoopBreak &loop : graph.loop_breaks())
+            if (ArcCut &cut = out.edges[loop.edge]; cut.why == Why::none)
+                cut.why = Why::loop;
         return out;
     }
 

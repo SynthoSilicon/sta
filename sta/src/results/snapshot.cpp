@@ -14,7 +14,6 @@
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <format>
 #include <iterator>
@@ -75,16 +74,6 @@ namespace sta::results
             std::vector<GlitchObjects> glitches;
         };
 
-        void count(search::SlackSummary &s, double slack)
-        {
-            ++s.endpoints;
-            s.worst = std::min(s.worst, slack);
-            if (slack < 0)
-            {
-                ++s.violations;
-                s.total_negative += slack;
-            }
-        }
         void add(const search::SlackSummary &s, le::StaScenarioId scenario, std::string group, le::StaSummaryCheck check, std::vector<le::StaSummaryData> &out)
         {
             if (s.endpoints)
@@ -100,14 +89,12 @@ namespace sta::results
         // Of each check and path group with endpoints: setup first.
         void add_summaries(const search::Slacks &slacks, le::StaScenarioId scenario, std::vector<le::StaSummaryData> &out)
         {
-            std::array<std::vector<search::SlackSummary>, 2> all;
-            for (auto &groups : all)
-                groups.resize(static_cast<std::size_t>(slacks.group_count()));
-            for (const search::EndpointSlack &e : slacks.endpoints())
-                count(all[static_cast<std::size_t>(e.mm)][static_cast<std::size_t>(e.group)], e.slack);
             for (const int mm : {late, early})
+            {
+                const std::vector<search::SlackSummary> groups = slacks.summaries(mm);
                 for (int g = 0; g < slacks.group_count(); ++g)
-                    add(all[static_cast<std::size_t>(mm)][static_cast<std::size_t>(g)], scenario, slacks.group_name(g), stored(mm), out);
+                    add(groups[static_cast<std::size_t>(g)], scenario, slacks.group_name(g), stored(mm), out);
+            }
         }
 
         // Of each kind of clock check and each clock with a pin that has it for its worst.
@@ -117,7 +104,7 @@ namespace sta::results
             for (auto &groups : all)
                 groups.resize(static_cast<std::size_t>(slacks.group_count()));
             for (const search::PulseCheck &c : checks.checks)
-                count(all[static_cast<std::size_t>(c.kind)][static_cast<std::size_t>(c.clock)], c.slack());
+                all[static_cast<std::size_t>(c.kind)][static_cast<std::size_t>(c.clock)].add(c.slack());
             for (std::size_t kind = 0; kind < all.size(); ++kind)
                 for (int g = 0; g < slacks.group_count(); ++g)
                     add(all[kind][static_cast<std::size_t>(g)], scenario, slacks.group_name(g), stored(static_cast<search::PulseKind>(kind)), out);
@@ -128,7 +115,7 @@ namespace sta::results
         {
             std::array<search::SlackSummary, search::pulse_kinds> all;
             for (const search::PulseCheck &c : checks.checks)
-                count(all[static_cast<std::size_t>(c.kind)], c.slack());
+                all[static_cast<std::size_t>(c.kind)].add(c.slack());
             std::string out;
             for (std::size_t kind = 0; kind < all.size(); ++kind)
                 if (const search::SlackSummary &s = all[kind]; s.endpoints)
@@ -198,7 +185,8 @@ namespace sta::results
                 return std::unexpected(ids.error());
             const le::StaAnalysisData options = model::options(root);
             const auto check = report::checks(args, {.setup = options.path_delay_type != le::StaPathDelayType::MIN, .hold = options.path_delay_type != le::StaPathDelayType::MAX,
-                                                    .pulses = (1U << search::pulse_kinds) - 1});
+                                                    .pulses = (1U << search::pulse_kinds) - 1},
+                                              report::CheckChoice::clocks);
             if (!check)
                 return std::unexpected(check.error());
             const auto per_endpoint = report::count(args, "-per_endpoint", options.path_nworst);

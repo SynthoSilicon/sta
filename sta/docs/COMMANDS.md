@@ -976,7 +976,7 @@ sta_paths [-help]
     [-from list | -rise_from list | -fall_from list]
     [-through list | -rise_through list | -fall_through list]...
     [-to list | -rise_to list | -fall_to list]
-    [-check {setup hold pulse_width period skew}] [-in_group list] [-scenarios list]
+    [-check {setup hold pulse_width period skew unconstrained}] [-in_group list] [-scenarios list]
     [-count n] [-per_endpoint n] [-distinct_routes]
     [-slack_below time] [-slack_above time] [-split_by {group scenario}]
     [-with_clocks] [-with_master_clocks] [-split_nets] [-columns {slew load derate crosstalk sigma}]
@@ -1000,12 +1000,18 @@ Each kind has a list of its own, worst first, in this order:
 | `pulse_width` | `high pulse width`, `low pulse width` |
 | `period` | `minimum period` |
 | `skew` | `largest skew`, between two clock pins of a cell |
+| `unconstrained` | `unconstrained`: nothing. Only with the option `timing_report_unconstrained` |
 
 Without `-check` it is all of them; `both` is `setup` and `hold`. A scenario that is off for setup or hold has
 no such paths. `-slack_below 0 -count 100` gives what
 fails, up to 100 of every kind.
 
-The last three are about a clock at a pin (`sta_clock_pulses` says how they are worked out and lists them
+`unconstrained` paths are those nothing checks where they end: at an output without an output delay, at a
+register no clock gets to, or, from an input without an input delay, at any of these. What a false path or
+`set_clock_groups` leaves unchecked isn't there: that was asked for. They have an arrival time instead of a slack, the latest first, and are
+left out with `-slack_below`, `-slack_above` and `-in_group`.
+
+`pulse_width`, `period` and `skew` are about a clock at a pin (`sta_clock_pulses` says how they are worked out and lists them
 shortly). They have no path from or through anything, so with those options they are left out; `-to` can
 name the pin, its cell or the clock, and their group is the clock's. A pin has one for each kind, for the clock
 where it is worst.
@@ -1480,6 +1486,162 @@ sta_audit
 sta_audit -skip {clock_ideal net_without_rc}
 sta_audit -only endpoint_unchecked -count 1000 -file unchecked.rpt
 ```
+
+### sta_failures
+
+```
+sta_failures [-help] [-scenarios list] [-count n] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and prints everything that fails in the active scenarios: how many endpoints
+or pins fail each kind of check, then the worst of each kind.
+
+- The kinds are those of `sta_paths`, `sta_limits`, `sta_clock_pulses` and, where glitches are worked
+  out, `sta_glitches`, with the same numbers.
+- An endpoint or pin counts once for each kind, with its worst slack and the scenario that has it. One that fails
+  both setup and recovery counts for both.
+- Kinds that nothing in the design is checked for, and analyses that are off, are named below the summary.
+
+At most `-count` are listed for each kind (default 10; 0 gives only the summary).
+
+```tcl
+sta_failures
+sta_failures -count 100 -file failures.rpt
+```
+
+### sta_summary
+
+```
+sta_summary [-help] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Brings timing up to date and prints, for each active scenario, the worst setup and hold slack, the sum of
+the negative ones and how many endpoints fail, and how many pins fail a check of the clocks' pulses, an
+electrical limit or a glitch (`-` where nothing was checked); then the slacks of each path group. The
+slack of an endpoint in several groups counts in each, and once in the scenario's line.
+
+### sta_clocks
+
+```
+sta_clocks [-help] [-clocks list] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Prints each mode's clocks. Works no delays out.
+
+- `Edges`: the times of the edges in one period, the first rising.
+- `Delays`: `computed` where the clock's network is propagated, `ideal` where it isn't, and `computed to n`
+  where it is for n of the clock's pins.
+- `Pins`: the clock pins of registers, latches and clock gates that the clock gets to.
+- For generated clocks, a second table says how each is made, from which master, and through which pin the master comes.
+
+### sta_clock_skew
+
+```
+sta_clock_skew [-help] [-clocks list] [-count n] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Brings delays up to date and prints, for each clock edge, the earliest and the latest time it gets to a pin
+where it does something, and the time between the two: `Skew`. A pin counts where an edge starts data, or where
+data is checked against it, so a register on the falling edge doesn't count for the rising one. Times are
+counted from that edge at the clock's source, latency included. The earliest is worked out with the
+early delays and the latest with the late ones, without the credit for what both paths share: `sta_shared_clock`
+gives that for two registers.
+
+Then come the `-count` pins it gets to last and first (default 3; 0 gives only the summary), with the number
+of cells on the late path from the clock's source.
+
+### sta_shared_clock
+
+```
+sta_shared_clock [-help] -from register -to register [-check setup|hold|both] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Prints the pins that the clock paths to two registers have in common, from the source on, and the credit that a
+path from the one to the other gets for them. Name a register, a latch or an integrated clock-gating cell, or its clock pin.
+
+- `Late` and `Early`: when the edge gets to the pin with late and with early delays. `Difference` between them can't be real for
+  both registers at once.
+- `Credit`: what `crpr_enabled` gives back in the slack of such a path. It is the difference at the last shared
+  pin, less what crosstalk or source latency may make different between the launching and the capturing edge.
+- `Edge`: the transition there; `both` where the two edges differ and `crpr_mode` is `any`.
+
+There is a table for each pair of clock edges, for setup and for hold.
+
+```tcl
+sta_shared_clock -from r1 -to r2 -check setup
+```
+
+### sta_net
+
+```
+sta_net [-help] nets [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Brings delays up to date and prints, for each net, named itself or by a pin on it:
+
+- its capacitance and resistance, late and early, and where its RC is from;
+- its drivers, with their transition times;
+- its loads, with the wire delay from the driver, the transition time, and the pin's capacitance.
+
+Coupling capacitance is shown as extracted; how it counts is in "Crosstalk". Transition
+times are measured as in the other reports.
+
+### sta_exceptions
+
+```
+sta_exceptions [-help] [-unused] [-count n] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Prints each mode's false paths, multicycle paths, maximum and minimum delays and path groups, in the order they were set.
+
+- `Ends`: how many endpoints a checked path that it matches gets to. 0: it matches nothing.
+- `Decided`: those where it decides, for one of those paths, because no other exception wins over it.
+- `-unused`: only those with `Decided` 0, which could be removed without changing any timing.
+
+Below the table come objects that no path starts or ends at (`STA-SRC-011`), and exceptions with objects that are
+no longer in the design. At most `-count` are listed (default 10). Setup and hold are both looked at, whatever
+the scenario has on, in the mode's first active scenario. The mode's arrivals are worked out once more for this, with false paths
+left in.
+
+```tcl
+sta_exceptions -unused -count 100
+```
+
+### sta_constants
+
+```
+sta_constants [-help] [-count n] [-scenarios list] [-file name [-append]]
+```
+
+Prints the pins that don't switch in each mode, or switch one way only: those `set_case_analysis` and `set_logic_*` name, tie cells, and
+the pins that get their value from those, with the ones it comes from. At most `-count` are listed of each (default 10; 0 gives only
+the summary).
+
+### sta_cut_arcs
+
+```
+sta_cut_arcs [-help] [-reasons list] [-count n] [-scenarios list] [-file name [-append]]
+```
+
+Prints the cell arcs, net arcs and checks that each mode doesn't time, and why:
+
+| Reason | |
+|---|---|
+| `disabled` | `set_disable_timing`, with the object it was set on |
+| `constant` | One of the arc's pins is constant |
+| `condition` | Constants at other pins of the cell, or a pin that switches one way only, leave nothing to pass |
+| `loop` | A combinational loop is cut there |
+| `preset_clear` | Preset and clear arcs, without the option `timing_enable_preset_clear_arcs` |
+
+Each arc has one reason: `disabled` where that holds too, else `preset_clear`, else the first of the others. An arc that passes only some of its transitions isn't there.
+
+### sta_units
+
+```
+sta_units [-help] [-scenarios list] [-file name [-append]]
+```
+
+Prints what unit each quantity has in the reports, and in each mode's SDC commands.
 
 ### sta_explain_delay
 
