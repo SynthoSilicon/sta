@@ -71,15 +71,16 @@ sky130_extracted() {
     archive $sky130_source sky130_fd_sc_hd.tar.zst $sky130_cells 'sky130A/libs.ref/sky130_fd_sc_hd/mag/*'
     echo "fetch_pdk: building magic $magic_commit"
     git init -q magic
+    # Joined with &&: set -e doesn't count in a command that || follows.
     (
-        cd magic
-        git remote add origin https://github.com/RTimothyEdwards/magic.git
-        git fetch -q --depth 1 origin "$magic_commit"
-        git checkout -q FETCH_HEAD
-        ./configure --prefix="$here/tool" --without-opengl --without-cairo CFLAGS=-O2
-        make database/database.h
-        make -j2
-        make install
+        cd magic &&
+            git remote add origin https://github.com/RTimothyEdwards/magic.git &&
+            git fetch -q --depth 1 origin "$magic_commit" &&
+            git checkout -q FETCH_HEAD &&
+            ./configure --prefix="$here/tool" --without-opengl --without-cairo CFLAGS=-O2 &&
+            make database/database.h &&
+            make -j2 &&
+            make install
     ) > magic.log 2>&1 || { tail -n 30 magic.log >&2; die "magic doesn't build"; }
     mkdir cells
     cat > extract.tcl <<'EOT'
