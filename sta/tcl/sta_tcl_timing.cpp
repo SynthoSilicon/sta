@@ -17,6 +17,7 @@
 #include "report/paths.hpp"
 #include "report/pulses.hpp"
 #include "report/summary.hpp"
+#include "results/report_tables.hpp"
 #include "results/snapshot.hpp"
 #include "sta_tcl_common.hpp"
 #include "util/tcl_list.hpp"
@@ -59,6 +60,25 @@ int sta_run_cmd(const char *args)
     if (!snapshot)
         return sta::tcl::error(ctx, sta::model::describe(snapshot.error()));
     sta::tcl::result(ctx, snapshot->valid() ? ctx.read().format_token(*snapshot) : std::string());
+    return 0;
+}
+
+int sta_write_report_tables_cmd(const char *args)
+{
+    le::ext::ExtensionContext ctx = sta::tcl::context();
+    const auto words = sta::util::split_tcl_list(args);
+    if (!words)
+        return sta::tcl::error(ctx, sta::model::describe(words.error()));
+    const auto made = sta::results::write_report_tables(ctx, *words);
+    if (!made)
+        return sta::tcl::error(ctx, sta::model::describe(made.error()));
+    std::vector<std::string> tokens;
+    {
+        const le::ext::ReadView view = ctx.read();
+        for (const le::ReportTableId id : *made)
+            tokens.push_back(view.format_token(id));
+    }
+    sta::tcl::result(ctx, sta::util::join_tcl_list(tokens));
     return 0;
 }
 

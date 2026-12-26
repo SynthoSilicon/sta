@@ -214,7 +214,7 @@ sta_run [-help] [-full] [-scenarios list] [-no_paths]
     [-to list | -rise_to list | -fall_to list]
     [-check setup|hold|both] [-in_group list]
     [-count n] [-per_endpoint n] [-distinct_routes]
-    [-slack_below time] [-keep]
+    [-slack_below time] [-keep] [-delay_calculation] [-max_violations n]
 ```
 
 Brings timing up to date in the active scenarios, or only those named (which must be
@@ -237,13 +237,19 @@ and the worst paths as `StaPath` and `StaPathStep` objects. `get_sta_snapshots`,
 (`OBJECTS.md`, Results), and `sta_paths -stored` prints them. The glitches that are higher than their
 receivers bear are `StaGlitch` objects (`get_sta_glitches`), whatever paths were asked for.
 
+Everything that fails is also a `StaViolation` (`get_sta_violations`), whichever paths were asked for: what
+`sta_failures` reports of one scenario. Each endpoint, pin or receiver has one for each kind of check
+it fails in a scenario. One of a stored path or glitch refers to it.
+
 | Option | |
 |---|---|
 | `-from`, `-through`, `-to`, `-in_group`, `-distinct_routes`, `-slack_below` | Which paths to store, as in `sta_paths`. The summaries cover every path group whatever these say. |
 | `-check` | Paths for `setup`, `hold` or `both`; by default what the option `path_delay_type` says. |
 | `-count` | The most paths for each scenario, kind of check (setup, recovery, clock gating setup and so on, as `sta_paths` lists them) and path group. By default the option `path_max_paths`, or `-per_endpoint` where that is more. |
 | `-per_endpoint` | The most of those to one endpoint; by default the option `path_nworst`. |
-| `-no_paths` | Store no paths, only the summaries and glitches. Not with the options above. |
+| `-no_paths` | Store no paths and, without `-max_violations`, no violations: only the summaries and glitches. The quickest after an edit. Not with the options above or `-delay_calculation`. |
+| `-delay_calculation` | Store how each delay on the paths was worked out, as `sta_explain_delay` shows it: a `StaDelayCalculation` on every `StaPathStep` that has a delay. |
+| `-max_violations` | The most violations to store for each scenario and kind (default: the option `max_violations`, or none with `-no_paths`; 0: none). |
 | `-keep` | Later updates don't delete this snapshot. |
 
 An update deletes the older snapshots, except as many as the option `result_retention` says to
@@ -266,6 +272,27 @@ sta_set_option glitches true
 sta_run
 foreach glitch [get_sta_glitches -filter {.type == LOW_UP}] {
     puts "[get_properties $glitch .receiver] [get_properties $glitch .slack] [get_properties $glitch .neighbours.net_name]"
+}
+```
+
+What fails, by kind:
+
+```tcl
+sta_run
+foreach v [get_sta_violations -filter {.kind == MAX_CAPACITANCE}] {
+    puts "[get_properties $v .name]: [get_properties $v .actual] [get_properties $v .unit], at most [get_properties $v .limit]"
+}
+```
+
+Why a path is slow, cell by cell:
+
+```tcl
+sta_run -count 1 -check setup -delay_calculation
+foreach step [get_properties [lindex [get_sta_paths] 0] .steps] {
+    set how [get_properties $step .delay_calculation]
+    if {$how ne "" && [get_properties $step .through_cell]} {
+        puts "[get_properties $step .name] [get_properties $how .input_slew] [get_properties $how .delay_capacitance] [get_properties $how .delay]"
+    }
 }
 ```
 
@@ -966,6 +993,30 @@ Library object names are checked against the loaded libraries when any are loade
 | `set_min_porosity` | dropped from SDC 2.2: accepted and ignored (`STA-SDC-054`) |
 
 ## Reports
+
+### sta_write_report_tables
+
+```
+sta_write_report_tables [-help] [snapshot]
+```
+
+Makes Layout Engine's report tables of a snapshot (default: the newest), for its Reports panel and
+`write_report_csv`, and returns them. It times nothing.
+
+| Table | A row for each |
+|---|---|
+| `sta_summary` | `StaSummary`: a path group's slack; `fail` when an endpoint is violated |
+| `sta_failures` | `StaViolation`: what fails, with its own unit, up to the snapshot's `max_violations` |
+| `sta_paths` | `StaPath`: the stored paths; `fail` when the slack is negative |
+
+The tables' source is `sta`. Each call replaces them, as one undo step. Another table with one of these names is
+left alone, and is an error (`STA-RPT-009`). `write_db` doesn't save report tables.
+
+```tcl
+sta_run -count 100
+sta_write_report_tables
+write_report_csv -tables {report_table:sta_failures} reports
+```
 
 ### sta_paths
 
@@ -1731,12 +1782,13 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `path_max_paths` | `10` | ≥ 1 | Paths `sta_run` keeps per path group |
 | `path_nworst` | `1` | ≥ 1 | Paths `sta_run` keeps per endpoint |
 | `path_delay_type` | `min_max` | `min_max`, `min`, `max` | Checks `sta_run` reports |
-| `max_violations` | `10000` | ≥ 0 | Most violations `sta_run` keeps per kind |
+| `max_violations` | `10000` | ≥ 0 | Most violations `sta_run` keeps for each scenario and kind |
 
 ## Messages
 
 Every diagnostic has an id `STA-<AREA>-<nnn>` (see `MESSAGES.md`). Each id is
 printed at most its limit times (100 by default); further ones are only counted.
+Those given so far are also objects: `get_sta_messages` (`StaMessage`, `OBJECTS.md`).
 
 ### sta_mute
 

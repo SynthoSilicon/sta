@@ -220,6 +220,8 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
 | `STA-RPT-006` | error | `sta_crosstalk_nets` with no crosstalk in any scenario it is for. | Turn it on with `sta_set_option crosstalk true`, or in one scenario with `update_sta_scenario -crosstalk true`. |
 | `STA-RPT-007` | error | `sta_limits` when `drv` is off in every scenario it is for. | Turn it on with `update_sta_scenario -drv true`, or name other scenarios. |
+| `STA-RPT-008` | error | `sta_write_report_tables` when no snapshot is stored. | Run `sta_run` first, with `result_retention` above 0 or `-keep`. |
+| `STA-RPT-009` | error | Layout Engine refused one of the tables of `sta_write_report_tables`, such as when another table has its name. No table is changed. | Delete or rename the other table. |
 
 ## SPC: SPICE correlation
 

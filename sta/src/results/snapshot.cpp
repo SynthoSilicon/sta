@@ -10,6 +10,7 @@
 #include "report/path_selection.hpp"
 #include "results/stored_glitch.hpp"
 #include "results/stored_path.hpp"
+#include "results/violations.hpp"
 #include "search/paths.hpp"
 #include "util/tcl_list.hpp"
 
@@ -39,8 +40,10 @@ namespace sta::results
                 for (const sdc::FlagSpec &flag : s.flags)
                     if (flag.name != "-scenarios")
                         s.exclusive.push_back({"-no_paths", flag.name});
-                for (const char *flag : {"-full", "-no_paths", "-keep"})
+                s.exclusive.push_back({"-no_paths", "-delay_calculation"});
+                for (const char *flag : {"-full", "-no_paths", "-keep", "-delay_calculation"})
                     s.flags.push_back({.name = flag, .type = sdc::ArgType::flag});
+                s.flags.push_back({.name = "-max_violations", .type = sdc::ArgType::integer});
                 return s;
             }();
             return out;
@@ -68,6 +71,8 @@ namespace sta::results
             std::vector<le::StaSummaryData> summaries;
             std::vector<PathObjects> paths;
             std::vector<GlitchObjects> glitches;
+            /// By place in `paths` and `glitches`.
+            std::vector<ViolationObjects> violations;
         };
 
         // Of each check and path group with endpoints: setup first.
@@ -136,6 +141,10 @@ namespace sta::results
             const auto count = report::count(args, "-count", std::max<std::int64_t>(options.path_max_paths, static_cast<std::int64_t>(*per_endpoint)));
             if (!count)
                 return std::unexpected(count.error());
+            // They cost more than all the rest of an update without paths.
+            const auto most_violations = report::count(args, "-max_violations", args.has("-no_paths") ? 0 : options.max_violations, 0);
+            if (!most_violations)
+                return std::unexpected(most_violations.error());
 
             // Everything timing keeps hangs from the linked netlist.
             const auto netlist = args.has("-full") ? engine.link(view) : engine.netlist(view);
@@ -177,12 +186,14 @@ namespace sta::results
                                      .groups = args.list("-in_group"),
                                      .slack_below = args.has("-slack_below") ? std::optional(args.number("-slack_below") * time) : std::nullopt,
                                      .distinct_routes = args.has("-distinct_routes"),
-                                     .keep = args.has("-keep")}};
+                                     .keep = args.has("-keep"),
+                                     .max_violations = static_cast<int>(*most_violations)}};
             for (std::size_t i = 0; i < ids->size(); ++i)
             {
                 const le::StaScenarioData &data = *root.get_sta_scenario((*ids)[i]);
                 const search::Slacks &slacks = *timing[i];
                 add_summaries(slacks, (*ids)[i], out.summaries);
+                const std::size_t first_glitch = out.glitches.size(), first = out.paths.size();
                 if (options.glitches || data.noise)
                     if (const auto made = add_glitches(engine, view, (*ids)[i], out); !made)
                         return std::unexpected(made.error());
@@ -193,18 +204,39 @@ namespace sta::results
                                     .nworst = *per_endpoint,
                                     .unique_pins = out.snapshot.distinct_routes,
                                     .slack_lesser_than = out.snapshot.slack_below};
-                if (!paths || !selection->narrow(q, slacks, data.mode))
-                    continue;
+                std::vector<search::TimingPath> found;
+                if (paths && selection->narrow(q, slacks, data.mode))
+                    found = search::find_paths(slacks, q, &engine.executor(), &engine.messages());
+                auto failing = violations(engine, view, (*ids)[i], slacks, found, std::span(out.glitches).subspan(first_glitch), *most_violations);
+                if (!failing)
+                    return fail(failing.error().id, std::format("scenario {}: {}", data.name, failing.error().text));
+                for (ViolationObjects &v : *failing)
+                {
+                    v.violation.scenario = (*ids)[i];
+                    v.path = v.path.transform([&](std::size_t p) { return first + p; });
+                    v.glitch = v.glitch.transform([&](std::size_t g) { return first_glitch + g; });
+                    out.violations.push_back(std::move(v));
+                }
                 const report::LiveNames names(slacks);
-                const std::vector<search::TimingPath> found = search::find_paths(slacks, q, &engine.executor(), &engine.messages());
-                const std::size_t first = out.paths.size();
+                std::optional<Calculations> calculations;
+                if (args.has("-delay_calculation"))
+                {
+                    const auto crosstalk = engine.crosstalk_details(view, (*ids)[i]);
+                    if (!crosstalk)
+                        return fail(crosstalk.error().id, std::format("scenario {}: {}", data.name, crosstalk.error().text));
+                    auto made = Calculations::of(found, *slacks.arrivals().clocks().delays_ptr(), *crosstalk, engine.executor());
+                    if (!made)
+                        return fail(made.error().id, std::format("scenario {}: {}", data.name, made.error().text));
+                    calculations = std::move(*made);
+                }
                 out.paths.resize(first + found.size());
                 engine.executor().parallel_for(found.size(), 8,
                                                [&](std::size_t begin, std::size_t end)
                                                {
                                                    for (std::size_t p = begin; p < end; ++p)
                                                    {
-                                                       out.paths[first + p] = to_objects(found[p], names, (options.transition_upper_pct - options.transition_lower_pct) / 100);
+                                                       out.paths[first + p] = to_objects(found[p], names, (options.transition_upper_pct - options.transition_lower_pct) / 100,
+                                                                                             calculations ? &*calculations : nullptr);
                                                        out.paths[first + p].path.scenario = (*ids)[i];
                                                    }
                                                });
@@ -258,11 +290,14 @@ namespace sta::results
                 return failed(ids.error());
             std::vector<le::StaPathStepData> points;
             points.reserve(total);
+            std::vector<std::pair<std::size_t, CalculationObjects>> behind; // by place in `points`
             using Owner = le::StaPathStepOwner;
             for (std::size_t i = 0; i < ids->size(); ++i)
             {
                 PathObjects &p = objects.paths[i];
                 const le::StaPathId id = (*ids)[i];
+                for (auto &[step, objects_of] : p.calculations)
+                    behind.emplace_back(points.size() + step, std::move(objects_of));
                 for (auto &[list, owner] : {std::pair{&p.points, Owner::path(id)}, std::pair{&p.launch_clock, Owner::start_clock_of(id)},
                                             std::pair{&p.capture_clock, Owner::end_clock_of(id)}, std::pair{&p.launch_master, Owner::start_master_of(id)},
                                             std::pair{&p.capture_master, Owner::end_master_of(id)}})
@@ -272,7 +307,27 @@ namespace sta::results
                         points.push_back(std::move(point));
                     }
             }
-            if (const auto made = view.create_sta_path_step_batch(std::move(points)); !made)
+            const auto steps = view.create_sta_path_step_batch(std::move(points));
+            if (!steps)
+                return failed(steps.error());
+            std::vector<le::StaDelayCalculationData> calculations;
+            calculations.reserve(behind.size());
+            for (auto &[step, c] : behind)
+            {
+                c.calculation.step = (*steps)[step];
+                calculations.push_back(std::move(c.calculation));
+            }
+            const auto calculation_ids = view.create_sta_delay_calculation_batch(std::move(calculations));
+            if (!calculation_ids)
+                return failed(calculation_ids.error());
+            std::vector<le::StaDelayNeighbourData> disturbing;
+            for (std::size_t i = 0; i < behind.size(); ++i)
+                for (le::StaDelayNeighbourData &n : behind[i].second.neighbours)
+                {
+                    n.calculation = (*calculation_ids)[i];
+                    disturbing.push_back(std::move(n));
+                }
+            if (const auto made = view.create_sta_delay_neighbour_batch(std::move(disturbing)); !made)
                 return failed(made.error());
 
             std::vector<le::StaGlitchData> glitches;
@@ -293,6 +348,20 @@ namespace sta::results
                     neighbours.push_back(std::move(n));
                 }
             if (const auto made = view.create_sta_neighbour_batch(std::move(neighbours)); !made)
+                return failed(made.error());
+
+            std::vector<le::StaViolationData> violations;
+            violations.reserve(objects.violations.size());
+            for (ViolationObjects &v : objects.violations)
+            {
+                v.violation.snapshot = *snapshot;
+                if (v.path)
+                    v.violation.path = (*ids)[*v.path];
+                if (v.glitch)
+                    v.violation.glitch = (*glitch_ids)[*v.glitch];
+                violations.push_back(std::move(v.violation));
+            }
+            if (const auto made = view.create_sta_violation_batch(std::move(violations)); !made)
                 return failed(made.error());
             return *snapshot;
         }
@@ -367,6 +436,13 @@ namespace sta::results
                                                        const le::StaSnapshotId snapshot = view.root().get_sta_path(id)->snapshot;
                                                        return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
                                                    });
+        registry.add_property<le::StaViolationId>({.name = "stale", .description = description},
+                                                  [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaViolationId id) -> le::ext::ComputedValue
+                                                  {
+                                                      const auto engine = existing_engine(ctx);
+                                                      const le::StaSnapshotId snapshot = view.root().get_sta_violation(id)->snapshot;
+                                                      return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                                  });
         registry.add_property<le::StaGlitchId>({.name = "stale", .description = description},
                                                [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaGlitchId id) -> le::ext::ComputedValue
                                                {

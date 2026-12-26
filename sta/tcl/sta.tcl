@@ -441,11 +441,11 @@ proc sta_run {args} {
     return [sta_last_result_cmd]
 }
 register_command_help sta_run \
-    "sta_run \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\]" \
+    "sta_run \[-help\] \[-full\] \[-scenarios list\] \[-no_paths\] \[-from list\] \[-rise_from list\] \[-fall_from list\] \[-through list\] \[-rise_through list\] \[-fall_through list\] \[-to list\] \[-rise_to list\] \[-fall_to list\] \[-check value\] \[-in_group list\] \[-count n\] \[-per_endpoint n\] \[-distinct_routes\] \[-slack_below time\] \[-keep\] \[-max_violations n\] \[-delay_calculation\]" \
     "Brings timing up to date in the active scenarios: links the design, then works out delays, arrivals and slack where anything changed since the last update. Stores what it found, with the worst paths, in a snapshot (get_sta_snapshots, get_sta_summaries, get_sta_paths) and returns it; the snapshots before it are deleted, but as many as the option result_retention keeps and those with -keep. With no scenario defined, makes the default one first. Prints each scenario's worst setup and hold slack; sta_paths shows paths. With the option glitches or a scenario's noise on, it also stores the glitches that fail (get_sta_glitches). Docs: COMMANDS.md." \
     {
         {-full {type flag required 0 description {Link and time everything again, whatever changed}}}
-        {-no_paths {type flag required 0 description {Store no paths, only each path group's slack}}}
+        {-no_paths {type flag required 0 description {Store no paths and, without -max_violations, no violations: only each path group's slack and the glitches}}}
         {-from {type str required 0 description {Startpoints: clock pins, inputs or cells (objects or full names), or launching clocks}}}
         {-rise_from {type str required 0 description {The same, only from their rising transitions or clock edges}}}
         {-fall_from {type str required 0 description {The same, falling}}}
@@ -463,6 +463,8 @@ register_command_help sta_run \
         {-distinct_routes {type flag required 0 description {Only the worst of the paths over the same pins}}}
         {-slack_below {type double required 0 description {Only slack below this}}}
         {-keep {type flag required 0 description {Keep this snapshot when later ones are made}}}
+        {-max_violations {type int required 0 description {The most violations to store for each scenario and kind (default: the option max_violations, or none with -no_paths)}}}
+        {-delay_calculation {type flag required 0 description {Store how each delay on the paths was worked out (.delay_calculation of their steps)}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
@@ -509,6 +511,21 @@ proc sta::_text_report {command cmd arguments} {
         sta::_put_report $command [sta_last_result_cmd] $file $append
     }
 }
+
+proc sta_write_report_tables {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_write_report_tables \[-help\] \[snapshot\] - Fills Layout Engine's report tables with what sta_run stored"
+    }
+    sta::_check sta_write_report_tables [sta_write_report_tables_cmd $args]
+    return [sta_last_result_cmd]
+}
+register_command_help sta_write_report_tables \
+    "sta_write_report_tables \[-help\] \[snapshot\]" \
+    "Makes Layout Engine's report tables of a snapshot, for the Reports panel and write_report_csv: sta_summary (each path group's slack), sta_failures (everything that fails) and sta_paths (the stored paths). Replaces the ones it made before, as one undo step, and returns them. They aren't saved with the design. Docs: COMMANDS.md." \
+    {
+        {<snapshot> {type str required 0 description {The snapshot (default: the newest)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
 
 proc sta_paths {args} {
     if {[lsearch -exact $args "-help"] >= 0} {

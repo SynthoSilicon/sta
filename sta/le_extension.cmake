@@ -18,6 +18,7 @@ le_add_extension(sta
         src/delaycalc/overrides.cpp
         src/delaycalc/ceff.cpp
         src/delaycalc/delay_calc.cpp
+        src/delaycalc/explain.cpp
         src/delaycalc/nldm.cpp
         src/delaycalc/variation.cpp
         src/delaycalc/wire.cpp
@@ -71,6 +72,10 @@ le_add_extension(sta
         src/report/summary.cpp
         src/report/table.cpp
         src/results/live_path.cpp
+        src/results/report_tables.cpp
+        src/results/stored_calculation.cpp
+        src/results/violations.cpp
+        src/results/messages.cpp
         src/results/snapshot.cpp
         src/results/spice_correlation.cpp
         src/results/stored_glitch.cpp
@@ -171,6 +176,9 @@ le_add_extension(sta
         tests/unit/spice_setup_test.cpp
         tests/unit/match_test.cpp
         tests/unit/messages_test.cpp
+        tests/unit/message_objects_test.cpp
+        tests/unit/stored_calculation_test.cpp
+        tests/unit/violations_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/tcl_list_test.cpp
         tests/unit/units_test.cpp

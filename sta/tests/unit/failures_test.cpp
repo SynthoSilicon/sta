@@ -27,6 +27,8 @@ namespace
         std::string failures(const std::vector<std::string> &args = {}) { return text(sta::report::failures, args); }
         std::string summary(const std::vector<std::string> &args = {}) { return text(sta::report::summary, args); }
 
+        std::size_t failed = 0; // of those expect_classes() saw
+
         // class_slacks() against every endpoint's worst path of each class.
         std::size_t expect_classes()
         {
@@ -54,6 +56,12 @@ namespace
             const auto alone = class_slacks(s);
             EXPECT_TRUE(std::ranges::equal(all, alone, [](const ClassSlack &a, const ClassSlack &b)
                                            { return a.endpoint == b.endpoint && a.mm == b.mm && a.check == b.check && a.slack == b.slack; }));
+            // And those that fail alone.
+            std::vector<ClassSlack> failing;
+            std::ranges::copy_if(all, std::back_inserter(failing), [](const ClassSlack &c) { return c.slack < 0; });
+            EXPECT_TRUE(std::ranges::equal(failing, class_slacks(s, &engine->executor(), &engine->messages(), true), [](const ClassSlack &a, const ClassSlack &b)
+                                           { return a.endpoint == b.endpoint && a.mm == b.mm && a.check == b.check && a.slack == b.slack; }));
+            failed += failing.size();
             return expected.size();
         }
     };
@@ -78,6 +86,7 @@ TEST(ClassSlacks, AsFoundPaths)
     const std::size_t before = f.expect_classes();
     // And with hold off: nothing of it comes back.
     ASSERT_TRUE(f.session.write("off").update_sta_scenario(f.scenario, {.hold = false}));
+    EXPECT_GT(f.failed, 5u);
     EXPECT_LT(class_slacks(f.slacks()).size(), before);
     for (const ClassSlack &c : class_slacks(f.slacks()))
         EXPECT_EQ(c.mm, late);

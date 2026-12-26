@@ -296,7 +296,7 @@ namespace sta::results
         };
     }
 
-    PathObjects to_objects(const TimingPath &path, const report::LiveNames &names, double slew)
+    PathObjects to_objects(const TimingPath &path, const report::LiveNames &names, double slew, const Calculations *calculations)
     {
         const Writer w(names, slew);
         const Check &c = path.check;
@@ -307,6 +307,17 @@ namespace sta::results
                         .capture_clock = w.points(path.capture_clock),
                         .launch_master = w.points(path.launch_origin.master),
                         .capture_master = w.points(path.capture_origin.master)};
+        if (calculations)
+        {
+            std::size_t before = 0;
+            for (const auto *points : {&path.points, &path.launch_clock, &path.capture_clock, &path.launch_origin.master, &path.capture_origin.master})
+            {
+                for (std::size_t i = 0; i < points->size(); ++i)
+                    if (const CalculationObjects *c = calculations->find(*points, i))
+                        out.calculations.emplace_back(before + i, *c);
+                before += points->size();
+            }
+        }
         const bool gate = names.check_class(c) == search::CheckClass::clock_gating;
         const bool input = path.start == Fanin::Kind::start;
         out.path = {.group = names.group(c.group),

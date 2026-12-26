@@ -104,6 +104,74 @@ expect "none kept" [sta_run] {}
 expect "none" [get_sta_snapshots] {}
 sta_set_option result_retention 1
 
+# How delays were worked out: as sta_explain_delay says, only when asked for.
+sta_run -check setup
+expect "not asked for" [concat {*}[get_properties [lindex [get_sta_paths] 0] .steps.delay_calculation]] {}
+sta_run -check setup -delay_calculation
+expect_error "no paths to explain" {*} { sta_run -no_paths -delay_calculation }
+set explained 0
+set before {}
+set longest {}
+foreach path [get_sta_paths] {
+    set steps [get_properties $path .steps]
+    if {[llength $steps] > [llength $longest]} { set longest $steps }
+}
+foreach step $longest {
+    set how [get_properties $step .delay_calculation]
+    if {$how ne ""} {
+        lassign [get_properties $how {.delay .slew .input_slew .arc}] delay slew input arc
+        sta_explain_delay -from [get_properties $before .name] -to [get_properties $step .name]
+        set text [sta_last_result_cmd]
+        foreach {what value} [list "    Delay" $delay "(Output|Load) transition" $slew "(Input|Driver) transition" $input] {
+            set same 0
+            foreach line [split $text "\n"] {
+                if {[regexp "$what: (\[0-9.\]+) ns" $line] && [regexp {: ([0-9.]+) ns} $line -> number] && abs($number - $value) < 1e-6} { set same 1 }
+            }
+            if {!$same} { error "$what $value of [get_properties $step .name] isn't in\n$text" }
+        }
+        expect "an arc for a cell" [expr {$arc ne ""}] [expr {[get_properties $step .through_cell] ? 1 : 0}]
+        incr explained
+    }
+    set before $step
+}
+if {$explained < 3} { error "only $explained delays explained" }
+
+# Everything that fails, as sta_failures counts it, and as Layout Engine's report tables.
+sta_sdc_eval { set_max_fanout 1 [current_design] }
+set snapshot [sta_run]
+sta_failures -count 0
+set text [sta_last_result_cmd]
+set total 0
+foreach line [split $text "\n"] {
+    if {[regexp {^([1-9][0-9]*) +[0-9]+ .*[ _](setup|recovery|hold|removal|width|period|skew|transition|capacitance|fanout)$} $line -> n kind]} { incr total $n }
+}
+if {$total < 2} { error "too little fails:\n$text" }
+expect "all that fails" [llength [get_sta_violations]] $total
+expect "of the snapshot" [get_sta_violations -of $snapshot] [get_sta_violations]
+set fanout [lindex [get_sta_violations -filter {.kind == MAX_FANOUT}] 0]
+expect "a limit" [get_properties $fanout {.limit .unit}] {1 {}}
+expect "fresh" [get_properties $fanout .stale] 0
+set setup [lindex [get_sta_violations -filter {.kind == SETUP}] 0]
+expect "its path" [get_properties [get_properties $setup .path] .end] [get_properties $setup .name]
+expect "tables" [sta_write_report_tables] {report_table:sta_summary report_table:sta_failures report_table:sta_paths}
+expect "in Layout Engine" [lsort [get_report_tables -filter {.source == sta}]] [lsort {report_table:sta_summary report_table:sta_failures report_table:sta_paths}]
+expect "says how many" [string match "What fails, at most 10000 of each*" [get_properties report_table:sta_failures .description]] 1
+sta_write_report_tables $snapshot
+undo
+expect "one step" [llength [get_report_tables]] 3
+undo
+expect "none before" [get_report_tables] {}
+redo
+expect_error "no snapshot" {*STA-RPT-003*} { sta_write_report_tables sta_scenario:default }
+expect_error "one at most" {*} { sta_write_report_tables $snapshot $snapshot }
+undo
+undo
+
+# A violation outlives its path.
+delete_sta_path [get_properties $setup .path]
+expect "no path" [get_properties $setup .path] {}
+expect "but its name" [expr {[get_properties $setup .name] ne ""}] 1
+
 # Stored paths need no scenario, and make none.
 set path [lindex [get_sta_paths -of [sta_run]] 0]
 delete_sta_scenario sta_scenario:default
@@ -128,8 +196,11 @@ expect "in one line" [le_repl_eval typed] {0 1}
 
 # Not saved.
 set file [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_snapshots_[pid].led"]
+sta_run -delay_calculation
+sta_write_report_tables
 write_db $file
 set info [db_info $file]
 file delete $file
 expect "its inputs are saved" [regexp {StaClock } $info] 1
-expect "its results aren't" [regexp {Sta(Snapshot|Summary|Path|PathStep|Glitch|Neighbour) } $info] 0
+expect "nor report tables" [regexp {ReportTable } $info] 0
+expect "its results aren't" [regexp {Sta(Snapshot|Summary|Path|PathStep|DelayCalculation|DelayNeighbour|Glitch|Neighbour|Violation|Message) } $info] 0

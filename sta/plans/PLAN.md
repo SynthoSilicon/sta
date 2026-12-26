@@ -466,13 +466,14 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 | `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_run` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `check`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; child lists `summaries`, `paths`, `glitches`, later `violations`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaPathCheck`), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
 | `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `sigmas`, `slack_sigma`, `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` (statistical timing), `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `pba` (STA-110 on). Computed: `stale` |
-| `StaPathStep` | StaPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Later `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
-| `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
+| `StaPathStep` | StaPath (owner: one of its five lists) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
+| `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath) and `glitch` (StaGlitch) where stored |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
-| `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
+| `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
+| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
 | `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
-| `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
+| `StaMessage` | root | `name` (the id), `severity`, `count`, `printed`, `first_text`, `first_source`, `muted`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_run` brings timing up to date and writes one
 `StaSnapshot` holding the results it was asked for (§5.8.10). By default only the newest
@@ -676,8 +677,9 @@ STA-130 starts the `upf` extension when M13 begins.
   and `sta_message_counts` (counts per id). Parsers report `file:line: [STA-SDC-012] …`.
 - Each message id that has occurred is a `StaMessage` object (§3.5.2) with its count,
   first text and first source, updated after each command (pipeline step 11), so
-  `get_sta_messages -filter {.severity == error}` works. Suppression and limits are
-  fields of the same object.
+  `get_sta_messages -filter {.severity == ERROR}` works. Whether it is muted and its limit are
+  fields of the same object. `results::store_messages` compares the log with the objects where a
+  command's messages are printed, and writes only when they differ.
 
 ### 4.6 Determinism
 
@@ -2235,7 +2237,9 @@ reconvergence pessimism"):
   (`path_max_paths 10`, `path_nworst 1`, `path_delay_type min_max`,
   `max_violations 10000`), so a flow sets them once with `sta_set_option`.
 - How STA-069 builds it (`src/results/`): `-pba`, `-delay_calculation` and `-max_violations` come
-  with what they store. `stored_path.hpp` turns a `TimingPath` into objects and back, and
+  with what they store: `-delay_calculation` in `stored_calculation.hpp`, which works each arc's case out
+  once for all paths through it, by the functions `sta_explain_delay` uses (`delaycalc/explain.hpp`), for cells
+  and nets. `stored_path.hpp` turns a `TimingPath` into objects and back, and
   `sta_paths -stored` prints the result with the same printer as a fresh path, so a value
   the report shows has to be a field. Paths are found under a read view and written under a
   write view; `.stale` compares `Engine::timing_version()`, read before timing, with the present
@@ -2827,8 +2831,9 @@ Each command is named after what it shows (§4.9):
 
 #### 5.13.4 LE integration (STA-072)
 
-`sta_write_report_tables ?-constraint? ?-noise? ?-mv?` fills LE report tables (source
-`sta`) for the Reports panel and CSV, replacing STA's previous tables. Session-only.
+`sta_write_report_tables ?snapshot?` fills LE report tables (source
+`sta`: `sta_summary`, `sta_failures`, `sta_paths`) for the Reports panel and CSV from a stored snapshot, replacing STA's previous tables. Session-only.
+`results::violations` collects a scenario's violations for `sta_run` from the functions `sta_failures` lists its own with. `-no_paths` alone stores none: they cost more than an update after an edit.
 
 ### 5.14 C++ API for other extensions (STA-100)
 
