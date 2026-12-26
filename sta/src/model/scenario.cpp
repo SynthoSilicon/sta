@@ -4,6 +4,7 @@
 #include "model/mode.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace sta::model
@@ -268,6 +269,30 @@ namespace sta::model
             return std::nullopt;
         }
 
+        std::optional<std::string> check_depth_derate(const le::StaDepthDerateData &d)
+        {
+            const auto wrong = [](std::string why) { return message("STA-SCN-015", "a depth derate " + why); };
+            if (d.early_late == le::StaEarlyLate::BOTH)
+                return wrong("is for early or for late delays: give -early_late EARLY or LATE");
+            for (const std::string &pattern : d.cells)
+                if (pattern.empty())
+                    return wrong("has an empty name in -cells; leave -cells out for every cell");
+            if (d.kind == le::StaArcKind::NET && !d.cells.empty())
+                return wrong("for nets can't name library cells");
+            if (d.depths.empty() && d.distances.empty())
+                return wrong("needs -depths, -distances or both");
+            for (const auto &[axis, name] : {std::pair(&d.depths, "-depths"), std::pair(&d.distances, "-distances")})
+                for (std::size_t i = 0; i < axis->size(); ++i)
+                    if (!std::isfinite((*axis)[i]) || (*axis)[i] < 0 || (i && !((*axis)[i] > (*axis)[i - 1])))
+                        return wrong(std::format("has {} that aren't from 0 up, each more than the one before", name));
+            const std::size_t points = std::max<std::size_t>(d.depths.size(), 1) * std::max<std::size_t>(d.distances.size(), 1);
+            if (d.values.size() != points)
+                return wrong(std::format("needs {} values, for each depth one for each distance, not {}", points, d.values.size()));
+            if (!std::ranges::all_of(d.values, [](double v) { return std::isfinite(v) && v > 0; }))
+                return wrong("has a value that isn't more than 0");
+            return std::nullopt;
+        }
+
         std::optional<std::string> check_exclusion(const le::StaCrosstalkIgnoreData &d)
         {
             if (d.nets.empty() || d.neighbours.empty())
@@ -331,6 +356,18 @@ namespace sta::model
                 set(n.cells, x.cells);
                 set(n.ratio, x.ratio);
                 return check_variation(n);
+            });
+        registry.add_create_check<le::StaDepthDerateData>([](const le::Root &, const le::StaDepthDerateData &d) { return check_depth_derate(d); });
+        registry.add_update_check<le::StaDepthDerateData, le::StaDepthDerateChanges>(
+            [](const le::Root &, const le::StaDepthDerateData &d, const le::StaDepthDerateChanges &x) {
+                le::StaDepthDerateData n = d;
+                set(n.cells, x.cells);
+                set(n.kind, x.kind);
+                set(n.early_late, x.early_late);
+                set(n.depths, x.depths);
+                set(n.distances, x.distances);
+                set(n.values, x.values);
+                return check_depth_derate(n);
             });
         registry.add_create_check<le::StaCrosstalkIgnoreData>([](const le::Root &, const le::StaCrosstalkIgnoreData &d) { return check_exclusion(d); });
         registry.add_update_check<le::StaCrosstalkIgnoreData, le::StaCrosstalkIgnoreChanges>(

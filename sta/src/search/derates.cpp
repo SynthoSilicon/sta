@@ -31,6 +31,9 @@ namespace sta::search
             check_guardband,
             cell_deviation,
             check_deviation,
+            // Depth derates' own, on the plain settings and on the tables.
+            cell_depth_guardband,
+            net_depth_guardband,
             kinds,
         };
 
@@ -44,11 +47,12 @@ namespace sta::search
                 std::ranges::fill(std::span(&base[0][0][0][0], kinds * 8), unset);
                 std::ranges::fill(std::span(&increment[0][0][0][0], kinds * 8), 0.0);
             }
-            double total(Kind k, int mm, int rf, int use) const
+            double of(Kind k, int mm, int rf, int use) const
             {
                 const double b = base[k][mm][rf][use];
-                return (is_set(b) ? b : 1.0) + increment[k][mm][rf][use];
+                return is_set(b) ? b : 1.0;
             }
+            double total(Kind k, int mm, int rf, int use) const { return of(k, mm, rf, use) + increment[k][mm][rf][use]; }
         };
 
         bool any_kind(const le::StaDerateData &d) { return d.cell_delay || d.net_delay || d.cell_check; }
@@ -62,10 +66,11 @@ namespace sta::search
                 return;
             // Neither -static nor -dynamic: both.
             const bool still = d.static_delay || !d.dynamic_delay, moving = d.dynamic_delay || !d.static_delay, nets = d.net_delay || !any_kind(d);
-            const bool cells = d.cell_delay || !any_kind(d), plain = !statistical(d);
+            const bool cells = d.cell_delay || !any_kind(d), plain = !statistical(d) && !d.aocvm_guardband;
             const bool wanted[kinds] = {plain && still && cells, plain && still && nets, plain && still && d.cell_check, plain && moving && nets,
                                         d.pocvm_guardband && cells, d.pocvm_guardband && d.cell_check,
-                                        d.pocvm_coefficient_scale_factor && cells, d.pocvm_coefficient_scale_factor && d.cell_check};
+                                        d.pocvm_coefficient_scale_factor && cells, d.pocvm_coefficient_scale_factor && d.cell_check,
+                                        d.aocvm_guardband && cells, d.aocvm_guardband && nets};
             for (int k = 0; k < kinds; ++k)
                 for (int rf : {rise, fall})
                     for (int use : {0, 1})
@@ -89,10 +94,26 @@ namespace sta::search
         return sets_[set];
     }
 
+    std::span<const double, 8> Derates::arcs(bool net, Index i) const
+    {
+        if (!net && !own_cells_.empty())
+            return own_cells_[i];
+        if (net && !own_nets_.empty())
+            return own_nets_[i];
+        return std::span<const double, 8>(&sets_[net ? nets_[i] : cells_[i]].arc[0][0][0], 8);
+    }
+
+    double Derates::arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        const graph::Edge &edge = graph_->edges()[e];
+        const netlist::FlatPin &pin = graph_->netlist().pins()[graph_->vertices()[edge.to].pin];
+        const bool net = edge.kind == graph::EdgeKind::net;
+        return arcs(net, net ? pin.net : pin.instance)[static_cast<std::size_t>(4 * mm + 2 * rf + static_cast<int>(use))];
+    }
+
     double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
     {
-        const Factors &f = factors(e);
-        const double still = f.arc[mm][rf][static_cast<int>(use)], moving = f.crosstalk[mm][rf][static_cast<int>(use)];
+        const double still = arc_factor(e, mm, rf, use), moving = factors(e).crosstalk[mm][rf][static_cast<int>(use)];
         if (still != moving && graph_->edges()[e].kind == graph::EdgeKind::net)
             if (const delaycalc::CrosstalkDelta *noise = delays.crosstalk(e))
                 return (delay - noise->delay[mm][rf]) * still + noise->delay[mm][rf] * moving;
@@ -108,15 +129,67 @@ namespace sta::search
 
     bool Derates::same_as(const Derates &other, const graph::GraphChanges &changes) const
     {
-        if (sigmas_ != other.sigmas_ || plain_ != other.plain_ || by_library_cell_ != other.by_library_cell_ || unsupported_ != other.unsupported_)
+        const auto edges = changed_edges(other, changes);
+        if (!edges || !edges->empty())
             return false;
-        // (The sets may be numbered otherwise.)
-        const auto same = [&](const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, std::uint32_t kept)
+        // (A leaf without arcs can have another depth or distance too: for reports.)
+        for (int use : {0, 1})
+            if (!graph::GraphChanges::same(extents_.cells[use], other.extents_.cells[use], changes.instances))
+                return false;
+        return notes_ == other.notes_ && graph::GraphChanges::same(sources_, other.sources_, changes.instances) &&
+               graph::GraphChanges::same(extents_.used, other.extents_.used, changes.instances);
+    }
+
+    std::optional<std::vector<graph::EdgeId>> Derates::changed_edges(const Derates &before, const graph::GraphChanges &changes) const
+    {
+        if (sigmas_ != before.sigmas_ || plain_ != before.plain_ || by_library_cell_ != before.by_library_cell_ || unsupported_ != before.unsupported_ ||
+            by_depth_ != before.by_depth_ || no_tables_ != before.no_tables_)
+            return std::nullopt;
+        // All but the arcs' own factors. (The sets may be numbered otherwise.)
+        const auto rest = [](Factors f)
         {
-            const std::size_t m = std::min<std::size_t>(a.size(), kept), n = std::min<std::size_t>(b.size(), kept);
-            return std::ranges::equal(std::span(a).first(m), std::span(b).first(n), [&](std::uint32_t x, std::uint32_t y) { return sets_[x] == other.sets_[y]; });
+            std::ranges::fill(std::span(&f.arc[0][0][0], 8), 0.0);
+            return f;
         };
-        return same(cells_, other.cells_, changes.instances) && same(nets_, other.nets_, changes.nets);
+        std::vector<graph::EdgeId> out;
+        const auto into = [&](graph::VertexId v, graph::EdgeKind kind)
+        {
+            graph_->for_each_in(v,
+                                [&](graph::EdgeId e)
+                                {
+                                    if (e < changes.edges && graph_->edges()[e].kind == kind)
+                                        out.push_back(e);
+                                });
+        };
+        const netlist::FlatNetlist &n = graph_->netlist();
+        // (Comparing numbers instead of sets is most of the time saved here.)
+        const bool same_sets = sets_ == before.sets_;
+        for (const bool net : {false, true})
+        {
+            const std::vector<std::uint32_t> &now = net ? nets_ : cells_, &then = net ? before.nets_ : before.cells_;
+            const std::size_t kept = net ? changes.nets : changes.instances, a = std::min(now.size(), kept), b = std::min(then.size(), kept);
+            if (a != b)
+                return std::nullopt;
+            for (Index i = 0; i < a; ++i)
+            {
+                if (!same_sets || now[i] != then[i])
+                    if (const Factors &x = sets_[now[i]], &y = before.sets_[then[i]]; !(x == y) && !(rest(x) == rest(y)))
+                        return std::nullopt;
+                if (std::ranges::equal(arcs(net, i), before.arcs(net, i)))
+                    continue;
+                if (net)
+                    for (const Index pin : n.nets()[i].pins)
+                    {
+                        if (n.pins()[pin].loads())
+                            into(graph_->vertex(pin, false), graph::EdgeKind::net);
+                    }
+                else
+                    for (Index pin = n.instances()[i].first_pin; pin < n.instances()[i].first_pin + n.instances()[i].pin_count; ++pin)
+                        if (n.pins()[pin].drives())
+                            into(graph_->vertex(pin, true), graph::EdgeKind::cell);
+            }
+        }
+        return out;
     }
 
     double Derates::crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const
@@ -138,7 +211,7 @@ namespace sta::search
             for (const sdc::CompiledConstraint *c : sdc.of(le::ChangeKlass::StaDerate))
                 if (const auto *d = root_.get_sta_derate(le::StaDerateId{c->index, c->generation}))
                     read(*c, *d);
-            if (!out_.unsupported_.empty() || !any_)
+            if (!out_.unsupported_.empty() || (!any_ && !out_.by_depth_))
                 return;
             out_.plain_ = false;
             hier_layers_.assign(n_.hier_instances().size(), graph::none);
@@ -162,6 +235,77 @@ namespace sta::search
             }
             if (non_positive_)
                 refuse(std::format("set_timing_derate -increment (the derates of {} object(s) add up to 0 or less, first {})", non_positive_, first_non_positive_));
+        }
+
+        // Depth derates, once run() has settled the plain ones.
+        void run_depth(const le::Root &root, const DepthOptions &options, const ClockNetwork &network, util::Executor *executor)
+        {
+            if (!out_.unsupported_.empty())
+                return;
+            DepthTables tables(options.tables);
+            const DepthTables::Choice of_nets = tables.net();
+            const bool nets = of_nets.any();
+            out_.extents_ = path_extents(root, {network, {binding_[early].get(), binding_[late].get()}, options.default_distance, nets}, executor);
+
+            const std::size_t count = n_.instances().size();
+            std::vector<const DepthTables::Choice *> choices(count);
+            std::size_t without = 0;
+            Index first = netlist::none;
+            bool distance = nets && of_nets.distance;
+            out_.sources_.assign(count, 0);
+            for (Index i = 0; i < count; ++i)
+            {
+                const auto &[choice, sources] = tables.cell({binding_[early]->cells[i], binding_[early]->libraries[i]}, {binding_[late]->cells[i], binding_[late]->libraries[i]});
+                choices[i] = &choice;
+                out_.sources_[i] = sources;
+                if (choices[i]->any())
+                    distance |= choices[i]->distance;
+                else if (without++ == 0)
+                    first = i;
+            }
+            out_.no_tables_ = !nets && without == count;
+            const auto fill = [&](std::vector<Derates::Own> &own, const std::vector<std::uint32_t> &sets, const std::vector<Extent> (&extents)[2], const auto &choice)
+            {
+                own.resize(sets.size());
+                const auto body = [&](std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t i = begin; i < end; ++i)
+                    {
+                        const Parts &parts = parts_[sets[i]];
+                        for (int k = 0; k < 8; ++k)
+                            own[i][static_cast<std::size_t>(k)] =
+                                choice(i).factor(k / 4, k / 2 % 2, k % 2, extents[k % 2][i]).value_or(parts.base[k]) * parts.guardband[k] + parts.increment[k];
+                    }
+                };
+                if (executor)
+                    executor->parallel_for(own.size(), 1024, body);
+                else
+                    body(0, own.size());
+            };
+            fill(out_.own_cells_, out_.cells_, out_.extents_.cells, [&](std::size_t i) -> const DepthTables::Choice & { return *choices[i]; });
+            if (nets)
+                fill(out_.own_nets_, out_.nets_, out_.extents_.nets, [&](std::size_t) -> const DepthTables::Choice & { return of_nets; });
+            non_positive_ = 0;
+            const auto check = [&](const std::vector<Derates::Own> &own, const auto &name)
+            {
+                for (Index i = 0; i < own.size(); ++i)
+                    if (!std::ranges::all_of(own[i], [](double f) { return f > 0; }) && non_positive_++ == 0)
+                        first_non_positive_ = name(i);
+            };
+            check(out_.own_cells_, [&](Index i) { return n_.instances()[i].name; });
+            check(out_.own_nets_, [&](Index i) { return n_.nets()[i].name; });
+            if (non_positive_)
+                refuse(std::format("depth derates (those of {} object(s) come to 0 or less, first {})", non_positive_, first_non_positive_));
+
+            if (without && !out_.no_tables_)
+                out_.notes_.emplace_back("STA-VAR-009", std::format("{} of {} cells have no depth derate table (first {}): plain derates count for them", without, count,
+                                                                     n_.instances()[first].name));
+            if (const auto unmatched = tables.unmatched(options.libraries); !unmatched.empty())
+                out_.notes_.emplace_back("STA-VAR-010", std::format("{} name(s) in the corner's depth derates match no library cell (first {})", unmatched.size(), unmatched.front()));
+            if (distance && out_.extents_.unplaced)
+                out_.notes_.emplace_back("STA-VAR-011", std::format("{} cell(s) have no location (first {}): depth derates take the distance of the cells that have one, "
+                                                                     "and where none has the option aocv_default_distance",
+                                                                     out_.extents_.unplaced, n_.instances()[out_.extents_.first_unplaced].name));
         }
 
     private:
@@ -188,6 +332,12 @@ namespace sta::search
         std::map<Key, std::uint32_t> known_[2]; // cells', nets'
         std::size_t non_positive_ = 0;
         std::string first_non_positive_;
+        // What makes Factors::arc, beside sets_: for depth derates only.
+        struct Parts
+        {
+            double base[8], guardband[8], increment[8];
+        };
+        std::vector<Parts> parts_;
 
         void refuse(const std::string &what) { out_.unsupported_ += (out_.unsupported_.empty() ? "" : ", ") + what; }
 
@@ -197,7 +347,6 @@ namespace sta::search
             const std::string before = out_.unsupported_;
             for (const auto &[given, flag] : {std::pair{d.min_period, "-min_period"},
                                               {d.min_pulse_width, "-min_pulse_width"},
-                                              {d.aocvm_guardband, "-aocvm_guardband"},
                                               {d.pocvm_subtract_sigma_factor_from_nominal, "-pocvm_subtract_sigma_factor_from_nominal"}})
                 if (given)
                     refuse(std::format("set_timing_derate {}{}", flag, at));
@@ -212,6 +361,15 @@ namespace sta::search
                     refuse(std::format("set_timing_derate {} for nets{}: only cells have variation", flag, at));
                 else if (d.increment || d.static_delay || d.dynamic_delay)
                     refuse(std::format("set_timing_derate {} with {}{}", flag, d.increment ? "-increment" : d.static_delay ? "-static" : "-dynamic", at));
+            }
+            if (d.aocvm_guardband)
+            {
+                if (!out_.by_depth_)
+                    refuse(std::format("set_timing_derate -aocvm_guardband{}: it is for depth derates, and aocv_enabled is off", at));
+                else if (d.cell_check)
+                    refuse(std::format("set_timing_derate -aocvm_guardband with -cell_check{}: checks have no depth", at));
+                else if (d.increment || d.static_delay || d.dynamic_delay)
+                    refuse(std::format("set_timing_derate -aocvm_guardband with {}{}", d.increment ? "-increment" : d.static_delay ? "-static" : "-dynamic", at));
             }
             if (d.cell_check && d.clock != d.data)
                 refuse(std::format("set_timing_derate -cell_check with {}{}: a check is on neither path", d.clock ? "-clock" : "-data", at));
@@ -328,13 +486,25 @@ namespace sta::search
                 put(layer, *own);
             Derates::Factors &out = out_.sets_.emplace_back();
             bool positive = true;
+            Parts parts{};
             for (int mm : {early, late})
                 for (int rf : {rise, fall})
                 {
                     for (int use : {0, 1})
                     {
                         const double guardband = kind == cell ? layer.total(cell_guardband, mm, rf, use) : 1.0;
-                        positive &= (out.arc[mm][rf][use] = layer.total(kind, mm, rf, use) * guardband) > 0;
+                        out.arc[mm][rf][use] = layer.total(kind, mm, rf, use) * guardband;
+                        if (out_.by_depth_)
+                        {
+                            const double by_depth = layer.of(kind == cell ? cell_depth_guardband : net_depth_guardband, mm, rf, use);
+                            const int k = 4 * mm + 2 * rf + use;
+                            parts.base[k] = layer.of(kind, mm, rf, use);
+                            parts.guardband[k] = by_depth;
+                            parts.increment[k] = layer.increment[kind][mm][rf][use];
+                            out.arc[mm][rf][use] = parts.base[k] * by_depth + parts.increment[k];
+                        }
+                        // (With depth derates a leaf's factors are settled later.)
+                        positive &= (out_.by_depth_ && kind == cell) || out.arc[mm][rf][use] > 0;
                         out.sigma[mm][rf][use] = kind == cell ? layer.total(cell_deviation, mm, rf, use) * guardband : 1.0;
                         out.crosstalk[mm][rf][use] = kind == net ? layer.total(crosstalk, mm, rf, use) : 1.0;
                         positive &= out.crosstalk[mm][rf][use] > 0;
@@ -344,6 +514,8 @@ namespace sta::search
                     out.check_sigma[mm][rf] = kind == cell ? layer.total(check_deviation, mm, rf, 0) * guardband : 1.0;
                     positive &= out.check[mm][rf] > 0;
                 }
+            if (out_.by_depth_)
+                parts_.push_back(parts);
             if (!positive && non_positive_++ == 0)
                 first_non_positive_ = name();
             return it->second;
@@ -351,12 +523,18 @@ namespace sta::search
     };
 
     std::shared_ptr<const Derates> Derates::build(const le::Root &root, const sdc::CompiledSdc &sdc, std::shared_ptr<const graph::TimingGraph> graph,
-                                                  const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages, double sigmas)
+                                                  const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages, double sigmas, const DepthOptions &depth,
+                                                  const ClockNetwork *network, util::Executor *executor)
     {
         auto out = std::make_shared<Derates>();
         out->sigmas_ = sigmas;
         out->graph_ = std::move(graph);
-        DerateBuilder(root, binding, messages, *out).run(sdc);
+        // Tables are of library cells, so the leaves' cells count.
+        out->by_depth_ = out->by_library_cell_ = depth.on;
+        DerateBuilder builder(root, binding, messages, *out);
+        builder.run(sdc);
+        if (depth.on)
+            builder.run_depth(root, depth, *network, executor);
         return out;
     }
 }

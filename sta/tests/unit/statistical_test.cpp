@@ -771,7 +771,7 @@ TEST(Statistical, Refused)
     f.undo(2);
     EXPECT_EQ(f.refused(), "");
     // Options nothing applies yet.
-    for (const char *option : {"aocv_enabled", "lvf_moments", "statistical_transitions"})
+    for (const char *option : {"lvf_moments", "statistical_transitions"})
     {
         f.option(option, "true");
         EXPECT_TRUE(f.refused().starts_with("STA-VAR-005") && f.refused().contains(option)) << f.refused();

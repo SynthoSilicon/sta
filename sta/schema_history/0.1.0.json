@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "598f477c8ed94100",
+  "fingerprint": "37653e9ba36718bb",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -3282,6 +3282,68 @@
         ]
       },
       {
+        "name": "StaArcKind",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "CELL",
+            "value": 0
+          },
+          {
+            "name": "NET",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaPathPart",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "BOTH",
+            "value": 0
+          },
+          {
+            "name": "CLOCK",
+            "value": 1
+          },
+          {
+            "name": "DATA",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "name": "StaLibraryCheck",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "SETUP",
+            "value": 0
+          },
+          {
+            "name": "HOLD",
+            "value": 1
+          },
+          {
+            "name": "RECOVERY",
+            "value": 2
+          },
+          {
+            "name": "REMOVAL",
+            "value": 3
+          },
+          {
+            "name": "NOCHANGE_SETUP",
+            "value": 4
+          },
+          {
+            "name": "NOCHANGE_HOLD",
+            "value": 5
+          }
+        ]
+      },
+      {
         "name": "StaCorner",
         "kind": "pooled",
         "fields": [
@@ -3360,6 +3422,12 @@
             "kind": "child",
             "type": "StaCellVariation",
             "list": true
+          },
+          {
+            "name": "depth_derates",
+            "kind": "child",
+            "type": "StaDepthDerate",
+            "list": true
           }
         ]
       },
@@ -3406,17 +3474,78 @@
           {
             "name": "early_late",
             "kind": "enum",
-            "type": "StaEarlyLate"
+            "type": "StaEarlyLate",
+            "default": "BOTH"
           },
           {
             "name": "rf",
             "kind": "enum",
-            "type": "StaRiseFall"
+            "type": "StaRiseFall",
+            "default": "BOTH"
           },
           {
             "name": "ratio",
             "kind": "scalar",
             "type": "double"
+          }
+        ]
+      },
+      {
+        "name": "StaDepthDerate",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "corner",
+            "kind": "parent",
+            "type": "StaCorner",
+            "parent_field": "depth_derates"
+          },
+          {
+            "name": "cells",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "kind",
+            "kind": "enum",
+            "type": "StaArcKind",
+            "default": "CELL"
+          },
+          {
+            "name": "early_late",
+            "kind": "enum",
+            "type": "StaEarlyLate"
+          },
+          {
+            "name": "rf",
+            "kind": "enum",
+            "type": "StaRiseFall",
+            "default": "BOTH"
+          },
+          {
+            "name": "part",
+            "kind": "enum",
+            "type": "StaPathPart",
+            "default": "BOTH"
+          },
+          {
+            "name": "depths",
+            "kind": "scalar",
+            "type": "double",
+            "list": true
+          },
+          {
+            "name": "distances",
+            "kind": "scalar",
+            "type": "double",
+            "list": true
+          },
+          {
+            "name": "values",
+            "kind": "scalar",
+            "type": "double",
+            "list": true
           }
         ]
       },
@@ -3521,50 +3650,6 @@
             "kind": "occurrence",
             "type": "Net",
             "list": true
-          }
-        ]
-      },
-      {
-        "name": "StaArcKind",
-        "kind": "enum",
-        "values": [
-          {
-            "name": "CELL",
-            "value": 0
-          },
-          {
-            "name": "NET",
-            "value": 1
-          }
-        ]
-      },
-      {
-        "name": "StaLibraryCheck",
-        "kind": "enum",
-        "values": [
-          {
-            "name": "SETUP",
-            "value": 0
-          },
-          {
-            "name": "HOLD",
-            "value": 1
-          },
-          {
-            "name": "RECOVERY",
-            "value": 2
-          },
-          {
-            "name": "REMOVAL",
-            "value": 3
-          },
-          {
-            "name": "NOCHANGE_SETUP",
-            "value": 4
-          },
-          {
-            "name": "NOCHANGE_HOLD",
-            "value": 5
           }
         ]
       },

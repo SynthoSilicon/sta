@@ -496,6 +496,12 @@ TEST(Snapshot, IsStaleAfterAChange)
          }},
         {"an override", [](Snapshots &f) { override_some(f); }},
         {"a cell variation", [](Snapshots &f) { f.vary(0.05); }},
+        {"a depth derate",
+         [](Snapshots &f)
+         {
+             le::ext::WriteView view = f.session.write("depth");
+             ASSERT_TRUE(view.create_sta_depth_derate({.corner = view.root().get_sta_scenario(f.scenario)->corner, .early_late = le::StaEarlyLate::LATE, .depths = {1}, .values = {1.1}}));
+         }},
         {"parasitics", [](Snapshots &f) { wire(f, "n2", "g2/Z", "r3/D"); }},
         {"a library",
          [](Snapshots &f)
@@ -516,7 +522,7 @@ TEST(Snapshot, IsStaleAfterAChange)
         {"undo", [](Snapshots &f) { f.undo(); }},
         {"a new engine", [](Snapshots &f) { sta::reset(f.ctx); f.engine = sta::engine(f.ctx); }},
         {"a SPICE setup", [](Snapshots &f) { ASSERT_TRUE(f.session.write("spice").create_sta_spice_setup({.name = "s", .cell_netlists = {"x.spice"}})); }, false},
-        {"a technology", [](Snapshots &f) { ASSERT_TRUE(f.session.write("purpose").create_technology({.database_units_microns = 2000})); }, false},
+        {"a technology", [](Snapshots &f) { ASSERT_TRUE(f.session.write("purpose").create_technology({.database_units_microns = 2000})); }}, // what distances between cells are measured in
     };
     for (const Change &c : changes)
     {

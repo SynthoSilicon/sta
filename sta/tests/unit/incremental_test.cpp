@@ -43,6 +43,8 @@ namespace
         bool crosstalk = false;
         // Whether it changes how cells vary.
         bool statistical = false;
+        // Whether it changes depth derates and where cells are.
+        bool depths = false;
         // The Schematic of the block used twice, if there is one, for edit() to change.
         le::SchematicId block;
         std::vector<le::PlacementId> placements;
@@ -51,6 +53,8 @@ namespace
         {
             corner = *session.write("corner").create_rc_corner({.name = "typ"});
         }
+
+        static le::Point anywhere(std::mt19937 &random) { return {static_cast<int>(random() % 100000), static_cast<int>(random() % 100000)}; }
 
         void option(const char *name, const std::string &value)
         {
@@ -193,6 +197,12 @@ namespace
                 return;
             }
             same((*a)->arrivals().clocks().network(), (*b)->arrivals().clocks().network());
+            const Derates &x = (*a)->arrivals().clocks().derates(), &y = (*b)->arrivals().clocks().derates();
+            ASSERT_EQ(x.by_depth(), y.by_depth());
+            if (x.by_depth())
+                for (Index i = 0; i < (*a)->arrivals().graph().netlist().instances().size(); ++i)
+                    for (const PathUse use : {PathUse::clock, PathUse::data})
+                        ASSERT_TRUE(x.extent(i, use) == y.extent(i, use)) << i;
             if (!testing::Test::HasFatalFailure())
                 same(**a, **b);
         }
@@ -472,6 +482,60 @@ namespace
     }
 
     // One random edit; the same seed gives the same ones.
+    // A depth derate made, changed or deleted, or what goes with them.
+    void edit_depths(Edited &f, std::mt19937 &random)
+    {
+        const auto pick = [&](std::size_t n) { return random() % n; };
+        const auto random_table = [&]
+        {
+            const bool is_early = pick(2);
+            le::StaDepthDerateData d{.early_late = is_early ? le::StaEarlyLate::EARLY : le::StaEarlyLate::LATE};
+            if (pick(4) == 0)
+                d.kind = le::StaArcKind::NET;
+            else if (pick(3) == 0)
+                d.cells = {std::vector{"NAND2*", "DFF*", "CKBUF*", "sta_tt_0p9v/XOR2_X1"}[pick(4)]};
+            d.rf = std::vector{le::StaRiseFall::BOTH, le::StaRiseFall::RISE, le::StaRiseFall::FALL}[pick(3)];
+            d.part = std::vector{le::StaPathPart::BOTH, le::StaPathPart::CLOCK, le::StaPathPart::DATA}[pick(3)];
+            if (pick(4))
+                d.depths = {1, 3, 6};
+            if (d.depths.empty() || pick(3))
+                d.distances = {0, 40, 150};
+            for (std::size_t i = 0, n = std::max<std::size_t>(d.depths.size(), 1) * std::max<std::size_t>(d.distances.size(), 1); i < n; ++i)
+                d.values.push_back(is_early ? 0.6 + 0.01 * static_cast<double>(pick(40)) : 1 + 0.01 * static_cast<double>(pick(40)));
+            return d;
+        };
+        const std::string gate = std::format("g{}", pick(60));
+        switch (pick(9))
+        {
+        case 0:
+            f.option("aocv_enabled", pick(4) ? "1" : "0");
+            return;
+        case 1:
+            f.option("aocv_default_distance", pick(2) ? "0" : "70");
+            return;
+        case 2:
+            (void)f.run(std::format("set_timing_derate -late -aocvm_guardband {} [get_cells {}]", 1 + 0.01 * static_cast<double>(pick(9)), gate));
+            return;
+        case 3:
+            (void)f.run(std::format("set_timing_derate -early -increment -0.0{} [get_cells {}]", pick(9), gate));
+            return;
+        default:
+            break;
+        }
+        le::ext::WriteView view = f.session.write("depths");
+        const le::StaCornerId corner = view.root().get_sta_scenario(f.scenario)->corner;
+        const auto &listed = view.root().get_sta_corner_depth_derates(corner);
+        const std::vector made(listed.begin(), listed.end());
+        le::StaDepthDerateData d = random_table();
+        d.corner = corner;
+        if (made.size() < 3 || pick(3) == 0)
+            ASSERT_TRUE(view.create_sta_depth_derate(d));
+        else if (const auto id = made[pick(made.size())]; pick(2))
+            ASSERT_TRUE(view.delete_sta_depth_derate(id));
+        else
+            ASSERT_TRUE(view.update_sta_depth_derate(id, {.cells = d.cells, .kind = d.kind, .early_late = d.early_late, .rf = d.rf, .part = d.part, .depths = d.depths, .distances = d.distances, .values = d.values}));
+    }
+
     void edit(Edited &f, std::mt19937 &random, int gates, int flops)
     {
         const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
@@ -560,10 +624,20 @@ namespace
             }
             return;
         }
-        // Where cells are, which changes nothing.
-        if (!f.placements.empty() && pick(12) == 0)
+        // Where cells are, which changes nothing without depth derates.
+        if (!f.placements.empty() && pick(f.depths ? 5 : 12) == 0)
         {
-            (void)f.session.write("move").update_placement(f.placements[pick(f.placements.size())], {.location = le::Point{static_cast<int>(pick(1000)), 0}});
+            le::ext::WriteView view = f.session.write("move");
+            const le::PlacementId id = f.placements[pick(f.placements.size())];
+            if (f.depths && pick(6) == 0)
+                (void)view.delete_placement(id);
+            else
+                (void)view.update_placement(id, {.location = f.anywhere(random)});
+            return;
+        }
+        if (f.depths && pick(8) == 0)
+        {
+            edit_depths(f, random);
             return;
         }
         // In the block, or in one place it is used at.
@@ -820,11 +894,16 @@ INSTANTIATE_TEST_SUITE_P(Currents, IncrementalEdits, testing::Combine(testing::V
                          [](const auto &info)
                          { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
 
+// With depth derates, and every cell somewhere.
+INSTANTIATE_TEST_SUITE_P(Depths, IncrementalEdits, testing::Combine(testing::Values("RegistersDepths", "LatchesDepths", "BlocksDepths"), testing::Bool(), testing::Values(false)),
+                         [](const auto &info)
+                         { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
+
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
     const auto &[design, crosstalk, statistical] = GetParam();
-    const bool currents = design.ends_with("Currents");
-    const std::string kind = design.substr(0, design.size() - (currents ? 8 : 0));
+    const bool currents = design.ends_with("Currents"), depths = design.ends_with("Depths");
+    const std::string kind = design.substr(0, design.size() - (currents ? 8 : depths ? 6 : 0));
     std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
@@ -846,17 +925,18 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             const auto corner = view.create_sta_corner(sta::model::default_corner("other")).value();
             second = view.create_sta_scenario(sta::model::default_scenario("second", f.mode, corner)).value();
             const auto layout = view.create_layout(le::LayoutData{.design = f.top}).value();
-            for (int i = 0; i < 4; ++i)
-            {
-                const le::InstanceId id = root.get_instance_by_name(f.schematic, std::format("g{}", i));
+            std::vector<le::InstanceId> placed;
+            for (const le::InstanceId id : root.get_schematic_instances(f.schematic))
+                if (depths || (root.get_instance(id)->name[0] == 'g' && placed.size() < 4))
+                    placed.push_back(id);
+            for (const le::InstanceId id : placed)
                 f.placements.push_back(view.create_placement({.layout = layout,
-                                                              .name = std::format("g{}", i),
+                                                              .name = root.get_instance(id)->name,
                                                               .reference_design = root.get_instance(id)->reference_design,
                                                               .physical_only = false,
                                                               .placement_status = le::PlacementStatus::PLACED,
-                                                              .location = le::Point{100 * i, 0}})
+                                                              .location = f.anywhere(random)})
                                            .value());
-            }
         }
         constrain(f);
         f.option("inc_full_threshold", seed % 4 ? "1" : "0.3");
@@ -877,6 +957,12 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 f.vary(0.08);
                 f.vary(0.2, {"XOR2*", "DFF*", "LATCH*"});
             }
+        }
+        if ((f.depths = depths))
+        {
+            f.option("aocv_enabled", "1");
+            for (int i = 0; i < 6; ++i)
+                edit_depths(f, random);
         }
         f.same_as_new();
         std::shared_ptr<const Slacks> held;
@@ -2335,7 +2421,7 @@ TEST(Incremental, KeepsClockNetwork)
 }
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
-// STA_BENCH_STATISTICAL=1: with statistical timing.
+// STA_BENCH_STATISTICAL=1: with statistical timing. STA_BENCH_DEPTHS=1: with depth derates.
 static void bench_edits(bool local)
 {
     if (!std::getenv("STA_BENCH"))
@@ -2347,6 +2433,22 @@ static void bench_edits(bool local)
     constrain_rows(f, 2);
     if (std::getenv("STA_BENCH_STATISTICAL"))
         f.vary_all();
+    if (std::getenv("STA_BENCH_DEPTHS"))
+    {
+        f.option("aocv_enabled", "1");
+        le::ext::WriteView view = f.session.write("depths");
+        const le::Root &root = view.root();
+        const le::StaCornerId corner = root.get_sta_scenario(f.scenario)->corner;
+        const std::vector<double> depths{1, 2, 4, 8}, distances{0, 100}, slow{1.1, 1.12, 1.08, 1.1, 1.06, 1.08, 1.04, 1.06}, fast{0.9, 0.88, 0.92, 0.9, 0.94, 0.92, 0.96, 0.94};
+        ASSERT_TRUE(view.create_sta_depth_derate({.corner = corner, .early_late = le::StaEarlyLate::LATE, .depths = depths, .distances = distances, .values = slow}));
+        ASSERT_TRUE(view.create_sta_depth_derate({.corner = corner, .early_late = le::StaEarlyLate::EARLY, .depths = depths, .distances = distances, .values = fast}));
+        const auto layout = view.create_layout(le::LayoutData{.design = f.top}).value();
+        std::mt19937 random(1);
+        const auto &listed = root.get_schematic_instances(f.schematic);
+        for (const le::InstanceId id : std::vector(listed.begin(), listed.end()))
+            ASSERT_TRUE(view.create_placement({.layout = layout, .name = root.get_instance(id)->name, .reference_design = root.get_instance(id)->reference_design, .physical_only = false,
+                                               .placement_status = le::PlacementStatus::PLACED, .location = f.anywhere(random)}));
+    }
     const auto time = [&](sta::Engine &engine)
     {
         const le::ext::ReadView view = f.session.read();

@@ -102,7 +102,7 @@ the cell and `resized` what it would become, for setup and for hold.
 
 It works out again the delays of the cell, of what drives it, and of everything on its nets, and
 what their new transition times do to the next cells. Those are what the resize itself would give. Everything
-further on is taken to stay as it is, and so are the clocks, crosstalk, standard deviations, derates that depend on the library cell, and
+further on is taken to stay as it is, and so are the clocks, crosstalk, standard deviations, derates that depend on the library cell or on the depth of its paths, and
 what latches borrow. So use it to choose between cells, and an update to know. A cell in a clock's network is refused.
 
 An estimate takes about 0.02 ms, whatever the size of the design, but grows with the number of loads on the cell's nets.

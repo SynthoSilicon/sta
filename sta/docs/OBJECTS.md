@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaDepthDerate`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
 | Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaDelayCalculation`, `StaDelayNeighbour`, `StaGlitch`, `StaNeighbour`, `StaViolation` |
 | Messages | no: counted anew in each session | no | `StaMessage` |
 | SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
@@ -71,6 +71,7 @@ makes the `default` corner and scenario.
 | `rc_corner_early`, `rc_corner_late` | string | One for each instead, when they differ; late unset: the early one. Not with `rc_corner` (`STA-SCN-011`) |
 | `supply_voltages` | StaSupplyVoltage list | Its per-supply voltages |
 | `cell_variations` | StaCellVariation list | How much cells' delays vary, where their libraries don't say |
+| `depth_derates` | StaDepthDerate list | Derates by the depth and distance of a path, instead of the libraries' |
 
 A corner's process, voltage and supply voltages can't be negative (`STA-SCN-002`); one
 a scenario uses can't be deleted (`STA-SCN-003`).
@@ -91,6 +92,24 @@ How much library cells' delays vary at a corner, for statistical timing (`COMMAN
 | `early_late` | StaEarlyLate | The delays it is for: `EARLY`, `LATE` or `BOTH` |
 | `rf` | StaRiseFall | The output transitions it is for: `RISE`, `FALL` or `BOTH` |
 | `ratio` | double | The standard deviation as a fraction of the delay, from 0 to 1 (`STA-SCN-014`) |
+
+### StaDepthDerate
+
+A table of derates at a corner by how many cells a path goes through and how far apart they are
+(`COMMANDS.md`, "Derates by depth and distance"). Made by `create_sta_depth_derate -corner c -early_late LATE
+-depths {1 2 4} -values {1.12 1.08 1.05}`. It counts instead of the library's own table for a cell. What makes
+no sense is refused (`STA-SCN-015`).
+
+| Property | Type | Meaning |
+|---|---|---|
+| `cells` | string list | The library cells, by name or by `LIB/CELL`, as Tcl globs; empty: every cell |
+| `kind` | StaArcKind | `CELL` or `NET`: what it derates. One for nets has no `cells` |
+| `early_late` | StaEarlyLate | The delays it is for: `EARLY` or `LATE`, not `BOTH` |
+| `rf` | StaRiseFall | The output transitions it is for: `RISE`, `FALL` or `BOTH` |
+| `part` | StaPathPart | The part of a path it is for: `CLOCK`, `DATA` or `BOTH` |
+| `depths` | double list | Numbers of cells, ascending; empty: it doesn't go by depth |
+| `distances` | double list | Distances in microns, ascending; empty: it doesn't go by distance |
+| `values` | double list | The derates: for each depth, one for each distance |
 
 ### StaScenario
 

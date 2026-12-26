@@ -45,6 +45,7 @@ le_add_extension(sta
         src/report/failures.cpp
         src/report/glitches.cpp
         src/report/delay_calculation.cpp
+        src/report/depth_derates.cpp
         src/search/arrivals.cpp
         src/search/audit.cpp
         src/search/clock_arrivals.cpp
@@ -52,6 +53,7 @@ le_add_extension(sta
         src/search/clock_network.cpp
         src/search/clock_skew.cpp
         src/search/crpr.cpp
+        src/search/depth_derates.cpp
         src/search/derates.cpp
         src/search/exceptions.cpp
         src/search/latches.cpp
@@ -63,6 +65,7 @@ le_add_extension(sta
         src/search/relations.cpp
         src/search/slacks.cpp
         src/search/what_if.cpp
+        src/search/path_extents.cpp
         src/search/paths.cpp
         src/report/audit.cpp
         src/report/clocks.cpp
@@ -182,6 +185,7 @@ le_add_extension(sta
         tests/unit/spice_results_test.cpp
         tests/unit/spice_runner_test.cpp
         tests/unit/statistical_test.cpp
+        tests/unit/depth_derates_test.cpp
         tests/unit/spice_sensitize_test.cpp
         tests/unit/spice_setup_test.cpp
         tests/unit/match_test.cpp

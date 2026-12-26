@@ -204,9 +204,9 @@ def _analysis():
         o("shared_clock_credit_edges", "StaSharedClockEdges", "SAME", "EITHER", "Which transitions at the last shared pin get the credit"),
         o("shared_clock_credit_below", "time", 0.0, 1e-10, "Work the credit out exactly for endpoints with slack below this"),
         # Variation (§5.9)
-        o("aocv_enabled", "bool", False, True, "Apply AOCV derates"),
+        o("aocv_enabled", "bool", False, True, "Derate cells and nets by the depth and distance of their paths, by their libraries' tables or by a StaDepthDerate"),
         o("aocv_default_distance", "double", 0.0, 100.0,
-          "AOCV distance in microns when there is no placement (0: the table's first distance)"),
+          "The distance in microns of a path none of whose cells is placed"),
         o("statistical_timing", "StaStatisticalTiming", "AUTO", "OFF", "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
         o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
         o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
@@ -699,6 +699,11 @@ def _override_enums():
             ("CELL", "A cell, from one of its pins to another"),
             ("NET", "A net, from a driver to a load"),
         ]),
+        enum("StaPathPart", "Which part of a path something is for", [
+            ("BOTH", "Clock and data"),
+            ("CLOCK", "The clock's way to a register"),
+            ("DATA", "The data, from the clock pin that launches it on"),
+        ]),
         enum("StaLibraryCheck", "A library check at a register's or a clock gate's pin", [
             ("SETUP", "Setup"),
             ("HOLD", "Hold"),
@@ -781,6 +786,7 @@ def _scenario_classes():
               example="cworst", is_optional=True),
         _children("supply_voltages", "StaSupplyVoltage", "Its supply-net voltage overrides"),
         _children("cell_variations", "StaCellVariation", "How much cells' delays vary, where their libraries don't say"),
+        _children("depth_derates", "StaDepthDerate", "Derates by the depth and distance of a path, instead of the libraries'"),
     ])
     supply = input_class("StaSupplyVoltage", "A corner's voltage for one supply net", [
         Field(name="corner", description="The corner", type="StaCorner", parent="supply_voltages"),
@@ -793,9 +799,23 @@ def _scenario_classes():
         Field(name="corner", description="The corner", type="StaCorner", parent="cell_variations"),
         Field(name="cells", description="The library cells, by name or by LIB/CELL, as Tcl globs (empty: every cell)", type="str",
               example="INV_*", is_list=True),
-        Field(name="early_late", description="The delays it is for: early, late or both", type="StaEarlyLate", example="LATE"),
-        Field(name="rf", description="The output transitions it is for", type="StaRiseFall", example="RISE"),
+        Field(name="early_late", description="The delays it is for: early, late or both", type="StaEarlyLate", example="LATE", default="BOTH"),
+        Field(name="rf", description="The output transitions it is for", type="StaRiseFall", example="RISE", default="BOTH"),
         Field(name="ratio", description="The standard deviation as a fraction of the delay, from 0 to 1", type="double", example=0.05),
+    ])
+    depth_derate = input_class("StaDepthDerate", "Derates at a corner that depend on how many cells a path goes through and how far apart they "
+                               "are, for the option aocv_enabled. It counts instead of the library's own table for a cell", [
+        Field(name="corner", description="The corner", type="StaCorner", parent="depth_derates"),
+        Field(name="cells", description="The library cells, by name or by LIB/CELL, as Tcl globs (empty: every cell)", type="str",
+              example="INV_*", is_list=True),
+        Field(name="kind", description="Of cells or of nets", type="StaArcKind", example="NET", default="CELL"),
+        Field(name="early_late", description="The delays it is for: early or late", type="StaEarlyLate", example="LATE"),
+        Field(name="rf", description="The output transitions it is for", type="StaRiseFall", example="RISE", default="BOTH"),
+        Field(name="part", description="The part of a path it is for", type="StaPathPart", example="DATA", default="BOTH"),
+        Field(name="depths", description="Path depths, ascending (empty: the derate doesn't depend on it)", type="double", example=4.0, is_list=True),
+        Field(name="distances", description="Path distances in microns, ascending (empty: the derate doesn't depend on it)", type="double",
+              example=100.0, is_list=True),
+        Field(name="values", description="The derates: for each depth, one for each distance", type="double", example=1.05, is_list=True),
     ])
     scenario = input_class("StaScenario", "A mode timed at a corner, with its analyses; current_sta_scenario is the one "
                            "computed properties read", [
@@ -819,7 +839,7 @@ def _scenario_classes():
         Field(name="nets", description="The nets not disturbed", type="Net", is_list=True, occurrence=True),
         Field(name="neighbours", description="The nets that don't disturb them", type="Net", is_list=True, occurrence=True),
     ])
-    return [corner, supply, variation, scenario, exclusion]
+    return [corner, supply, variation, depth_derate, scenario, exclusion]
 
 
 # ---------------------------------------------------------------------------
@@ -1331,7 +1351,7 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _scenario_classes() + _override_enums() + _override_classes() + _spice_enums() + _spice_classes() + _result_enums() + _result_classes())
+               + _override_enums() + _scenario_classes() + _override_classes() + _spice_enums() + _spice_classes() + _result_enums() + _result_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))

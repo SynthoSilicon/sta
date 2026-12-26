@@ -233,6 +233,8 @@ namespace sta
         // How many times the database changed.
         std::mutex delay_mutex_;
         std::uint64_t changes_seen_ = 0;
+        // How many times where cells are may have changed.
+        std::uint64_t places_seen_ = 0;
         std::atomic<std::uint64_t> timing_version_;
         std::atomic<int> snapshots_ = 0;
         // One scenario's timing. A step whose inputs moved on since is out of
@@ -256,6 +258,11 @@ namespace sta
             std::shared_ptr<const graph::TimingGraph> derates_graph;
             // Null for derates that don't depend on the leaves' cells.
             std::shared_ptr<const graph::CornerBinding> derates_binding[2];
+            // Null and empty without depth derates.
+            search::DepthOptions depth;
+            std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
+            std::shared_ptr<const search::ClockNetwork> depth_network;
+            std::uint64_t depth_places = 0;
             // Changes each step hasn't seen, by the step that made them.
             struct Unseen
             {

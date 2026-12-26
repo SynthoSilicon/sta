@@ -48,10 +48,12 @@ namespace sta::search
 
         /// @brief run(), from the `previous` result, of delays that `changed` since.
         /// Only another delay on a clock's way makes it work the arrivals out again.
-        /// Uses up `previous` when nobody else holds it.
+        /// `derates_followed`: where these derates differ from those of `previous`, the
+        /// edges are in `changed`. Uses up `previous` when nobody else holds it.
         static std::shared_ptr<const ClockArrivals> update(std::shared_ptr<const ClockArrivals> previous, std::shared_ptr<const ClockNetwork> network,
                                                            std::shared_ptr<const delaycalc::DelayCalc> delays, std::shared_ptr<const Derates> derates,
-                                                           const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes);
+                                                           const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes,
+                                                           bool derates_followed = false);
         /// @brief Lets go of the delays when nobody else holds `result`, so that they
         /// can be updated in place; it is then only good for update().
         static void release(const std::shared_ptr<const ClockArrivals> &result);

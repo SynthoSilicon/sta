@@ -12,28 +12,33 @@
 // taken at too, and what a cell's or check's own deviation is multiplied by:
 // plain derates leave it alone, -pocvm_guardband scales delay and deviation, and
 // -pocvm_coefficient_scale_factor the deviation only.
+//
+// With depth derates (aocv_enabled) a cell's or net's own table, at the depth and
+// distance of the paths through it, takes the place of the closest plain setting:
+// -aocvm_guardband multiplies either, and increments are added after that. Each leaf and net
+// has its own factors then, whichever path is looked at.
 
 #include "delaycalc/delay_calc.hpp"
 #include "graph/timing_graph.hpp"
 #include "sdc/compiled.hpp"
+#include "search/depth_derates.hpp"
+#include "search/path_extents.hpp"
+#include "search/path_use.hpp"
 #include "util/messages.hpp"
 
 #include <le/extension.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sta::search
 {
-    /// @brief What an arc is part of.
-    enum class PathUse : std::uint8_t
-    {
-        clock, ///< a clock's network, up to the clock pin it ends at
-        data,  ///< data, from the launching clock pin on
-    };
-
     class Derates
     {
     public:
@@ -41,11 +46,29 @@ namespace sta::search
         /// library cells. `root` is read while it runs; nothing is kept from it.
         /// Derates on objects that are gone are reported (STA-SRC-011).
         /// `sigmas`: how many standard deviations worse than its mean a path is
-        /// taken (statistical_sigmas); 0: timing isn't statistical.
+        /// taken (statistical_sigmas); 0: timing isn't statistical. `depth`: depth
+        /// derates, which need the mode's `network` on the same graph.
         static std::shared_ptr<const Derates> build(const le::Root &root, const sdc::CompiledSdc &sdc, std::shared_ptr<const graph::TimingGraph> graph,
-                                                    const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages, double sigmas = 0);
+                                                    const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages, double sigmas = 0,
+                                                    const DepthOptions &depth = {}, const ClockNetwork *network = nullptr, util::Executor *executor = nullptr);
 
         double sigmas() const { return sigmas_; }
+        /// @brief Whether depth derates are on, and then the depth and distance a leaf has.
+        bool by_depth() const { return by_depth_; }
+        Extent extent(netlist::Index instance, PathUse use) const { return extents_.cells[static_cast<int>(use)][instance]; }
+        /// @brief Whether some path goes through a leaf as part of a clock's way or of data.
+        bool used(netlist::Index instance, PathUse use) const { return extents_.used[instance] >> static_cast<int>(use) & 1; }
+        DerateSource source(netlist::Index instance, int mm, int rf, PathUse use) const
+        {
+            return static_cast<DerateSource>(sources_[instance] >> 2 * (4 * mm + 2 * rf + static_cast<int>(use)) & 3);
+        }
+        /// @brief A leaf's own factor, of any of its arcs.
+        double cell_factor(netlist::Index instance, int mm, int rf, PathUse use) const { return arcs(false, instance)[static_cast<std::size_t>(4 * mm + 2 * rf + static_cast<int>(use))]; }
+        /// @brief Depth derates are on, but no cell or net of the design has a table.
+        bool no_depth_tables() const { return no_tables_; }
+        /// @brief Warnings about the depth derates, by message: for whoever keeps the
+        /// last ones to report only others.
+        const std::vector<std::pair<std::string, std::string>> &notes() const { return notes_; }
 
         /// @brief An arc's delay with its derate, and an override's increment; `out` is
         /// the transition at its end.
@@ -57,7 +80,7 @@ namespace sta::search
             const double with_derate = plain_ ? delay : derated(delays, delay, e, mm, out, use);
             return delays.overrides() ? with_derate + delays.added(e, mm, out) : with_derate;
         }
-        double factor(graph::EdgeId e, int mm, int rf, PathUse use) const { return plain_ ? 1.0 : factors(e).arc[mm][rf][static_cast<int>(use)]; }
+        double factor(graph::EdgeId e, int mm, int rf, PathUse use) const { return plain_ ? 1.0 : arc_factor(e, mm, rf, use); }
         /// @brief The square of delay()'s standard deviation; 0 when timing isn't statistical.
         double variance(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int in, int out, PathUse use) const
         {
@@ -84,6 +107,9 @@ namespace sta::search
         /// @brief Whether every factor is the same, of what the graphs have in common
         /// where they differ by `changes`.
         bool same_as(const Derates &other, const graph::GraphChanges &changes) const;
+        /// @brief The edges both graphs have whose factor isn't the one it was in `before`;
+        /// nothing when anything else may differ.
+        std::optional<std::vector<graph::EdgeId>> changed_edges(const Derates &before, const graph::GraphChanges &changes) const;
 
     private:
         friend class DerateBuilder;
@@ -96,7 +122,11 @@ namespace sta::search
             double check_sigma[2][2];
             bool operator==(const Factors &) const = default;
         };
+        // [early/late][transition][PathUse] in turn: Factors::arc of one leaf or net.
+        using Own = std::array<double, 8>;
         const Factors &factors(graph::EdgeId e) const;
+        double arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const;
+        std::span<const double, 8> arcs(bool net, netlist::Index i) const;
         // Not inline, so that every caller's product is rounded alike.
         double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const;
         double varied(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const;
@@ -109,5 +139,12 @@ namespace sta::search
         // Each distinct set of factors, and each leaf's and net's.
         std::vector<Factors> sets_;
         std::vector<std::uint32_t> cells_, nets_;
+        // Depth derates: they take the place of Factors::arc. No nets without a table for them.
+        bool by_depth_ = false, no_tables_ = false;
+        std::vector<Own> own_cells_, own_nets_;
+        PathExtents extents_;
+        // Each leaf's source()s, two bits each in the order of Own.
+        std::vector<std::uint16_t> sources_;
+        std::vector<std::pair<std::string, std::string>> notes_;
     };
 }

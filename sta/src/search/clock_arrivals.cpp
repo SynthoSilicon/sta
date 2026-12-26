@@ -486,11 +486,12 @@ namespace sta::search
 
     std::shared_ptr<const ClockArrivals> ClockArrivals::update(std::shared_ptr<const ClockArrivals> previous, std::shared_ptr<const ClockNetwork> network,
                                                                std::shared_ptr<const delaycalc::DelayCalc> delays, std::shared_ptr<const Derates> derates,
-                                                               const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes)
+                                                               const delaycalc::DelayChanges &changed, util::Executor *executor, ClockChanges &changes,
+                                                               bool derates_followed)
     {
         changes = {};
         if (changed.full || !previous || !previous->network_->same_content(*network) ||
-            (previous->derates_ != derates && !previous->derates_->same_as(*derates, changed.graph)))
+            (!derates_followed && previous->derates_ != derates && !previous->derates_->same_as(*derates, changed.graph)))
         {
             changes.full = changes.ways = true;
             return run(std::move(network), std::move(delays), std::move(derates), executor);

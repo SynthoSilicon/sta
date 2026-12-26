@@ -2,7 +2,7 @@
 paths:
   - "sta/src/search/**"
   - "sta/tests/unit/clock_*"
-  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,statistical,incremental,limits,audit}_test.cpp"
+  - "sta/tests/unit/{arrivals,crpr,data_checks,derates,depth_derates,exceptions,gating,nochange,latches,mode_arcs,paths,pulses,relations,slacks,statistical,incremental,limits,audit}_test.cpp"
   - "sta/tests/unit/{path_listing,search_fixture}.hpp"
 ---
 
@@ -62,6 +62,13 @@ Derates (STA-110, plan §5.9.1): `ClockArrivals::derates()` is the scenario's `s
 required times or paths takes `ClockArrivals::clock_delay()` (a clock's network) or `data_delay()`
 (from the launching clock pin on), never the raw delay, or a way traced back won't match its arrival.
 A new input to the factors needs a case in `derates_test.cpp`'s `FollowEachDependency`.
+
+Depth derates (STA-111, plan §5.9.2): with `aocv_enabled` each leaf and net has its own factors in `Derates`, for clocks and for
+data, from `path_extents()` (the fewest cells and the widest box of any path through it) and `DepthTables`. No single path may have
+a smaller depth or a larger distance than its cells were given: anything new that starts, ends or passes on paths goes into
+`path_extents.cpp` too, and `DepthDerates.NoPathIsWorse` compares with a listing of every path. After an edit
+`Derates::changed_edges()` puts the edges with another factor into the changes that the clocks, arrivals and slacks follow.
+A new input needs a case in `depth_derates_test.cpp`'s `FollowsEachDependency`.
 
 Statistical timing (STA-112, plan §5.9.3): `Derates::sigmas()` is 0 unless it is on; variances then stand beside every
 time (`clock_variance()`, `data_variance()`, `variance()` of an arrival) and are empty otherwise. A path's slack isn't a

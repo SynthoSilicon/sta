@@ -54,6 +54,7 @@ namespace sta::incremental
         case K::StaTransitionOverride:
         case K::StaCheckOverride:
         case K::StaCellVariation:
+        case K::StaDepthDerate:
             return Scope::delays;
         case K::StaVoltageArea:
         case K::StaLevelShifterRule:
