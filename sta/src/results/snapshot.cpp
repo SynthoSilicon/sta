@@ -190,7 +190,8 @@ namespace sta::results
                 return std::unexpected(ids.error());
             const le::StaAnalysisData options = model::options(root);
             const auto check = report::checks(args, {.setup = options.path_delay_type != le::StaPathDelayType::MIN, .hold = options.path_delay_type != le::StaPathDelayType::MAX,
-                                                    .pulses = (1U << search::pulse_kinds) - 1});
+                                                    .pulses = (1U << search::pulse_kinds) - 1},
+                                              report::CheckChoice::clocks);
             if (!check)
                 return std::unexpected(check.error());
             const auto per_endpoint = report::count(args, "-per_endpoint", options.path_nworst);
