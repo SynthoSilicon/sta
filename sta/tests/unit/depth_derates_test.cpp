@@ -4,6 +4,7 @@
 // results follow. The random edits of the incremental tests have them too.
 
 #include "check_fixture.hpp"
+#include "current_library.hpp"
 
 #include "report/depth_derates.hpp"
 #include "search/depth_derates.hpp"
@@ -688,6 +689,158 @@ TEST(DepthDerates, FollowsEachDependency)
     const auto worked = f.engine->worked(f.scenario);
     EXPECT_FALSE(worked.delays_full || worked.clocks_full || worked.arrivals_full || worked.slacks_full);
     EXPECT_EQ(worked.delays + worked.arrivals + worked.required, 0u);
+}
+
+// A resize looks at the resized cell alone, unless more may differ; a new engine finds the same.
+TEST(DepthDerates, ResizesLittle)
+{
+    const auto resized = [](Deep &f, const char *what, bool full)
+    {
+        SCOPED_TRACE(what);
+        const std::vector<double> before = f.see();
+        for (const bool back : {false, true})
+        {
+            if (back)
+                f.undo();
+            else
+                f.swap("u1", "INV_X2");
+            const std::vector<double> kept = f.see();
+            const auto worked = f.engine->worked(f.scenario);
+            EXPECT_EQ(worked.derates_full, full);
+            EXPECT_FALSE(worked.delays_full);
+            if (!full)
+            {
+                EXPECT_FALSE(worked.clocks_full || worked.arrivals_full || worked.slacks_full);
+            }
+            const auto source = f.arrivals()->derates().source(f.netlist->find_instance("u1"), late, rise, data_use);
+            const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+            EXPECT_TRUE(f.see() == kept);
+            EXPECT_EQ(f.arrivals()->derates().source(f.netlist->find_instance("u1"), late, rise, data_use), source);
+            f.engine = engine;
+            EXPECT_EQ(kept == before, back);
+        }
+    };
+    const auto timed = [](Deep &f)
+    {
+        f.sdc({clk2, propagated});
+        f.on();
+        f.option("inc_full_threshold", "1");
+    };
+    {
+        Deep f("deep", deep);
+        timed(f);
+        f.place(places);
+        f.table({.depths = {1, 4}, .distances = {0, 100}, .values = {1.5, 1.7, 1.1, 1.3}});
+        resized(f, "one table for all", false);
+        f.table({.cells = {"INV_X2"}, .depths = {1, 4}, .values = {1.9, 1.6}});
+        resized(f, "a table of its own", false);
+        f.table({.cells = {"INV_X1"}, .rf = RISE, .depths = {1}, .values = {1.7}});
+        f.sdc({"set_timing_derate -late -aocvm_guardband 1.05 [get_cells u1]", "set_timing_derate -late -increment 0.02 [get_cells u1]"});
+        resized(f, "guardbands and increments of the cell", false);
+        // No cell is of it yet, so it changes no derate until one is.
+        f.sdc({"set_timing_derate -late -increment 0.1 [get_lib_cells INV_X2]"});
+        resized(f, "a derate on a library cell", true);
+    }
+    {
+        Deep f("deep", deep);
+        timed(f);
+        f.table({.cells = {"INV_X1", "DFF_X1"}, .depths = {1}, .values = {1.5}});
+        resized(f, "without a table", true);
+        // As many cells have no table as a new engine says.
+        f.swap("u1", "INV_X2");
+        f.see();
+        EXPECT_GT(f.reported("STA-VAR-009"), 0u);
+    }
+    {
+        Deep f("deep", deep);
+        timed(f);
+        f.table({.depths = {1}, .values = {1.5}});
+        f.table({.cells = {"INV_X2"}, .distances = {0, 100}, .values = {1.5, 1.6}});
+        f.option("aocv_default_distance", "50");
+        EXPECT_EQ(f.reported("STA-VAR-011"), 0u);
+        resized(f, "a distance, and cells without a location", true);
+        EXPECT_EQ(f.reported("STA-VAR-011"), 1u); // not again after the undo
+    }
+    {
+        std::string library = sta::test::standard_library();
+        const std::string cell = "  cell (INV_X2) {\n";
+        ASSERT_NE(library.find(cell), std::string::npos);
+        library.insert(library.find(cell) + cell.size(), "    ocv_arc_depth : 2;\n");
+        Deep f("deep", deep, {library});
+        timed(f);
+        f.table({.depths = {1, 2, 6}, .values = {1.5, 1.4, 1.1}});
+        resized(f, "another depth", true);
+    }
+    {
+        Deep f("deep", deep);
+        timed(f);
+        f.table({.depths = {1}, .values = {1.5}});
+        f.table({.cells = {"INV_X2"}, .depths = {1}, .values = {0.2}});
+        f.sdc({"set_timing_derate -late -increment -0.5 [get_cells u1]"});
+        EXPECT_EQ(f.refused(), "");
+        f.swap("u1", "INV_X2");
+        const std::string text = f.refused();
+        EXPECT_TRUE(text.contains("come to 0 or less, first u1")) << text;
+        f.undo();
+        EXPECT_EQ(f.refused(), "");
+    }
+}
+
+// A resize along with a change of each other thing the derates kept over one depend on.
+TEST(DepthDerates, ResizesWithOtherChanges)
+{
+    Deep f("deep", deep);
+    f.sdc({clk2, propagated});
+    f.option("inc_full_threshold", "1");
+    f.on();
+    f.place(places);
+    f.option("aocv_default_distance", "12");
+    const le::StaDepthDerateId table = f.table({.depths = {1, 4}, .distances = {0, 100}, .values = {1.5, 1.7, 1.1, 1.3}});
+    f.table({.cells = {"INV_X2"}, .depths = {1, 4}, .distances = {0, 100}, .values = {1.9, 2.0, 1.6, 1.7}});
+    const std::vector<double> before = f.see();
+    f.swap("u1", "INV_X2");
+    const std::vector<double> resized = f.see();
+    EXPECT_FALSE(resized == before);
+    f.undo();
+    const auto along = [&](const char *what, const std::function<void()> &change, int undos = 1)
+    {
+        SCOPED_TRACE(what);
+        EXPECT_TRUE(f.see() == before);
+        f.swap("u1", "INV_X2");
+        change();
+        const std::vector<double> kept = f.see();
+        EXPECT_FALSE(kept == resized);
+        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        EXPECT_TRUE(f.see() == kept);
+        f.engine = engine;
+        for (int i = 0; i <= undos; ++i)
+            f.undo();
+        EXPECT_TRUE(f.see() == before);
+    };
+    const auto edit = [&](const std::function<void(le::ext::WriteView &)> &body)
+    {
+        return [&f, body]
+        {
+            le::ext::WriteView view = f.session.write("edit");
+            body(view);
+        };
+    };
+    along("a table", edit([&](auto &view) { ASSERT_TRUE(view.update_sta_depth_derate(table, {.values = std::vector<double>{1.4, 1.7, 1.1, 1.3}})); }));
+    along("a plain derate", [&] { f.sdc({"set_timing_derate -late -increment 0.05 [get_cells u2]"}); });
+    const le::PlacementId u1 = f.placement("u1");
+    along("a location", edit([&](auto &view) { ASSERT_TRUE(view.update_placement(u1, {.location = Deep::at(300, 300)})); }));
+    const auto lift = [&]
+    {
+        {
+            le::ext::WriteView view = f.session.write("lift");
+            for (const le::PlacementId id : std::vector(view.root().get_layout_placements(f.layout).begin(), view.root().get_layout_placements(f.layout).end()))
+                ASSERT_TRUE(view.delete_placement(id));
+        }
+        f.option("aocv_default_distance", "80");
+    };
+    along("no locations, and the option for them", lift, 2);
+    along("the paths there are", [&] { f.sdc({"set_case_analysis 0 [get_pins x/A]"}); });
+    along("depth derates off", [&] { f.option("aocv_enabled", "false"); });
 }
 
 // Moving one cell times the paths through it again, not the design.

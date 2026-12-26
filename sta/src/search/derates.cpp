@@ -150,8 +150,8 @@ namespace sta::search
                 }
             return true;
         };
-        return !by_depth_ || (tables_ == other.tables_ && extents_.unit == other.extents_.unit && extents_.default_distance == other.extents_.default_distance &&
-                              graph::GraphChanges::same(extents_.places, other.extents_.places, changes.instances) && same(cells_, other.cells_, changes.instances) &&
+        return !by_depth_ || (tables_ == other.tables_ && extents_->unit == other.extents_->unit && extents_->default_distance == other.extents_->default_distance &&
+                              graph::GraphChanges::same(extents_->places, other.extents_->places, changes.instances) && same(cells_, other.cells_, changes.instances) &&
                               same(nets_, other.nets_, changes.nets));
     }
 
@@ -161,12 +161,16 @@ namespace sta::search
         if (!edges || !edges->empty())
             return false;
         // (A leaf without arcs can have another depth or distance too: for reports.)
+        if (!extents_ || !other.extents_)
+            return extents_ == other.extents_ && notes_ == other.notes_;
         for (int use : {0, 1})
-            if (!graph::GraphChanges::same(extents_.cells[use], other.extents_.cells[use], changes.instances))
+            if (!graph::GraphChanges::same(extents_->cells[use], other.extents_->cells[use], changes.instances))
                 return false;
-        // (What single paths' own factors come from can be other where these are the same.)
-        return same_parts(other, changes) && notes_ == other.notes_ && graph::GraphChanges::same(sources_, other.sources_, changes.instances) &&
-               graph::GraphChanges::same(extents_.used, other.extents_.used, changes.instances);
+        // (What single paths' own factors come from can be other where these are the same, and so can what
+        // rebound() goes by: a derate on a library cell that no cell is of yet.)
+        return named_library_cells_ == other.named_library_cells_ && same_parts(other, changes) && notes_ == other.notes_ &&
+               graph::GraphChanges::same(sources_, other.sources_, changes.instances) &&
+               graph::GraphChanges::same(extents_->used, other.extents_->used, changes.instances);
     }
 
     std::optional<std::vector<graph::EdgeId>> Derates::changed_edges(const Derates &before, const graph::GraphChanges &changes) const
@@ -275,7 +279,7 @@ namespace sta::search
             DepthTables tables(out_.tables_);
             const DepthTables::Choice of_nets = tables.net();
             const bool nets = of_nets.any();
-            out_.extents_ = path_extents(root, {network, {binding_[early].get(), binding_[late].get()}, options.default_distance, nets}, executor);
+            out_.extents_ = std::make_shared<const PathExtents>(path_extents(root, {network, {binding_[early].get(), binding_[late].get()}, options.default_distance, nets}, executor));
 
             const std::size_t count = n_.instances().size();
             std::vector<const DepthTables::Choice *> choices(count);
@@ -312,9 +316,9 @@ namespace sta::search
                 else
                     body(0, own.size());
             };
-            fill(out_.own_cells_, out_.cells_, out_.extents_.cells, [&](std::size_t i) -> const DepthTables::Choice & { return *choices[i]; });
+            fill(out_.own_cells_, out_.cells_, out_.extents_->cells, [&](std::size_t i) -> const DepthTables::Choice & { return *choices[i]; });
             if (nets)
-                fill(out_.own_nets_, out_.nets_, out_.extents_.nets, [&](std::size_t) -> const DepthTables::Choice & { return of_nets; });
+                fill(out_.own_nets_, out_.nets_, out_.extents_->nets, [&](std::size_t) -> const DepthTables::Choice & { return of_nets; });
             non_positive_ = 0;
             const auto check = [&](const std::vector<Derates::Own> &own, const auto &name)
             {
@@ -332,10 +336,10 @@ namespace sta::search
                                                                      n_.instances()[first].name));
             if (const auto unmatched = tables.unmatched(options.libraries); !unmatched.empty())
                 out_.notes_.emplace_back("STA-VAR-010", std::format("{} name(s) in the corner's depth derates match no library cell (first {})", unmatched.size(), unmatched.front()));
-            if (distance && out_.extents_.unplaced)
+            if (distance && out_.extents_->unplaced)
                 out_.notes_.emplace_back("STA-VAR-011", std::format("{} cell(s) have no location (first {}): depth derates take the distance of the cells that have one, "
                                                                      "and where none has the option aocv_default_distance",
-                                                                     out_.extents_.unplaced, n_.instances()[out_.extents_.first_unplaced].name));
+                                                                     out_.extents_->unplaced, n_.instances()[out_.extents_->first_unplaced].name));
         }
 
     private:
@@ -426,7 +430,7 @@ namespace sta::search
                 add(nets_[i], d);
             for (const std::string &name : d.lib_cells)
             {
-                out_.by_library_cell_ = true;
+                out_.by_library_cell_ = out_.named_library_cells_ = true;
                 add(lib_cells_[name], d);
                 add(cell_names_[name.substr(name.rfind('/') + 1)], d);
             }
@@ -559,6 +563,73 @@ namespace sta::search
         builder.run(sdc);
         if (depth.on)
             builder.run_depth(root, depth, *network, executor);
+        return out;
+    }
+
+    std::shared_ptr<const Derates> Derates::rebound(const std::shared_ptr<const Derates> &previous, const std::shared_ptr<const graph::CornerBinding> (&before)[2],
+                                                    const std::shared_ptr<const graph::CornerBinding> (&now)[2], std::vector<graph::EdgeId> &edges)
+    {
+        const Derates &old = *previous;
+        if (!old.by_depth_ || old.named_library_cells_ || !old.unsupported_.empty() || !old.extents_)
+            return nullptr;
+        std::vector<Index> leaves;
+        for (const int mm : {early, late})
+        {
+            const auto other = graph::rebound_leaves(*before[mm], *now[mm]);
+            if (!other)
+                return nullptr;
+            leaves.insert(leaves.end(), other->begin(), other->end());
+        }
+        std::ranges::sort(leaves);
+        leaves.erase(std::ranges::unique(leaves).begin(), leaves.end());
+
+        const netlist::FlatNetlist &n = old.graph_->netlist();
+        const auto into = [&](Index leaf, const auto &fn)
+        {
+            const netlist::FlatInstance &instance = n.instances()[leaf];
+            for (Index pin = instance.first_pin; pin < instance.first_pin + instance.pin_count; ++pin)
+                if (n.pins()[pin].drives())
+                    old.graph_->for_each_in(old.graph_->vertex(pin, true),
+                                            [&](graph::EdgeId e)
+                                            {
+                                                if (old.graph_->edges()[e].kind == graph::EdgeKind::cell)
+                                                    fn(e);
+                                            });
+        };
+        const graph::CornerBinding *const was[2] = {before[early].get(), before[late].get()}, *const is[2] = {now[early].get(), now[late].get()};
+        DepthTables tables(old.tables_);
+        const auto choice = [&](const graph::CornerBinding *const (&binding)[2], Index i) -> const std::pair<DepthTables::Choice, std::uint16_t> &
+        { return tables.cell({binding[early]->cells[i], binding[early]->libraries[i]}, {binding[late]->cells[i], binding[late]->libraries[i]}); };
+        std::vector<std::tuple<Index, Own, std::uint16_t>> other;
+        std::vector<graph::EdgeId> differ;
+        for (const Index i : leaves)
+        {
+            bool same_depth = true;
+            into(i, [&](graph::EdgeId e) { same_depth &= arc_depth(*old.graph_, was, e) == arc_depth(*old.graph_, is, e); });
+            const DepthTables::Choice then = choice(was, i).first;
+            const auto &[chosen, sources] = choice(is, i);
+            // (What the warnings count: leaves without a table, and whether distances matter.)
+            if (!same_depth || then.any() != chosen.any() || (old.extents_->unplaced && then.distance != chosen.distance))
+                return nullptr;
+            Own own;
+            for (int k = 0; k < 8; ++k)
+                own[static_cast<std::size_t>(k)] = old.parts_[old.cells_[i]].factor(k, chosen.factor(k / 4, k / 2 % 2, k % 2, old.extents_->cells[k % 2][i]));
+            if (!std::ranges::all_of(own, [](double f) { return f > 0; }))
+                return nullptr;
+            if (own != old.own_cells_[i])
+                into(i, [&](graph::EdgeId e) { differ.push_back(e); });
+            if (own != old.own_cells_[i] || sources != old.sources_[i])
+                other.emplace_back(i, own, sources);
+        }
+        edges.insert(edges.end(), differ.begin(), differ.end());
+        if (other.empty())
+            return previous;
+        auto out = std::make_shared<Derates>(old);
+        for (const auto &[i, own, sources] : other)
+        {
+            out->own_cells_[i] = own;
+            out->sources_[i] = sources;
+        }
         return out;
     }
 }

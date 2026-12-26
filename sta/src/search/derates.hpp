@@ -52,12 +52,19 @@ namespace sta::search
                                                     const std::shared_ptr<const graph::CornerBinding> (&binding)[2], util::MessageLog *messages, double sigmas = 0,
                                                     const DepthOptions &depth = {}, const ClockNetwork *network = nullptr, util::Executor *executor = nullptr);
 
+        /// @brief With depth derates: `previous`, for leaves that have other cells in `now` than in
+        /// `before`, the binding it was built from, with everything else the same: equal to build(), but
+        /// only those leaves are looked at. `previous` itself where none of their derates differ; `edges`
+        /// get those that do. Null when more may differ, such as the depth of paths.
+        static std::shared_ptr<const Derates> rebound(const std::shared_ptr<const Derates> &previous, const std::shared_ptr<const graph::CornerBinding> (&before)[2],
+                                                      const std::shared_ptr<const graph::CornerBinding> (&now)[2], std::vector<graph::EdgeId> &edges);
+
         double sigmas() const { return sigmas_; }
         /// @brief Whether depth derates are on, and then the depth and distance a leaf has.
         bool by_depth() const { return by_depth_; }
-        Extent extent(netlist::Index instance, PathUse use) const { return extents_.cells[static_cast<int>(use)][instance]; }
+        Extent extent(netlist::Index instance, PathUse use) const { return extents_->cells[static_cast<int>(use)][instance]; }
         /// @brief Whether some path goes through a leaf as part of a clock's way or of data.
-        bool used(netlist::Index instance, PathUse use) const { return extents_.used[instance] >> static_cast<int>(use) & 1; }
+        bool used(netlist::Index instance, PathUse use) const { return extents_->used[instance] >> static_cast<int>(use) & 1; }
         DerateSource source(netlist::Index instance, int mm, int rf, PathUse use) const
         {
             return static_cast<DerateSource>(sources_[instance] >> 2 * (4 * mm + 2 * rf + static_cast<int>(use)) & 3);
@@ -102,7 +109,7 @@ namespace sta::search
         /// distance. `choice`: of the edge's cell or net, from depth_tables().
         double factor_at(graph::EdgeId e, int mm, int rf, PathUse use, const DepthTables::Choice &choice, const Extent &extent) const;
         const std::vector<DepthTable> &depth_tables() const { return tables_; }
-        const PathExtents &extents() const { return extents_; }
+        const PathExtents &extents() const { return *extents_; }
         /// @brief The part of delay() that is crosstalk, with its derate (-dynamic).
         double crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const;
         /// @brief A library check's: late for setup and recovery, early for hold
@@ -167,7 +174,10 @@ namespace sta::search
         std::vector<Parts> parts_;
         std::vector<DepthTable> tables_;
         bool same_parts(const Derates &other, const graph::GraphChanges &changes) const;
-        PathExtents extents_;
+        // Shared by those for other cells (rebound()), which are mostly the same.
+        std::shared_ptr<const PathExtents> extents_;
+        // Some derates name library cells.
+        bool named_library_cells_ = false;
         // Each leaf's source()s, two bits each in the order of Own.
         std::vector<std::uint16_t> sources_;
         std::vector<std::pair<std::string, std::string>> notes_;
