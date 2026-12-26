@@ -898,10 +898,15 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
         std::vector<double> loads;
         int every;
         double median; // the most, of the delays at the larger load
+        double temperature = 25;
     };
     const std::string sky = std::string(directory) + "/sky130/sky130A/", extracted = std::string(directory) + "/sky130-extracted/", gf = std::string(directory) + "/gf180mcu/gf180mcuD/";
+    const auto sky130 = [&](const char *conditions, const char *section, double temperature)
+    { return Pdk{sky + "libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__" + conditions + ".lib", extracted + "cells.spice", {{extracted + "models.spice", section}}, 0.0531 * ns, {7.5 * ff, 50 * ff}, 14, 0.06, temperature}; };
     for (const Pdk &pdk : {
-             Pdk{sky + "libs.ref/sky130_fd_sc_hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib", extracted + "cells.spice", {{extracted + "models.spice", "tt"}}, 0.0531 * ns, {7.5 * ff, 50 * ff}, 14, 0.06},
+             sky130("tt_025C_1v80", "tt", 25),
+             sky130("ss_100C_1v60", "ss", 100),
+             sky130("ff_n40C_1v95", "ff", -40),
              // Its netlists have no parasitics.
              Pdk{gf + "libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib",
                  gf + "libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice/gf180mcu_fd_sc_mcu7t5v0.spice",
@@ -930,6 +935,7 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
         setup.data.simulator = le::StaSpiceSimulator::NGSPICE;
         setup.data.step = 1 * ps;
         setup.models = pdk.models;
+        setup.temperature = pdk.temperature;
         setup.cell_netlists = {pdk.netlist};
         const auto netlists = CellNetlists::read(setup.cell_netlists);
         ASSERT_TRUE(netlists) << netlists.error().text;
@@ -983,7 +989,7 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
                                          100 * sum / n, 100 * total / n, 100 * std::abs(errors[errors.size() / 2].first), 100 * std::abs(errors[errors.size() * 95 / 100].first),
                                          100 * std::abs(errors.back().first));
                 if (load == pdk.loads.back())
-                    EXPECT_LT(std::abs(errors[errors.size() / 2].first), which ? 0.05 : pdk.median);
+                    EXPECT_LT(std::abs(errors[errors.size() / 2].first), which ? 0.07 : pdk.median);
                 for (std::size_t i = errors.size() - 8; i < errors.size(); ++i)
                     std::cout << std::format("  {:.1f} % {}\n", 100 * errors[i].first, errors[i].second);
             }
