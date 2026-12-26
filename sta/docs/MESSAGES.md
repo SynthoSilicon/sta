@@ -34,6 +34,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-API-003` | error | A Tcl list is malformed: an unmatched brace or quote, or text right after a closing brace or quote. | Fix the quoting of the list. |
 | `STA-API-004` | error | `sta_set_option` was given an option it doesn't have. | Use one of the options listed in `COMMANDS.md` (`report_properties sta_analysis:sta` shows them once one is set). |
 | `STA-API-005` | error | An option's value is of the wrong kind or out of its range, from `sta_set_option` or `update_sta_analysis`. | Give a value of the kind and range listed in `COMMANDS.md`. |
+| `STA-API-006` | error | C++ only: `sta::Timing::of` in a program that the sta extension isn't built into. | Add `sta` to the project's extensions. |
 
 ## LNK: Linking
 

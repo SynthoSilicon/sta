@@ -5,6 +5,7 @@ le_add_extension(sta
     CORE_SOURCES
         src/sta.cpp
         src/engine/engine.cpp
+        src/api/timing.cpp
         src/incremental/change_tracker.cpp
         src/incremental/invalidation.cpp
         src/model/analysis.cpp
@@ -179,6 +180,7 @@ le_add_extension(sta
         tests/unit/message_objects_test.cpp
         tests/unit/stored_calculation_test.cpp
         tests/unit/violations_test.cpp
+        tests/unit/timing_api_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/tcl_list_test.cpp
         tests/unit/units_test.cpp

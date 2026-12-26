@@ -2847,73 +2847,37 @@ Other extensions use STA through three layers:
    its listener.
 2. **Computed properties** (LE-5) through LE's property API, for the occasional value
    (`.sta_max_slack` of one pin) in the same way Tcl reads it.
-3. **`sta::Timing`** (below) for fast, typed, bulk access to values on the engine's
-   graph (an optimizer reading slacks of a million pins), timing updates and what-if
-   estimates. This needs LE-2 and LE-3.
+3. **`sta::Timing`** (`include/sta/timing.hpp`) for fast, typed, bulk access to values on the
+   engine's graph (an optimizer reading slacks of a million pins) and timing updates.
 
 Public headers (`include/sta/`) include only the standard library and
 `<le/extension.hpp>`. Everything else is private.
 
-```cpp
-namespace sta {
-enum class RiseFall : uint8_t { Rise, Fall };
-enum class MinMax   : uint8_t { Min, Max };          // early/hold vs late/setup
-struct ScenarioId { uint16_t index; };
-struct PinRef { std::vector<le::InstanceId> path;      // hierarchical instances, leaf last;
-                std::variant<le::PinId, le::PortId, std::string> pin; }; // string = lib pin name (unconnected)
-struct InstanceRef { std::vector<le::InstanceId> path; };
-struct NetRef { std::vector<le::InstanceId> path; le::NetId net; };
-struct PinHandle { uint32_t vertex; uint64_t graph_version; };   // fast, until the graph changes
+`docs/API.md` describes the third layer. How it is built (`src/api/`):
 
-class Timing {                                   // a cheap handle to the session's engine
-public:
-  static Timing of(le::ext::ExtensionContext &any_extensions_ctx);   // needs LE-2
-  static Timing of(LeHandle *session);                               // Tcl commands, tests
-  // lifecycle
-  bool linked() const;
-  std::expected<void, Error> update();            // incremental; opens its own ReadView
-  std::expected<void, Error> update(const le::ReadView &view);   // caller already holds a view
-  uint64_t timing_version() const;                // bumps whenever results change
-  std::vector<ScenarioInfo> scenarios() const;
-  // lookups
-  std::optional<PinHandle> pin(const PinRef &) const;
-  std::optional<PinHandle> pin(std::string_view hierarchical_name) const;
-  // pin queries; nullopt if untimed. *_cached never update and are safe inside a view.
-  std::optional<double> arrival(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> required(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> slack(PinHandle, MinMax, std::optional<ScenarioId> = {}); // worst rf (and scenarios)
-  std::optional<double> slew(PinHandle, RiseFall, MinMax, ScenarioId);
-  std::optional<double> slack_cached(PinHandle, MinMax, std::optional<ScenarioId> = {}) const;
-  double criticality(PinHandle, MinMax);          // 0..1, 1 = worst path in the design
-  // nets and cells
-  std::optional<double> net_load(const NetRef &, MinMax, ScenarioId);
-  std::vector<ArcDelay> cell_arcs(const InstanceRef &, ScenarioId);
-  std::optional<double> net_delay(PinHandle drv, PinHandle load, RiseFall, MinMax, ScenarioId);
-  std::vector<TimingWindow> timing_windows(const NetRef &, ScenarioId);
-  // design level
-  Summary summary(ScenarioId, MinMax);            // WNS, TNS, #violations, per path group
-  std::vector<EndpointSlack> endpoints(const EndpointQuery &);
-  std::vector<TimingPath> paths(const PathQuery &);  // same options as sta_paths
-  // what-if without changing the database
-  std::expected<WhatIf, Error> estimate_resize(const InstanceRef &, std::string_view lib_cell, ScenarioId);
-  // notifications
-  ListenerId on_updated(std::function<void(const UpdateInfo &)>);
-  void remove_listener(ListenerId);
-};
-}
+- `Timing::update()` gives a `TimingResults`: the linked netlist and each active scenario's `Slacks`,
+  which are immutable and shared. So reading values never updates, takes no lock and needs no second
+  set of functions for use inside a view. What it costs: an update copies what somebody still holds.
+- `update()` opens its own view, `update(view)` uses one that is open. The first inside a view would deadlock; Layout
+  Engine's lock check stops debug builds there (`TimingApiDeathTest`).
+- A `Pin` is the flat pin's number. `same_pins()` compares the netlists the results hold.
+- Database places are Layout Engine's `OccurrenceOf<PinId>`; there is no type of our own for them.
+- `Timing::run()` is `sta_run`. Whole paths and violations are read as its objects, so the API has no second form of
+  them or of the options that choose them.
+- `arrivals()` gives one value for each launching clock edge, since an arrival counts from its own edge: one number over
+  several clocks would mean nothing.
+- Listeners are called by `update()` and `results::run()` once their views are closed, each with what it hasn't been given
+  yet (timing version, design, scenarios). They aren't called for updates they make themselves.
+- Results are SI.
+- **Consumer test:** `sta_tests` goes through `Timing::of(session.handle())`. `examples/slack_history`, a
+  small extension that depends on sta, exercises `Timing::of(ctx)`, the include path and linking; CI adds it to
+  the project with `le add` after sta's own tests.
+- Not built yet: `estimate_resize`, below.
+
+```cpp
+std::expected<WhatIf, Error> estimate_resize(const InstanceRef &, std::string_view lib_cell, ScenarioId);
 ```
 
-- **Rules (in `docs/API.md`):**
-  - Never call a method that may update (any method that is not `const` and not
-    `*_cached`) while holding an LE view on the same thread; use `update(view)` or
-    `*_cached`.
-  - Listeners run on the updating thread after the update, with no STA lock held.
-  - Results are SI.
-- **Consumer test:** a second, test-only extension can't be added inside this repository's
-  project without an extra extension directory. So the API is tested from `sta_tests`
-  through `Timing::of(session.handle())`. Once LE-2 and LE-3 land, a small consumer
-  extension under `tests/consumer_ext/`, added to the project with `le add`, exercises
-  `Timing::of(ctx)` and include paths. It runs in CI only.
 - `estimate_resize` re-times the instance's local cone in a scratch copy of the affected
   values (driver, fanin nets, one level of fanout). It's an estimate, documented as such.
 
@@ -3355,7 +3319,7 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   `max_concurrency 8` tests.
 - **spice** (nightly and on demand): ngspice from apt, cached SKY130 with its extracted
   cells (§5.16.8, §7.3a), `STA_SPICE=1`.
-- **consumer** (after LE-2/3): builds the consumer extension.
+- **build-test** also adds `examples/slack_history` to the project, builds it and runs its test.
 
 ---
 
