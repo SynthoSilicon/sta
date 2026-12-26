@@ -6,6 +6,7 @@
 #include "model/constraints.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "results/properties.hpp"
 #include "results/snapshot.hpp"
 #include "spice/setup.hpp"
 
@@ -22,7 +23,10 @@ namespace
     void on_mutation(le::ext::ExtensionContext &ctx, const le::ext::MutationEvent &event)
     {
         if (auto engine = sta::existing_engine(ctx))
+        {
             engine->note_changes(event);
+            sta::results::release_timing(ctx, *engine);
+        }
     }
 }
 
@@ -38,4 +42,5 @@ void le_ext_sta_register(le::ext::Registry &registry)
     sta::model::register_override_checks(registry);
     sta::spice::register_checks(registry);
     sta::results::register_properties(registry);
+    sta::results::register_timing_properties(registry);
 }

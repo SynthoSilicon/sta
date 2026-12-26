@@ -15,7 +15,8 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
 | Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
-| Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
+| Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaDelayCalculation`, `StaDelayNeighbour`, `StaGlitch`, `StaNeighbour`, `StaViolation` |
+| Messages | no: counted anew in each session | no | `StaMessage` |
 | SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
@@ -103,7 +104,7 @@ How much library cells' delays vary at a corner, for statistical timing (`COMMAN
 | `crosstalk_ignores` | StaCrosstalkIgnore list | Nets that don't disturb each other |
 | `delay_overrides`, `transition_overrides`, `check_overrides` | lists | Delays, transition times and check times given instead of calculated |
 
-`current_sta_scenario` is the scenario computed properties read (STA-090);
+`current_sta_scenario` is the scenario that timing properties are of (Timing as properties, below);
 `get_sta_scenarios` lists every one whichever is current.
 
 ### StaCrosstalkIgnore
@@ -310,6 +311,7 @@ reference to it empty; the names stay.
 | `keep` | bool | Later updates don't delete it |
 | `summaries`, `paths`, `clock_checks` | child lists | Its `StaSummary`, `StaPath` and `StaClockCheck` objects |
 | `glitch_scenarios` | list of StaScenario | The scenarios whose glitches were worked out: those with glitch analysis on and coupling capacitances |
+| `max_violations`, `violations` | int, child list | The most violations it has for each scenario and kind, and everything that fails |
 | `glitches` | child list | Its `StaGlitch` objects |
 | `stale` | 0 or 1, worked out when read | Whether the netlist, constraints, scenarios, libraries, parasitics or options changed since, or another design is the one to time now. Undoing the change leaves it 1. |
 
@@ -420,6 +422,39 @@ One pin of a path or of a clock's way, read through its path or clock check: `ge
 | `slew` | time | Between the thresholds of `transition_lower_pct` and `transition_upper_pct` |
 | `capacitance` | capacitance, optional | What it drives, wire and pins |
 | `fanout` | int | How many pins the net it drives goes to |
+| `delay_calculation` | StaDelayCalculation, optional | How `delay` was worked out: only after `sta_run -delay_calculation`, and not on a way's first step or an ideal clock network |
+
+### StaDelayCalculation
+
+How the delay from one step to the next was worked out, with the numbers `sta_explain_delay` shows:
+`get_properties $step .delay_calculation`.
+
+| Field | Type | |
+|---|---|---|
+| `step` | StaPathStep | The step the delay is to |
+| `from_rf`, `input_slew` | `StaRiseFall`, time | The transition at the step before, and its time |
+| `delay`, `slew` | time | The delay, before derates and what an override adds, and the transition time at the step |
+| `arc`, `when` | string | Of a cell's delay, the timing type of its library arc and that arc's condition; empty for a net's |
+| `load`, `load_near`, `load_far`, `wire_resistance` | capacitance, resistance | Of a cell's delay, what it drives: in all, then before and behind the wire's resistance |
+| `delay_capacitance`, `slew_capacitance` | capacitance | The single capacitances the delay and the transition time were looked up at |
+| `delay_passes`, `slew_passes`, `settled` | int, bool | How many passes these took (0 without wire resistance), and whether they settled |
+| `extrapolated` | bool | Whether a table was read outside its range |
+| `driver_resistance` | resistance | The resistance the cell drives like |
+| `elmore`, `wire_response` | time (optional), string | Of a net's delay, its Elmore delay and how the wire was modelled; unset and empty without wire resistance |
+| `crosstalk_delay`, `crosstalk_slew` | time | The parts of `delay` and `slew` that are crosstalk |
+| `neighbours` | child list | The nets whose switching disturbs it, the one with the most noise first |
+
+### StaDelayNeighbour
+
+A net that disturbs a delay, read through its calculation: `get_properties $how .neighbours.net_name`.
+
+| Field | Type | |
+|---|---|---|
+| `calculation` | StaDelayCalculation | |
+| `net_name`, `net` | string, Net | Empty and unset for the neighbours nobody knows, all together |
+| `coupling` | capacitance | Its coupling capacitance to the disturbed net |
+| `noise` | number | The height of its noise alone, as a fraction of the disturbed net's swing |
+| `start` | time, optional | When it starts to switch for the worst delay, after the net's driver does; unset when it never does then |
 
 ### StaGlitch
 
@@ -452,6 +487,27 @@ A net with a part in a glitch, read through it: `get_properties $glitch .neighbo
 | `adds`, `alone` | voltage | What it adds to the glitch's height, and the height of its noise alone |
 | `coupling` | capacitance | Its coupling to the glitch's net |
 
+### StaViolation
+
+`get_sta_violations`: everything that fails in a snapshot, as `sta_failures` lists it for one scenario. Each
+endpoint, pin or receiver has at most one of each kind in a scenario. They are listed by
+scenario, by kind in the order below, the least slack first. The snapshot's `max_violations` is
+the most it has of each kind in each scenario.
+
+| Field | Type | |
+|---|---|---|
+| `snapshot`, `scenario` | StaSnapshot, StaScenario | |
+| `kind` | `StaViolationKind` | SETUP (output delays too), RECOVERY, CLOCK_GATING_SETUP, DATA_SETUP, NOCHANGE_SETUP, HOLD (output delays too), REMOVAL, CLOCK_GATING_HOLD, DATA_HOLD, NOCHANGE_HOLD, HIGH_PULSE_WIDTH, LOW_PULSE_WIDTH, PERIOD, SKEW, MAX_TRANSITION, MAX_CAPACITANCE, MIN_CAPACITANCE, MAX_FANOUT, GLITCH_LOW_UP, GLITCH_HIGH_DOWN, GLITCH_HIGH_UP, GLITCH_LOW_DOWN |
+| `name`, `pin`, `port` | string, Pin, Port | Where it fails; one of the last two is set |
+| `net_name`, `net` | string, Net | The net it is on |
+| `slack` | number, in `unit` | Negative |
+| `actual`, `limit` | number, in `unit`, optional | What there is, and what it has to keep to; unset for a path's check |
+| `unit` | string | The session's unit when it was stored, such as `ns`; empty for a fanout. The kinds have different ones, so these numbers don't follow `set_user_units` |
+| `path` | StaPath, optional | The worst path to it, where the snapshot has that |
+| `clock_check` | StaClockCheck, optional | The clock's check, where the snapshot has that |
+| `glitch` | StaGlitch, optional | The glitch |
+| `stale` | 0 or 1, worked out when read | As the snapshot's |
+
 ### StaCorrelationRun
 
 `get_sta_correlation_runs`: what the SPICE decks of one directory measured
@@ -483,3 +539,85 @@ A net with a part in a glitch, read through it: `get_properties $glitch .neighbo
 | `relative_error` | double | That as a fraction of `spice_value`; unset for a MARGIN, which may be near 0 |
 | `slack` | time | For a MARGIN, the path's slack with the simulator's value in place of the library's |
 | `message` | string | Why there is no `spice_value` |
+
+## Timing as properties
+
+Timing at pins, nets and cells is read like any other property, worked out when it is read:
+
+```tcl
+get_properties pin:u1/A .sta_setup_slack
+get_pins -of [get_instances **] -filter {.sta_setup_slack < 0}
+report_properties net:n1
+current_sta_scenario sta_scenario:slow        ;# of this scenario from now on
+```
+
+- They are of the current scenario (`current_sta_scenario`), active or not. Without one they are the worst
+  of the active scenarios.
+- Reading one brings timing up to date first, as a report does, so the first one read may take as long as
+  `sta_run`; after that only edits cost anything. Nothing is stored in the database.
+- An object has no value when there is no scenario, when it isn't in the design being timed, or when timing fails.
+  `sta_message_counts` then has the reason, and the next sta command prints it. So look there before
+  taking an empty `-filter` for a clean design.
+- Values are in user units, numbers in `-filter` too. Late analysis (setup) and early analysis (hold) are named
+  after their checks.
+
+On a **Pin** of a leaf cell and a **Port** of the design:
+
+| Property | |
+|---|---|
+| `sta_setup_slack`, `sta_hold_slack` | The worst slack of the paths through it. At an endpoint that fails (or is below `crpr_refine_threshold`) it is the one in the reports. Elsewhere clock reconvergence pessimism is still in it, so a path may be better, never worse. None on a clock's own network |
+| `sta_setup_arrival`, `sta_hold_arrival` | When data gets here on the path with that slack, after its launching clock edge; where nothing is checked, the latest and the earliest |
+| `sta_setup_required`, `sta_hold_required` | The latest and the earliest it may, on that path. With statistical timing the slack is worse than the difference by the path's deviation |
+| `sta_setup_slew_rise`, `sta_setup_slew_fall` | The slowest transition times, as `StaPathStep.slew`; 0 where nothing arrives |
+| `sta_hold_slew_rise`, `sta_hold_slew_fall` | The quickest |
+| `sta_setup_crosstalk`, `sta_hold_crosstalk` | The most that crosstalk adds to the net's delay to it, and takes off, as a negative time |
+| `sta_clocks` | List of the clocks whose network it is in |
+| `sta_constant` | 0 or 1 where case analysis or a tie cell holds it there |
+| `sta_starts_paths`, `sta_ends_paths` | 1 where paths start (inputs, registers' clock pins), and where checked ones end; else 0 |
+| `sta_capacitance` | Its own capacitance |
+| `sta_load` | What it drives, wire and pins |
+| `sta_liberty_pin` | Pins only: its `liberty_pin` token |
+
+On an **Instance** of a leaf cell:
+
+| Property | |
+|---|---|
+| `sta_setup_slack`, `sta_hold_slack` | The worst of its pins |
+| `sta_liberty_cell` | Its `liberty_cell` token |
+
+On a **Net**, for the whole net across the hierarchy, in late analysis:
+
+| Property | |
+|---|---|
+| `sta_setup_slack`, `sta_hold_slack` | The worst slack of the paths over it |
+| `sta_capacitance` | All of it: the two below |
+| `sta_wire_capacitance`, `sta_pin_capacitance` | Its wire's, and its pins' and ports' |
+| `sta_coupling_capacitance` | The part of its extracted wire that is to other nets, before the coupling factor |
+| `sta_fanout` | How many pins it goes to |
+| `sta_rc_source` | `parasitics:SOURCE`, or `none` for a net timed without RC |
+
+On sta's own classes:
+
+| Property | |
+|---|---|
+| `StaScenario`: `setup_worst_slack`, `setup_total_negative_slack`, `setup_failing_endpoints`, and `hold_…` | As the scenario is now, of all path groups (`StaSummary` is as `sta_run` found it). Active scenarios and the current one only |
+| `StaClock`: `sinks` | How many register and latch pins it gets to |
+| `StaClock`: `earliest_arrival`, `latest_arrival`, `skew` | When it gets to the first and the last of them, after its edge, and the most between the two for one of its edges |
+| `StaAnalysis`: `timing_version` | Grows with every change of something timing depends on, undo too |
+
+## Messages
+
+### StaMessage
+
+`get_sta_messages`: one for each message id that STA's commands gave in this session (`MESSAGES.md`),
+such as `sta_message:STA-DLY-002`. It is up to date after every STA command. An error that stops a command is
+Tcl's error, not one of these. `sta_reset` deletes them.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | The id |
+| `severity` | `StaMessageSeverity` (INFO, WARNING, ERROR) | |
+| `count`, `printed` | int | How often it was given, and how often of those it was printed |
+| `first_text`, `first_source` | string | What the first one says, and the file and line it is about |
+| `muted` | bool | Whether `sta_mute` stops it from being printed |
+| `limit` | int | How often it is printed at most (`sta_set_message_limit`) |

@@ -41,6 +41,7 @@ namespace sta::results
             case CheckKind::nochange_hold:
                 return "NOCHANGE_";
             case CheckKind::output:
+            case CheckKind::unconstrained: // (never stored)
                 break;
             }
             return "?";
