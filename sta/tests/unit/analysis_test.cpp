@@ -107,7 +107,7 @@ TEST(Analysis, NoObjectUntilAnOptionIsSet)
     EXPECT_EQ(sta::model::analysis_id(view.root()), std::nullopt);
     const le::StaAnalysisData data = options(view.root());
     EXPECT_EQ(data.name, "sta");
-    EXPECT_EQ(data.delay_calc_model, le::StaDelayCalcModel::NLDM);
+    EXPECT_EQ(data.delay_calc_model, le::StaDelayCalcModel::AUTO);
     EXPECT_TRUE(data.crpr_enabled);
     EXPECT_DOUBLE_EQ(data.statistical_sigmas, 3.0);
     EXPECT_EQ(data.max_violations, 10000);

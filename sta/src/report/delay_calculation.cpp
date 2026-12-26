@@ -158,7 +158,6 @@ namespace sta::report
 
             void cell_case(EdgeId e, const graph::Edge &edge, const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf)
             {
-                using K = le::LibertyTableKind;
                 const CellCase c = delaycalc::cell_case(d_, e, mm_, in_rf, out_rf);
                 const parasitics::PiModel &load = c.load;
                 const LoadedArcDelay &r = c.result;
@@ -169,26 +168,51 @@ namespace sta::report
                 {
                     line("    Load of net {}: {} in all, as a pi model: {} near, {}, {} far", net_name(edge.to), cap(load.total()), cap(load.c_near),
                          ohms(load.r), cap(load.c_far));
-                    line("    Effective capacitance for the delay: {} ({} passes)", cap(r.ceff_delay), r.iterations_delay);
-                    line("    Effective capacitance for the transition: {} ({} passes)", cap(r.ceff_slew), r.iterations_slew);
+                    if (!r.from_currents)
+                    {
+                        line("    Effective capacitance for the delay: {} ({} passes)", cap(r.ceff_delay), r.iterations_delay);
+                        line("    Effective capacitance for the transition: {} ({} passes)", cap(r.ceff_slew), r.iterations_slew);
+                    }
                     if (!r.converged)
                         line("    It didn't settle: the last value is used (STA-DLY-007)");
                 }
                 else
                     line("    Load of net {}: {}, no wire resistance", net_name(edge.to), cap(load.total()));
-                liberty::TableArgs args;
-                args.input_transition = th.to_table(c.in_slew, in_rf);
-                args.output_load = r.ceff_delay;
-                table("Delay", *arc.table(out_rf == rise ? K::CELL_RISE : K::CELL_FALL), args);
-                if (const auto *slew = arc.table(out_rf == rise ? K::RISE_TRANSITION : K::FALL_TRANSITION))
-                {
-                    args.output_load = r.ceff_slew;
-                    table("Transition", *slew, args);
-                    line("    Driver resistance: {}", ohms(c.driver_ohms));
-                }
+                if (r.from_currents)
+                    from_currents(c);
+                else
+                    from_tables(arc, th, c, in_rf, out_rf);
                 line("    Delay: {}", time(d_.edge(e).delay[mm_][in_rf][out_rf]));
                 overridden(e, out_rf);
                 line("    Output transition: {}", transition(d_.edge(e).slew[mm_][in_rf][out_rf], out_rf));
+            }
+
+            void from_currents(const CellCase &c)
+            {
+                const LoadedArcDelay &r = c.result;
+                if (r.receivers[0] != 0 || r.receivers[1] != 0)
+                    line("    Receivers beyond their pins' capacitances: {} until the output passes its delay threshold, {} after it", cap(r.receivers[0]),
+                         cap(r.receivers[1]));
+                line("    From the library's output currents: until the threshold as into {}, then on average as into {}", cap(r.ceff_delay), cap(r.ceff_slew));
+                if (c.driver_ohms > 0)
+                    line("    Driver resistance: {}", ohms(c.driver_ohms));
+            }
+
+            void from_tables(const liberty::CompiledArc &arc, const Thresholds &th, const CellCase &c, int in_rf, int out_rf)
+            {
+                using K = le::LibertyTableKind;
+                if (d_.options().currents)
+                    line("    The library has no output currents for this: its delay tables are used");
+                liberty::TableArgs args;
+                args.input_transition = th.to_table(c.in_slew, in_rf);
+                args.output_load = c.result.ceff_delay;
+                table("Delay", *arc.table(out_rf == rise ? K::CELL_RISE : K::CELL_FALL), args);
+                if (const auto *slew = arc.table(out_rf == rise ? K::RISE_TRANSITION : K::FALL_TRANSITION))
+                {
+                    args.output_load = c.result.ceff_slew;
+                    table("Transition", *slew, args);
+                    line("    Driver resistance: {}", ohms(c.driver_ohms));
+                }
             }
 
             void crosstalk(EdgeId e, int rf)
@@ -242,6 +266,8 @@ namespace sta::report
                         for (int i = 0; i < w.poles; ++i)
                             taus += (i ? ", " : ", time constants ") + time(w.tau[i]);
                         line("    Wire response: {}{}", wire_fit_name(w.fit), taus);
+                        if (d_.wave(edge.from, mm_, rf))
+                            line("    Driven by the waveform of the driver's output currents");
                     }
                     else
                         line("    Wire: {}, no resistance", cap(d_.wire_capacitance(net, mm_, rf)));

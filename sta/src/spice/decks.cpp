@@ -196,16 +196,16 @@ namespace sta::spice
                 return std::unexpected(phases.error());
 
             // STA's values along it.
-            std::vector<Timing> timing{{0, slew}};
+            std::vector<Timing> timing{{.slew = slew}};
             double slowest = slew;
             for (std::size_t i = 1; i < points.size(); ++i)
             {
-                const auto t = nominal(points[i], points[i - 1].rf, timing.back().slew);
+                const auto t = nominal(points[i], points[i - 1].rf, timing.back());
                 if (!t)
                     return fail("STA-SPC-010", std::format("{} to {} has no delay in this corner", n_.pin_name(g_.vertices()[points[i - 1].vertex].pin),
                                                            n_.pin_name(g_.vertices()[points[i].vertex].pin)));
                 slowest = std::max(slowest, t->slew);
-                timing.push_back({timing.back().delay + t->delay, t->slew});
+                timing.push_back({timing.back().delay + t->delay, t->slew, t->wave});
             }
             std::vector<std::pair<PathPoint, Timing>> loads;
             double total = timing.back().delay;
@@ -216,7 +216,7 @@ namespace sta::spice
                                     const PathPoint load{.vertex = g_.edges()[e].to, .rf = points.back().rf, .edge = e};
                                     if (g_.edges()[e].kind != graph::EdgeKind::net)
                                         return;
-                                    const auto t = nominal(load, load.rf, timing.back().slew);
+                                    const auto t = nominal(load, load.rf, timing.back());
                                     if (!t)
                                         return;
                                     loads.emplace_back(load, *t);
@@ -362,14 +362,14 @@ namespace sta::spice
                 const Thresholds &t = d_.thresholds(mm, instance);
                 out.shape = driver ? ramp(out.slew) : driver_shape(*d_.binding(mm).libraries[instance], t, *d_.lib_pin(first, mm), front.rf, out.slew);
                 out.crossing = progress((driver ? t.output : t.input)[front.rf], front.rf);
-                double at_point = out.slew;
+                Timing at_point{.slew = out.slew};
                 for (std::size_t i = 1; i < points.size(); ++i)
                 {
                     const auto step = nominal(points[i], points[i - 1].rf, at_point);
                     if (!step)
                         return fail("STA-SPC-010", std::format("{} to {} has no delay in this corner", n_.pin_name(pin_index(points[i - 1])), n_.pin_name(pin_index(points[i]))));
                     out.lag += step->delay;
-                    at_point = step->slew;
+                    at_point = *step;
                 }
                 if (points.size() == 1)
                 {
@@ -430,6 +430,7 @@ namespace sta::spice
         struct Timing
         {
             double delay = 0, slew = 0;
+            delaycalc::Wave wave{}; // of a cell's output from its currents
         };
 
         DeckWriter &w_;
@@ -536,23 +537,24 @@ namespace sta::spice
             return Link{&*logic, arc->from_pin, arc->to_pin, from.rf == rise, to.rf == rise, std::move(*way), name};
         }
 
-        // An edge's delay and slew from the slew before it, as delay calculation has
-        // them, but for crosstalk.
-        std::optional<Timing> nominal(const PathPoint &to, int from_rf, double slew) const
+        // An edge's delay and slew from the transition before it, as delay
+        // calculation has them, but for crosstalk.
+        std::optional<Timing> nominal(const PathPoint &to, int from_rf, const Timing &from) const
         {
-            const graph::Edge &edge = g_.edges()[to.edge];
-            const Index from = n_.pins()[g_.vertices()[edge.from].pin].instance;
-            const Thresholds &driver = d_.thresholds(mm_, from);
-            if (edge.kind == graph::EdgeKind::cell)
+            if (g_.edges()[to.edge].kind == graph::EdgeKind::cell)
             {
-                const auto t = delaycalc::arc_delay(*d_.arc(to.edge, mm_), driver, from_rf, to.rf, slew, d_.driver_load(to.vertex, mm_, to.rf));
-                return t ? std::optional(Timing{t->delay, t->slew}) : std::nullopt;
+                Timing out;
+                const auto t = d_.cell_case(to.edge, mm_, from_rf, to.rf, from.slew, &out.wave);
+                if (!t)
+                    return std::nullopt;
+                out.delay = t->delay;
+                out.slew = t->slew;
+                return out;
             }
             if (d_.ideal(pin_of(to).net))
-                return Timing{0, slew};
-            const Thresholds &load = d_.thresholds(mm_, pin_of(to).instance);
-            const auto t = delaycalc::wire_timing(d_.wire_model(to.edge, mm_, to.rf), slew, progress(driver.output[to.rf], to.rf), delaycalc::load_fractions(load, to.rf));
-            return Timing{t.delay, t.slew};
+                return Timing{.slew = from.slew};
+            const auto t = d_.net_case(to.edge, mm_, to.rf, from.slew, from.wave.given ? &from.wave : nullptr);
+            return Timing{.delay = t.delay, .slew = t.slew};
         }
 
         // A port has the levels of the first cell pin on its net.

@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <format>
@@ -69,7 +70,8 @@ namespace sta::test
     }
 
     // A session with the synthetic NLDM library and one design read from
-    // `verilog` (a fixture name or Verilog text) with cells.v, linked.
+    // `verilog` (a fixture name or Verilog text) with cells.v, linked. A text with
+    // that library's name takes its place.
     struct DesignFixture
     {
         le::Session session;
@@ -81,7 +83,9 @@ namespace sta::test
         explicit DesignFixture(const std::string &design, const std::string &text = {}, const std::vector<std::string> &liberty_texts = {})
         {
             le::ext::register_all();
-            const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
+            std::vector<std::string> libs;
+            if (std::ranges::none_of(liberty_texts, [](const std::string &t) { return t.contains("\nlibrary (sta_tt_0p9v) {"); }))
+                libs.push_back((liberty_data_dir / "sta_tt_0p9v_nldm.lib").string());
             std::string verilog = (data_dir / "verilog" / (design + ".v")).string();
             if (!text.empty())
             {

@@ -520,6 +520,15 @@ namespace sta
         in.options.transition_lower = options.transition_lower_pct / 100.0;
         in.options.transition_upper = options.transition_upper_pct / 100.0;
         in.options.elmore = options.wire_delay_model == le::StaWireDelayModel::ELMORE;
+        if (options.delay_calc_model != le::StaDelayCalcModel::NLDM)
+        {
+            in.options.currents_expected = options.delay_calc_model == le::StaDelayCalcModel::CCS;
+            if (auto tables = current_tables(libs); in.options.currents_expected || !tables->empty())
+            {
+                in.options.currents = true;
+                in.currents = std::move(tables);
+            }
+        }
         in.options.statistical = options.statistical_timing;
         if (in.options.statistical)
             in.options.variations = cell_variations(root, s->corner);
@@ -608,6 +617,17 @@ namespace sta
     }
 
     std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
+
+    std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
+    {
+        std::lock_guard lock(currents_mutex_);
+        if (!currents_ || currents_of_ != libraries)
+        {
+            currents_ = delaycalc::CurrentTables::of(*libraries, &executor_);
+            currents_of_ = libraries;
+        }
+        return currents_;
+    }
 
     namespace
     {

@@ -176,6 +176,11 @@ namespace sta
         util::Executor executor_;
         // The liberty extension's context: its compiled libraries.
         le::ext::ExtensionContext liberty_;
+        // Those libraries' output currents, once a delay calculation has asked for them.
+        std::mutex currents_mutex_;
+        std::shared_ptr<const liberty::CompiledLibraries> currents_of_;
+        std::shared_ptr<const delaycalc::CurrentTables> currents_;
+        std::shared_ptr<const delaycalc::CurrentTables> current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries);
         // The linked netlist, its leaves' cells, and the changes of its inputs
         // since they were last brought up to date (`netlist_everything_`: link again).
         std::mutex netlist_mutex_;

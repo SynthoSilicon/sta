@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "7a71eecb2c113416",
+  "fingerprint": "2b2a3a20c6149c09",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -12,12 +12,16 @@
         "kind": "enum",
         "values": [
           {
-            "name": "NLDM",
+            "name": "AUTO",
             "value": 0
           },
           {
-            "name": "CCS",
+            "name": "NLDM",
             "value": 1
+          },
+          {
+            "name": "CCS",
+            "value": 2
           }
         ]
       },
@@ -125,7 +129,7 @@
             "name": "delay_calc_model",
             "kind": "enum",
             "type": "StaDelayCalcModel",
-            "default": "NLDM"
+            "default": "AUTO"
           },
           {
             "name": "wire_delay_model",

@@ -6,6 +6,8 @@
 // Voltages are fractions of the transition done, 0 to 1, for a rising and a
 // falling one alike.
 
+#include "delaycalc/wave.hpp"
+
 #include <string_view>
 
 namespace sta::delaycalc
@@ -100,4 +102,6 @@ namespace sta::delaycalc
     /// @brief A load's timing for a driver ramp of canonical slew `ramp`
     /// whose delay threshold is at `driver_fraction` of the transition.
     WireTiming wire_timing(const WireModel &model, double ramp, double driver_fraction, const LoadFractions &load);
+    /// @brief The same for a driver with a waveform.
+    WireTiming wire_timing(const WireModel &model, const Wave &driver, const LoadFractions &load);
 }
