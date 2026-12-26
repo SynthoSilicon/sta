@@ -8,6 +8,7 @@
 #include "report/request.hpp"
 #include "report/table.hpp"
 #include "search/clock_groups.hpp"
+#include "search/clock_skew.hpp"
 #include "search/crpr.hpp"
 
 #include <algorithm>
@@ -35,60 +36,9 @@ namespace sta::report
         using search::ClockArrivals;
         using search::ClockNetwork;
         using search::ClockPoint;
+        using search::ClockTriggers;
         using search::Crpr;
         using util::Quantity;
-
-        // Which transitions at each vertex make a register or latch there do something.
-        struct Triggers
-        {
-            // Bit per transition: its output follows; data is checked there, by early/late.
-            std::vector<std::uint8_t> launch, capture[2];
-
-            explicit Triggers(const ClockNetwork &network)
-            {
-                const graph::TimingGraph &graph = network.graph();
-                const search::ModeArcs &arcs = *network.arcs_ptr();
-                const auto &instances = graph.netlist().instances();
-                launch.assign(graph.vertices().size(), 0);
-                capture[early] = capture[late] = launch;
-                using T = le::LibertyTimingType;
-                for (EdgeId e = 0; e < graph.edges().size(); ++e)
-                    if (const graph::Edge &edge = graph.edges()[e]; !edge.removed && network.edge_kind(e) == search::ClockEdge::sequential)
-                        launch[edge.from] |= instances[graph.netlist().pins()[graph.vertices()[edge.from].pin].instance].shape->arcs[static_cast<std::size_t>(edge.arc)].timing_type ==
-                                                     T::RISING_EDGE
-                                                 ? 1u << rise
-                                                 : 1u << fall;
-                for (std::uint32_t c = 0; c < graph.checks().size(); ++c)
-                {
-                    const graph::CheckArc &check = graph.checks()[c];
-                    if (check.related == graph::none || arcs.check_disabled(c))
-                        continue;
-                    const auto mark = [&](int mm, unsigned bits) { capture[mm][check.related] |= static_cast<std::uint8_t>(bits); };
-                    switch (instances[check.instance].shape->arcs[static_cast<std::size_t>(check.arc)].timing_type)
-                    {
-                    case T::SETUP_RISING:
-                    case T::RECOVERY_RISING:
-                        mark(late, 1u << rise);
-                        break;
-                    case T::SETUP_FALLING:
-                    case T::RECOVERY_FALLING:
-                        mark(late, 1u << fall);
-                        break;
-                    case T::HOLD_RISING:
-                    case T::REMOVAL_RISING:
-                        mark(early, 1u << rise);
-                        break;
-                    case T::HOLD_FALLING:
-                    case T::REMOVAL_FALLING:
-                        mark(early, 1u << fall);
-                        break;
-                    default:
-                        break;
-                    }
-                }
-            }
-            bool any(VertexId v, int rf) const { return (launch[v] | capture[early][v] | capture[late][v]) & (1u << rf); }
-        };
 
         std::string clock_edge(const Clock &clock, int edge) { return clock.name + " " + edge_name(edge); }
 
@@ -206,7 +156,7 @@ namespace sta::report
                 return fail(arrivals.error().id, std::format("scenario {}: {}", a->names[s], arrivals.error().text));
             const ClockArrivals &at = **arrivals;
             const ClockNetwork &n = at.network();
-            const Triggers triggers(n);
+            const ClockTriggers triggers(n);
             const std::string in = a->scenarios.size() > 1 ? " in " + a->names[s] : "";
             bool titled = false;
             for (int c = 0; c < static_cast<int>(n.clocks().size()); ++c)
@@ -216,34 +166,15 @@ namespace sta::report
                     continue;
                 for (const int edge : {rise, fall})
                 {
-                    struct Pin
-                    {
-                        VertexId v;
-                        int point, rf;
-                        double early, late;
-                    };
-                    std::vector<Pin> pins;
-                    for (int p = 0; p < static_cast<int>(n.points(c).size()); ++p)
-                    {
-                        const ClockPoint &point = n.points(c)[static_cast<std::size_t>(p)];
-                        for (const int rf : {rise, fall})
-                            if (point.sink && point.reaches(edge, rf) && triggers.any(point.vertex, rf))
-                                if (const Pin pin{point.vertex, p, rf, at.arrival(c, p, early, edge, rf), at.arrival(c, p, late, edge, rf)}; pin.early == pin.early && pin.late == pin.late)
-                                    pins.push_back(pin);
-                    }
+                    using Pin = search::ClockSink;
+                    std::vector<Pin> pins = search::clock_sinks(at, triggers, c, edge);
                     if (pins.empty())
                         continue;
                     if (!std::exchange(titled, true))
                         summary.section("Skew" + in);
                     any = true;
                     const double first = std::ranges::min(pins, {}, &Pin::early).early, last = std::ranges::max(pins, {}, &Pin::late).late;
-                    // (A pin may do something at both of its transitions.)
-                    std::vector<VertexId> distinct;
-                    for (const Pin &p : pins)
-                        distinct.push_back(p.v);
-                    std::ranges::sort(distinct);
-                    distinct.erase(std::ranges::unique(distinct).begin(), distinct.end());
-                    summary.row({a->time(first), a->time(last), a->time(last - first), std::to_string(distinct.size()), clock_edge(clock, edge)});
+                    summary.row({a->time(first), a->time(last), a->time(last - first), std::to_string(search::pin_count(pins)), clock_edge(clock, edge)});
                     if (!*most)
                         continue;
 
@@ -258,12 +189,12 @@ namespace sta::report
                             const auto way = at.way(c, p.point, late, edge, p.rf);
                             const auto cells = std::ranges::count_if(way, [&](const ClockArrivals::Step &step)
                                                                      { return step.edge != graph::none && n.graph().edges()[step.edge].kind == graph::EdgeKind::cell; });
-                            table.row({a->time(p.early), a->time(p.late), std::to_string(cells), edge_name(p.rf), a->netlist->pin_name(n.graph().vertices()[p.v].pin)});
+                            table.row({a->time(p.early), a->time(p.late), std::to_string(cells), edge_name(p.rf), a->netlist->pin_name(n.graph().vertices()[p.vertex].pin)});
                         }
                     };
                     const std::string title = clock_edge(clock, edge) + in;
-                    list(title + ", latest", [](const Pin &x, const Pin &y) { return std::tuple(-x.late, x.v, x.rf) < std::tuple(-y.late, y.v, y.rf); });
-                    list(title + ", earliest", [](const Pin &x, const Pin &y) { return std::tuple(x.early, x.v, x.rf) < std::tuple(y.early, y.v, y.rf); });
+                    list(title + ", latest", [](const Pin &x, const Pin &y) { return std::tuple(-x.late, x.vertex, x.rf) < std::tuple(-y.late, y.vertex, y.rf); });
+                    list(title + ", earliest", [](const Pin &x, const Pin &y) { return std::tuple(x.early, x.vertex, x.rf) < std::tuple(y.early, y.vertex, y.rf); });
                     details += table.text();
                 }
             }
@@ -316,7 +247,7 @@ namespace sta::report
             if (!arrivals)
                 return fail(arrivals.error().id, std::format("scenario {}: {}", a->names[s], arrivals.error().text));
             const ClockNetwork &n = (*arrivals)->network();
-            const Triggers triggers(n);
+            const ClockTriggers triggers(n);
             const search::ClocksApart apart(view.root(), n);
             const auto name = [&](VertexId v) { return a->netlist->pin_name(n.graph().vertices()[v].pin); };
             // Each clock's edges that trigger something at one of the pins.

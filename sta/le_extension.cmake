@@ -47,6 +47,7 @@ le_add_extension(sta
         src/search/clock_arrivals.cpp
         src/search/clock_groups.cpp
         src/search/clock_network.cpp
+        src/search/clock_skew.cpp
         src/search/crpr.cpp
         src/search/derates.cpp
         src/search/exceptions.cpp
@@ -79,6 +80,7 @@ le_add_extension(sta
         src/results/stored_calculation.cpp
         src/results/violations.cpp
         src/results/messages.cpp
+        src/results/properties.cpp
         src/results/snapshot.cpp
         src/results/spice_correlation.cpp
         src/results/stored_glitch.cpp
@@ -152,6 +154,7 @@ le_add_extension(sta
         tests/unit/limits_test.cpp
         tests/unit/incremental_test.cpp
         tests/unit/paths_test.cpp
+        tests/unit/properties_test.cpp
         tests/unit/pulses_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp

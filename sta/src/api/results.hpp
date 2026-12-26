@@ -1,6 +1,7 @@
 #pragma once
 // What is behind the public API's TimingResults, and who is told of new ones.
 
+#include "engine/engine.hpp"
 #include "search/slacks.hpp"
 #include "sta/timing.hpp"
 
@@ -27,6 +28,9 @@ namespace sta
 
 namespace sta::api
 {
+    /// @brief These scenarios' timing, brought up to date with the view.
+    Result<TimingResults::Data> work_out(Engine &engine, const le::ReadView &view, std::vector<le::StaScenarioId> scenarios);
+
     /// @brief Calls the listeners (Timing::on_update()) that haven't been given this timing yet, unless
     /// this thread is just doing so. Call it without a view open or a lock held.
     void tell(le::ext::ExtensionContext &ctx, const TimingResults::Data &timing);

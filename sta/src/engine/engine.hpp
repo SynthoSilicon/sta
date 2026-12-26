@@ -163,6 +163,8 @@ namespace sta
         /// when the net isn't in the linked design, or the late RC corner is
         /// ambiguous or doesn't exist, so the net isn't timed.
         std::optional<std::string> rc_source(const le::ReadView &view, le::NetId net);
+        /// @brief That of a net of netlist(view) in one scenario.
+        std::optional<std::string> rc_source(const le::ReadView &view, netlist::Index net, le::StaScenarioId scenario);
 
     private:
         std::shared_ptr<const graph::TimingGraph> graph_of(std::shared_ptr<const netlist::FlatNetlist> linked);

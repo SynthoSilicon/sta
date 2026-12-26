@@ -586,6 +586,12 @@ namespace sta
             const auto active = model::active_scenarios(root);
             scenario = active.empty() ? le::StaScenarioId{} : active.front();
         }
+        return rc_source(view, flat, scenario);
+    }
+
+    std::optional<std::string> Engine::rc_source(const le::ReadView &view, netlist::Index net, le::StaScenarioId scenario)
+    {
+        const le::Root &root = view.root();
         // With no scenario, timing would make the default corner, or use it.
         const le::StaScenarioData *s = root.get_sta_scenario(scenario);
         const auto id = s ? std::optional(s->corner) : model::find_corner(root, model::default_corner_name);
@@ -595,7 +601,7 @@ namespace sta
             return std::nullopt;
         auto cache = parasitics(view);
         if (*corner && cache)
-            if (auto rc = (*cache)->find(flat, **corner))
+            if (auto rc = (*cache)->find(net, **corner))
                 if (const le::NetParasiticsData *object = root.get_net_parasitics(rc->id))
                     return "parasitics:" + object->source;
         return std::string("none");
