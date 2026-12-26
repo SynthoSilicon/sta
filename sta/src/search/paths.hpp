@@ -4,6 +4,12 @@
 // check and one way back to a startpoint. The arrivals bound every way to
 // a pin exactly, so the search only looks at paths it returns, and at those the
 // query makes it skip.
+//
+// With statistical timing a path's slack isn't a sum along it. The search then
+// goes by one that is: the variance V costs V / (2 * sqrt(V0)) for each standard
+// deviation asked for, a tangent to its square root, which is never less. V0 is
+// the variance of the worst path, where the two are the same. Paths wait until
+// none that comes later can be worse.
 
 #include "search/point_set.hpp"
 #include "search/pulses.hpp"
@@ -58,7 +64,8 @@ namespace sta::search
         std::optional<double> slack_lesser_than;
         std::optional<double> slack_greater_than;
         /// @brief The most paths to skip at one endpoint (unique_pins,
-        /// slack_greater_than) before giving up on it (STA-SRC-026).
+        /// slack_greater_than) before giving up on it (STA-SRC-026); with statistical
+        /// timing also the most to find beyond nworst before any is sure to be the worst.
         std::size_t skip_limit = 10000;
     };
 
@@ -77,6 +84,9 @@ namespace sta::search
         double derate = 1;
         /// @brief The part of `incr` that is crosstalk, with its own derate.
         double crosstalk = 0;
+        /// @brief With statistical timing: the variances of `arrival` and of `incr`.
+        double variance = 0;
+        double incr_variance = 0;
         /// @brief Canonical, the worst at the pin.
         double slew = 0;
         /// @brief A pin that drives a net: what it drives.

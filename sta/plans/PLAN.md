@@ -431,7 +431,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `LibertyWireLoadSelection` | LibertyLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
 | `LibertyOperatingConditions` | LibertyLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
 | `StaAocvTable` | root | made by `sta_add_depth_derates` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
-| `StaPocvCoefficient` | root | made by `sta_set_pocv_coefficient` (§5.9.3): `corner` (null = all), `lib_cell_names` (patterns, empty = every cell), `rf`, `early_late`, `coefficient` |
+| `StaCellVariation` | StaCorner | (§5.9.3) `cells` (patterns, empty = every cell), `rf`, `early_late`, `ratio`; made by the generated `create_sta_cell_variation` |
 
 **Constraints (inputs, children of StaMode, STA-030…036)**
 
@@ -465,13 +465,13 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 |---|---|---|
 | `StaSnapshot` | root | `name` (`update_N`), `number`, `command` (the `sta_run` line that made it), `design`, `timing_version`, `scenarios`, the path selection used (`count`, `per_endpoint`, `setup`, `hold`, `pulse_width`, `period`, `skew`, `groups`, `slack_below`, `distinct_routes`; `-from`, `-through` and `-to` are in `command`), `keep` (exempt from retention, the one field a user can change); `glitch_scenarios`; `unchecked_clock_pins`; child lists `summaries`, `paths`, `clock_checks`, `glitches`, later `violations`. Computed: `stale` |
 | `StaSummary` | StaSnapshot | `scenario`, `group`, `check` (`StaSummaryCheck`: setup, hold and each kind of clock check), `worst_slack`, `total_negative_slack`, `failing_endpoints`, `endpoints` (one per scenario, path group and check) |
-| `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `mean`, `sigma`, `pba` (STA-110 on). Computed: `stale` |
-| `StaClockCheck` | StaSnapshot | a clock's pulse width, period or skew at a pin, with what `sta_paths` prints of it: `scenario`, `group`, `kind`, `clock`, the two ends (`start`, `end` and their edges), the amounts of the slack, `limit` and `limit_from`, and the clock's ways as `StaPathStep` lists. Computed: `stale` |
-| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`. Later `mean`, `sigma`, `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
+| `StaPath` | StaSnapshot | what `sta_paths` prints, so that `-stored` can: `scenario`, `group`, `check` (setup or hold), `check_kind`, `start` and `end` (names; `start_pin`/`start_port`, `end_pin`/`end_port` refer to the objects), clocks (names) with their edges, times and latencies, `arrival`, `required`, `slack`, `shared_clock_credit`, `uncertainty`, `check_value`, the borrowing fields, `sigmas`, `slack_sigma`, `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` (statistical timing), `delay_exception` (StaException); child lists `steps`, `start_clock_steps`, `end_clock_steps`, `start_master_steps`, `end_master_steps`. Later `pba` (STA-110 on). Computed: `stale` |
+| `StaClockCheck` | StaSnapshot | a clock's pulse width, period or skew at a pin, with what `sta_paths` prints of it: `scenario`, `group`, `kind`, `clock`, the two ends (`start`, `end` and their edges), the amounts of the slack (with `variation`, for statistical timing), `limit` and `limit_from`, and the clock's ways as `StaPathStep` lists. Computed: `stale` |
+| `StaPathStep` | StaPath (owner: one of its five lists) or StaClockCheck (one of its four) | `name`, `pin` or `port` (occurrence), `net` (occurrence) and `net_name`, `cell` (library cell's name), `rf`, `arrival`, `delay`, `through_cell`, `derate`, `crosstalk`, `ideal_latency`, `parasitics`, `slew`, `capacitance`, `fanout`, `arrival_sigma`, `delay_sigma`. Later `annotated`; child `delay_calculation` (StaDelayCalculation, with `sta_run -delay_calculation`) |
 | `StaViolation` | StaSnapshot | `kind` (setup … max_transition, max_capacitance, max_fanout, min_pulse_width, min_period, noise, mv), `pin`/`port`/`net` (occurrence), `scenario`, `limit`, `actual`, `slack`, `path` (StaPath, when made) |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
 | `StaDelayCalculation` | StaPathStep | `lib_arc`, `rf`, π model (`c1`, `r`, `c2`), `ceff_delay`, `ceff_slew`, `iterations`, `delay`, `slew`, `extrapolated`, `delta`; child list `neighbours` (StaNeighbour) |
-| `StaCorrelationRun` | root | `directory`, `setup` (StaSpiceSetup), `scenario`, `status`; child list `results`: `StaCorrelationResult` (`path`, `quantity`, `pin`, `sta_value`, `spice_value`, `error`, `relative_error`, `deck`, `status`, `message`) |
+| `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `message_id`, `severity`, `count`, `first_text`, `first_source`, `suppressed`, `limit` (one object per message id) |
 
@@ -2213,8 +2213,7 @@ reconvergence pessimism"):
   - `-distinct_routes` and `-slack_above` skip paths, which can be many: an endpoint is
     given up on after 10000, with a warning (STA-SRC-026).
   - Clock ways stop at the clock's own source: through a generated clock's master is for
-    STA-070 (`-with_master_clocks`). Delta and sigma fields come with
-    the issues that compute them, unconstrained paths with STA-071.
+    STA-070 (`-with_master_clocks`). Unconstrained paths with STA-071.
 - **`sta_run`** (STA-069) brings timing up to date (incrementally, or from
   scratch with `-full`), then writes one `StaSnapshot` (§3.5.2) in one batch (LE-6) and
   returns its token:
@@ -2311,12 +2310,12 @@ derates"):
 
 #### 5.9.3 POCV / SOCV / LVF (STA-112)
 
-- **Per-arc variation:** mean μ (the nominal delay, plus the LVF mean shift when
-  present) and σ_early, σ_late, from LVF tables at the same (slew, load) or
-  `coefficient × μ` from a `StaPocvCoefficient`, set with
-  `sta_set_pocv_coefficient ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
-  coefficient` (our own command; one undo step). LVF tables win over a coefficient for
-  the same arc; a coefficient naming the cell beats one for every cell. When the
+- **Per-arc variation:** mean μ (the nominal delay) and σ_early, σ_late, from LVF tables
+  at the same (slew, load), or `ratio × |μ|` from the corner's `StaCellVariation` objects
+  (`create_sta_cell_variation -corner c ?-cells list? ?-early_late e? ?-rf r? -ratio x`).
+  LVF tables win over a ratio for the same arc; a ratio naming the cell beats one for every
+  cell; of several, the largest counts. Neither for any cell of the design is an error
+  (`STA-VAR-001`), and for some arcs a warning. Not done yet: when the
   cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), σ is
   multiplied by that table at the path distance (GBA: the bounding-box distance of
   §5.9.2; PBA: the path's). Side-file POCV
@@ -2324,17 +2323,22 @@ derates"):
   derated by `set_timing_derate -pocvm_coefficient_scale_factor` and
   `-pocvm_guardband`.
 - **Propagation (GBA):** an arrival carries (μ, σ²). Sum: `μ = μa + μd`,
-  `σ² = σa² + σd²` (independent stages). Max/min of arrivals: keep the one with the worse
-  `μ ± n·σ` (n = `pocv_sigma`, default 3). This is the conventional POCV choice, cheaper
-  and more stable than Clark's max.
+  `σ² = σa² + σd²` (independent stages). Max/min of data arrivals: keep the worse
+  μ and, apart from it, the larger σ², which bounds every path at each point after (keeping
+  the one with the worse `μ ± n·σ` doesn't: another with a larger σ can overtake it).
+  Clocks keep the way with the worse `μ ± n·σ` (n = `statistical_sigmas`, default 3), one real way.
+  Endpoints below `crpr_refine_threshold`, or that may be their group's worst, get an exact slack from a
+  search of their paths (`Slacks::exact_varied`), and `find_paths` is always exact.
+- **Derates:** plain ones scale μ, `-pocvm_coefficient_scale_factor` σ, `-pocvm_guardband` both.
+- **Latches:** what goes on through an open latch starts at `μ + n·σ` with σ = 0, so loops of latches settle.
 - **Slack:** `μ_slack − n·sqrt(σ_slack²)` with
   `σ_slack² = σ_arrival² + σ_required² − 2·σ_common²`. The common clock segment appears
   fully correlated in the launch and capture paths, so its variance cancels (statistical
   CRPR). `σ_common²` is accumulated along the clock path to the common point.
 - **Constraint and transition sigma:** LVF constraint σ adds to the check's variance.
-  Transition σ is recorded and used only when `pocv_slew_variation` is on (default off).
-- **Reports:** `Mean` and `Sigma` columns; footer lines "statistical adjustment" and
-  "slack (n-sigma)".
+  Transition σ is recorded and used only when `statistical_transitions` is on (default off).
+  Until that is applied, turning it on is an error (`STA-VAR-005`).
+- **Reports:** `sta_paths -columns sigma`, and a line of the slack for its standard deviations.
 
 #### 5.9.4 LVF moments (STA-113)
 
@@ -2774,7 +2778,7 @@ Rules:
   and the slack's lines give the slack.
 - Delays include their derates. A row that shows a derate has one delay, so the
   derate column splits the nets.
-- What later issues add follows this: crosstalk deltas, annotated delays and POCV means and sigmas
+- What later issues add follows this: crosstalk deltas, annotated delays and cells' variation
   as columns or properties, and corrections to the slack (time borrowed, statistical
   adjustment) as lines of it.
 - `-list` gives one line per path.
@@ -2917,7 +2921,7 @@ generated commands make simple inputs and read everything.
 | Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
-| Variation | `sta_add_depth_derates`, `sta_set_pocv_coefficient` |
+| Variation | `sta_add_depth_derates`, `create_sta_cell_variation` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
@@ -2947,8 +2951,8 @@ generated commands make simple inputs and read everything.
 - Clocks and checks: `clock_lcm_limit 1000`, `latch_max_iterations 10`,
   `timing_report_unconstrained false`.
 - CRPR: `crpr_enabled true`, `crpr_mode same_transition`, `crpr_refine_threshold 0`.
-- Variation: `aocv_enabled false`, `aocv_default_distance 0`, `pocv_enabled false`,
-  `pocv_sigma 3.0`, `pocv_slew_variation false`, `lvf_moments false`, `pba_mode none`,
+- Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing false`,
+  `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments false`, `pba_mode none`,
   `pba_max_paths_per_endpoint 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
   `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
@@ -3086,19 +3090,30 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.5 Constraint decks (STA-083)
 
-- The capture register in situ: the clock path to it (ideal ramp or simulated) and the
-  data stage driving D (the last stage of the path, with its RC). The data edge offset
-  relative to the capture clock edge is a `.param`.
-- **Pass/fail criterion** (matching characterization): CK→Q delay pushout ≤
-  `-pushout 10%` vs the large-margin delay (setup/recovery); for hold/removal, the
-  captured value must stay correct and the Q glitch must stay below
-  `-glitch_threshold 10%` of VDD. Both are configurable, since libraries differ (RES-09).
-- **Bisection** on the offset in `[−T, +T]` to `-resolution 0.5ps` (about 12
-  simulations), run by STA's runner: each iteration rewrites the parameter, runs, and
-  parses. HSPICE's built-in optimizer (`.model opt`, bisection) is an optional faster
-  path (`-use_simulator_bisection`).
-- Result: the simulated constraint vs the library constraint at STA's slews, and the
-  recomposed path slack vs STA's.
+- The register in place, for setup, hold, recovery, removal and clock gating cells'
+  checks: the last cell of the data path with its RC drives the pin, and the clock comes
+  as a ramp at the clock pin with STA's slew, or with `-clock_tree simulate` through its
+  cells. What is simulated starts no further back than the output of a cell that doesn't
+  just follow its input, as a register; a clock gate that is on does. Also a library
+  cell's check on its own, at any slews and load, for STA-086. Checks without a library
+  arc (`set_data_check`, `set_clock_gating_check` on plain gates) have no deck.
+- The deck's `.param sta_margin` is how long the edge that should be first comes before
+  the other, by STA's nominal delays from the sources to the pins. The time between the
+  two edges at the pins is measured (`t_pair`), and that is the result.
+- **Pass or fail** (as cells are characterized): the output ends at the right level,
+  within 10 % of its swing; and where it switches, its delay is at most `pushout` (10 %)
+  more than with a large margin; where it stays, it moves by at most `glitch_threshold`
+  (10 %) of its swing. Which of the two follows from the output, not from the type of
+  the check. The setup object has both limits, since libraries differ (RES-09).
+- **Bisection** between a large margin on either side, from the cell's own delays and
+  slews, to `resolution` (0.5 ps; about 12 simulations), run by STA's runner: each try
+  has its own deck with its own `sta_margin`. A cell that fails at the large margin, or
+  passes on the wrong side, has no limit (`STA-SPC-015`). A simulator's own bisection
+  isn't used.
+- Result: the time found, the library's value at STA's slews without its derate, and the
+  path's slack with the one in place of the other.
+- The manifest has type `constraint`, the measure `t_pair` of kind `margin`, and
+  `-search` with the ends of the search and what passes.
 
 #### 5.16.6 SI decks (STA-124)
 
@@ -3111,25 +3126,30 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.7 Runner and report (STA-084)
 
-- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|constraint|arc|all?
-  ?-crosstalk?` writes decks for path objects (typically
-  `[get_sta_paths -filter {.slack < 0}]` after `sta_run`),
-  `manifest.tcl` (one `sta_spice_deck` command per deck: the deck, its path's scenario,
-  startpoint, endpoint and edges, the quantity and the STA values) and `run_all.sh`. Stale paths are
-  refused: decks must match current timing.
+- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|clock|constraint|all?
+  ?-side_loads cells|capacitances? ?-with_clocks?` writes decks for path objects (typically
+  `[get_sta_paths -filter {.slack < 0}]` after `sta_run`), `manifest.tcl` (one
+  `sta_spice_deck` command per deck: the deck, its path's scenario, startpoint, endpoint and
+  edges, the quantities, the STA values and how to search for a margin) and `run_all.sh`.
+  Stale paths are refused: decks must match current timing. A stored path is put back on the
+  graph by its pins and transitions (`results/live_path.hpp`). `-crosstalk` comes with STA-124.
 - `sta_run_spice_correlation -dir d ?-jobs n?` runs the simulator (at most
   `max_concurrency` processes at once, with a timeout each), parses measurements, does
   bisections, and writes `results.tcl` (one `sta_spice_result` command per measured
-  quantity: the deck, the quantity, the SPICE and STA values, the status and message). It also makes a `StaCorrelationRun` with one
-  `StaCorrelationResult` per measured quantity (§3.5.2), so results can be filtered
+  quantity: the deck, the quantity, the SPICE and STA values, and a message when it failed).
+  It also makes a `StaCorrelationRun` with one `StaCorrelationResult` per measured quantity
+  (§3.5.2), so results can be filtered
   (`get_sta_correlation_results -filter {.relative_error > 0.05}`) and followed to their
-  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects
-  by sourcing a directory's `manifest.tcl` and `results.tcl` in a new session, matching
-  each deck to the current timing paths by scenario, startpoint, endpoint and edges.
-  `sta_spice_deck` and `sta_spice_result` only do anything inside it.
+  paths (`.path.steps`). `sta_read_spice_correlation -dir d` re-creates the objects from a
+  directory's `manifest.tcl` and `results.tcl` in a new session, matching each deck to the
+  newest stored path with its scenario, check, startpoint, endpoint, edges and slack.
+- The two files are Tcl commands, but STA parses them and never evaluates them, so a
+  directory from someone else can't run anything; `sta_spice_deck` and `sta_spice_result`
+  aren't commands of the shell. A deck's name must be a file beside the manifest.
 - `sta_show_spice_correlation -dir d ?-csv f?` prints, per quantity: count, mean error,
   standard deviation, max error (absolute and %), and the 10 worst outliers with their
-  decks. It flags results outside `-tolerance` (defaults in RES-09).
+  decks. It flags results off by more than `-tolerance` (5 %) and `-time_tolerance` (5 ps)
+  both; a margin has the time only (RES-09).
 - Failure handling: simulator not found, convergence failure, or a missing measurement
   is reported per deck; the rest continue.
 
@@ -4047,9 +4067,9 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   precedence; the create check rejects bad axes.
 
 **STA-112 · POCV/SOCV and LVF sigma** · M11 · area:variation · depends STA-110, STA-014, STA-066
-- Scope: §5.9.3; `StaPocvCoefficient` and `sta_set_pocv_coefficient`; Mean/Sigma
-  columns and path-object fields. No side-file reader.
-- Acceptance: path σ = √Σσ² by hand; statistical CRPR; LVF tables vs coefficients
+- Scope: §5.9.3; `StaCellVariation`; the sigma
+  column and path-object fields. No side-file reader.
+- Acceptance: path σ = √Σσ² by hand; statistical CRPR; LVF tables vs ratios
   (LVF wins); n-sigma slack.
 
 **STA-113 · LVF moments (mean shift, skewness)** · M11 · area:variation · depends STA-112

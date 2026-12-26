@@ -22,6 +22,7 @@ namespace sta::results
     {
         le::StaRiseFall edge(int rf) { return rf == delaycalc::rise ? le::StaRiseFall::RISE : le::StaRiseFall::FALL; }
         int edge(le::StaRiseFall rf) { return rf == le::StaRiseFall::FALL ? delaycalc::fall : delaycalc::rise; }
+        double square(double x) { return x * x; }
         std::optional<double> some(double x) { return std::isnan(x) ? std::nullopt : std::optional(x); }
 
         // `gate`: a clock gate's setup or hold.
@@ -207,6 +208,8 @@ namespace sta::results
                         .delay = p.incr,
                         .through_cell = names_.through_cell(p),
                         .derate = p.derate,
+                        .arrival_sigma = std::sqrt(p.variance),
+                        .delay_sigma = std::sqrt(p.incr_variance),
                         .crosstalk = p.crosstalk,
                         .ideal_latency = p.network_latency,
                         .parasitics = p.rc,
@@ -278,6 +281,8 @@ namespace sta::results
                                    .network_latency = d.ideal_latency,
                                    .derate = d.derate,
                                    .crosstalk = d.crosstalk,
+                                   .variance = square(d.arrival_sigma),
+                                   .incr_variance = square(d.delay_sigma),
                                    .slew = d.slew,
                                    .capacitance = d.capacitance.value_or(0),
                                    .fanout = static_cast<std::uint32_t>(d.fanout),
@@ -359,6 +364,12 @@ namespace sta::results
                     .check_derate = c.derate,
                     .library_check = c.check != graph::none,
                     .check_overridden = names.overridden(c),
+                    .sigmas = c.sigmas,
+                    .slack_sigma = std::sqrt(c.variance()),
+                    .arrival_sigma = std::sqrt(c.arrival_variance),
+                    .end_clock_sigma = std::sqrt(c.clock_variance),
+                    .check_sigma = std::sqrt(c.value_variance),
+                    .shared_clock_sigma = std::sqrt(c.shared_variance),
                     .borrowed = c.borrowed(),
                     .latch_opens = some(c.opens),
                     .borrow_limit = some(c.borrow_limit),
@@ -427,7 +438,12 @@ namespace sta::results
                    .no_latency = d.ignores_clock_latency,
                    .opens = d.latch_opens.value_or(none),
                    .borrow_limit = d.borrow_limit.value_or(none),
-                   .limited = d.borrow_limit_cost};
+                   .limited = d.borrow_limit_cost,
+                   .sigmas = d.sigmas,
+                   .arrival_variance = square(d.arrival_sigma),
+                   .clock_variance = square(d.end_clock_sigma),
+                   .value_variance = square(d.check_sigma),
+                   .shared_variance = square(d.shared_clock_sigma)};
         out.names = std::move(names);
         return out;
     }
@@ -465,6 +481,7 @@ namespace sta::results
                      .end_clock_arrival = c.closes,
                      .shared_clock_credit = c.credit,
                      .jitter = c.jitter,
+                     .variation = c.variation,
                      .limit = c.limit,
                      .limit_from = limit(c.source),
                      .limit_cell = named.limit_cell,
@@ -495,7 +512,8 @@ namespace sta::results
                                          .jitter = d.jitter,
                                          .limit = d.limit,
                                          .start = {.edge = edge(d.start_clock_rf), .point = point, .rf = edge(d.start_rf)},
-                                         .end = {.edge = edge(d.end_clock_rf), .point = point, .rf = edge(d.end_rf)}},
+                                         .end = {.edge = edge(d.end_clock_rf), .point = point, .rf = edge(d.end_rf)},
+                                         .variation = d.variation},
                                .start = d.start,
                                .end = d.end,
                                .limit_cell = d.limit_cell};

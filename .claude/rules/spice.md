@@ -2,13 +2,16 @@
 paths:
   - "sta/src/spice/**"
   - "sta/tools/fetch_pdk.sh"
+  - "sta/src/results/live_path.*"
+  - "sta/src/results/spice_correlation.*"
+  - "sta/src/report/spice_correlation.*"
   - "sta/tests/unit/spice_*_test.cpp"
 ---
 
 # SPICE correlation
 
 Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but for
-`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), and the decks (STA-082, §5.16.2-3); bisection and commands are later issues:
+`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), the decks (STA-082, §5.16.2-3), and the search for a check's limit (STA-083, §5.16.5), and the commands around them (STA-084, §5.16.7):
 
 - `setup.hpp`: `setup_at(root, setup, corner)` is what a `StaSpiceSetup` means at a
   corner, with absolute file names (a simulator runs in another directory). Use it
@@ -45,6 +48,15 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   source and of the cells' other inputs, and checks them with `CellLogic`.
 - `circuit.hpp`: `Circuit` writes a deck's text. Every node and instance name goes through
   `name()`, which makes it one SPICE takes and that no other has in any case.
+- `bench.hpp`: what every deck has: a circuit whose cells are on their corner's supplies
+  (`Bench`), and the waveforms that drive it. A simulation must end at `run_end()`:
+  ngspice gives up when a run ends a whole or half step after a source's last corner.
+- `bisect.hpp`: `MarginSearch` finds the smallest margin that passes. A margin is how long
+  the edge that should be first comes before the other, for every kind of check, so more
+  is always safer.
+- `constraint.hpp`: `ConstraintDeck` has one text for all margins, which differ in
+  `.param sta_margin`; its result is the time measured between the edges at the pins, not
+  the parameter. `measure_constraints` runs the simulator until each margin is known.
 - `decks.hpp`: `DeckWriter` makes the decks of a path under one scenario, `arc_deck` one of
   a library cell. The STA values are nominal and worked out along the deck, so nothing in
   them comes from another path. A deck has the net's RC as `parasitics::Topology` gives
@@ -52,7 +64,17 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
 - `deck_set.hpp`: `path_decks` for many paths, `manifest`, `write_decks`. Nothing here is
   cached. The golden decks are rewritten by a disabled test (`WriteGoldenDecks`); read the
   difference before committing it.
+- `correlation.hpp`: a deck directory's `manifest.tcl` and `results.tcl`, read and written,
+  and `simulate_decks`. The files are parsed, never evaluated: they may come from someone
+  else. A word added to the manifest needs `parse_manifest` too, which refuses what it
+  doesn't know.
+- `results/live_path.hpp` puts a stored path back on the timing graph, so that its decks are
+  those of the path it was stored from; a field that decks need and `StaPath` lacks has to
+  be found again there. `results/spice_correlation.hpp` has the commands and makes the
+  objects; it holds no lock while the simulator runs. `report/spice_correlation.hpp` is the
+  text, from the files alone.
 
+`pretend_simulator.sh` in `tests/data/spice` measures STA's own values times a factor.
 `tests/data/spice` has transistor netlists and models of our own for the synthetic
 library. They have nothing to do with its delays: a test with them says that a deck runs
 and measures everything, not that the delays agree.

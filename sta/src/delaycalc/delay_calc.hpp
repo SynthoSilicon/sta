@@ -18,6 +18,7 @@
 #include "delaycalc/overrides.hpp"
 #include "delaycalc/ceff.hpp"
 #include "delaycalc/nldm.hpp"
+#include "delaycalc/variation.hpp"
 #include "delaycalc/wire.hpp"
 #include "graph/timing_graph.hpp"
 #include "parasitics/cache.hpp"
@@ -58,6 +59,13 @@ namespace sta::delaycalc
         bool has(int mm, int in_rf, int out_rf) const { return delay[mm][in_rf][out_rf] == delay[mm][in_rf][out_rf]; }
     };
 
+    /// @brief The standard deviation of a cell edge's delays: NaN where
+    /// nothing says how they vary.
+    struct EdgeVariation
+    {
+        double sigma[2][2][2]; // [min_max][in_rf][out_rf]
+    };
+
     /// @brief What a top input port is driven by, and what it gives.
     enum class DriveKind : std::uint8_t
     {
@@ -72,6 +80,9 @@ namespace sta::delaycalc
         DriveKind kind[2][2] = {}; // [min_max][rf]
         /// @brief Added to the port's arrival (driving cell, set_drive).
         double delay[2][2] = {};
+        /// @brief The delay's standard deviation: the largest of the driving
+        /// cell's arcs. 0 without statistical timing, or where nothing says it.
+        double sigma[2][2] = {};
         /// @brief The port's slew, canonical.
         double slew[2][2] = {};
     };
@@ -98,6 +109,10 @@ namespace sta::delaycalc
         double transition_upper = 0.9;
         /// @brief Wires as one pole at the Elmore delay (wire_delay_model elmore).
         bool elmore = false;
+        /// @brief Whether delays have a standard deviation (statistical_timing),
+        /// and the corner's variations for cells without LVF tables.
+        bool statistical = false;
+        std::vector<CellVariation> variations;
 
         bool operator==(const Options &) const = default;
     };
@@ -160,6 +175,12 @@ namespace sta::delaycalc
         std::size_t extrapolated_edges = 0;
         /// @brief Edges with an effective capacitance that didn't settle.
         std::size_t unsettled_edges = 0;
+        /// @brief With statistical timing: cell edges whose every delay has a
+        /// standard deviation, those with one that hasn't, and those whose cell
+        /// has a distance table for it (ocv_derate_distance_group), which isn't used.
+        std::size_t varied_edges = 0;
+        std::size_t unvaried_edges = 0;
+        std::size_t distance_edges = 0;
     };
 
     /// @brief What an update changed, for what is worked out from the delays.
@@ -190,9 +211,11 @@ namespace sta::delaycalc
         /// `messages`: extrapolation (STA-DLY-001), a driving cell that can't
         /// be used (STA-DLY-005); and the info message STA-DLY-002 for nets
         /// without RC; and STA-DLY-007 for effective capacitances that
-        /// didn't settle. Fails when a net's RC can't be timed: it doesn't
-        /// connect a driver to every pin (STA-DLY-006), or its moments can't
-        /// be worked out (STA-PAR-001, STA-PAR-002).
+        /// didn't settle; with statistical timing STA-VAR-002 to STA-VAR-004,
+        /// for what has no variation. Fails when a net's RC can't be timed: it
+        /// doesn't connect a driver to every pin (STA-DLY-006), or its moments
+        /// can't be worked out (STA-PAR-001, STA-PAR-002); and with statistical
+        /// timing when nothing says how any cell varies (STA-VAR-001).
         static Result<std::shared_ptr<const DelayCalc>> run(const le::Root &root, const Inputs &inputs, util::Executor *executor,
                                                             util::MessageLog *messages);
 
@@ -222,6 +245,15 @@ namespace sta::delaycalc
         {
             const Overrides::Given *given = overrides_ ? overrides_->delay(e) : nullptr;
             return given ? given->added[mm][rf] : 0.0;
+        }
+        /// @brief A delay's standard deviation: 0 for a net, without
+        /// statistical timing, and where nothing says it.
+        double sigma(graph::EdgeId e, int mm, int in_rf, int out_rf) const
+        {
+            if (variation_.empty())
+                return 0;
+            const double s = variation_[e].sigma[mm][in_rf][out_rf];
+            return s == s ? s : 0;
         }
         /// @brief The part of a net edge's delay and slew that is crosstalk, or null.
         const CrosstalkDelta *crosstalk(graph::EdgeId e) const;
@@ -274,6 +306,8 @@ namespace sta::delaycalc
         /// (an empty name: from no clock): the drive set for that edge, else the
         /// one set for any. 0 for none, and for a pin.
         double drive_delay(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
+        /// @brief The standard deviation of drive_delay().
+        double drive_sigma(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
         const Stats &stats() const { return stats_; }
 
     private:
@@ -339,6 +373,8 @@ namespace sta::delaycalc
         // A port's slew: the worst of the drives its arrivals use, which are
         // those set for their clock edge, else the one set for any.
         void port_slew(netlist::Index port, double (&s)[2][2]) const;
+        // The drive arrivals from a clock edge use, or null.
+        const PortDrive *drive_for(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
 
         std::shared_ptr<const graph::TimingGraph> graph_;
         std::shared_ptr<const graph::CornerBinding> binding_[2];
@@ -358,6 +394,9 @@ namespace sta::delaycalc
         std::vector<LoadMoments> load_moments_;
         std::vector<Slews> slews_;
         std::vector<EdgeTiming> edges_;
+        // By edge; empty without statistical timing.
+        std::vector<EdgeVariation> variation_;
+        CellRatios ratios_; // by options_.variations, over library_owner_'s cells
         std::vector<NetLoad> nets_;
         // A driver's own pin capacitance, subtracted from its net's total.
         std::vector<Slews> own_cap_;
@@ -377,7 +416,7 @@ namespace sta::delaycalc
         // Which transitions happen at each vertex: bit `2 * mm + rf`. Case
         // analysis can leave only one, and the other's slew isn't merged.
         std::vector<std::uint8_t> happens_;
-        // Edges for the warnings: bit 0 extrapolated too far, bit 1 unsettled.
+        // Edges for the warnings, and for Stats: Calculator's bits.
         std::vector<std::uint8_t> poor_;
         friend class Calculator;
     };

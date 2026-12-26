@@ -224,6 +224,14 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
                     "set_clock_latency -source 0.07 clk", "set_drive 1 [get_ports clk]", "set_propagated_clock clk"});
          },
          {"Start:    clk"}},
+        {"reg2reg", "", [](Snapshots &f) { constrain(f); f.vary_all(); }, {"3 standard deviations of ", ", without the shared clock path's"}},
+        {"latchy", "",
+         [](Snapshots &f)
+         {
+             f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d]", "set_propagated_clock clk"});
+             f.vary_all();
+         },
+         {"Borrows:", "standard deviations of "}},
     };
     for (std::size_t i = 0; i < std::size(cases); ++i)
     {
@@ -234,7 +242,7 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
         const Args which{"-check", "both", "-count", "40", "-per_endpoint", "4"};
         const std::string stored = f.tokens(f.update(which));
         std::string all;
-        for (const Args &with : std::vector<Args>{{}, {"-with_clocks"}, {"-with_clocks", "-split_nets"}, {"-with_master_clocks", "-columns", "slew load derate crosstalk"}})
+        for (const Args &with : std::vector<Args>{{}, {"-with_clocks"}, {"-with_clocks", "-split_nets"}, {"-with_master_clocks", "-columns", "slew load derate crosstalk sigma"}})
         {
             Args live = which, old{"-stored", stored};
             for (Args *args : {&live, &old})
@@ -250,6 +258,34 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
         for (const char *what : c.shows)
             EXPECT_TRUE(all.contains(what)) << what;
     }
+}
+
+// A stored path's deviations make up its slack.
+TEST(Snapshot, HoldsDeviations)
+{
+    Snapshots f("reg2reg");
+    constrain(f);
+    f.vary_all();
+    f.option("statistical_sigmas", "2.5");
+    const le::StaSnapshotId id = f.update({"-check", "both", "-count", "20"});
+    const le::ext::ReadView view = f.session.read();
+    std::size_t shared = 0, varied = 0;
+    for (const le::StaPathId path : view.root().get_sta_snapshot_paths(id))
+    {
+        const le::StaPathData &p = *view.root().get_sta_path(path);
+        const auto square = [](double x) { return x * x; };
+        EXPECT_EQ(p.sigmas, 2.5);
+        expect_near(square(p.slack_sigma), square(p.arrival_sigma) + square(p.end_clock_sigma) + square(p.check_sigma) - square(p.shared_clock_sigma));
+        const double mean = p.check == le::StaPathCheck::SETUP ? p.required - p.arrival : p.arrival - p.required;
+        EXPECT_NEAR(p.slack, mean - 2.5 * p.slack_sigma, 1e-18);
+        const le::StaPathStepData &last = *view.root().get_sta_path_step(view.root().get_sta_path_steps(path).back());
+        expect_near(last.arrival_sigma, p.arrival_sigma);
+        for (const le::StaPathStepId step : view.root().get_sta_path_steps(path))
+            varied += view.root().get_sta_path_step(step)->delay_sigma > 0;
+        shared += p.shared_clock_sigma > 0;
+    }
+    EXPECT_GT(shared, 0u);
+    EXPECT_GT(varied, 0u);
 }
 
 TEST(Snapshot, HoldsWhatWasAsked)
@@ -458,6 +494,7 @@ TEST(Snapshot, IsStaleAfterAChange)
              ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.temperature = 85}));
          }},
         {"an override", [](Snapshots &f) { override_some(f); }},
+        {"a cell variation", [](Snapshots &f) { f.vary(0.05); }},
         {"parasitics", [](Snapshots &f) { wire(f, "n2", "g2/Z", "r3/D"); }},
         {"a library",
          [](Snapshots &f)
@@ -701,6 +738,7 @@ endmodule
         const char *design, *text;
         std::vector<const char *> sdc;
         std::vector<const char *> shows;
+        bool varied = false;
     };
     const auto with = [&](std::vector<const char *> more)
     {
@@ -716,6 +754,7 @@ endmodule
           "set_clock_jitter -clock clk -cycle 0.05 -duty_cycle 0.03", "set_min_pulse_width 0.05"},
          {"same edge of clk", "one period of clk", "clock jitter"}},
         {"reg2reg", "", {"create_clock -name clk -period 5 -waveform {0 1 2 2.5} [get_ports clk]", "set_propagated_clock clk", "set_min_pulse_width 0.05"}, {"clk rise to clk fall"}},
+        {"multiclock", "", with({"set_propagated_clock [all_clocks]"}), {"variation of the clock latencies"}, true},
     };
     for (std::size_t i = 0; i < std::size(cases); ++i)
     {
@@ -724,10 +763,12 @@ endmodule
         Snapshots f(c.design, c.text);
         for (const char *command : c.sdc)
             f.sdc({command});
+        if (c.varied)
+            f.vary_all();
         const Args which{"-check", "pulse_width period skew", "-count", "40"};
         const std::string stored = token(f, f.update(which));
         std::string all;
-        for (const Args &more : std::vector<Args>{{}, {"-with_clocks"}, {"-with_clocks", "-split_nets"}, {"-with_master_clocks", "-columns", "slew load derate crosstalk"}})
+        for (const Args &more : std::vector<Args>{{}, {"-with_clocks"}, {"-with_clocks", "-split_nets"}, {"-with_master_clocks", "-columns", "slew load derate crosstalk sigma"}})
         {
             Args live = which, old{"-stored", stored};
             for (Args *args : {&live, &old})
@@ -750,6 +791,7 @@ TEST(Snapshot, ClockChecksHoldWhatWasFound)
 {
     EveryCheck f;
     f.sdc({"set_min_pulse_width 0.1"});
+    f.vary_all();
     const le::StaSnapshotId id = f.update({"-count", "2"});
     const std::vector<le::StaClockCheckData> checks = clock_checks(f, id);
     using K = le::StaClockCheckKind;
@@ -772,7 +814,8 @@ TEST(Snapshot, ClockChecksHoldWhatWasFound)
         expect_near(c.clock_period, 0.8 * ns);
         const bool skew = c.kind == K::SKEW;
         // OBJECTS.md's sum.
-        const double other = c.shared_clock_credit - c.jitter;
+        const double other = c.shared_clock_credit - c.jitter - c.variation;
+        EXPECT_EQ(c.variation > 0, c.kind != K::PERIOD);
         expect_near(c.slack, skew ? c.limit - c.between_edges - c.end_clock_arrival + c.start_clock_arrival + other
                                   : c.between_edges + c.end_clock_arrival - c.start_clock_arrival + other - c.limit);
         EXPECT_EQ(c.start == c.end, !skew);
@@ -899,6 +942,7 @@ TEST(Snapshot, ClockChecksFollowWhatTheyDependOn)
         {"latency", K::HIGH_PULSE_WIDTH, sdc("set_clock_latency -source -late 0.06 clk")},
         {"a derate", K::SKEW, sdc("set_timing_derate -late 1.2")},
         {"pessimism's credit", K::HIGH_PULSE_WIDTH, [](EveryCheck &f) { f.option("crpr_enabled", "0"); }},
+        {"statistical timing", K::SKEW, [](EveryCheck &f) { f.vary_all(); }, false},
         {"parasitics", K::SKEW, [](EveryCheck &f) { wire(f, "k1", "c1/Z", "c2/A"); }},
         {"an override", K::SKEW,
          [](EveryCheck &f)

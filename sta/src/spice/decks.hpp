@@ -1,7 +1,7 @@
 #pragma once
 // SPICE decks that measure what STA calculated (plan §5.16.2, §5.16.3): one stage
-// (a cell's arc and the net it drives), a whole path, a clock's way to a register, or
-// one library cell at a slew and a load.
+// (a cell's arc and the net it drives), a whole path, a clock's way to a register, a
+// register's setup or hold time, or one library cell at a slew and a load.
 //
 // The values to compare with are nominal: worked out again along the deck's own cells
 // from the slew it starts with, without derates or crosstalk, so that a difference is
@@ -12,6 +12,7 @@
 #include "search/paths.hpp"
 #include "spice/cell_logic.hpp"
 #include "spice/cell_netlists.hpp"
+#include "spice/constraint.hpp"
 #include "spice/setup.hpp"
 #include "util/error.hpp"
 
@@ -19,6 +20,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -31,6 +33,7 @@ namespace sta::spice
         stage, ///< an arc and the net it drives, or an input port's net
         path,  ///< a path, from its startpoint or its clock's source
         clock, ///< the capturing clock's way to the endpoint's clock pin
+        constraint, ///< the endpoint's setup, hold, recovery or removal
         arc,   ///< a library cell on its own
     };
     std::string_view to_string(DeckType type);
@@ -43,14 +46,16 @@ namespace sta::spice
             delay,   ///< from `from`'s delay threshold to `to`'s
             slew,    ///< between the slew thresholds of `to`'s library, not scaled by its derate
             arrival, ///< a delay from the deck's first pin
+            margin,  ///< the least time from `from` to `to` that a check passes with, found by many simulations
         };
         Kind kind = Kind::delay;
-        /// @brief `d_<n>`, `s_<n>` or `a_<n>`.
+        /// @brief `d_<n>`, `s_<n>` or `a_<n>`; `t_pair` for a margin.
         std::string name;
         std::string from, to;
         bool from_rise = false, to_rise = false;
         /// @brief STA's, in seconds.
         double value = 0;
+        bool operator==(const Quantity &) const = default;
     };
     std::string_view to_string(Quantity::Kind kind);
 
@@ -59,6 +64,8 @@ namespace sta::spice
         DeckType type = DeckType::stage;
         std::string text;
         std::vector<Quantity> quantities;
+        /// @brief How to find a constraint deck's margin.
+        std::optional<ConstraintDeck> constraint;
     };
 
     struct DeckOptions
@@ -99,6 +106,13 @@ namespace sta::spice
         Result<Deck> path(const search::TimingPath &path);
         /// @brief The capturing clock's way; for a path that has one of two points or more.
         Result<Deck> capture_clock(const search::TimingPath &path);
+
+        /// @brief The endpoint's cell, with the path's last stage and its net driving the pin
+        /// that is checked. Its clock comes as a ramp at the clock pin with STA's slew, or
+        /// with `clock_tree` through the clock's cells. Either way what is simulated starts
+        /// at the output of a cell that doesn't just follow its input, such as a register. STA-SPC-010 for an endpoint without a check in the
+        /// library, and where the data and the clock share a cell or a net there.
+        Result<Deck> constraint(const search::TimingPath &path);
 
     private:
         friend class PathDeck;

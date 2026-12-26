@@ -1159,6 +1159,23 @@ TEST(ReportPaths, ClockChecksAddUp)
         EXPECT_NEAR(start.front().at("Total"), skew ? 0.03 : 0.05, 1e-9);
         EXPECT_NEAR(end.front().at("Total"), skew ? 0.05 : 0.03, 1e-9);
     }
+    // With statistical timing the clocks' variation has a line of its own.
+    {
+        EveryCheck s;
+        s.vary_all();
+        const auto varied = parse(s.report({"-check", "pulse_width period skew", "-count", "50", "-digits", "9"}));
+        ASSERT_EQ(varied.size(), 4u);
+        for (const Printed &p : varied)
+        {
+            SCOPED_TRACE(p.fields.at("Check"));
+            double sum = 0;
+            for (const auto &[amount, name] : p.slack)
+                sum += name == "slack" ? 0 : amount;
+            EXPECT_NEAR(sum, p.slack.back().first, 1e-8);
+            const auto line = std::ranges::find(p.slack, "variation of the clock latencies", [](const auto &l) { return l.second; });
+            EXPECT_EQ(line != p.slack.end(), p.fields.at("Check") != "minimum period");
+        }
+    }
     // What a minimum was set on.
     const auto from = [&](const char *command, const char *text)
     {

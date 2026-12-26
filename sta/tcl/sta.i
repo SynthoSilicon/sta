@@ -29,6 +29,10 @@ int sta_glitches_cmd(const char *args, const char *date);
 int sta_limits_cmd(const char *args, const char *date);
 int sta_clock_pulses_cmd(const char *args, const char *date);
 int sta_audit_cmd(const char *args, const char *date);
+int sta_write_spice_decks_cmd(const char *args);
+int sta_run_spice_correlation_cmd(const char *args);
+int sta_read_spice_correlation_cmd(const char *args);
+int sta_show_spice_correlation_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();
 %}
 
@@ -58,4 +62,8 @@ int sta_glitches_cmd(const char *args, const char *date);
 int sta_limits_cmd(const char *args, const char *date);
 int sta_clock_pulses_cmd(const char *args, const char *date);
 int sta_audit_cmd(const char *args, const char *date);
+int sta_write_spice_decks_cmd(const char *args);
+int sta_run_spice_correlation_cmd(const char *args);
+int sta_read_spice_correlation_cmd(const char *args);
+int sta_show_spice_correlation_cmd(const char *args, const char *date);
 const char *sta_last_result_cmd();

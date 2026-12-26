@@ -14,8 +14,9 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
 | Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaGlitch`, `StaNeighbour` |
+| SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
 
 Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
@@ -68,6 +69,7 @@ makes the `default` corner and scenario.
 | `rc_corner` | string | The core `RcCorner` it reads parasitics from, by name (STA-041), for early and late analysis. Unset, with no `rc_corner_early` either: the only one; with several, timing fails (`STA-SCN-010`) |
 | `rc_corner_early`, `rc_corner_late` | string | One for each instead, when they differ; late unset: the early one. Not with `rc_corner` (`STA-SCN-011`) |
 | `supply_voltages` | StaSupplyVoltage list | Its per-supply voltages |
+| `cell_variations` | StaCellVariation list | How much cells' delays vary, where their libraries don't say |
 
 A corner's process, voltage and supply voltages can't be negative (`STA-SCN-002`); one
 a scenario uses can't be deleted (`STA-SCN-003`).
@@ -76,6 +78,18 @@ a scenario uses can't be deleted (`STA-SCN-003`).
 
 A corner's voltage for one supply net: `name` (the supply net, unique in the corner:
 `sta_supply_voltage:CORNER/NAME`) and `voltage`.
+
+### StaCellVariation
+
+How much library cells' delays vary at a corner, for statistical timing (`COMMANDS.md`, "Statistical timing"). Made by
+`create_sta_cell_variation -corner c -ratio 0.05`. A cell whose library has LVF tables uses those instead.
+
+| Property | Type | Meaning |
+|---|---|---|
+| `cells` | string list | The library cells, by name or by `LIB/CELL`, as Tcl globs; empty: every cell |
+| `early_late` | StaEarlyLate | The delays it is for: `EARLY`, `LATE` or `BOTH` |
+| `rf` | StaRiseFall | The output transitions it is for: `RISE`, `FALL` or `BOTH` |
+| `ratio` | double | The standard deviation as a fraction of the delay, from 0 to 1 (`STA-SCN-014`) |
 
 ### StaScenario
 
@@ -338,6 +352,8 @@ Times are after the launching edge unless the table says otherwise.
 | `input_delay`, `uncertainty`, `shared_clock_credit` | time | |
 | `check_value`, `check_derate`, `library_check` | time, number, bool | The library's setup or hold time with its derate, or the output delay |
 | `check_overridden` | bool | Whether a `StaCheckOverride` gave `check_value` or added to it |
+| `sigmas`, `slack_sigma` | number, time | With statistical timing, how many standard deviations worse than its mean the slack is, and its standard deviation; else 0 |
+| `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` | time | The standard deviations of `arrival`, `end_clock_arrival` and `check_value`, and the part both clocks share, which `slack_sigma` leaves out |
 | `borrowed`, `borrowed_before` | time | How long after the latch at the end, and at the start, opened its data came |
 | `latch_opens`, `borrow_limit` | time, optional | When the latch at the end opens; its `set_max_time_borrow` |
 | `borrow_limit_cost` | time | By how much that limit makes the data required earlier |
@@ -369,6 +385,7 @@ clock, the worst first. `sta_clock_pulses` (`COMMANDS.md`) says how they are wor
 | `between_edges` | time | From the first edge to the second, at the source |
 | `start_clock_arrival`, `end_clock_arrival` | time | Each edge's arrival after its own time; 0 for a period |
 | `shared_clock_credit`, `jitter` | time | What the shared part of the clock's ways gives back, and `set_clock_jitter` takes |
+| `variation` | time | What statistical timing takes for how much the clock's delays vary; 0 without it |
 | `limit` | time | The shortest pulse or period, or the largest skew |
 | `limit_from`, `limit_cell` | `StaClockLimit`, string | What the limit was set on (LIBRARY, DESIGN, CLOCK, CELL, PIN), and that cell's name |
 | `start_clock_source_latency`, `end_clock_source_latency`, `start_clock_master_latency`, `end_clock_master_latency` | time | Source latencies of the clock at each edge, and of the clock it is generated from |
@@ -378,8 +395,8 @@ clock, the worst first. `sta_clock_pulses` (`COMMANDS.md`) says how they are wor
 | `stale` | 0 or 1, worked out when read | As the snapshot's |
 
 The slack of a pulse or period is `between_edges` + `end_clock_arrival` - `start_clock_arrival` +
-`shared_clock_credit` - `jitter` - `limit`. A skew's is `limit` - `between_edges` -
-`end_clock_arrival` + `start_clock_arrival` + `shared_clock_credit` - `jitter`.
+`shared_clock_credit` - `jitter` - `variation` - `limit`. A skew's is `limit` - `between_edges` -
+`end_clock_arrival` + `start_clock_arrival` + `shared_clock_credit` - `jitter` - `variation`.
 
 ### StaPathStep
 
@@ -396,6 +413,7 @@ One pin of a path or of a clock's way, read through its path or clock check: `ge
 | `arrival` | time | After the launching edge |
 | `delay`, `derate` | time, number | The delay from the point before, with its derate in it |
 | `through_cell` | bool | Whether that is a cell's delay; else a net's |
+| `arrival_sigma`, `delay_sigma` | time | With statistical timing, the standard deviations of `arrival` and `delay` |
 | `crosstalk`, `ideal_latency` | time | The parts of `delay` that are crosstalk, and an ideal clock network's latency |
 | `parasitics` | bool | Whether `delay` is over a net with parasitics |
 | `overridden` | bool | Whether a `StaDelayOverride` gave `delay` or added to it |
@@ -433,3 +451,35 @@ A net with a part in a glitch, read through it: `get_properties $glitch .neighbo
 | `net_name`, `net` | string, Net | |
 | `adds`, `alone` | voltage | What it adds to the glitch's height, and the height of its noise alone |
 | `coupling` | capacitance | Its coupling to the glitch's net |
+
+### StaCorrelationRun
+
+`get_sta_correlation_runs`: what the SPICE decks of one directory measured
+(`sta_run_spice_correlation`, `sta_read_spice_correlation`). A directory has one, the last.
+`sta_run` doesn't delete them; `delete_sta_correlation_run` does.
+
+| Field | Type | |
+|---|---|---|
+| `name` | string | `decks_1`, `decks_2`... |
+| `directory` | string | The decks' directory, absolute |
+| `setup` | string | The name of the SPICE setup they were made with |
+| `decks`, `missing` | int | How many decks there are, and how many couldn't be made |
+| `results` | child list | In the order of `manifest.tcl` |
+
+### StaCorrelationResult
+
+`get_sta_correlation_results`: one value that a deck measures.
+
+| Field | Type | |
+|---|---|---|
+| `run` | StaCorrelationRun | |
+| `deck`, `measure` | string | The deck's file, and the value's name in it |
+| `quantity` | `StaCorrelationQuantity` (DELAY, SLEW, ARRIVAL, MARGIN) | From one pin to the next; the transition time at a pin; from the deck's first pin; or a setup, hold, recovery or removal time |
+| `scenario_name` | string | The deck's scenario |
+| `path` | StaPath | The stored path it is of; unset when none matches, or once it is deleted |
+| `from_name`, `from_rf`, `to_name`, `to_rf` | string, StaRiseFall | The pins it is between, and their transitions |
+| `sta_value`, `spice_value` | time | STA's, without derates and crosstalk, and the simulator's (unset when it has none) |
+| `error` | time | `sta_value` less `spice_value` |
+| `relative_error` | double | That as a fraction of `spice_value`; unset for a MARGIN, which may be near 0 |
+| `slack` | time | For a MARGIN, the path's slack with the simulator's value in place of the library's |
+| `message` | string | Why there is no `spice_value` |

@@ -6,210 +6,7 @@
 // The golden decks are written by
 //   sta_tests --gtest_also_run_disabled_tests --gtest_filter='*WriteGoldenDecks*'
 
-#include "search_fixture.hpp"
-
-#include "delaycalc/nldm.hpp"
-#include "graph/timing_graph.hpp"
-#include "liberty/store.hpp"
-#include "search/paths.hpp"
-#include "spice/chain.hpp"
-#include "spice/circuit.hpp"
-#include "spice/deck_set.hpp"
-#include "spice/results.hpp"
-#include "spice/runner.hpp"
-#include "util/tcl_list.hpp"
-
-#include <le/parasitics.hpp>
-
-#include <gtest/gtest.h>
-
-#include <cstdlib>
-#include <filesystem>
-#include <format>
-#include <fstream>
-#include <iostream>
-#include <map>
-#include <set>
-#include <sstream>
-#include <string>
-#include <unistd.h>
-#include <vector>
-
-namespace
-{
-    using namespace sta::test;
-    using namespace sta::spice;
-    using Quantities = std::vector<Quantity>;
-
-    const std::string spice_dir = (data_dir / "spice").string();
-    constexpr double ps = 1e-12, ff = 1e-15;
-
-    std::string file_text(const std::filesystem::path &file)
-    {
-        std::ifstream in(file);
-        std::stringstream out;
-        out << in.rdbuf();
-        return out.str();
-    }
-
-    // A gated clock, a register with a reset, side loads, a tri-state driver and an
-    // enable that a case constant holds.
-    const char *const gated = R"(
-module spiced (clk, en, rst_n, d, oe, q);
-  input clk, en, rst_n, d, oe;
-  output q;
-  wire k, g, q1, n1, n2, one, x;
-  CKBUF_X1 c0 (.A(clk), .Z(k));
-  ICG_X1 cg (.CK(k), .E(en), .GCK(g));
-  DFFR_X1 r1 (.D(d), .CK(g), .RN(rst_n), .Q(q1));
-  TIEHI_X1 t (.Z(one));
-  NAND2_X1 u1 (.A(q1), .B(one), .Z(n1));
-  INV_X1 side (.A(n1), .Z(x));
-  AOI21_X1 u2 (.A1(n1), .A2(q1), .B(x), .Z(n2));
-  DFF_X1 r2 (.D(n2), .CK(k), .Q(x2));
-  TBUF_X1 o (.A(x2), .EN(oe), .Z(q));
-endmodule
-)";
-
-    struct Spiced : Clocks
-    {
-        le::StaSpiceSetupId setup;
-        le::StaCornerId corner;
-        le::RcCornerId rc_corner;
-
-        explicit Spiced(const std::string &design = "spiced", const std::string &text = gated) : Clocks(design, text)
-        {
-            le::ext::WriteView view = session.write("setup");
-            corner = view.root().get_sta_scenario(scenario)->corner;
-            le::StaSpiceSetupData data{};
-            data.name = "ours";
-            data.simulator = le::StaSpiceSimulator::NGSPICE;
-            data.cell_netlists = {spice_dir + "/cells.sp"};
-            data.step = 1 * ps;
-            data.time_limit = 600;
-            setup = view.create_sta_spice_setup(data).value();
-            EXPECT_TRUE(view.create_sta_spice_model({.setup = setup, .file = spice_dir + "/models.lib", .section = "tt"}));
-            rc_corner = view.create_rc_corner({.name = "typ"}).value();
-        }
-
-        // The usual constraints, and RC on two nets.
-        void constrain()
-        {
-            sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_input_transition 0.05 [all_inputs]", "set_propagated_clock [all_clocks]",
-                 "set_input_delay 0.1 -clock clk [get_ports {en rst_n d oe}]", "set_output_delay 0.1 -clock clk [get_ports q]", "set_load 0.01 [get_ports q]"});
-            wire("n1", {"u1/Z", "side/A", "u2/A1"}, 500, 2 * ff);
-            wire("g", {"cg/GCK", "r1/CK"}, 300, 1 * ff);
-        }
-
-        // Pins in a row, a resistor between each two and a capacitance at each.
-        void wire(const std::string &net, const std::vector<std::string> &pins, double ohms, double farads)
-        {
-            std::shared_ptr<const FlatNetlist> netlist;
-            {
-                le::ext::ReadView view = session.read();
-                netlist = *engine->netlist(view);
-            }
-            le::ext::WriteView view = session.write("extract");
-            le::ext::ParasiticsBuilder rc;
-            std::uint32_t last = 0;
-            for (std::size_t i = 0; i < pins.size(); ++i)
-            {
-                const std::uint32_t node = rc.add_node();
-                rc.add_pin(node, netlist->pin_occurrence(netlist->find_pin(pins[i])));
-                rc.add_capacitor(node, farads);
-                if (i > 0)
-                    rc.add_resistor(last, node, ohms);
-                last = node;
-            }
-            ASSERT_TRUE(rc.create(view, rc_corner, netlist->net_occurrence(netlist->find_net(net)), "ours"));
-        }
-
-        std::vector<TimingPath> paths(std::size_t count = 100, bool hold = true)
-        {
-            le::ext::ReadView view = session.read();
-            const auto slacks = engine->slacks(view, scenario);
-            EXPECT_TRUE(slacks) << (slacks ? "" : slacks.error().text);
-            return find_paths(**slacks, {.hold = hold, .max_paths = count, .nworst = count, .unique_pins = false});
-        }
-        std::string pin(const PathPoint &p)
-        {
-            le::ext::ReadView view = session.read();
-            const auto graph = *engine->graph(view);
-            return graph->netlist().pin_name(graph->vertices()[p.vertex].pin);
-        }
-        // The worst path between two pins.
-        std::vector<TimingPath> path(const std::string &from, const std::string &to, bool setup_check = true)
-        {
-            for (TimingPath &p : paths())
-                if (pin(p.points.front()) == from && pin(p.points.back()) == to && (p.check.mm == late) == setup_check)
-                    return {std::move(p)};
-            ADD_FAILURE() << "no path from " << from << " to " << to;
-            return {};
-        }
-
-        sta::Result<std::vector<PathDecks>> decks(const std::vector<TimingPath> &of, DeckTypes types = {.clock = true}, DeckOptions options = {})
-        {
-            le::ext::ReadView view = session.read();
-            return path_decks(*engine, view, setup, scenario, of, types, options);
-        }
-        // One deck of one path.
-        sta::Result<Deck> deck(const std::vector<TimingPath> &of, const std::string &name, DeckOptions options = {})
-        {
-            const auto all = decks(of, {.clock = true}, options);
-            if (!all)
-                return std::unexpected(all.error());
-            for (const PathDecks &p : *all)
-                for (const NamedDeck &d : p.decks)
-                    if (d.name == name)
-                        return d.deck;
-            return sta::fail("none", name);
-        }
-    };
-
-    std::string why(const sta::Result<Deck> &deck) { return deck ? "" : deck.error().id + " " + deck.error().text; }
-
-    // A deck without this computer's directories.
-    std::string portable(std::string text)
-    {
-        for (std::size_t at; (at = text.find(spice_dir)) != std::string::npos;)
-            text.replace(at, spice_dir.size(), "DATA");
-        return text;
-    }
-
-    bool has_ngspice() { return std::system("command -v ngspice > /dev/null 2>&1") == 0; }
-
-    // Runs decks in ngspice, and gives each one's measurements.
-    std::vector<std::map<std::string, double>> simulate(const std::vector<std::pair<std::string, std::string>> &decks, const std::string &options = {})
-    {
-        const std::filesystem::path dir = std::filesystem::temp_directory_path() / std::format("sta_spice_decks_{}", getpid());
-        std::filesystem::create_directories(dir);
-        if (!options.empty())
-            std::ofstream(dir / ".spiceinit") << options;
-        std::vector<Job> jobs;
-        for (const auto &[name, text] : decks)
-        {
-            const std::string at = (dir / name).string();
-            std::ofstream(at + ".sp") << text;
-            jobs.push_back({.command = command_for(default_command(le::StaSpiceSimulator::NGSPICE), at + ".sp", at + ".log", dir.string()), .directory = dir.string(), .output = ""});
-        }
-        std::vector<std::map<std::string, double>> out;
-        const auto outcomes = run_jobs(jobs, 4);
-        for (std::size_t i = 0; i < jobs.size(); ++i)
-        {
-            EXPECT_EQ(outcomes[i].status, Outcome::Status::done) << decks[i].first << ": " << outcomes[i].why;
-            const std::string log = (dir / (decks[i].first + ".log")).string();
-            const auto results = read_results(le::StaSpiceSimulator::NGSPICE, log);
-            EXPECT_TRUE(results) << decks[i].first << "\n" << file_text(log).substr(0, 3000) << decks[i].second;
-            auto &values = out.emplace_back();
-            if (results)
-                for (const Measurement &m : results->front())
-                    if (m.value)
-                        values[m.name] = *m.value;
-        }
-        std::filesystem::remove_all(dir);
-        return out;
-    }
-}
+#include "spice_fixture.hpp"
 
 TEST(SpiceCircuit, TextOfEachPart)
 {
@@ -441,7 +238,7 @@ TEST(SpiceDecks, WhatCantBeMade)
     EXPECT_EQ(why(decks[0].deck), "STA-SPC-012 cell DFFR_X1 has no .subckt in the setup's cell_netlists");
     EXPECT_TRUE(decks[1].deck) << why(decks[1].deck) << ": others are made";
     const std::string text = manifest(*all);
-    EXPECT_TRUE(text.contains("-deck p1_s1.sp -scenario")) << text;
+    EXPECT_TRUE(text.contains("-deck p1_s1.sp -setup ours -simulator NGSPICE -scenario")) << text;
     EXPECT_TRUE(text.contains("-error {STA-SPC-012 cell DFFR_X1 has no .subckt in the setup's cell_netlists}")) << text;
     // None at all.
     std::filesystem::remove(file);
@@ -457,7 +254,12 @@ TEST(SpiceDecks, FilesAndManifest)
     const auto all = f.decks(f.path("r1/CK", "r2/D"));
     ASSERT_TRUE(all);
     const std::filesystem::path dir = std::filesystem::temp_directory_path() / std::format("sta_spice_files_{}/new", getpid());
-    ASSERT_TRUE(write_decks(dir.string(), *all));
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "results.tcl") << "old";
+    ASSERT_TRUE(write_decks(dir.string(), *all, {"it's", "%deck", "%log"}));
+    EXPECT_FALSE(std::filesystem::exists(dir / "results.tcl")) << "of other decks";
+    EXPECT_TRUE(file_text(dir / "run_all.sh").contains("\n'it'\\''s' 'p1_s1.sp' 'p1_s1.log'\n")) << file_text(dir / "run_all.sh");
+    EXPECT_TRUE(run_script(*all, {"./sim", "%deck"}).contains(std::format("\n'{}' 'p1_s1.sp'\n", std::filesystem::absolute("./sim").string()))) << "from this directory, not the script's";
     std::istringstream lines(file_text(dir / "manifest.tcl"));
     int commands = 0;
     for (std::string line; std::getline(lines, line);)
@@ -489,7 +291,7 @@ TEST(SpiceDecks, FilesAndManifest)
     EXPECT_EQ(commands, 6);
     // A file where the directory should be.
     std::ofstream(dir.parent_path() / "file") << "x";
-    const auto refused = write_decks((dir.parent_path() / "file").string(), *all);
+    const auto refused = write_decks((dir.parent_path() / "file").string(), *all, {});
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error().id, "STA-SPC-014");
     std::filesystem::remove_all(dir.parent_path());
@@ -771,9 +573,11 @@ TEST(SpiceChain, OneSourceForAll)
         const char *cell, *from, *to;
         bool from_rise, to_rise;
     };
+    std::string following; // for each cell, whether it follows its input from low and from high
     // The phases as text: "0 | src+ 1:RN+ src-".
     const auto run = [&](const std::vector<Arc> &arcs)
     {
+        following.clear();
         std::vector<Link> links;
         for (const Arc &a : arcs)
         {
@@ -785,6 +589,7 @@ TEST(SpiceChain, OneSourceForAll)
                     auto way = sensitize(*cell_logic, cell, arc, a.from_rise, a.to_rise);
                     EXPECT_TRUE(way) << a.cell;
                     links.push_back({&*cell_logic, arc.from_pin, arc.to_pin, a.from_rise, a.to_rise, std::move(*way), std::format("u{}", links.size())});
+                    following += std::format("{:d}{:d} ", follows(links.back(), false), follows(links.back(), true));
                     break;
                 }
         }
@@ -810,6 +615,13 @@ TEST(SpiceChain, OneSourceForAll)
     EXPECT_EQ(run({gate, ff}), "0 | src+ 1:D+ src- src+");
     // A register clocked by another one's output, which rises only once.
     EXPECT_EQ(run({ff, ff}), "STA-SPC-011 u0 can't be made ready to switch together with the cells around it");
+
+    run({inv, inv_down, ff, {"NAND2_X1", "A", "Z", true, false}});
+    EXPECT_EQ(following, "11 11 00 11 ");
+    // An open latch does; its enable only lets the data out. A clock gate that
+    // is on does once its clock has been low.
+    run({{"LATCH_X1", "D", "Q", true, true}, {"LATCH_X1", "G", "Q", true, true}, gate});
+    EXPECT_EQ(following, "11 00 10 ");
 }
 
 // Every path of the design, every way: ngspice measures each value.
@@ -863,6 +675,161 @@ TEST(SpiceDecks, NgspiceMeasuresEveryPath)
             EXPECT_LT(std::abs(v), 500 * ps) << texts[i].first << " " << q.name;
         }
     std::cout << texts.size() << " decks, " << count << " values\n";
+}
+
+// A register's check at the end of a path: its last stage and the clock's way there.
+TEST(SpiceDecks, ConstraintInPlace)
+{
+    Spiced f;
+    f.constrain();
+    const auto deck = [&](const std::vector<TimingPath> &path, DeckOptions options = {})
+    {
+        const auto all = f.decks(path, {.stage = false, .path = false, .constraint = true}, options);
+        EXPECT_TRUE(all);
+        EXPECT_EQ(all->front().decks.size(), 1u);
+        EXPECT_EQ(all->front().decks.front().name, "p1_constraint");
+        return all->front().decks.front().deck;
+    };
+    const auto path = f.path("r1/CK", "r2/D");
+    const auto in_place = deck(path);
+    ASSERT_TRUE(in_place) << why(in_place);
+    EXPECT_EQ(in_place->type, DeckType::constraint);
+    // Only the last stage, and the clock at the register's pin.
+    for (const char *cell : {"Xu2 ", "Xr2 "})
+        EXPECT_TRUE(in_place->text.contains(cell)) << cell << in_place->text;
+    for (const char *cell : {"Xr1 ", "Xu1 ", "Xc0 ", "Xcg ", "Xside "})
+        EXPECT_FALSE(in_place->text.contains(cell)) << cell << in_place->text;
+    ASSERT_EQ(in_place->quantities.size(), 1u);
+    const Quantity &q = in_place->quantities.front();
+    EXPECT_EQ(q.kind, Quantity::Kind::margin);
+    EXPECT_EQ(q.from, "r2/D");
+    EXPECT_EQ(q.to, "r2/CK");
+    EXPECT_TRUE(q.to_rise);
+    EXPECT_NEAR(q.value, path.front().check.value, 1e-15) << "there is no derate";
+    ASSERT_TRUE(in_place->constraint);
+    EXPECT_NEAR(in_place->constraint->slack(q.value), path.front().slack(), 1e-15);
+    EXPECT_NEAR(in_place->constraint->slack(q.value + 5 * ps), path.front().slack() - 5 * ps, 1e-15);
+    EXPECT_EQ(in_place->constraint->at(in_place->constraint->ample), in_place->text);
+    EXPECT_TRUE(in_place->constraint->at(-1 * ps).contains("\n.param sta_margin=-1e-12\n"));
+
+    // With the clock's cells, and what else they drive.
+    const auto tree = deck(path, {.clock_tree = true});
+    ASSERT_TRUE(tree) << why(tree);
+    for (const char *cell : {"Xu2 ", "Xr2 ", "Xc0 ", "Xcg "})
+        EXPECT_TRUE(tree->text.contains(cell)) << cell << tree->text;
+    EXPECT_EQ(tree->quantities.front().value, q.value);
+
+    // For hold the clock comes first.
+    const auto hold = deck(f.path("r1/CK", "r2/D", false));
+    ASSERT_TRUE(hold) << why(hold);
+    EXPECT_EQ(hold->quantities.front().from, "r2/CK");
+    EXPECT_EQ(hold->quantities.front().to, "r2/D");
+
+    // From a port: its net's source; the clock comes through a clock gate that is on.
+    const auto port = deck(f.path("d", "r1/D"), {.clock_tree = true});
+    ASSERT_TRUE(port) << why(port);
+    EXPECT_TRUE(port->text.contains("Xcg ")) << port->text;
+    EXPECT_TRUE(port->text.contains("\nXc0 ")) << port->text;
+    EXPECT_TRUE(port->text.contains("\nR")) << "the gated net's";
+
+    // The manifest has what the search needs.
+    const auto all = f.decks(path, {.stage = false, .path = false, .constraint = true});
+    const std::string text = manifest(*all);
+    EXPECT_TRUE(text.contains(" -type constraint ")) << text;
+    EXPECT_TRUE(text.contains("{t_pair margin r2/D ")) << text;
+    EXPECT_TRUE(text.contains(" -search {ample ")) << text;
+
+    // An output has no such check.
+    std::vector<TimingPath> output;
+    for (TimingPath &p : f.paths())
+        if (f.pin(p.points.back()) == "q" && output.empty())
+            output.push_back(std::move(p));
+    ASSERT_FALSE(output.empty());
+    EXPECT_TRUE(f.decks(output, {.stage = false, .path = false, .constraint = true})->front().decks.empty());
+}
+
+// A register whose data is its clock.
+TEST(SpiceDecks, ConstraintOfOneNet)
+{
+    Spiced f("same", "module same (clk, q); input clk; output q; wire k; CKBUF_X1 c0 (.A(clk), .Z(k)); DFF_X1 r (.D(k), .CK(k), .Q(q)); endmodule");
+    f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_propagated_clock [all_clocks]", "set_input_transition 0.05 [all_inputs]"});
+    const auto paths = f.paths();
+    int seen = 0;
+    for (const TimingPath &p : paths)
+        for (const bool tree : {false, true})
+        {
+            const auto all = f.decks({p}, {.stage = false, .path = false, .constraint = true}, {.clock_tree = tree});
+            ASSERT_TRUE(all);
+            for (const NamedDeck &d : all->front().decks)
+            {
+                ++seen;
+                if (tree)
+                    EXPECT_EQ(why(d.deck), "STA-SPC-010 r/D: its data and its clock both come through c0/Z");
+                else
+                    EXPECT_TRUE(d.deck) << why(d.deck);
+            }
+        }
+    EXPECT_GT(seen, 0);
+}
+
+// Every check at the end of a path of the design, both ways, in ngspice.
+TEST(SpiceDecks, NgspiceFindsEveryConstraintInPlace)
+{
+    if (!has_ngspice())
+        GTEST_SKIP() << "ngspice isn't installed";
+    Spiced f;
+    f.constrain();
+    std::vector<ConstraintDeck> decks;
+    std::vector<std::string> names, what;
+    std::map<std::string, int> known;
+    std::map<std::pair<int, int>, int> both; // of a path, by whether it has the clock's cells
+    int number = 0;
+    for (const TimingPath &path : f.paths())
+    {
+        ++number;
+        for (const bool tree : {false, true})
+        {
+            const auto all = f.decks({path}, {.stage = false, .path = false, .constraint = true}, {.clock_tree = tree});
+            ASSERT_TRUE(all) << all.error().text;
+            for (const NamedDeck &d : all->front().decks)
+            {
+                // The library gives the reset's recovery for both edges, though only one ends it.
+                if (!d.deck && all->front().endpoint == "r1/RN" && !all->front().end_rise)
+                {
+                    EXPECT_TRUE(why(d.deck).ends_with("whichever edge comes first, the cell ends the same")) << why(d.deck);
+                    continue;
+                }
+                ASSERT_TRUE(d.deck) << all->front().startpoint << " to " << all->front().endpoint << ": " << why(d.deck);
+                const auto [at, fresh] = known.try_emplace(d.deck->text, static_cast<int>(decks.size()));
+                both[{number, tree}] = at->second;
+                if (!fresh)
+                    continue;
+                decks.push_back(*d.deck->constraint);
+                names.push_back(std::format("c{}", decks.size()));
+                const Quantity &q = d.deck->quantities.front();
+                what.push_back(std::format("{} {} to {} {}{}", q.from, q.from_rise ? "rise" : "fall", q.to, q.to_rise ? "rise" : "fall", tree ? " with the clock's cells" : ""));
+            }
+        }
+    }
+    ASSERT_GT(decks.size(), 6u);
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / std::format("sta_spice_in_place_{}", getpid());
+    std::filesystem::create_directories(dir);
+    sta::spice::Setup run;
+    run.data.simulator = le::StaSpiceSimulator::NGSPICE;
+    run.data.time_limit = 600;
+    run.command = default_command(run.data.simulator);
+    const auto found = measure_constraints(decks, names, run, dir.string(), 4);
+    for (std::size_t i = 0; i < decks.size(); ++i)
+    {
+        EXPECT_TRUE(found[i]) << what[i] << ": " << (found[i] ? "" : found[i].error().text) << "\n" << decks[i].text;
+        if (found[i])
+            std::cout << std::format("{}: {:.1f} ps, library {:.1f} ps, {} simulations\n", what[i], found[i]->margin / ps, decks[i].value / ps, found[i]->simulations);
+    }
+    // The clock comes with another slew than STA's, which moves the check a little.
+    for (const auto &[key, at] : both)
+        if (const auto other = both.find({key.first, 1}); key.second == 0 && other != both.end() && found[at] && found[other->second])
+            EXPECT_NEAR(found[at]->margin, found[other->second]->margin, 30 * ps) << what[at];
+    std::filesystem::remove_all(dir);
 }
 
 // Every arc of the library's cells that have a netlist, on its own.

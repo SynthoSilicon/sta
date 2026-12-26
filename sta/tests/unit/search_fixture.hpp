@@ -3,6 +3,7 @@
 // case analysis and arrival tests, and the synthetic library's closed forms.
 
 #include "engine/engine.hpp"
+#include "model/analysis.hpp"
 #include "model/scenario.hpp"
 #include "sdc_fixture.hpp"
 
@@ -52,6 +53,29 @@ namespace sta::test
                 auto result = run(command);
                 EXPECT_TRUE(result) << command << ": " << (result ? "" : result.error().text);
             }
+        }
+
+        // Cells of the default corner vary by `ratio` of their delay.
+        le::StaCellVariationId vary(double ratio, std::vector<std::string> cells = {}, le::StaEarlyLate early_late = le::StaEarlyLate::BOTH,
+                                    le::StaRiseFall rf = le::StaRiseFall::BOTH)
+        {
+            le::ext::WriteView view = session.write("vary");
+            const auto made = view.create_sta_cell_variation({.corner = view.root().get_sta_scenario(scenario)->corner, .cells = std::move(cells),
+                                                              .early_late = early_late, .rf = rf, .ratio = ratio});
+            EXPECT_TRUE(made) << (made ? "" : made.error());
+            return made ? *made : le::StaCellVariationId{};
+        }
+        // Statistical timing, with cells that vary by different amounts early, late and by transition.
+        void vary_all()
+        {
+            {
+                le::ext::WriteView view = session.write("statistical");
+                EXPECT_TRUE(sta::model::set_option(view, "statistical_timing", "true"));
+            }
+            vary(0.04);
+            vary(0.3, {"XOR2*", "MUX2*"});
+            vary(0.12, {"CKBUF*", "INV*"}, le::StaEarlyLate::LATE);
+            vary(0.21, {"CKBUF*", "NAND*"}, le::StaEarlyLate::EARLY, le::StaRiseFall::RISE);
         }
 
         std::shared_ptr<const ClockArrivals> arrivals()

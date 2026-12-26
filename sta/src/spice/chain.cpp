@@ -49,6 +49,24 @@ namespace sta::spice
         }
     }
 
+    bool follows(const Link &link, bool start)
+    {
+        CellLogic::Inputs inputs = link.way.start;
+        inputs[link.from_pin] = start;
+        CellLogic::State state = link.logic->settle(inputs);
+        for (int change = 0; change < 4; ++change)
+        {
+            const bool high = (*inputs[link.from_pin] == link.from_rise) == link.to_rise;
+            if (link.logic->level(link.to_pin, inputs, state) != (high ? Level::high : Level::low))
+                return false;
+            CellLogic::Inputs after = inputs;
+            after[link.from_pin] = !*after[link.from_pin];
+            state = link.logic->next(state, inputs, after);
+            inputs = std::move(after);
+        }
+        return true;
+    }
+
     Result<Chain> chain(std::span<const Link> links, bool rise)
     {
         Chain out;

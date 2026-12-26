@@ -2,8 +2,8 @@
 
 #include "delaycalc/ceff.hpp"
 #include "parasitics/topology.hpp"
+#include "spice/bench.hpp"
 #include "spice/chain.hpp"
-#include "spice/circuit.hpp"
 #include "spice/sensitize.hpp"
 
 #include <algorithm>
@@ -30,216 +30,6 @@ namespace sta::spice
 
         const char *edge_name(bool rise) { return rise ? "rise" : "fall"; }
 
-        struct Rail
-        {
-            std::string net;
-            double volts = 0;
-        };
-        // A signal's levels.
-        struct Swing
-        {
-            Rail low, high;
-            double at(double fraction) const { return low.volts + fraction * (high.volts - low.volts); }
-            const Rail &rail(bool level) const { return level ? high : low; }
-        };
-
-        // The supplies of a corner's cells.
-        class Supplies
-        {
-        public:
-            Supplies(const le::Root &root, le::StaCornerId corner) : corner_(*root.get_sta_corner(corner))
-            {
-                for (const auto &id : root.get_sta_corner_supply_voltages(corner))
-                    if (const auto *d = root.get_sta_supply_voltage(id))
-                        given_[d->name] = d->voltage;
-            }
-
-            // The corner's voltage for the supply or for the pin, by name; then the
-            // corner's own, for what has the library's nominal voltage; then the
-            // library's.
-            Result<Rail> of(const CompiledCell &cell, const CompiledLibrary &library, int pg_pin) const
-            {
-                const auto &pg = cell.pg_pins[pg_pin];
-                const std::string &net = pg.voltage_name.empty() ? pg.name : pg.voltage_name;
-                for (const std::string &name : {net, pg.name})
-                    if (const auto found = given_.find(name); found != given_.end())
-                        return Rail{name, found->second};
-                if (const auto volts = scaled(pg.voltage, library))
-                    return Rail{net, *volts};
-                return unknown(cell, net);
-            }
-            // One the library doesn't have as a pg_pin.
-            Result<Rail> of(const CompiledCell &cell, const CompiledLibrary &library, const std::string &net) const
-            {
-                if (const auto found = given_.find(net); found != given_.end())
-                    return Rail{net, found->second};
-                if (const auto volts = scaled(library.voltage(net), library))
-                    return Rail{net, *volts};
-                return unknown(cell, net);
-            }
-
-            Result<Swing> swing(const CompiledCell &cell, const CompiledLibrary &library, int pin, const std::vector<CellPort> &ports) const
-            {
-                Swing out;
-                for (const bool power : {false, true})
-                {
-                    int rail = power ? cell.pins[pin].power_pin : cell.pins[pin].ground_pin;
-                    for (int i = 0; rail < 0 && i < static_cast<int>(cell.pg_pins.size()); ++i)
-                        if (cell.pg_pins[i].pg_type == (power ? le::LibertyPgType::PRIMARY_POWER : le::LibertyPgType::PRIMARY_GROUND))
-                            rail = i;
-                    Rail &side = power ? out.high : out.low;
-                    if (rail >= 0)
-                    {
-                        auto found = of(cell, library, rail);
-                        if (!found)
-                            return std::unexpected(found.error());
-                        side = std::move(*found);
-                        continue;
-                    }
-                    // No pg_pins: the highest and the lowest of its supplies.
-                    std::optional<Rail> best;
-                    for (const CellPort &port : ports)
-                        if (port.kind == CellPort::Kind::supply)
-                        {
-                            auto found = of(cell, library, port.supply);
-                            if (!found)
-                                return std::unexpected(found.error());
-                            if (!best || (power ? found->volts > best->volts : found->volts < best->volts))
-                                best = std::move(*found);
-                        }
-                    if (!best)
-                        return unknown(cell, power ? "its power" : "its ground");
-                    side = std::move(*best);
-                }
-                return out;
-            }
-
-        private:
-            const le::StaCornerData &corner_;
-            std::map<std::string, double, std::less<>> given_;
-
-            std::optional<double> scaled(std::optional<double> volts, const CompiledLibrary &library) const
-            {
-                if (volts && corner_.voltage && *volts == library.data().nom_voltage)
-                    return corner_.voltage;
-                return volts;
-            }
-            std::unexpected<Error> unknown(const CompiledCell &cell, const std::string &net) const
-            {
-                return fail("STA-SPC-013", std::format("cell {}: corner {} and the library have no voltage for {}", cell.name, corner_.name, net));
-            }
-        };
-
-        // A cell with its .subckt.
-        struct Netlisted
-        {
-            const CompiledCell *cell = nullptr;
-            const CompiledLibrary *library = nullptr;
-            const Subckt *subckt = nullptr;
-            std::vector<CellPort> ports;
-        };
-        Result<Netlisted> netlisted(const CompiledCell &cell, const CompiledLibrary &library, const CellNetlists &netlists, const Setup &setup)
-        {
-            Netlisted out{&cell, &library, netlists.find(cell.name), {}};
-            if (!out.subckt)
-                return fail("STA-SPC-012", std::format("cell {} has no .subckt in the setup's cell_netlists", cell.name));
-            auto ports = match_ports(cell, *out.subckt, setup);
-            if (!ports)
-                return std::unexpected(ports.error());
-            out.ports = std::move(*ports);
-            return out;
-        }
-
-        // The circuit and the supplies of its cells.
-        class Bench
-        {
-        public:
-            Bench(const le::Root &root, const Setup &setup, const CellNetlists &netlists, le::StaCornerId corner)
-                : circuit(setup), setup_(setup), netlists_(netlists), supplies_(root, corner)
-            {
-            }
-
-            Circuit circuit;
-
-            Result<Netlisted> find(const CompiledCell &cell, const CompiledLibrary &library) const { return netlisted(cell, library, netlists_, setup_); }
-            Result<Swing> swing(const Netlisted &c, int pin) const { return supplies_.swing(*c.cell, *c.library, pin, c.ports); }
-            std::string rail(const Rail &r) { return circuit.supply(r.net, r.volts); }
-
-            // `nodes`: by the cell's pin index; a pin without one is tied to `levels`,
-            // or left open where that is empty.
-            Result<void> place(const Netlisted &c, const std::string &name, std::vector<std::string> nodes, std::span<const Bit> levels)
-            {
-                std::vector<std::string> ports;
-                for (const CellPort &port : c.ports)
-                {
-                    if (port.kind == CellPort::Kind::pin)
-                    {
-                        std::string &node = nodes[port.index];
-                        if (node.empty() && levels[port.index])
-                        {
-                            const auto levels_of = swing(c, port.index);
-                            if (!levels_of)
-                                return std::unexpected(levels_of.error());
-                            node = rail(levels_of->rail(*levels[port.index]));
-                        }
-                        else if (node.empty())
-                            node = circuit.name(name + "_" + c.cell->pins[port.index].name);
-                        ports.push_back(node);
-                        continue;
-                    }
-                    const auto supply = port.kind == CellPort::Kind::pg_pin ? supplies_.of(*c.cell, *c.library, port.index) : supplies_.of(*c.cell, *c.library, port.supply);
-                    if (!supply)
-                        return std::unexpected(supply.error());
-                    ports.push_back(rail(*supply));
-                }
-                circuit.cell(name, *c.subckt, ports);
-                return {};
-            }
-
-        private:
-            const Setup &setup_;
-            const CellNetlists &netlists_;
-            Supplies supplies_;
-        };
-
-        // A transition: the part of it done, and when.
-        using Shape = std::vector<std::pair<double, double>>;
-        Shape ramp(double slew) { return {{0, 0}, {1, slew}}; }
-
-        // The waveform an input was characterized with, where its library says so, made
-        // to have this canonical slew; else a ramp.
-        Shape driver_shape(const CompiledLibrary &library, const Thresholds &thresholds, const liberty::CompiledPin &pin, int rf, double slew)
-        {
-            const auto *table = library.driver_waveform(rf == rise ? pin.driver_waveform_rise : pin.driver_waveform_fall);
-            if (!table || table->dimensions() != 2)
-                return ramp(slew);
-            const std::size_t across = table->variable(0) == le::LibertyTableVariable::NORMALIZED_VOLTAGE ? 0 : 1;
-            const auto fractions = table->axis(across);
-            const auto at = [&](double fraction)
-            {
-                liberty::TableArgs args;
-                args.input_transition = thresholds.to_table(slew, rf);
-                args.normalized_voltage = fraction;
-                return table->lookup_clamped(args);
-            };
-            Shape out;
-            for (const double fraction : fractions)
-                if (fraction >= 0 && fraction <= 1)
-                    out.emplace_back(fraction, at(fraction));
-            // One that doesn't start and end at the supplies can't be played.
-            if (out.size() < 2 || out.front().first != 0 || out.back().first != 1 || !std::ranges::is_sorted(out, std::less<>{}, [](const auto &p) { return p.second; }))
-                return ramp(slew);
-            // A falling one's thresholds count from the top.
-            const auto done = [&](double level) { return at(rf == rise ? level : 1 - level); };
-            const double between = std::abs(done(thresholds.upper[rf]) - done(thresholds.lower[rf])), first = out.front().second;
-            if (between <= 0)
-                return ramp(slew);
-            const double scale = slew * (thresholds.upper[rf] - thresholds.lower[rf]) / between;
-            for (auto &[fraction, time] : out)
-                time = (time - first) * scale;
-            return out;
-        }
-
         // When a deck's changes happen: one every `gap`, the first after one.
         struct Schedule
         {
@@ -250,14 +40,10 @@ namespace sta::spice
 
             double at(std::size_t phase) const { return static_cast<double>(phase + 1) * gap; }
             double measured() const { return at(chain.phases.size() - 1); }
-            // One gap later, but not a whole number of tenths of a step after the source's
-            // last corner: ngspice may land beside such an end by a rounding error and
-            // give up with "timestep too small".
             double stop(double step) const
             {
                 const Shape &own = source[chain.phases.back().rise ? rise : fall];
-                const double corner = measured() + (own.empty() ? slew : own.back().second);
-                return corner + (std::ceil((at(chain.phases.size()) - corner) / step) + 0.237) * step;
+                return run_end(at(chain.phases.size()), measured() + (own.empty() ? slew : own.back().second), step);
             }
             // The waveform of the source (link -1) or of another input.
             std::vector<std::pair<double, double>> wave(int link, int pin, bool start, const Swing &swing) const
@@ -350,6 +136,8 @@ namespace sta::spice
             return "path";
         case DeckType::clock:
             return "clock";
+        case DeckType::constraint:
+            return "constraint";
         case DeckType::arc:
             return "arc";
         }
@@ -366,6 +154,8 @@ namespace sta::spice
             return "slew";
         case Quantity::Kind::arrival:
             return "arrival";
+        case Quantity::Kind::margin:
+            return "margin";
         }
         return "";
     }
@@ -441,54 +231,16 @@ namespace sta::spice
                     schedule.source[rf] = driver_shape(*d_.binding(mm_).libraries[instance], d_.thresholds(mm_, instance), *d_.lib_pin(pin, mm_), rf, slew);
                 }
 
-            // The circuit, from the front.
-            auto front = swing_of(points.front());
-            if (!front)
-                return std::unexpected(front.error());
-            std::string node; // the last point's
-            std::vector<Probe> probes;
-            std::size_t link = 0;
-            const auto drive = [&](const std::string &at)
-            {
-                bench_.circuit.comment(std::format("{}: {} at {} s", n_.pin_name(g_.vertices()[points.front().vertex].pin), edge_name(points.front().rf == rise),
-                                                   number(schedule.measured())));
-                bench_.circuit.source(at, schedule.wave(-1, -1, schedule.chain.start, *front));
-            };
-            const bool from_cell_input = points.size() > 1 && is_cell(points[1]);
-            if (from_cell_input)
-            {
-                node = bench_.circuit.name(n_.pin_name(g_.vertices()[points.front().vertex].pin));
-                drive(node);
-            }
-            for (std::size_t i = 0; i < points.size(); ++i)
-            {
-                if (i > 0 && is_cell(points[i]))
-                {
-                    if (auto placed = place(points[i - 1], points[i], links[link], static_cast<int>(link), node, schedule); !placed)
-                        return std::unexpected(placed.error());
-                    else
-                        node = std::move(*placed);
-                    ++link;
-                }
-                else if (i > 0)
-                    node = nodes_.at(pin_index(points[i]));
-                if (!(i == 0 && from_cell_input) && g_.vertices()[points[i].vertex].drives && (i == 0 || is_cell(points[i])))
-                {
-                    // It drives a net: with it, its loads.
-                    const PathPoint *next = i + 1 < points.size() ? &points[i + 1] : nullptr;
-                    const Link *next_link = next && i + 2 < points.size() && link < links.size() ? &links[link] : nullptr;
-                    auto driver = wires(points[i], node, next, next_link);
-                    if (!driver)
-                        return std::unexpected(driver.error());
-                    node = std::move(*driver);
-                    if (i == 0)
-                        drive(node);
-                }
-                auto probe = probe_of(points[i], node);
-                if (!probe)
-                    return std::unexpected(probe.error());
-                probes.push_back(std::move(*probe));
-            }
+            const auto laid = lay(points, links, schedule,
+                                  [&](const std::string &node, const Swing &swing)
+                                  {
+                                      bench_.circuit.comment(std::format("{}: {} at {} s", n_.pin_name(pin_index(points.front())), edge_name(points.front().rf == rise),
+                                                                         number(schedule.measured())));
+                                      bench_.circuit.source(node, schedule.wave(-1, -1, schedule.chain.start, swing));
+                                  });
+            if (!laid)
+                return std::unexpected(laid.error());
+            const std::vector<Probe> &probes = *laid;
 
             Measured measured{bench_.circuit, schedule.measured(), {}};
             if (type == DeckType::stage)
@@ -518,7 +270,160 @@ namespace sta::spice
                 }
             Quantity whole{.from = probes.front().pin, .to = probes.back().pin, .from_rise = probes.front().rise, .to_rise = probes.back().rise};
             const auto lines = title(type, whole, std::format("Scenario {}, {} delays", in_.scenario, mm_ == delaycalc::late ? "late" : "early"), measured.quantities);
-            return Deck{type, bench_.circuit.text(lines, schedule.stop(in_.setup.data.step)), std::move(measured.quantities)};
+            return Deck{type, bench_.circuit.text(lines, schedule.stop(in_.setup.data.step)), std::move(measured.quantities), {}};
+        }
+
+        // The check at the end of a path (DeckWriter::constraint).
+        Result<Deck> constraint(const search::TimingPath &path, bool clock_tree)
+        {
+            const search::Check &check = path.check;
+            const std::string end = n_.pin_name(pin_index(path.points.back()));
+            if (check.check == graph::none || d_.binding(mm_).check_arc(check.check) < 0)
+                return fail("STA-SPC-010", std::format("{}: no library check to measure", end));
+            const graph::CheckArc &at = g_.checks()[check.check];
+            const CompiledCell &cell = *cell_of(at.instance);
+            const liberty::CompiledArc &arc = cell.arcs[static_cast<std::size_t>(d_.binding(mm_).check_arc(check.check))];
+            const std::string &name = n_.instances()[at.instance].name;
+            const int own_mm = mm_, related_mm = 1 - mm_;
+            const int rf = check.rf, related_rf = check.clock_vertex == graph::none ? check.against_rf : check.clock_rf;
+            const auto netlisted = netlisted_of(at.instance);
+            if (!netlisted)
+                return std::unexpected(netlisted.error());
+            const Result<CellLogic> &logic = w_.logic(cell);
+            if (!logic)
+                return std::unexpected(logic.error());
+            const auto way = sensitize(*logic, cell, arc, related_rf == rise, rf == rise, constants(at.instance));
+            if (!way)
+                return fail(way.error().id, std::format("{}: {}", name, way.error().text));
+            const double slew = d_.slew(at.constrained, own_mm, rf), related_slew = d_.slew(at.related, related_mm, related_rf);
+            const auto value = check_value(arc, d_.thresholds(own_mm, at.instance), related_rf, rf, related_slew, slew);
+            if (!value)
+                return fail("STA-SPC-010", std::format("{}: the check has no table for this transition", end));
+
+            // What drives the two pins: the path's last cell, and the clock's from the last
+            // that takes more than its input to switch.
+            const PathPoint pin{.vertex = at.constrained, .rf = rf}, related_pin{.vertex = at.related, .rf = related_rf};
+            std::span<const PathPoint> data(&pin, 1), clock(&related_pin, 1);
+            if (path.points.size() > 1)
+                data = path.points;
+            if (clock_tree && path.capture_clock.size() > 1 && path.capture_clock.back().vertex == at.related && path.capture_clock.back().rf == related_rf)
+                clock = path.capture_clock;
+            std::vector<Link> data_links, clock_links;
+            const auto trim = [&](std::span<const PathPoint> &points, std::vector<Link> &links, std::size_t most, bool start) -> Result<void>
+            {
+                // `start`: the last point's level at first, then that of each one before.
+                for (std::size_t i = points.size(); i-- > 1;)
+                    if (is_cell(points[i]))
+                    {
+                        auto link = link_of(points[i - 1], points[i]);
+                        if (!link)
+                            return std::unexpected(link.error());
+                        start = (start == link->to_rise) == link->from_rise;
+                        const bool passes = follows(*link, start);
+                        if (passes)
+                            links.insert(links.begin(), std::move(*link));
+                        if (!passes || links.size() == most)
+                        {
+                            points = points.subspan(passes ? i - 1 : i);
+                            break;
+                        }
+                    }
+                return {};
+            };
+            if (auto done = trim(data, data_links, 1, *way->start[arc.to_pin]); !done)
+                return std::unexpected(done.error());
+            mm_ = related_mm;
+            if (auto done = trim(clock, clock_links, clock.size(), *way->start[arc.from_pin]); !done)
+                return std::unexpected(done.error());
+            std::set<Index> nets;
+            on_path_.insert(at.instance);
+            for (const std::span<const PathPoint> points : {data, clock})
+                for (std::size_t i = 0; i < points.size(); ++i)
+                {
+                    const netlist::FlatPin &p = pin_of(points[i]);
+                    const bool twice = (i > 0 && is_cell(points[i]) && !on_path_.insert(p.instance).second) ||
+                                       (points.size() > 1 && g_.vertices()[points[i].vertex].drives && !nets.insert(p.net).second);
+                    if (twice)
+                        return fail("STA-SPC-010", std::format("{}: its data and its clock both come through {}", end, n_.pin_name(pin_index(points[i]))));
+                }
+            checked_ = {pin_index(pin), pin_index(related_pin)};
+
+            // Each, from its source to the pin.
+            std::vector<std::string> nodes(cell.pins.size());
+            const auto drive = [&](std::span<const PathPoint> points, std::span<const Link> links, int mm) -> Result<PairPin>
+            {
+                mm_ = mm;
+                const PathPoint &front = points.front(), &back = points.back();
+                PairPin out;
+                out.slew = std::max(d_.slew(front.vertex, mm, front.rf), in_.setup.data.step);
+                out.inverted = front.rf != back.rf;
+                const Index first = pin_index(front), instance = n_.pins()[first].instance;
+                const bool driver = g_.vertices()[front.vertex].drives;
+                const Thresholds &t = d_.thresholds(mm, instance);
+                out.shape = driver ? ramp(out.slew) : driver_shape(*d_.binding(mm).libraries[instance], t, *d_.lib_pin(first, mm), front.rf, out.slew);
+                out.crossing = progress((driver ? t.output : t.input)[front.rf], front.rf);
+                double at_point = out.slew;
+                for (std::size_t i = 1; i < points.size(); ++i)
+                {
+                    const auto step = nominal(points[i], points[i - 1].rf, at_point);
+                    if (!step)
+                        return fail("STA-SPC-010", std::format("{} to {} has no delay in this corner", n_.pin_name(pin_index(points[i - 1])), n_.pin_name(pin_index(points[i]))));
+                    out.lag += step->delay;
+                    at_point = step->slew;
+                }
+                if (points.size() == 1)
+                {
+                    auto swing = swing_of(front);
+                    if (!swing)
+                        return std::unexpected(swing.error());
+                    out.source_swing = std::move(*swing);
+                    out.source = out.pin = bench_.circuit.name(n_.pin_name(first));
+                    return out;
+                }
+                const auto laid = lay(points, links, {},
+                                      [&](const std::string &node, const Swing &swing)
+                                      {
+                                          out.source = node;
+                                          out.source_swing = swing;
+                                      });
+                if (!laid)
+                    return std::unexpected(laid.error());
+                out.pin = laid->back().node;
+                return out;
+            };
+            auto constrained = drive(data, data_links, own_mm);
+            if (!constrained)
+                return std::unexpected(constrained.error());
+            auto related = drive(clock, clock_links, related_mm);
+            if (!related)
+                return std::unexpected(related.error());
+            mm_ = own_mm;
+            nodes[arc.to_pin] = constrained->pin;
+            nodes[arc.from_pin] = related->pin;
+            load_outputs(at.instance, nodes, -1);
+            double load = 0;
+            const auto &leaf = n_.instances()[at.instance];
+            for (Index p = leaf.first_pin; p < leaf.first_pin + leaf.pin_count; ++p)
+                if (cell_pin(p) == way->output)
+                    load = d_.load(g_.vertex(p, true), mm_, rise);
+            if (nodes[way->output].empty())
+                nodes[way->output] = bench_.circuit.name(name + "_" + cell.pins[way->output].name);
+
+            auto deck = constraint_deck(in_.setup, {bench_, *netlisted, arc, *way, related_rf == rise, rf == rise, std::move(*related), std::move(*constrained), std::move(nodes), load,
+                                                          name, std::format("Scenario {}, {} data", in_.scenario, mm_ == delaycalc::late ? "late" : "early"), *value});
+            if (!deck)
+                return std::unexpected(deck.error());
+            set_slack(*deck, check);
+            // From the edge that should come first.
+            const std::string other = n_.pin_name(pin_index(related_pin));
+            Quantity margin{.kind = Quantity::Kind::margin, .name = "t_pair", .from = end, .to = other, .from_rise = rf == rise, .to_rise = related_rf == rise, .value = *value};
+            if (way->changes.back().pin == arc.to_pin)
+            {
+                std::swap(margin.from, margin.to);
+                std::swap(margin.from_rise, margin.to_rise);
+            }
+            std::string text = deck->text;
+            return Deck{DeckType::constraint, std::move(text), {std::move(margin)}, std::move(*deck)};
         }
 
     private:
@@ -532,10 +437,60 @@ namespace sta::spice
         const delaycalc::DelayCalc &d_;
         const graph::TimingGraph &g_;
         const netlist::FlatNetlist &n_;
-        const int mm_;
+        int mm_;
         Bench bench_;
         std::map<Index, std::string> nodes_; // of the loads placed so far, by flat pin
         std::set<Index> on_path_;            // the instances the deck is about
+        std::set<Index> checked_;            // the pins of a check, whose cell comes last
+
+        // The circuit of a row of points, from the front, whose source `drive` makes; gives
+        // where each point is measured.
+        Result<std::vector<Probe>> lay(std::span<const PathPoint> points, std::span<const Link> links, const Schedule &schedule,
+                                       const std::function<void(const std::string &node, const Swing &swing)> &drive)
+        {
+            auto front = swing_of(points.front());
+            if (!front)
+                return std::unexpected(front.error());
+            std::string node; // the last point's
+            std::vector<Probe> probes;
+            std::size_t link = 0;
+            const bool from_cell_input = points.size() > 1 && is_cell(points[1]);
+            if (from_cell_input)
+            {
+                node = bench_.circuit.name(n_.pin_name(pin_index(points.front())));
+                drive(node, *front);
+            }
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                if (i > 0 && is_cell(points[i]))
+                {
+                    if (auto placed = place(points[i - 1], points[i], links[link], static_cast<int>(link), node, schedule); !placed)
+                        return std::unexpected(placed.error());
+                    else
+                        node = std::move(*placed);
+                    ++link;
+                }
+                else if (i > 0)
+                    node = nodes_.at(pin_index(points[i]));
+                if (!(i == 0 && from_cell_input) && g_.vertices()[points[i].vertex].drives && (i == 0 || is_cell(points[i])))
+                {
+                    // It drives a net: with it, its loads.
+                    const PathPoint *next = i + 1 < points.size() ? &points[i + 1] : nullptr;
+                    const Link *next_link = next && i + 2 < points.size() && link < links.size() ? &links[link] : nullptr;
+                    auto driver = wires(points[i], node, next, next_link);
+                    if (!driver)
+                        return std::unexpected(driver.error());
+                    node = std::move(*driver);
+                    if (i == 0)
+                        drive(node, *front);
+                }
+                auto probe = probe_of(points[i], node);
+                if (!probe)
+                    return std::unexpected(probe.error());
+                probes.push_back(std::move(*probe));
+            }
+            return probes;
+        }
 
         bool is_cell(const PathPoint &p) const { return p.edge != graph::none && g_.edges()[p.edge].kind == graph::EdgeKind::cell; }
         Index pin_index(const PathPoint &p) const { return g_.vertices()[p.vertex].pin; }
@@ -748,7 +703,7 @@ namespace sta::spice
                 if (load == pin)
                     continue;
                 const std::string at = nodes_[load] = node_of(load);
-                if (next && load == pin_index(*next) && next_link)
+                if ((next && load == pin_index(*next) && next_link) || checked_.contains(load))
                     continue;
                 if (n_.pins()[load].is_port())
                     bench_.circuit.capacitor(at, d_.pin_capacitance(load, mm_, driver.rf) + d_.port_wire_capacitance(load, mm_, driver.rf));
@@ -827,6 +782,8 @@ namespace sta::spice
         return PathDeck(*this, mm).make(DeckType::clock, points, in_.delays.slew(points.front().vertex, mm, points.front().rf));
     }
 
+    Result<Deck> DeckWriter::constraint(const search::TimingPath &path) { return PathDeck(*this, path.check.mm).constraint(path, in_.options.clock_tree); }
+
     Result<Deck> arc_deck(const le::Root &root, const Setup &setup, const CellNetlists &netlists, le::StaCornerId corner, const ArcPoint &point)
     {
         const CompiledCell &cell = point.cell;
@@ -890,6 +847,6 @@ namespace sta::spice
                                  std::format("Cell {} of library {}{}{}, input slew {} s, load {} F", cell.name, point.library.name(), arc.when.empty() ? "" : " when ", arc.when,
                                              number(input.measured(slew)), number(point.load)),
                                  measured.quantities);
-        return Deck{DeckType::arc, bench.circuit.text(lines, schedule.stop(setup.data.step)), std::move(measured.quantities)};
+        return Deck{DeckType::arc, bench.circuit.text(lines, schedule.stop(setup.data.step)), std::move(measured.quantities), {}};
     }
 }

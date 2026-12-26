@@ -46,25 +46,34 @@ namespace sta::search
                 fn(driver);
         }
 
+        // An arrival with its variances (Arrivals::Variances).
+        struct Worked : Arrival
+        {
+            double variance[2][2];
+        };
+
         // A vertex's arrivals while they are gathered: a tag is added with
         // its first value.
         class Gather
         {
         public:
-            explicit Gather(std::vector<Arrival> &out) : out_(out) {}
+            explicit Gather(std::vector<Worked> &out) : out_(out) {}
 
-            void operator()(TagId tag, int mm, int rf, double value)
+            void operator()(TagId tag, int mm, int rf, double value, double variance)
             {
                 if (!is_set(value))
                     return;
                 auto it = std::ranges::find(out_, tag, &Arrival::tag);
                 if (it == out_.end())
-                    it = out_.insert(it, Arrival{tag, {{unset, unset}, {unset, unset}}});
+                    it = out_.insert(it, Worked{{tag, {{unset, unset}, {unset, unset}}}, {}});
                 merge(it->v[mm][rf], value, mm);
+                // (What hasn't come yet, at a latch, says nothing.)
+                if (variance > it->variance[mm][rf] && !std::isinf(value))
+                    it->variance[mm][rf] = variance;
             }
 
         private:
-            std::vector<Arrival> &out_;
+            std::vector<Worked> &out_;
         };
     }
 
@@ -92,7 +101,7 @@ namespace sta::search
         return clock;
     }
 
-    Result<double> io_reference(const ClockArrivals &clocks, const le::StaIoDelayData &d, int clock, int mm)
+    Result<IoReference> io_reference(const ClockArrivals &clocks, const le::StaIoDelayData &d, int clock, int mm)
     {
         const ClockNetwork &network = clocks.network();
         const graph::TimingGraph &graph = network.graph();
@@ -102,32 +111,40 @@ namespace sta::search
         {
             // Unset when the pin was deleted: the name is still there.
             const Index pin = d.reference_pin.id.valid() ? graph.netlist().pin(d.reference_pin) : netlist::none;
-            double worst = unset;
+            IoReference out{unset, 0};
             if (pin != netlist::none)
                 each_vertex(graph, pin,
                             [&](VertexId v)
                             {
                                 if (const int p = network.point(clock, v); p >= 0)
                                     for (int rf : {rise, fall})
-                                        merge(worst, clocks.arrival(clock, p, mm, edge, rf), mm);
+                                    {
+                                        const double at = clocks.arrival(clock, p, mm, edge, rf);
+                                        merge(out.time, at, mm);
+                                        if (is_set(at))
+                                            out.variance = std::max(out.variance, clocks.variance(clock, p, mm, edge, rf));
+                                    }
                             });
-            if (!is_set(worst))
+            if (!is_set(out.time))
                 return fail("STA-SRC-015", std::format("{} is relative to {}, which the {} edge of clock {} doesn't reach", io_delay_name(d), d.reference_object,
                                                        edge == rise ? "rising" : "falling", c.name));
-            return worst;
+            return out;
         }
-        double out = 0;
+        IoReference out;
         if (!d.source_latency_included)
         {
             double worst = unset;
             for (std::size_t k = 0; k < c.source_latency.size(); ++k)
+            {
                 merge(worst, clocks.source_latency(clock, k, mm, edge), mm);
-            out += is_set(worst) ? worst : 0.0;
+                out.variance = std::max(out.variance, clocks.source_variance(clock, k, mm, edge));
+            }
+            out.time += is_set(worst) ? worst : 0.0;
         }
         // Only an ideal clock's network latency stands for a register
         // outside; a propagated clock's network ends at the pins inside.
         if (!d.network_latency_included && !c.propagated)
-            out += c.network_latency[mm][edge];
+            out.time += c.network_latency[mm][edge];
         return out;
     }
 
@@ -139,6 +156,10 @@ namespace sta::search
             return;
         const ClockNetwork &network = clocks_->network();
         constexpr double never = -std::numeric_limits<double>::infinity();
+        // Data goes on as late as it comes at the deviations asked for, and exactly
+        // then: what comes round a loop of latches doesn't add up without end.
+        const double sigmas = clocks_->sigmas();
+        const auto margin = [&](double variance) { return sigmas == 0 ? 0 : sigmas * std::sqrt(variance); };
         for (const LatchArc &arc : arcs->second)
         {
             const VertexId data = graph().edges()[arc.edge].from;
@@ -156,7 +177,8 @@ namespace sta::search
                         continue;
                     // After the edge that opens the latch.
                     const double opened = clocks_->arrival(c.clock, c.point, early, opens, opening);
-                    const double closed = clocks_->arrival(c.clock, c.point, late, closes, 1 - opening);
+                    const double closed = clocks_->arrival(c.clock, c.point, late, closes, 1 - opening) +
+                                          margin(clocks_->variance(c.clock, c.point, late, closes, 1 - opening));
                     for (int i : {rise, fall})
                     {
                         double worst = never;
@@ -181,7 +203,7 @@ namespace sta::search
                                     // A multicycle gives the data another opening.
                                     opening_after += moved({}, effect.multicycle, network.clocks()[static_cast<std::size_t>(tag.clock)].period, clock.period).setup;
                                 }
-                                double comes = a.v[late][i] - opening_after;
+                                double comes = a.v[late][i] + margin(variance(a, late, i)) - opening_after;
                                 if (!(comes > opened))
                                     continue;
                                 // The latch keeps nothing that comes after it closes.
@@ -207,6 +229,7 @@ namespace sta::search
                                   .point = c.point,
                                   .before = worst,
                                   .delay = clocks_->data_delay(arc.edge, late, i, o),
+                                  .variance = clocks_->data_variance(arc.edge, late, i, o),
                                   .data_rf = i,
                                   .reference = opened,
                                   .external = worst - opened},
@@ -259,7 +282,7 @@ namespace sta::search
         };
         // A start: at `v`, or at the pin before it. `bare`: `before` without the
         // clock's latency; NaN where that isn't told apart.
-        auto give = [&](Fanin f, double bare = unset, double bare_external = 0)
+        auto give = [&](Fanin f, double bare = unset, double bare_external = 0, double bare_variance = 0)
         {
             if (!is_set(f.before) || !is_set(f.delay))
                 return;
@@ -293,6 +316,7 @@ namespace sta::search
                 f.before = bare;
                 f.reference = 0;
                 f.external = bare_external;
+                f.before_variance = bare_variance;
                 tagged(f, without, state);
             }
         };
@@ -311,6 +335,8 @@ namespace sta::search
                 for (int mm : mms)
                     for (int ce : {rise, fall})
                         for (int rf : rfs)
+                        {
+                            const double sigma = driven && clocks_->sigmas() != 0 ? delays.drive_sigma(pin, clock.name, ce == fall, mm, rf) : 0.0;
                             give({.kind = Fanin::Kind::source,
                                   .tag = id({at.clock, ce, true}),
                                   .mm = mm,
@@ -318,7 +344,10 @@ namespace sta::search
                                   .from_rf = rf,
                                   .point = at.point,
                                   .before = clocks_->raw(at.clock, at.point, mm, ce, rf),
-                                  .delay = driven ? delays.drive_delay(pin, clock.name, ce == fall, mm, rf) : 0.0});
+                                  .delay = driven ? delays.drive_delay(pin, clock.name, ce == fall, mm, rf) : 0.0,
+                                  .before_variance = clocks_->variance(at.clock, at.point, mm, ce, rf),
+                                  .variance = sigma * sigma});
+                        }
             }
             return;
         }
@@ -346,7 +375,9 @@ namespace sta::search
                                           .edge = e,
                                           .from = from,
                                           .before = a.v[mm][i],
-                                          .delay = clocks_->data_delay(e, mm, i, o)});
+                                          .delay = clocks_->data_delay(e, mm, i, o),
+                                          .before_variance = variance(a, mm, i),
+                                          .variance = clocks_->data_variance(e, mm, i, o)});
                     // A clock leaving its network at this edge: from here on it is
                     // data, with computed delays even when the clock is ideal.
                     for (const ClockNetwork::At &c : network.at(from))
@@ -372,7 +403,9 @@ namespace sta::search
                                                   .from = from,
                                                   .point = c.point,
                                                   .before = clocks_->raw(c.clock, c.point, mm, ce, i),
-                                                  .delay = clocks_->data_delay(e, mm, i, o)});
+                                                  .delay = clocks_->data_delay(e, mm, i, o),
+                                                  .before_variance = clocks_->variance(c.clock, c.point, mm, ce, i),
+                                                  .variance = clocks_->data_variance(e, mm, i, o)});
                     }
                     break;
                 case ClockEdge::sequential:
@@ -392,7 +425,9 @@ namespace sta::search
                                                   .from = from,
                                                   .point = c.point,
                                                   .before = clocks_->arrival(c.clock, c.point, mm, ce, i),
-                                                  .delay = clocks_->data_delay(e, mm, i, o)},
+                                                  .delay = clocks_->data_delay(e, mm, i, o),
+                                                  .before_variance = clocks_->variance(c.clock, c.point, mm, ce, i),
+                                                  .variance = clocks_->data_variance(e, mm, i, o)},
                                                  0.0);
                     break;
                 }
@@ -409,9 +444,10 @@ namespace sta::search
                               .rf = rf,
                               .from_rf = rf,
                               .before = a.v[mm][rf],
+                              .before_variance = a.variance[mm][rf],
                               .reference = a.reference[mm][rf],
                               .external = a.external[mm][rf]},
-                             a.bare[mm][rf], a.bare_external[mm][rf]);
+                             a.bare[mm][rf], a.bare_external[mm][rf], a.bare_variance[mm][rf]);
     }
 
     std::uint32_t Arrivals::find_state(const PathState &state) const
@@ -456,7 +492,7 @@ namespace sta::search
     public:
         DataBuilder(const le::Root &root, const ArrivalOptions &options, util::HeldMessages *messages, Arrivals &out)
             : root_(root), options_(options), messages_(messages), out_(out), clocks_(*out.clocks_), network_(clocks_.network()), delays_(*clocks_.delays_ptr()),
-              graph_(network_.graph()), n_(graph_.netlist()), sdc_(*network_.sdc_ptr())
+              graph_(network_.graph()), n_(graph_.netlist()), sdc_(*network_.sdc_ptr()), varied_(clocks_.sigmas() != 0)
         {
         }
 
@@ -482,17 +518,17 @@ namespace sta::search
                 // Each chunk gathers into its own list; the lists are joined
                 // in chunk order once the level is done.
                 const auto vs = graph_.level_vertices(level);
-                std::vector<std::vector<Arrival>> parts(util::Executor::chunk_count(vs.size(), grain));
+                std::vector<std::vector<Worked>> parts(util::Executor::chunk_count(vs.size(), grain));
                 std::vector<NewStates> states(parts.size());
                 auto body = [&](std::size_t begin, std::size_t end)
                 {
-                    std::vector<Arrival> here;
+                    std::vector<Worked> here;
                     for (std::size_t i = begin; i < end; ++i)
                     {
                         here.clear();
                         vertex(vs[i], here, states[i / grain]);
                         out_.count_[vs[i]] = static_cast<std::uint32_t>(here.size());
-                        std::vector<Arrival> &part = parts[i / grain];
+                        std::vector<Worked> &part = parts[i / grain];
                         part.insert(part.end(), here.begin(), here.end());
                     }
                 };
@@ -508,8 +544,8 @@ namespace sta::search
                     first += out_.count_[v];
                     out_.reached_ += out_.count_[v] != 0;
                 }
-                for (const std::vector<Arrival> &part : parts)
-                    out_.arrivals_.insert(out_.arrivals_.end(), part.begin(), part.end());
+                for (const std::vector<Worked> &part : parts)
+                    append(part);
             }
             order_states();
             borrow(executor);
@@ -578,7 +614,8 @@ namespace sta::search
                                         [](const Arrivals::Start &a, const Arrivals::Start &b)
                                         {
                                             return util::same_bits(a.v, b.v) && util::same_bits(a.reference, b.reference) && util::same_bits(a.external, b.external) &&
-                                                   util::same_bits(a.bare, b.bare) && util::same_bits(a.bare_external, b.bare_external);
+                                                   util::same_bits(a.bare, b.bare) && util::same_bits(a.bare_external, b.bare_external) &&
+                                                   util::same_bits(a.variance, b.variance) && util::same_bits(a.bare_variance, b.bare_variance);
                                         }))
                     queue(v);
             }
@@ -623,14 +660,14 @@ namespace sta::search
                     std::vector<VertexId> changed;
                     // Those with other tags, how many each has, and those in a row.
                     std::vector<std::pair<VertexId, std::uint32_t>> other_tags;
-                    std::vector<Arrival> arrivals;
+                    std::vector<Worked> arrivals;
                     bool other_states = false;
                 };
                 std::vector<Part> parts(util::Executor::chunk_count(vs.size(), grain));
                 auto body = [&](std::size_t begin, std::size_t end)
                 {
                     Part &part = parts[begin / grain];
-                    std::vector<Arrival> here;
+                    std::vector<Worked> here;
                     for (std::size_t i = begin; i < end; ++i)
                     {
                         here.clear();
@@ -642,16 +679,17 @@ namespace sta::search
                             part.other_states = true;
                             return;
                         }
-                        if (!std::ranges::equal(old, here, {}, &Arrival::tag, &Arrival::tag))
+                        if (!std::ranges::equal(old, here, {}, &Arrival::tag, &Worked::tag))
                         {
                             part.other_tags.emplace_back(vs[i], static_cast<std::uint32_t>(here.size()));
                             part.arrivals.insert(part.arrivals.end(), here.begin(), here.end());
                             part.changed.push_back(vs[i]);
                             continue;
                         }
-                        if (std::ranges::equal(old, here, [](const Arrival &a, const Arrival &b) { return util::same_bits(a.v, b.v); }))
+                        if (std::ranges::equal(old, here, [&](const Arrival &a, const Worked &b)
+                                               { return util::same_bits(a.v, b.v) && (varied_ ? util::same_bits(variances(a).v, b.variance) : true); }))
                             continue;
-                        std::ranges::copy(here, old.begin());
+                        put(here, out_.first_[vs[i]]);
                         part.changed.push_back(vs[i]);
                     }
                 };
@@ -664,7 +702,7 @@ namespace sta::search
                 {
                     if (part.other_states)
                         return false;
-                    std::span<const Arrival> next = part.arrivals;
+                    std::span<const Worked> next = part.arrivals;
                     for (const auto &[v, count] : part.other_tags)
                     {
                         // The clock edges that meet at a latch may be others.
@@ -714,8 +752,44 @@ namespace sta::search
             return true;
         }
 
+        Arrivals::Variances &variances(const Arrival &a) { return out_.variances_[static_cast<std::size_t>(&a - out_.arrivals_.data())]; }
+        void put(std::span<const Worked> now, std::size_t at)
+        {
+            for (std::size_t i = 0; i < now.size(); ++i)
+            {
+                out_.arrivals_[at + i] = now[i];
+                if (varied_)
+                    std::ranges::copy(std::span(&now[i].variance[0][0], 4), &out_.variances_[at + i].v[0][0]);
+            }
+        }
+        void append(std::span<const Worked> now)
+        {
+            const std::size_t at = out_.arrivals_.size();
+            out_.arrivals_.insert(out_.arrivals_.end(), now.begin(), now.end());
+            if (varied_)
+            {
+                out_.variances_.resize(at + now.size());
+                put(now, at);
+            }
+        }
+        // Changes a vertex's list with fn, which may leave it shorter.
+        template <typename Fn>
+        void rearrange(VertexId v, Fn fn)
+        {
+            std::vector<Worked> here;
+            for (const Arrival &a : out_.at(v))
+            {
+                here.push_back({a, {}});
+                if (varied_)
+                    std::ranges::copy(std::span(&variances(a).v[0][0], 4), &here.back().variance[0][0]);
+            }
+            fn(here);
+            put(here, out_.first_[v]);
+            out_.count_[v] = static_cast<std::uint32_t>(here.size());
+        }
+
         // Gives a vertex other arrivals, at the end when they don't fit where the old ones were.
-        void replace(VertexId v, std::span<const Arrival> now)
+        void replace(VertexId v, std::span<const Worked> now)
         {
             out_.reached_ += now.empty() ? 0 : 1;
             out_.reached_ -= out_.count_[v] == 0 ? 0 : 1;
@@ -723,12 +797,12 @@ namespace sta::search
             {
                 out_.unused_ += out_.count_[v];
                 out_.first_[v] = out_.arrivals_.size();
-                out_.arrivals_.insert(out_.arrivals_.end(), now.begin(), now.end());
+                append(now);
             }
             else
             {
                 out_.unused_ += out_.count_[v] - now.size();
-                std::ranges::copy(now, out_.arrivals_.begin() + static_cast<std::ptrdiff_t>(out_.first_[v]));
+                put(now, out_.first_[v]);
             }
             out_.count_[v] = static_cast<std::uint32_t>(now.size());
         }
@@ -753,7 +827,8 @@ namespace sta::search
                     a.tag = Arrivals::id(tag);
                 }
             for (VertexId v = 0; v < out_.count_.size(); ++v)
-                std::ranges::sort(std::span(out_.arrivals_).subspan(out_.first_[v], out_.count_[v]), {}, &Arrival::tag);
+                if (!std::ranges::is_sorted(out_.at(v), {}, &Arrival::tag))
+                    rearrange(v, [](std::vector<Worked> &here) { std::ranges::sort(here, {}, &Worked::tag); });
         }
 
         // Vertices to work out again, by level.
@@ -769,6 +844,7 @@ namespace sta::search
         const graph::TimingGraph &graph_;
         const netlist::FlatNetlist &n_;
         const sdc::CompiledSdc &sdc_;
+        bool varied_; // whether timing is statistical
 
         using Stop = Arrivals::Stop;
         std::unordered_map<VertexId, std::vector<std::size_t>> stops_at_;
@@ -794,12 +870,15 @@ namespace sta::search
         }
 
         // The worst of the starts with one tag, with its parts.
-        void start(VertexId v, TagId tag, int mm, int rf, double reference, double external, double drive)
+        void start(VertexId v, TagId tag, int mm, int rf, const IoReference &from, double external, double drive, double drive_sigma)
         {
             std::vector<Arrivals::Start> &starts = out_.starts_[v];
             auto it = std::ranges::find(starts, tag, &Arrivals::Start::tag);
             if (it == starts.end())
                 it = starts.insert(it, {tag, {{unset, unset}, {unset, unset}}, {}, {}, {{unset, unset}, {unset, unset}}, {}});
+            const double reference = from.time, drive_variance = drive_sigma * drive_sigma;
+            it->variance[mm][rf] = std::max(it->variance[mm][rf], from.variance + drive_variance);
+            it->bare_variance[mm][rf] = std::max(it->bare_variance[mm][rf], drive_variance);
             const double value = external + reference + drive, bare = external + drive;
             if (const double old = it->bare[mm][rf]; !is_set(old) || (mm == late ? bare > old : bare < old))
             {
@@ -824,7 +903,7 @@ namespace sta::search
                 if (c->targets.unresolved)
                     report("STA-SRC-011", util::Severity::warning, std::format("{}: some of its objects are no longer in the design", io_delay_name(*d)));
                 Tag tag;
-                double relative[2] = {0, 0};
+                IoReference relative[2];
                 const auto clock = io_clock(network_, *d);
                 if (!clock)
                     return std::unexpected(clock.error());
@@ -853,7 +932,8 @@ namespace sta::search
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
                             if (applies(d->min_max, mm) && applies(d->rf, rf))
-                                start(v, Arrivals::id(tag), mm, rf, relative[mm], d->value, delays_.drive_delay(pin, d->clock, d->clock_fall, mm, rf));
+                                start(v, Arrivals::id(tag), mm, rf, relative[mm], d->value, delays_.drive_delay(pin, d->clock, d->clock_fall, mm, rf),
+                                      varied_ ? delays_.drive_sigma(pin, d->clock, d->clock_fall, mm, rf) : 0.0);
                 }
             }
             if (!on_clocks.empty())
@@ -892,7 +972,8 @@ namespace sta::search
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
                         if (!given[mm][rf])
-                            start(v, 0, mm, rf, 0, 0, delays_.drive_delay(vertex.pin, {}, false, mm, rf));
+                            start(v, 0, mm, rf, {}, 0, delays_.drive_delay(vertex.pin, {}, false, mm, rf),
+                                  varied_ ? delays_.drive_sigma(vertex.pin, {}, false, mm, rf) : 0.0);
             }
         }
 
@@ -952,7 +1033,7 @@ namespace sta::search
 
         bool valid(int clock) const { return network_.clocks()[static_cast<std::size_t>(clock)].valid; }
 
-        void vertex(VertexId v, std::vector<Arrival> &out, NewStates &states)
+        void vertex(VertexId v, std::vector<Worked> &out, NewStates &states)
         {
             Gather gather(out);
             out_.each_fanin(
@@ -966,7 +1047,7 @@ namespace sta::search
                         states.list.push_back(&it->first);
                     return it->second;
                 },
-                [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay); });
+                [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay, f.before_variance + f.variance); });
             finish(v, out);
         }
 
@@ -1150,7 +1231,7 @@ namespace sta::search
                 pending[order.level[v]].push_back(v);
                 ++left;
             };
-            const auto work_out = [&](VertexId v, std::vector<Arrival> &into)
+            const auto work_out = [&](VertexId v, std::vector<Worked> &into)
             {
                 into.clear();
                 NewStates none; // every state has its number by now
@@ -1163,7 +1244,7 @@ namespace sta::search
             };
             for (VertexId v : outputs)
                 queue(v);
-            std::vector<std::vector<Arrival>> values;
+            std::vector<std::vector<Worked>> values;
             for (int pass = 0; left > 0; ++pass)
                 for (std::vector<VertexId> &at_level : pending)
                 {
@@ -1204,22 +1285,23 @@ namespace sta::search
             report_unsettled();
         }
 
-        // Whether some arrival at `v` is later than before, by more than rounding.
-        bool later(VertexId v, const std::vector<Arrival> &values) const
+        // Whether some arrival at `v` is later than before, by more than rounding, or
+        // has a larger variance (which doesn't grow round a loop: a latch ends it).
+        bool later(VertexId v, const std::vector<Worked> &values) const
         {
             constexpr double tolerance = 1e-18;
-            for (const Arrival &a : values)
+            for (const Worked &a : values)
                 if (const Arrival *old = out_.find(v, a.tag))
                     for (int rf : {rise, fall})
-                        if (is_set(a.v[late][rf]) && a.v[late][rf] > old->v[late][rf] + tolerance)
+                        if (is_set(a.v[late][rf]) && (a.v[late][rf] > old->v[late][rf] + tolerance || a.variance[late][rf] > out_.variance(*old, late, rf)))
                             return true;
             return false;
         }
-        void store(VertexId v, const std::vector<Arrival> &values)
+        void store(VertexId v, const std::vector<Worked> &values)
         {
-            for (Arrival &old : std::span(out_.arrivals_).subspan(out_.first_[v], out_.count_[v]))
-                if (const auto it = std::ranges::lower_bound(values, old.tag, {}, &Arrival::tag); it != values.end() && it->tag == old.tag)
-                    old = *it;
+            for (std::size_t i = out_.first_[v]; i < out_.first_[v] + out_.count_[v]; ++i)
+                if (const auto it = std::ranges::lower_bound(values, out_.arrivals_[i].tag, {}, &Worked::tag); it != values.end() && it->tag == out_.arrivals_[i].tag)
+                    put({&*it, 1}, i);
         }
 
         // Takes away the places nothing came to.
@@ -1231,10 +1313,9 @@ namespace sta::search
                         a.v[late][rf] = unset;
             const auto empty = [](const Arrival &a) { return !is_set(a.v[0][0]) && !is_set(a.v[0][1]) && !is_set(a.v[1][0]) && !is_set(a.v[1][1]); };
             for (VertexId v = 0; v < out_.count_.size(); ++v)
-                if (const auto here = std::span(out_.arrivals_).subspan(out_.first_[v], out_.count_[v]); std::ranges::any_of(here, empty))
+                if (std::ranges::any_of(out_.at(v), empty))
                 {
-                    const auto rest = std::ranges::stable_partition(here, std::not_fn(empty));
-                    out_.count_[v] -= static_cast<std::uint32_t>(rest.size());
+                    rearrange(v, [&](std::vector<Worked> &here) { std::erase_if(here, empty); });
                     out_.reached_ -= out_.count_[v] == 0;
                 }
         }
@@ -1260,7 +1341,7 @@ namespace sta::search
         }
 
         // Gives a level's new states their numbers, in its arrivals too.
-        void number_states(std::span<const VertexId> vs, std::size_t grain, std::vector<std::vector<Arrival>> &parts, const std::vector<NewStates> &states)
+        void number_states(std::span<const VertexId> vs, std::size_t grain, std::vector<std::vector<Worked>> &parts, const std::vector<NewStates> &states)
         {
             const std::size_t known = out_.states_.size();
             for (std::size_t p = 0; p < parts.size(); ++p)
@@ -1285,19 +1366,22 @@ namespace sta::search
                             tag.state = numbers[tag.state - known];
                             a->tag = Arrivals::id(tag);
                         }
-                    std::ranges::sort(at, end, {}, &Arrival::tag);
+                    std::ranges::sort(at, end, {}, &Worked::tag);
                     at = end;
                 }
             }
         }
 
-        void finish(VertexId v, std::vector<Arrival> &out)
+        void finish(VertexId v, std::vector<Worked> &out)
         {
             const ModeArcs &arcs = *network_.arcs_ptr();
             for (int rf : {rise, fall})
                 if (!arcs.makes(v, rf))
-                    for (Arrival &a : out)
+                    for (Worked &a : out)
+                    {
                         a.v[early][rf] = a.v[late][rf] = unset;
+                        a.variance[early][rf] = a.variance[late][rf] = 0;
+                    }
             if (const auto it = stops_at_.find(v); it != stops_at_.end())
                 for (std::size_t s : it->second)
                     std::erase_if(out,
@@ -1312,12 +1396,12 @@ namespace sta::search
                                       return true;
                                   });
             if (const Cases *latency = out_.ideal_latency(v))
-                for (Arrival &a : out)
+                for (Worked &a : out)
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
                             a.v[mm][rf] += (*latency)[mm][rf];
             std::erase_if(out, [](const Arrival &a) { return !is_set(a.v[0][0]) && !is_set(a.v[0][1]) && !is_set(a.v[1][0]) && !is_set(a.v[1][1]); });
-            std::ranges::sort(out, {}, &Arrival::tag);
+            std::ranges::sort(out, {}, &Worked::tag);
         }
     };
 
