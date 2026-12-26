@@ -8,6 +8,7 @@
 #include "liberty/session.hpp"
 #include "netlist/flat_netlist.hpp"
 #include "delaycalc/delay_calc.hpp"
+#include "delaycalc/library_models.hpp"
 #include "parasitics/cache.hpp"
 #include "sdc/compiled.hpp"
 #include "si/crosstalk.hpp"
@@ -217,8 +218,12 @@ namespace sta
             std::vector<const liberty::CompiledLibrary *> libraries;
             std::shared_ptr<const liberty::CompiledLibraries> libs;
             std::shared_ptr<const graph::CornerBinding> binding;
+            // Of its libraries alone.
+            std::unordered_map<const liberty::CompiledCell *, delaycalc::MixedModels> mixed;
         };
         std::map<std::pair<std::uint32_t, bool>, BindingCache> bindings_;
+        // An error when a cell of the design is in two of a bound corner's libraries that model it differently.
+        Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index);
         // The RC networks, and the parasitics changes since they were last
         // brought up to date (`parasitics_everything_`: read them all again).
         std::mutex parasitics_mutex_;

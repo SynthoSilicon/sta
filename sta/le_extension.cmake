@@ -22,6 +22,7 @@ le_add_extension(sta
         src/delaycalc/delay_calc.cpp
         src/delaycalc/explain.cpp
         src/delaycalc/nldm.cpp
+        src/delaycalc/library_models.cpp
         src/delaycalc/variation.cpp
         src/delaycalc/what_if.cpp
         src/delaycalc/wave.cpp

@@ -1404,34 +1404,6 @@ namespace sta::delaycalc
                 stats.nets_without_rc += without_rc(load);
         }
 
-        // Cells that lack what a later library of the corner has for them: reports how many, given
-        // the first, its cell and the names of the two libraries.
-        template <typename Has, typename Say> void report_unused(std::string_view id, const Has &has, const Say &say) const
-        {
-            const graph::CornerBinding &binding = *in_.binding[late];
-            const auto cell_has = [&](const liberty::CompiledCell *cell) { return cell && std::ranges::any_of(cell->arcs, has); };
-            std::unordered_map<const liberty::CompiledCell *, const liberty::CompiledLibrary *> better; // null: none
-            std::size_t instances = 0;
-            std::optional<netlist::Index> first;
-            for (netlist::Index i = 0; i < binding.cells.size(); ++i)
-            {
-                const liberty::CompiledCell *cell = binding.cells[i];
-                if (!cell)
-                    continue;
-                const auto [at, added] = better.try_emplace(cell, nullptr);
-                if (added && !cell_has(cell))
-                    if (const auto it = std::ranges::find_if(in_.libraries, [&](const auto *library) { return cell_has(library->cell(cell->name)); }); it != in_.libraries.end())
-                        at->second = *it;
-                if (at->second && instances++ == 0)
-                    first = i;
-            }
-            if (first)
-                messages_->report(id, util::Severity::warning,
-                                  std::format("{}: a corner takes a cell from the first library that has it; give the order with update_sta_corner -library_names",
-                                              say(instances, n_.instances()[*first].name, binding.cells[*first]->name, binding.libraries[*first]->name(),
-                                                  better.at(binding.cells[*first])->name())));
-        }
-
         void report() const
         {
             const Stats &stats = out_.stats_;
@@ -1481,22 +1453,6 @@ namespace sta::delaycalc
                                   std::format("delay_calc_model is ccs, but {} of {} cell arc(s) have no output currents in their library that can be used (first {}): "
                                               "their delay tables time them",
                                               stats.table_edges, stats.table_edges + stats.current_edges, first(tabled)));
-            if (stats.table_edges)
-                report_unused(
-                    "STA-DLY-012", [&](const liberty::CompiledArc &arc) { return in_.currents->find(arc, rise) || in_.currents->find(arc, fall); },
-                    [](std::size_t cells, const std::string &first, const std::string &cell, const std::string &used, const std::string &better)
-                    {
-                        return std::format("{} cell(s) are timed from their delay tables though another library has output currents (CCS) for them (first {}: {} is in {} "
-                                           "and, with currents, in {})",
-                                           cells, first, cell, used, better);
-                    });
-            if (stats.unvaried_edges)
-                report_unused("STA-VAR-014", varies,
-                              [](std::size_t cells, const std::string &first, const std::string &cell, const std::string &used, const std::string &better)
-                              {
-                                  return std::format("{} cell(s) are timed without LVF tables though another library has them (first {}: {} is in {} and, with such tables, in {})",
-                                                     cells, first, cell, used, better);
-                              });
             if (stats.nets_without_rc)
                 messages_->report("STA-DLY-002", util::Severity::info,
                                   std::format("{} of {} net(s) have no RC (no NetParasitics at the RC corner, no set_load): "

@@ -40,7 +40,17 @@ namespace
 
     struct Varied : Checks
     {
-        using Checks::Checks;
+        // With the library that has LVF tables too, the scenario's corner uses the usual one: it can't have both.
+        explicit Varied(const std::string &design, const std::string &text = {}, const std::vector<std::string> &libs = {}) : Checks(design, text, libs)
+        {
+            if (std::ranges::find(libs, ocv_library()) != libs.end())
+                use({"sta_tt_0p9v"});
+        }
+        void use(std::vector<std::string> names)
+        {
+            le::ext::WriteView view = session.write("use");
+            EXPECT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(scenario)->corner, {.library_names = std::move(names)}));
+        }
 
         void undo(int times = 1)
         {
@@ -627,17 +637,14 @@ TEST(Statistical, OnceRead)
 {
     Varied f("tree", tree, {ocv_library()});
     f.sdc({clk2, propagated});
-    // Cells come from the first library, which has no such tables: the second's are not used, and that is said.
+    // The corner's library has no such tables, and another corner's don't matter.
     EXPECT_EQ(f.path("r2/D").check.sigmas, 0);
     EXPECT_EQ(f.reported("STA-VAR-012") + f.reported("STA-VAR-002"), 0u);
-    EXPECT_TRUE(f.message("STA-VAR-014").contains("6 cell(s) are timed without LVF tables")) << f.message("STA-VAR-014");
-    const auto unused = f.reported("STA-VAR-014");
     f.lvf();
     const auto automatic = f.see();
     EXPECT_EQ(f.path("r2/D").check.sigmas, 3);
     EXPECT_GT(f.path("r2/D").check.margin(), 0);
     EXPECT_EQ(f.reported("STA-VAR-012"), 1u);
-    EXPECT_EQ(f.reported("STA-VAR-014"), unused);
     f.statistical();
     EXPECT_TRUE(f.see() == automatic);
     EXPECT_EQ(f.reported("STA-VAR-012"), 1u); // asked for: nothing to say
@@ -674,6 +681,25 @@ TEST(Statistical, OnceRead)
     EXPECT_EQ(g.refused(), "");
     g.statistical();
     EXPECT_TRUE(g.refused().starts_with("STA-VAR-001")) << g.refused();
+}
+
+// The same cells with and without LVF tables: which count would be anyone's guess.
+TEST(Statistical, OneModelOfEachCell)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated});
+    EXPECT_EQ(f.refused(), "");
+    for (const std::vector<std::string> &names : std::vector<std::vector<std::string>>{{}, {"sta_tt_0p9v", "sta_tt_0p9v_ocv"}, {"sta_tt_0p9v_ocv", "sta_tt_0p9v"}})
+    {
+        f.use(names);
+        const std::string text = f.refused();
+        EXPECT_TRUE(text.starts_with("STA-DLY-012 ") && text.contains("sta_tt_0p9v (NLDM)") && text.contains("sta_tt_0p9v_ocv (LVF)")) << text;
+        EXPECT_EQ(f.refused(), text);
+        f.undo();
+        EXPECT_EQ(f.refused(), "");
+    }
+    f.lvf();
+    EXPECT_EQ(f.refused(), "");
 }
 
 // The library that says how cells vary may come after timing was asked for, for every corner without a list.

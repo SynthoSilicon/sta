@@ -620,44 +620,78 @@ TEST(CurrentSourceDesign, UsedOnceRead)
     EXPECT_EQ(g.reported("STA-DLY-010") + g.reported("STA-DLY-011"), 0u);
 }
 
-// A cell comes from the first library that has it: currents in a later one are not used, and that is said.
-TEST(CurrentSourceDesign, InALaterLibrary)
+// A cell with currents in one of a corner's libraries and without in another is an error, unless
+// the two are for other conditions.
+TEST(CurrentSourceDesign, OneModelOfEachCell)
 {
-    std::string currents = sta::test::with_currents(sta::test::standard_library(), {});
-    const std::string name = "library (sta_tt_0p9v)";
-    ASSERT_NE(currents.find(name), std::string::npos);
-    currents.replace(currents.find(name), name.size(), "library (sta_tt_0p9v_ccs)");
-    RcTiming f("chain", {}, {sta::test::standard_library(), currents});
-    const auto order = [&](std::vector<std::string> names)
+    const auto replaced = [](std::string text, const std::string &from, const std::string &to)
     {
-        le::ext::WriteView view = f.session.write("order");
-        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = std::move(names)}));
+        EXPECT_NE(text.find(from), std::string::npos) << from;
+        return text.replace(text.find(from), from.size(), to);
     };
-    const auto said = [&]
+    const std::string currents = replaced(sta::test::with_currents(sta::test::standard_library(), {}), "library (sta_tt_0p9v)", "library (sta_tt_0p9v_ccs)");
+    const std::string hot = replaced(replaced(currents, "sta_tt_0p9v_ccs", "sta_tt_0p9v_hot"), "nom_temperature : 25;", "nom_temperature : 125;");
+    const std::string twin = replaced(sta::test::standard_library(), "library (sta_tt_0p9v)", "library (sta_tt_0p9v_twin)");
+    RcTiming f("chain", {}, {sta::test::standard_library(), currents, hot, twin});
+    const auto corner = [&] { return f.session.read().root().get_sta_scenario(f.scenario)->corner; }();
+    const auto use = [&](le::StaCornerChanges changes)
     {
-        std::string out;
-        for (const std::string &line : f.engine->messages().take_output())
-            if (line.contains("STA-DLY-012"))
-                out = line;
-        return out;
+        le::ext::WriteView view = f.session.write("use");
+        ASSERT_TRUE(view.update_sta_corner(corner, changes));
     };
-    order({"sta_tt_0p9v", "sta_tt_0p9v_ccs"});
-    auto delays = f.calc();
-    ASSERT_TRUE(delays);
-    EXPECT_EQ(delays->stats().current_edges, 0u);
-    const std::string text = said();
-    EXPECT_TRUE(text.contains("4 cell(s) are timed from their delay tables") && text.contains("is in sta_tt_0p9v and, with currents, in sta_tt_0p9v_ccs")) << text;
-    order({"sta_tt_0p9v_ccs", "sta_tt_0p9v"});
-    delays = f.calc();
-    ASSERT_TRUE(delays);
-    EXPECT_EQ(delays->stats().current_edges, 4u);
-    EXPECT_EQ(said(), "");
-    // A library that isn't the corner's doesn't matter.
-    order({"sta_tt_0p9v"});
-    delays = f.calc();
-    ASSERT_TRUE(delays);
-    EXPECT_EQ(delays->stats().current_edges, 0u);
-    EXPECT_EQ(said(), "");
+    const auto refused = [&]
+    {
+        const auto delays = f.try_calc();
+        return delays ? "" : delays.error().id + " " + delays.error().text;
+    };
+    using Names = std::vector<std::string>;
+    // All of them, and the two in either order, whichever model is asked for.
+    EXPECT_TRUE(refused().starts_with("STA-DLY-012 ")) << refused();
+    for (const char *model : {"auto", "ccs", "nldm"})
+        for (const Names &names : {Names{"sta_tt_0p9v", "sta_tt_0p9v_ccs"}, Names{"sta_tt_0p9v_ccs", "sta_tt_0p9v"}})
+        {
+            f.option("delay_calc_model", model);
+            use({.library_names = names});
+            const std::string text = refused();
+            EXPECT_TRUE(text.starts_with("STA-DLY-012 ") && text.contains("cell INV_X1 ") && text.contains("sta_tt_0p9v (NLDM)") && text.contains("sta_tt_0p9v_ccs (CCS)")) << text;
+        }
+    f.option("delay_calc_model", "auto");
+    // Early only.
+    use({.library_names = Names{"sta_tt_0p9v"}, .early_library_names = Names{"sta_tt_0p9v", "sta_tt_0p9v_ccs"}});
+    EXPECT_TRUE(refused().starts_with("STA-DLY-012 ")) << refused();
+    // One for early and the other for late are two choices, not a mix.
+    use({.early_library_names = Names{"sta_tt_0p9v_ccs"}});
+    EXPECT_EQ(refused(), "");
+    use({.early_library_names = Names{}});
+    EXPECT_EQ(refused(), "");
+    EXPECT_EQ(f.calc()->stats().current_edges, 0u);
+    // For another temperature, or without another model: the first counts.
+    use({.library_names = Names{"sta_tt_0p9v", "sta_tt_0p9v_hot", "sta_tt_0p9v_twin"}});
+    EXPECT_EQ(refused(), "");
+    EXPECT_EQ(f.calc()->stats().current_edges, 0u);
+    use({.library_names = Names{"sta_tt_0p9v_hot", "sta_tt_0p9v"}});
+    EXPECT_EQ(refused(), "");
+    EXPECT_EQ(f.calc()->stats().current_edges, 4u);
+}
+
+// Only cells the design has matter, and a resize can bring one in.
+TEST(CurrentSourceDesign, OneModelOfTheDesignsCells)
+{
+    // A macro's library with a copy of one cell, without currents.
+    std::string copy = sta::test::standard_library();
+    copy.replace(copy.find("library (sta_tt_0p9v)"), 21, "library (macros)");
+    for (std::size_t at = 0; (at = copy.find("  cell (", at)) != std::string::npos; at += 8)
+        if (copy.compare(at, 16, "  cell (INV_X2) ") != 0)
+            copy.insert(at + 8, "M_");
+    RcTiming f("chain", "module chain (in, out);\n  input in;\n  output out;\n  INV_X1 u1 (.A(in), .Z(out));\nendmodule\n", {sta::test::with_currents(sta::test::standard_library(), {}), copy});
+    ASSERT_TRUE(f.calc());
+    EXPECT_EQ(f.calc()->stats().current_edges, 1u);
+    f.swap("u1", "INV_X2");
+    const auto delays = f.try_calc();
+    ASSERT_FALSE(delays);
+    EXPECT_TRUE(delays.error().id == "STA-DLY-012" && delays.error().text.contains("cell INV_X2 ")) << delays.error().text;
+    ASSERT_TRUE(f.session.write().undo());
+    EXPECT_TRUE(f.try_calc());
 }
 
 // The currents are read from the libraries once: another library's count from then on.
@@ -710,6 +744,21 @@ TEST(CurrentSourceDesign, FollowsTheLibrariesRead)
     EXPECT_EQ(count(), 4u);
     read(sta::test::standard_library());
     EXPECT_EQ(count(), 0u);
+    // A library with currents beside it is an error, until it is for another temperature.
+    std::string other = sta::test::with_currents(sta::test::standard_library(), {});
+    const std::string name = "library (sta_tt_0p9v)";
+    ASSERT_NE(other.find(name), std::string::npos);
+    read(other.replace(other.find(name), name.size(), "library (sta_other)"));
+    const auto refused = f.try_calc();
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error().id, "STA-DLY-012");
+    {
+        le::ext::WriteView view = f.session.write("hot");
+        for (const le::LibertyLibraryId id : view.root().get_liberty_library_ids())
+            if (view.root().get_liberty_library(id)->name == "sta_other")
+                ASSERT_TRUE(view.update_liberty_library(id, {.nom_temperature = 125}));
+    }
+    EXPECT_TRUE(f.try_calc());
 }
 
 TEST(CurrentSourceDesign, ReportShowsTheCalculation)
