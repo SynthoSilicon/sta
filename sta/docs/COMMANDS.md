@@ -118,8 +118,90 @@ update_sta_spice_setup sta_spice_setup:nominal -command {run_sim -input %deck -l
 ```
 
 It must wait until the simulation has ended, end with exit code 0 when it went well, and
-leave the results where the simulator writes them, beside the deck. No command runs a
-simulation yet.
+leave the results where the simulator writes them, beside the deck.
+
+## SPICE correlation
+
+How far STA is from SPICE on paths of your design:
+
+```
+sta_run -count 20
+sta_write_spice_decks -setup sta_spice_setup:nominal -paths [get_sta_paths -filter {.slack < 0}] -dir decks
+sta_run_spice_correlation -dir decks
+sta_show_spice_correlation -dir decks
+get_sta_correlation_results -filter {.relative_error > 0.05}
+```
+
+### sta_write_spice_decks
+
+```
+sta_write_spice_decks [-help] -setup setup -paths list -dir directory
+    [-type list] [-side_loads cells|capacitances] [-with_clocks]
+```
+
+Writes decks for stored paths (`sta_run`) into a directory, which it makes if need be.
+Timing has to be as it was when the paths were stored (`STA-SPC-018`), so that the decks
+are of what STA calculates now.
+
+| Option | |
+|---|---|
+| `-type` | Any of `stage` (each cell with the net it drives, `p1_s1.sp`, `p1_s2.sp`...), `path` (the whole path, `p1_path.sp`), `clock` (the capturing clock's way, `p1_clock.sp`) and `constraint` (the setup, hold, recovery or removal time at the end, `p1_constraint.sp`), or `all`. Default: `stage path constraint` |
+| `-side_loads` | What stands for the other loads on the path's nets: their `cells` (the default), or the pins' `capacitances`, which simulate faster |
+| `-with_clocks` | Simulates the clocks' cells too, instead of starting at the registers' clock pins |
+
+`p1` is the first path of `-paths`. Beside the decks are `manifest.tcl`, with what each one
+measures and STA's values, and `run_all.sh`, which simulates each deck once, for a look at
+the waveforms. STA's values in it are without derates and crosstalk, which the simulation
+doesn't have either. A deck that can't be made doesn't stop the others: `manifest.tcl` says
+why (`STA-SPC-020`). `manifest.tcl` and `results.tcl` of an earlier call are deleted; its decks
+stay unless one has the same name.
+
+### sta_run_spice_correlation
+
+```
+sta_run_spice_correlation [-help] -dir directory [-jobs n]
+```
+
+Simulates the decks, at most `-jobs` at once (default: the setting `max_concurrency`), and
+searches for the setup and hold times, which takes several simulations each. It writes
+`results.tcl` beside the decks, and stores the values as a `StaCorrelationRun`, which it
+returns, in place of an earlier one of the directory. A simulation that fails doesn't stop
+the others: its results have the reason (`.message`), and `STA-SPC-021` says how many failed.
+
+The simulator is started as the setup says now; the decks have the models and netlists it
+named when they were written.
+
+### sta_read_spice_correlation
+
+```
+sta_read_spice_correlation [-help] -dir directory
+```
+
+Makes the `StaCorrelationRun` again from `manifest.tcl` and `results.tcl`, such as in another
+session, and returns it. Nothing is simulated. Its results refer to the newest stored paths with the same scenario, check, ends,
+edges and slack, or to none. The files are only read, not executed: anything in them that
+STA doesn't write is an error (`STA-SPC-017`).
+
+### sta_show_spice_correlation
+
+```
+sta_show_spice_correlation [-help] -dir directory [-tolerance fraction] [-time_tolerance time]
+    [-count n] [-digits n] [-csv file] [-file file [-append]]
+```
+
+Prints how STA's values compare with those in a directory's `results.tcl`: for delays,
+transition times, arrivals and constraint times each, how many were measured, failed and are
+outside the limits, then the mean, the spread (standard deviation) and the largest of the errors, as times
+and as a percentage of SPICE's value. Then the `-count` (default 10) values furthest beyond
+their limits, and the decks that failed.
+
+An error is STA's value less SPICE's. A value is outside when it is off by more than
+`-tolerance` of SPICE's value (default 0.05) and by more than `-time_tolerance` (in user
+units; default 5 ps): a large part of a very short delay matters little. For a setup, hold,
+recovery or removal time only the second counts, since it may be near 0; `Slack` is the
+path's slack with SPICE's value in place of the library's.
+
+`-csv` also writes every value to a file, in seconds.
 
 ## Timing
 

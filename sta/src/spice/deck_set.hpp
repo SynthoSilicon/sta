@@ -37,6 +37,10 @@ namespace sta::spice
     struct PathDecks
     {
         std::string scenario;
+        /// @brief The SPICE setup's name, and the simulator the decks are for.
+        std::string spice_setup;
+        le::StaSpiceSimulator simulator{};
+        /// @brief Of a setup path, else a hold path.
         bool setup = true;
         std::string startpoint, endpoint;
         bool start_rise = false, end_rise = false;
@@ -56,7 +60,13 @@ namespace sta::spice
     /// seconds; those that couldn't be made have -error in place of -measures.
     std::string manifest(std::span<const PathDecks> paths);
 
-    /// @brief Writes them all into `directory`, made if need be; files of the same
-    /// names are replaced. STA-SPC-014 when one can't be written.
-    Result<void> write_decks(const std::string &directory, std::span<const PathDecks> paths);
+    /// @brief A shell script that runs the simulator on each deck in turn, for a farm or a
+    /// look at a deck: `command` is the setup's. It doesn't look for margins: of those decks
+    /// it runs the one try with ample margin.
+    std::string run_script(std::span<const PathDecks> paths, const std::vector<std::string> &command);
+
+    /// @brief Writes them all into `directory`, made if need be, with manifest.tcl and
+    /// run_all.sh; files of the same names are replaced, and the results of earlier decks
+    /// deleted. STA-SPC-014 when one can't be written.
+    Result<void> write_decks(const std::string &directory, std::span<const PathDecks> paths, const std::vector<std::string> &command);
 }

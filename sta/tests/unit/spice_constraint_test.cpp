@@ -218,6 +218,12 @@ TEST(SpiceConstraint, KnownLimits)
 
 TEST(SpiceConstraint, SlackWithAMeasuredTime)
 {
+    const auto slack_with = [](const sta::search::Check &check, double margin)
+    {
+        ConstraintDeck deck;
+        set_slack(deck, check);
+        return deck.slack(margin);
+    };
     sta::search::Check c{.value = 50 * ps, .arrival = 900 * ps, .required = 950 * ps};
     EXPECT_NEAR(slack_with(c, 30 * ps), 70 * ps, 1e-18);
     EXPECT_NEAR(slack_with(c, 80 * ps), 20 * ps, 1e-18);

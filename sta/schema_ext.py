@@ -917,6 +917,12 @@ def _result_enums():
             ("LIBRARY_CURVE", "Its pin's hyperbolic noise curve"),
             ("GLITCH_MIN_HEIGHT", "The option glitch_min_height"),
         ], persistent=False),
+        enum("StaCorrelationQuantity", "What a SPICE deck measures", [
+            ("DELAY", "From one pin to the next"),
+            ("SLEW", "The transition time at a pin, between its library's thresholds"),
+            ("ARRIVAL", "From the deck's first pin to one after it"),
+            ("MARGIN", "A setup, hold, recovery or removal time"),
+        ], persistent=False),
     ]
 
 
@@ -1102,7 +1108,36 @@ def _result_classes():
         volts("alone", "The height of its noise alone"),
         Field(name="coupling", description="Its coupling capacitance to the glitch's net", type="capacitance", example=2e-15),
     ])
-    return [snapshot, summary, path, point, glitch, neighbour]
+
+    run = result_class("StaCorrelationRun", "What the SPICE decks of one directory measured, beside STA's values", [
+        text("name", "decks_1", "Its name: decks_ and a number", index=True),
+        text("directory", "/work/decks", "The decks' directory"),
+        text("setup", "nominal", "The name of the SPICE setup they were made with"),
+        number("decks", "How many decks were simulated"),
+        number("missing", "How many decks couldn't be made: the manifest says why"),
+        _children("results", "StaCorrelationResult", "One for each value a deck measures, in the manifest's order"),
+    ])
+
+    result = result_class("StaCorrelationResult", "One value from SPICE and from STA", [
+        Field(name="run", description="The run it is in", type="StaCorrelationRun", parent="results"),
+        text("deck", "p1_path.sp", "The deck's file"),
+        text("measure", "d_1", "The value's name in the deck"),
+        Field(name="quantity", description="What it is", type="StaCorrelationQuantity", example="SLEW"),
+        text("scenario_name", "func_slow", "The name of the deck's scenario"),
+        ref("path", "StaPath", "The stored path the deck is of (unset: none matches it, or it was deleted)"),
+        text("from_name", "u1/A", "The pin it is measured from"),
+        rf("from_rf", "The transition there"),
+        text("to_name", "u1/Z", "The pin it is measured to"),
+        rf("to_rf", "The transition there"),
+        time("sta_value", "STA's value, without derates and crosstalk"),
+        time("spice_value", "The simulator's (unset: it has none)", is_optional=True),
+        time("error", "STA's value less the simulator's", is_optional=True),
+        Field(name="relative_error", description="That as a fraction of the simulator's value (unset for a margin, which may be near 0)",
+              type="double", example=0.04, is_optional=True),
+        time("slack", "For a margin, the path's slack with the simulator's value in place of the library's", is_optional=True),
+        text("message", "no measurement", "Why there is no value"),
+    ])
+    return [snapshot, summary, path, point, glitch, neighbour, run, result]
 
 
 def _children(name, type, description):

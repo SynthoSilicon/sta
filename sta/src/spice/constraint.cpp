@@ -41,6 +41,8 @@ namespace sta::spice
         return delaycalc::lookup(*table, {.related_transition = thresholds.to_table(related_slew, related_rf), .constrained_transition = thresholds.to_table(constrained_slew, rf)}).value;
     }
 
+    bool ConstraintDeck::adjustable() const { return text.find(std::format(".param {}=", parameter)) != std::string::npos; }
+
     std::string ConstraintDeck::at(double margin) const
     {
         const std::string line = std::format(".param {}=", parameter);
@@ -79,13 +81,15 @@ namespace sta::spice
         return at.delay && ample.delay && *at.delay <= *ample.delay + pushout * std::abs(*ample.delay);
     }
 
-    double slack_with(const search::Check &check, double margin)
+    void set_slack(ConstraintDeck &deck, const search::Check &check)
     {
-        const double more = check.value - margin;
         if (check.mm == delaycalc::early)
-            return check.slack() + more;
-        const double limit = check.required - check.credit + check.most_credit;
-        return std::min(limit, check.required + check.limited + more) - check.arrival;
+        {
+            deck.slack_at_none = check.slack() + check.value;
+            return;
+        }
+        deck.slack_at_none = check.required + check.limited + check.value - check.arrival;
+        deck.most_slack = check.required - check.credit + check.most_credit - check.arrival;
     }
 
     Result<ConstraintDeck> constraint_deck(const Setup &setup, CheckBench check)

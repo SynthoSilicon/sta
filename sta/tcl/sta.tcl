@@ -696,3 +696,82 @@ register_command_help sta_explain_delay \
         {-min {type flag required 0 description {Report min (early) delays instead of max}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
+
+proc sta_write_spice_decks {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_write_spice_decks \[-help\] \[options\] - Writes SPICE decks that measure what STA calculated for paths"
+    }
+    set status [sta_write_spice_decks_cmd $args]
+    sta::_print_messages
+    sta::_check sta_write_spice_decks $status
+    return
+}
+register_command_help sta_write_spice_decks \
+    "sta_write_spice_decks \[-help\] -setup setup -paths list -dir directory \[-type list\] \[-side_loads value\] \[-with_clocks\]" \
+    "Writes SPICE decks for paths of the last sta_run into a directory, with manifest.tcl, which says what each one measures and STA's values, and run_all.sh. sta_run_spice_correlation simulates them. Timing has to be as it was when the paths were stored. Docs: COMMANDS.md." \
+    {
+        {-setup {type str required 1 description {The StaSpiceSetup: the simulator, cell netlists and models}}}
+        {-paths {type str required 1 description {Paths of a snapshot, such as [get_sta_paths -filter {.slack < 0}]}}}
+        {-dir {type str required 1 description {The directory, made if need be. Decks of the same names there are replaced}}}
+        {-type {type str required 0 description {Any of stage (each cell with its net), path, clock (the capturing clock's way) and constraint (the setup or hold time at the end), or all. Default: stage, path and constraint}}}
+        {-side_loads {type str required 0 description {What stands for the other loads on a path's nets: cells (the default) or capacitances}}}
+        {-with_clocks {type flag required 0 description {Simulate the clocks' cells too, instead of starting at the registers' clock pins}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_run_spice_correlation {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_run_spice_correlation \[-help\] \[options\] - Simulates a directory's decks and stores what they measured"
+    }
+    set status [sta_run_spice_correlation_cmd $args]
+    sta::_print_messages
+    sta::_check sta_run_spice_correlation $status
+    return [sta_last_result_cmd]
+}
+register_command_help sta_run_spice_correlation \
+    "sta_run_spice_correlation \[-help\] -dir directory \[-jobs n\]" \
+    "Runs the simulator on the decks that sta_write_spice_decks wrote, and searches for the setup and hold times. Writes results.tcl beside them, stores the values as a StaCorrelationRun with its results (get_sta_correlation_results) in place of an earlier run there, and returns it. A deck that fails doesn't stop the others. Docs: COMMANDS.md." \
+    {
+        {-dir {type str required 1 description {The decks' directory}}}
+        {-jobs {type int required 0 description {The most simulations at once (default: the setting max_concurrency)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_read_spice_correlation {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_read_spice_correlation \[-help\] -dir directory - Stores what a directory's decks measured before"
+    }
+    set status [sta_read_spice_correlation_cmd $args]
+    sta::_print_messages
+    sta::_check sta_read_spice_correlation $status
+    return [sta_last_result_cmd]
+}
+register_command_help sta_read_spice_correlation \
+    "sta_read_spice_correlation \[-help\] -dir directory" \
+    "Makes the StaCorrelationRun of a directory again from its manifest.tcl and results.tcl, such as in another session, and returns it. Its results refer to the stored paths with the same ends and slack, if there are any. Docs: COMMANDS.md." \
+    {
+        {-dir {type str required 1 description {The decks' directory}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_show_spice_correlation {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_show_spice_correlation \[-help\] \[options\] - Prints how far STA is from SPICE"
+    }
+    sta::_text_report sta_show_spice_correlation sta_show_spice_correlation_cmd $args
+    return
+}
+register_command_help sta_show_spice_correlation \
+    "sta_show_spice_correlation \[-help\] -dir directory \[-tolerance fraction\] \[-time_tolerance time\] \[-count n\] \[-digits n\] \[-csv file\] \[-file value\] \[-append\]" \
+    "Prints how STA's values compare with those in a directory's results.tcl: for each kind of value the mean, spread and largest error, then the largest differences and the decks that failed. Docs: COMMANDS.md." \
+    {
+        {-dir {type str required 1 description {The decks' directory}}}
+        {-tolerance {type double required 0 description {A value is outside when it is off by more than this fraction of SPICE's (default 0.05), and by more than -time_tolerance}}}
+        {-time_tolerance {type double required 0 description {The same as a time, in user units (default 5 ps); alone for setup and hold times}}}
+        {-count {type int required 0 description {The most differences and failures to list (default 10)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: 3 more than the option report_significant_digits)}}}
+        {-csv {type str required 0 description {Also write every value to this file, comma-separated, in seconds}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
