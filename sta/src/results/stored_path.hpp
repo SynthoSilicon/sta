@@ -1,6 +1,6 @@
 #pragma once
-// A timing path as the objects of a snapshot (StaPath and its StaPathSteps),
-// and back: what a report needs of one is in both.
+// A timing path as the objects of a snapshot (StaPath and its StaPathSteps), or a
+// clock's check (StaClockCheck), and back: what a report needs of one is in both.
 
 #include "report/path_names.hpp"
 #include "results/stored_calculation.hpp"
@@ -38,4 +38,13 @@ namespace sta::results
     };
     /// @brief It holds what the objects do, and stays valid without them.
     StoredPath from_objects(const le::Root &root, le::StaPathId id);
+
+    struct ClockCheckObjects
+    {
+        le::StaClockCheckData check;
+        std::vector<le::StaPathStepData> start_clock, end_clock, start_master, end_master;
+    };
+    ClockCheckObjects to_objects(const search::Slacks &slacks, const search::PulseCheck &check, const std::shared_ptr<const report::LiveNames> &names, double slew);
+    /// @brief As a report has one of the timing; without the numbers of its pins.
+    report::NamedPulse from_objects(const le::Root &root, le::StaClockCheckId id);
 }

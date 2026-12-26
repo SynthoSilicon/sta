@@ -88,8 +88,8 @@ namespace sta::spice
             deck.slack_at_none = check.slack() + check.value;
             return;
         }
-        deck.slack_at_none = check.required + check.limited + check.value - check.arrival;
-        deck.most_slack = check.required - check.credit + check.most_credit - check.arrival;
+        deck.slack_at_none = check.required + check.limited + check.value - check.arrival - check.margin();
+        deck.most_slack = check.required - check.credit + check.most_credit - check.arrival - check.margin();
     }
 
     Result<ConstraintDeck> constraint_deck(const Setup &setup, CheckBench check)

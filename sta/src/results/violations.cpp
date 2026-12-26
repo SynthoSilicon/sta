@@ -67,9 +67,9 @@ namespace sta::results
 
             // One of `kind` at a flat pin; the numbers are SI ones of `unit`.
             void add(Kind kind, Index pin, Unit unit, double slack, std::optional<double> actual, std::optional<double> limit, std::optional<std::size_t> path = {},
-                     std::optional<std::size_t> glitch = {})
+                     std::optional<std::size_t> clock_check = {}, std::optional<std::size_t> glitch = {})
             {
-                found_.push_back({kind, pin, unit, slack, actual, limit, path, glitch});
+                found_.push_back({kind, pin, unit, slack, actual, limit, path, clock_check, glitch});
             }
 
             std::vector<ViolationObjects> take()
@@ -95,7 +95,7 @@ namespace sta::results
                 Unit unit;
                 double slack;
                 std::optional<double> actual, limit;
-                std::optional<std::size_t> path, glitch;
+                std::optional<std::size_t> path, clock_check, glitch;
             };
             const netlist::FlatNetlist &n_;
             const le::UserUnits &units_;
@@ -119,13 +119,15 @@ namespace sta::results
                                       .limit = shown(f.limit),
                                       .unit = number ? "" : le::format_user_unit(*std::ranges::find(le::kUserUnitQuantities, f.unit, &le::UserUnitQuantity::unit), scale)},
                         .path = f.path,
+                        .clock_check = f.clock_check,
                         .glitch = f.glitch};
             }
         };
     }
 
     Result<std::vector<ViolationObjects>> violations(Engine &engine, const le::ext::ReadView &view, le::StaScenarioId scenario, const search::Slacks &slacks,
-                                                     std::span<const search::TimingPath> paths, std::span<const GlitchObjects> glitches, std::size_t most)
+                                                     std::span<const search::TimingPath> paths, std::span<const search::PulseCheck *const> clock_checks,
+                                                     std::span<const GlitchObjects> glitches, std::size_t most)
     {
         if (most == 0)
             return {};
@@ -154,9 +156,17 @@ namespace sta::results
             out.add(timing_kinds[kind], graph.vertices()[s.endpoint].pin, Unit::TIME, s.slack, std::nullopt, std::nullopt, same ? std::optional(path->second) : std::nullopt);
         }
 
+        const auto of = [](const PulseCheck &c) { return std::tuple(c.kind, c.pin, c.clock); };
+        std::map<std::tuple<search::PulseKind, Index, int>, std::size_t> stored;
+        for (std::size_t i = 0; i < clock_checks.size(); ++i)
+            stored.emplace(of(*clock_checks[i]), i);
         for (const PulseCheck &c : search::check_pulses(root, slacks, report::all_pulses, false, &engine.executor(), &engine.messages()).checks)
             if (c.slack() < 0)
-                out.add(timing_kinds[report::kind_of(c)], c.pin, Unit::TIME, c.slack(), c.actual(), c.limit);
+            {
+                const auto same = stored.find(of(c));
+                out.add(timing_kinds[report::kind_of(c)], c.pin, Unit::TIME, c.slack(), c.actual(), c.limit, std::nullopt,
+                        same == stored.end() ? std::nullopt : std::optional(same->second));
+            }
 
         if (data.drv)
         {
@@ -175,7 +185,7 @@ namespace sta::results
         for (std::size_t i = 0; i < glitches.size(); ++i)
         {
             const le::StaGlitchData &g = glitches[i].glitch;
-            out.add(kind_of(g.type), glitches[i].pin, Unit::VOLTAGE, g.slack, g.height, g.limit, std::nullopt, i);
+            out.add(kind_of(g.type), glitches[i].pin, Unit::VOLTAGE, g.slack, g.height, g.limit, std::nullopt, std::nullopt, i);
         }
         return out.take();
     }

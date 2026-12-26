@@ -193,26 +193,25 @@ namespace sta::report
         spec.exclusive.push_back({"-to", "-rise_to", "-fall_to"});
     }
 
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool pulses)
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool unconstrained)
     {
         using search::PulseKind;
         if (!args.has("-check"))
             return fallback;
-        if (!pulses)
+        const auto read = [&](const auto &names) -> Result<Checks>
         {
-            const auto on = chosen(args, "-check", std::array{"setup", "hold", "both"});
+            const auto on = chosen(args, "-check", names);
             if (!on)
                 return std::unexpected(on.error());
-            return Checks{.setup = (*on)[0] || (*on)[2], .hold = (*on)[1] || (*on)[2]};
-        }
-        const auto on = chosen(args, "-check", std::array{"setup", "hold", "both", "pulse_width", "period", "skew", "unconstrained"});
-        if (!on)
-            return std::unexpected(on.error());
-        return Checks{.setup = (*on)[0] || (*on)[2],
-                      .hold = (*on)[1] || (*on)[2],
-                      .pulses = static_cast<std::uint8_t>(((*on)[3] ? search::pulse_bit(PulseKind::high) | search::pulse_bit(PulseKind::low) : 0) |
-                                                          ((*on)[4] ? search::pulse_bit(PulseKind::period) : 0) | ((*on)[5] ? search::pulse_bit(PulseKind::skew) : 0)),
-                      .unconstrained = (*on)[6]};
+            return Checks{.setup = (*on)[0] || (*on)[2],
+                          .hold = (*on)[1] || (*on)[2],
+                          .pulses = static_cast<std::uint8_t>(((*on)[3] ? search::pulse_bit(PulseKind::high) | search::pulse_bit(PulseKind::low) : 0) |
+                                                              ((*on)[4] ? search::pulse_bit(PulseKind::period) : 0) | ((*on)[5] ? search::pulse_bit(PulseKind::skew) : 0)),
+                          .unconstrained = on->size() > 6 && on->back()};
+        };
+        if (unconstrained)
+            return read(std::array{"setup", "hold", "both", "pulse_width", "period", "skew", "unconstrained"});
+        return read(std::array{"setup", "hold", "both", "pulse_width", "period", "skew"});
     }
 
     Result<Named> name_objects(const le::ext::ReadView &view, const FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios, std::string_view flag,

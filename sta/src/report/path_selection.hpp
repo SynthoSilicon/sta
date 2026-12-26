@@ -34,9 +34,8 @@ namespace sta::report
         std::uint8_t pulses = 0; // search::pulse_bit()s
         bool unconstrained = false; // paths that nothing checks
     };
-    /// @brief -check, or `fallback` without it. `pulses`: whether it can ask for the
-    /// clocks' own checks (pulse_width, period, skew) and for unconstrained paths.
-    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool pulses = false);
+    /// @brief -check, or `fallback` without it. `unconstrained`: whether it can ask for such paths.
+    Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, bool unconstrained = false);
 
     /// @brief What a -from, -through or -to names, in any mode.
     struct Named
