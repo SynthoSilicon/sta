@@ -45,6 +45,7 @@ namespace sta::results
             case CheckKind::nochange_hold:
                 return T::NOCHANGE_HOLD;
             case CheckKind::output:
+            case CheckKind::unconstrained: // (never stored)
                 break;
             }
             return c.mm == delaycalc::late ? T::OUTPUT_SETUP : T::OUTPUT_HOLD;

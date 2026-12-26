@@ -500,7 +500,7 @@ namespace sta::search
         {
             if (auto read = read_input_delays(); !read)
                 return read;
-            out_.exceptions_ = Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); });
+            out_.exceptions_ = Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); }, options_.every_exception);
             if (options_.unconstrained || out_.exceptions_->has_delays())
                 start_unconstrained();
             read_stops();
@@ -570,7 +570,7 @@ namespace sta::search
             // (Starts at other pins show below.)
             if (!same_sdc)
             {
-                auto exceptions = Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); });
+                auto exceptions = Exceptions::build(root_, network_, [&](VertexId v) { return out_.starts_.contains(v); }, options_.every_exception);
                 if (!exceptions->same_as(*out_.exceptions_, other))
                     return false;
                 out_.exceptions_ = std::move(exceptions);

@@ -2,7 +2,7 @@
 paths:
   - "sta/src/report/**"
   - "sta/src/results/**"
-  - "sta/tests/unit/{report_paths,limits,pulses,audit,snapshot}_test.cpp"
+  - "sta/tests/unit/{report_paths,limits,pulses,audit,snapshot,failures,clock_reports,constraint_reports}_test.cpp"
   - "sta/tests/data/paths/**"
 ---
 
@@ -17,6 +17,7 @@ prints or writes it with `sta::_put_report` (`-file`, `-append`). Build it from
   The same goes for result classes and their fields (`StaPath`, `start`, `steps`): scripts read them.
 - Options go through `sdc::ArgSpec` in C++, so abbreviations and errors are the same as in SDC.
   One that needs what STA can't do yet isn't there: never accept and ignore it.
+- `request.hpp`: what the reports on clocks, constraints and nets share. `report_fixture.hpp` reads reports in tests.
 - Units: `model::shown_unit(quantity, mode, view.user_units())`, for limits the user gives too.
 - Amounts add up (`ReportPaths.AmountsAddUp`): in `sta_paths` each `Total` is the one before plus
   the row's delays, and the lines under `Slack` give the slack. What changes the slack needs a line there.

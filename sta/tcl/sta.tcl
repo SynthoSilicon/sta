@@ -594,6 +594,196 @@ register_command_help sta_glitches \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_summary {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_summary \[-help\] \[options\] - Prints how each scenario and path group does"
+    }
+    sta::_text_report sta_summary sta_summary_cmd $args
+    return
+}
+register_command_help sta_summary \
+    "sta_summary \[-help\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints, after bringing timing up to date, each active scenario's worst setup and hold slack, the total of the negative ones and how many endpoints fail, and how many pins fail a check of the clocks' pulses, an electrical limit or, where glitches are worked out, a glitch; then the slacks of each path group. Docs: COMMANDS.md." \
+    {
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_failures {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_failures \[-help\] \[options\] - Prints everything that fails, by kind of check"
+    }
+    sta::_text_report sta_failures sta_failures_cmd $args
+    return
+}
+register_command_help sta_failures \
+    "sta_failures \[-help\] \[-scenarios list\] \[-count n\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints everything that fails in the active scenarios, after bringing timing up to date: how many endpoints or pins fail each kind of check (setup, hold and the other timing checks, the clocks' pulses, periods and skews, transition, load and fanout limits, and glitches where they are worked out), and the worst of each. An endpoint or pin counts once for each kind, with its worst scenario. Docs: COMMANDS.md." \
+    {
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most to list for each kind (default 10; 0: only the summary)}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_clocks {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_clocks \[-help\] \[options\] - Prints the clocks: periods, edges and sources"
+    }
+    sta::_text_report sta_clocks sta_clocks_cmd $args
+    return
+}
+register_command_help sta_clocks \
+    "sta_clocks \[-help\] \[-clocks list\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints each mode's clocks: the period, the times of the edges, whether the delays of the clock's network are computed or ideal, how many clock pins it gets to, and its sources; and for generated clocks how they are made, from which master and through which pin. Works no delays out. Docs: COMMANDS.md." \
+    {
+        {-clocks {type str required 0 description {Only these clocks, by name or object}}}
+        {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_clock_skew {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_clock_skew \[-help\] \[options\] - Prints when the clocks get to the registers"
+    }
+    sta::_text_report sta_clock_skew sta_clock_skew_cmd $args
+    return
+}
+register_command_help sta_clock_skew \
+    "sta_clock_skew \[-help\] \[-clocks list\] \[-count n\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints, after bringing delays up to date, for each clock edge the earliest and the latest time it gets to a pin where it triggers something, the time between the two, and the pins it gets to last and first. Docs: COMMANDS.md." \
+    {
+        {-clocks {type str required 0 description {Only these clocks, by name or object}}}
+        {-count {type int required 0 description {The most pins of each kind (default 3; 0: only the summary)}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_shared_clock {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_shared_clock \[-help\] \[options\] - Prints what two registers' clock paths share"
+    }
+    sta::_text_report sta_shared_clock sta_shared_clock_cmd $args
+    return
+}
+register_command_help sta_shared_clock \
+    "sta_shared_clock \[-help\] -from register -to register \[-check value\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints the pins that the clock paths to two registers have in common, with the late and early arrival at each, and the credit that a path between the two gets for it (crpr_enabled). Docs: COMMANDS.md." \
+    {
+        {-from {type str required 1 description {The register that launches, or its clock pin}}}
+        {-to {type str required 1 description {The register that captures, or its clock pin}}}
+        {-check {type str required 0 description {setup, hold or both (the default)}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_net {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_net \[-help\] \[options\] - Prints a net's drivers, loads, capacitance and wire delays"
+    }
+    sta::_text_report sta_net sta_net_cmd $args
+    return
+}
+register_command_help sta_net \
+    "sta_net \[-help\] nets \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints, after bringing delays up to date, what drives a net and what it drives, its capacitance and resistance and where they come from, and the wire delay and transition at each load. Docs: COMMANDS.md." \
+    {
+        {nets {type str required 1 description {Nets, or pins on them, by name or object}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_exceptions {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_exceptions \[-help\] \[options\] - Prints the timing exceptions and how many paths they are for"
+    }
+    sta::_text_report sta_exceptions sta_exceptions_cmd $args
+    return
+}
+register_command_help sta_exceptions \
+    "sta_exceptions \[-help\] \[-unused\] \[-count n\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints each mode's false paths, multicycle paths, maximum and minimum delays and path groups, with the number of endpoints where they match a path that is checked, and where they decide its timing because no other exception wins. Docs: COMMANDS.md." \
+    {
+        {-unused {type flag required 0 description {Only those that decide nothing}}}
+        {-count {type int required 0 description {The most to list (default 10)}}}
+        {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_significant_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_constants {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_constants \[-help\] \[options\] - Prints the pins held at a constant"
+    }
+    sta::_text_report sta_constants sta_constants_cmd $args
+    return
+}
+register_command_help sta_constants \
+    "sta_constants \[-help\] \[-count n\] \[-scenarios list\] \[-file value\] \[-append\]" \
+    "Prints the pins that don't switch in each mode, and why: a case analysis, a tie cell, or logic behind those. Docs: COMMANDS.md." \
+    {
+        {-count {type int required 0 description {The most to list of each kind (default 10; 0: only the summary)}}}
+        {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_cut_arcs {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_cut_arcs \[-help\] \[options\] - Prints the arcs that aren't timed, and why"
+    }
+    sta::_text_report sta_cut_arcs sta_cut_arcs_cmd $args
+    return
+}
+register_command_help sta_cut_arcs \
+    "sta_cut_arcs \[-help\] \[-reasons list\] \[-count n\] \[-scenarios list\] \[-file value\] \[-append\]" \
+    "Prints the cell and net arcs and the checks that each mode leaves out, by reason: set_disable_timing, a constant, a combinational loop, or a preset or clear arc. Docs: COMMANDS.md." \
+    {
+        {-reasons {type str required 0 description {Only these: any of disabled, constant, condition, loop and preset_clear}}}
+        {-count {type int required 0 description {The most to list for each reason (default 10; 0: only the summary)}}}
+        {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_units {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_units \[-help\] \[options\] - Prints the units of reports and constraints"
+    }
+    sta::_text_report sta_units sta_units_cmd $args
+    return
+}
+register_command_help sta_units \
+    "sta_units \[-help\] \[-scenarios list\] \[-file value\] \[-append\]" \
+    "Prints the units that reports and SDC commands use in each mode. Docs: COMMANDS.md." \
+    {
+        {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_limits {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_limits \[-help\] \[options\] - Prints the pins whose transition, load or fanout is over its limit"

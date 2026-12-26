@@ -36,6 +36,7 @@ le_add_extension(sta
         src/si/victim.cpp
         src/si/windows.cpp
         src/report/crosstalk.cpp
+        src/report/failures.cpp
         src/report/glitches.cpp
         src/report/delay_calculation.cpp
         src/search/arrivals.cpp
@@ -48,6 +49,7 @@ le_add_extension(sta
         src/search/exceptions.cpp
         src/search/latches.cpp
         src/search/limits.cpp
+        src/search/constants.cpp
         src/search/mode_arcs.cpp
         src/search/point_set.cpp
         src/search/pulses.cpp
@@ -55,13 +57,18 @@ le_add_extension(sta
         src/search/slacks.cpp
         src/search/paths.cpp
         src/report/audit.cpp
+        src/report/clocks.cpp
         src/report/common.cpp
+        src/report/constraints.cpp
         src/report/limits.cpp
+        src/report/net.cpp
         src/report/path_names.cpp
         src/report/path_selection.cpp
         src/report/paths.cpp
         src/report/pulses.cpp
+        src/report/request.cpp
         src/report/spice_correlation.cpp
+        src/report/summary.cpp
         src/report/table.cpp
         src/results/live_path.cpp
         src/results/snapshot.cpp
@@ -131,6 +138,9 @@ le_add_extension(sta
         tests/unit/derates_test.cpp
         tests/unit/crpr_test.cpp
         tests/unit/latches_test.cpp
+        tests/unit/failures_test.cpp
+        tests/unit/clock_reports_test.cpp
+        tests/unit/constraint_reports_test.cpp
         tests/unit/limits_test.cpp
         tests/unit/incremental_test.cpp
         tests/unit/paths_test.cpp

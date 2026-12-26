@@ -14,7 +14,6 @@
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <format>
 #include <iterator>
@@ -74,23 +73,11 @@ namespace sta::results
         // Of each check and path group with endpoints: setup first.
         void add_summaries(const search::Slacks &slacks, le::StaScenarioId scenario, std::vector<le::StaSummaryData> &out)
         {
-            std::array<std::vector<search::SlackSummary>, 2> all;
-            for (auto &groups : all)
-                groups.resize(static_cast<std::size_t>(slacks.group_count()));
-            for (const search::EndpointSlack &e : slacks.endpoints())
-            {
-                search::SlackSummary &s = all[static_cast<std::size_t>(e.mm)][static_cast<std::size_t>(e.group)];
-                ++s.endpoints;
-                s.worst = std::min(s.worst, e.slack);
-                if (e.slack < 0)
-                {
-                    ++s.violations;
-                    s.total_negative += e.slack;
-                }
-            }
             for (const int mm : {late, early})
+            {
+                const std::vector<search::SlackSummary> groups = slacks.summaries(mm);
                 for (int g = 0; g < slacks.group_count(); ++g)
-                    if (const search::SlackSummary &s = all[static_cast<std::size_t>(mm)][static_cast<std::size_t>(g)]; s.endpoints)
+                    if (const search::SlackSummary &s = groups[static_cast<std::size_t>(g)]; s.endpoints)
                         out.push_back({.scenario = scenario,
                                        .group = slacks.group_name(g),
                                        .check = stored(mm),
@@ -98,6 +85,7 @@ namespace sta::results
                                        .total_negative_slack = s.total_negative,
                                        .failing_endpoints = static_cast<int>(s.violations),
                                        .endpoints = static_cast<int>(s.endpoints)});
+            }
         }
 
         // A scenario's failing glitches, and a line about them.
