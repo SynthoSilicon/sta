@@ -21,6 +21,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -63,7 +64,9 @@ namespace sta::results
                                s.violations, s.endpoints);
         }
 
-        le::StaPathCheck stored(int mm) { return mm == late ? le::StaPathCheck::SETUP : le::StaPathCheck::HOLD; }
+        le::StaSummaryCheck stored(int mm) { return mm == late ? le::StaSummaryCheck::SETUP : le::StaSummaryCheck::HOLD; }
+        le::StaSummaryCheck stored(search::PulseKind kind) { return static_cast<le::StaSummaryCheck>(static_cast<int>(le::StaSummaryCheck::HIGH_PULSE_WIDTH) + static_cast<int>(kind)); }
+        static_assert(static_cast<int>(le::StaSummaryCheck::SKEW) == static_cast<int>(le::StaSummaryCheck::HIGH_PULSE_WIDTH) + static_cast<int>(search::PulseKind::skew));
 
         // A snapshot's objects, whose parents aren't made yet.
         struct Objects
@@ -71,12 +74,25 @@ namespace sta::results
             le::StaSnapshotData snapshot;
             std::vector<le::StaSummaryData> summaries;
             std::vector<PathObjects> paths;
+            std::vector<ClockCheckObjects> clock_checks;
             std::vector<GlitchObjects> glitches;
-            /// By place in `paths` and `glitches`.
+            /// By place in `paths`, `clock_checks` and `glitches`.
             std::vector<ViolationObjects> violations;
             /// What all of it is from.
             TimingResults::Data timing;
         };
+
+        void add(const search::SlackSummary &s, le::StaScenarioId scenario, std::string group, le::StaSummaryCheck check, std::vector<le::StaSummaryData> &out)
+        {
+            if (s.endpoints)
+                out.push_back({.scenario = scenario,
+                               .group = std::move(group),
+                               .check = check,
+                               .worst_slack = s.worst,
+                               .total_negative_slack = s.total_negative,
+                               .failing_endpoints = static_cast<int>(s.violations),
+                               .endpoints = static_cast<int>(s.endpoints)});
+        }
 
         // Of each check and path group with endpoints: setup first.
         void add_summaries(const search::Slacks &slacks, le::StaScenarioId scenario, std::vector<le::StaSummaryData> &out)
@@ -85,15 +101,56 @@ namespace sta::results
             {
                 const std::vector<search::SlackSummary> groups = slacks.summaries(mm);
                 for (int g = 0; g < slacks.group_count(); ++g)
-                    if (const search::SlackSummary &s = groups[static_cast<std::size_t>(g)]; s.endpoints)
-                        out.push_back({.scenario = scenario,
-                                       .group = slacks.group_name(g),
-                                       .check = stored(mm),
-                                       .worst_slack = s.worst,
-                                       .total_negative_slack = s.total_negative,
-                                       .failing_endpoints = static_cast<int>(s.violations),
-                                       .endpoints = static_cast<int>(s.endpoints)});
+                    add(groups[static_cast<std::size_t>(g)], scenario, slacks.group_name(g), stored(mm), out);
             }
+        }
+
+        // Of each kind of clock check and each clock with a pin that has it for its worst.
+        void add_summaries(const search::Slacks &slacks, const search::PulseChecks &checks, le::StaScenarioId scenario, std::vector<le::StaSummaryData> &out)
+        {
+            std::array<std::vector<search::SlackSummary>, search::pulse_kinds> all;
+            for (auto &groups : all)
+                groups.resize(static_cast<std::size_t>(slacks.group_count()));
+            for (const search::PulseCheck &c : checks.checks)
+                all[static_cast<std::size_t>(c.kind)][static_cast<std::size_t>(c.clock)].add(c.slack());
+            for (std::size_t kind = 0; kind < all.size(); ++kind)
+                for (int g = 0; g < slacks.group_count(); ++g)
+                    add(all[kind][static_cast<std::size_t>(g)], scenario, slacks.group_name(g), stored(static_cast<search::PulseKind>(kind)), out);
+        }
+
+        // "high pulse width: worst slack 0.123, 0 of 12 pin(s) violated; ..."
+        std::string line(const search::PulseChecks &checks, double unit)
+        {
+            std::array<search::SlackSummary, search::pulse_kinds> all;
+            for (const search::PulseCheck &c : checks.checks)
+                all[static_cast<std::size_t>(c.kind)].add(c.slack());
+            std::string out;
+            for (std::size_t kind = 0; kind < all.size(); ++kind)
+                if (const search::SlackSummary &s = all[kind]; s.endpoints)
+                    out += std::format("{}{}: worst slack {:.4f}, {} of {} pin(s) violated", out.empty() ? "" : "; ", report::kind_names[report::path_kinds + kind], s.worst / unit, s.violations, s.endpoints);
+            if (const auto unchecked = std::ranges::count(checks.unchecked, std::uint8_t{1}))
+                out += std::format("{}{} clock pin(s) not checked, their pulse, period or skew isn't known (sta_clock_pulses)", out.empty() ? "" : "; ", unchecked);
+            return out;
+        }
+
+        // The worst of each kind and clock that the query takes: by kind, by clock, the worst first.
+        std::vector<const search::PulseCheck *> worst(const search::PulseChecks &checks, const search::PathQuery &query, const graph::TimingGraph &graph)
+        {
+            std::vector<const search::PulseCheck *> all;
+            for (const search::PulseCheck &c : checks.checks)
+                if (search::takes(query, graph, c))
+                    all.push_back(&c);
+            const auto list = [](const search::PulseCheck *c) { return std::pair(c->kind, c->clock); };
+            std::ranges::sort(all, {}, [&](const search::PulseCheck *c) { return std::tuple(c->kind, c->clock, c->slack(), c->pin); });
+            std::vector<const search::PulseCheck *> out;
+            std::size_t n = 0;
+            for (std::size_t i = 0; i < all.size(); ++i)
+            {
+                n = i && list(all[i]) == list(all[i - 1]) ? n + 1 : 0;
+                if (n < query.max_paths)
+                    out.push_back(all[i]);
+            }
+            return out;
         }
 
         // A scenario's failing glitches, and a line about them.
@@ -135,7 +192,8 @@ namespace sta::results
             if (!ids)
                 return std::unexpected(ids.error());
             const le::StaAnalysisData options = model::options(root);
-            const auto check = report::checks(args, {.setup = options.path_delay_type != le::StaPathDelayType::MIN, .hold = options.path_delay_type != le::StaPathDelayType::MAX});
+            const auto check = report::checks(args, {.setup = options.path_delay_type != le::StaPathDelayType::MIN, .hold = options.path_delay_type != le::StaPathDelayType::MAX,
+                                                    .pulses = (1U << search::pulse_kinds) - 1});
             if (!check)
                 return std::unexpected(check.error());
             const auto per_endpoint = report::count(args, "-per_endpoint", options.path_nworst);
@@ -183,7 +241,11 @@ namespace sta::results
             Objects out{.snapshot = {.design = (*netlist)->top(),
                                      .timing_version = static_cast<int>(version),
                                      .scenarios = *ids,
-                                     .check = check->setup && check->hold ? le::StaPathCheck::BOTH : stored(check->setup ? late : early),
+                                     .setup = check->setup,
+                                     .hold = check->hold,
+                                     .pulse_width = (check->pulses & search::pulse_bit(search::PulseKind::high)) != 0,
+                                     .period = (check->pulses & search::pulse_bit(search::PulseKind::period)) != 0,
+                                     .skew = (check->pulses & search::pulse_bit(search::PulseKind::skew)) != 0,
                                      .count = paths ? static_cast<int>(*count) : 0,
                                      .per_endpoint = paths ? static_cast<int>(*per_endpoint) : 0,
                                      .groups = args.list("-in_group"),
@@ -192,12 +254,24 @@ namespace sta::results
                                      .keep = args.has("-keep"),
                                      .max_violations = static_cast<int>(*most_violations)},
                         .timing = {.version = version, .netlist = *netlist, .scenarios = *ids, .slacks = timing}};
+            std::vector<std::uint8_t> unchecked; // by pin, in some scenario
             for (std::size_t i = 0; i < ids->size(); ++i)
             {
                 const le::StaScenarioData &data = *root.get_sta_scenario((*ids)[i]);
                 const search::Slacks &slacks = *timing[i];
                 add_summaries(slacks, (*ids)[i], out.summaries);
                 const std::size_t first_glitch = out.glitches.size(), first = out.paths.size();
+                search::PulseChecks pulses;
+                if (check->pulses)
+                {
+                    pulses = search::check_pulses(root, slacks, check->pulses, true, &engine.executor(), &engine.messages());
+                    add_summaries(slacks, pulses, (*ids)[i], out.summaries);
+                    unchecked.resize(pulses.unchecked.size(), 0);
+                    for (std::size_t pin = 0; pin < unchecked.size(); ++pin)
+                        unchecked[pin] |= pulses.unchecked[pin];
+                    if (const std::string text = line(pulses, model::shown_unit(Quantity::time, *root.get_sta_mode(data.mode), view.user_units())); !text.empty())
+                        engine.messages().report("STA-SRC-033", util::Severity::info, std::format("scenario {}: {}", data.name, text));
+                }
                 if (options.glitches || data.noise)
                     if (const auto made = add_glitches(engine, view, (*ids)[i], out); !made)
                         return std::unexpected(made.error());
@@ -209,19 +283,26 @@ namespace sta::results
                                     .unique_pins = out.snapshot.distinct_routes,
                                     .slack_lesser_than = out.snapshot.slack_below};
                 std::vector<search::TimingPath> found;
+                std::vector<const search::PulseCheck *> clock_checks;
                 if (paths && selection->narrow(q, slacks, data.mode))
+                {
                     found = search::find_paths(slacks, q, &engine.executor(), &engine.messages());
-                auto failing = violations(engine, view, (*ids)[i], slacks, found, std::span(out.glitches).subspan(first_glitch), *most_violations);
+                    clock_checks = worst(pulses, q, slacks.arrivals().graph());
+                }
+                const std::size_t first_check = out.clock_checks.size();
+                auto failing = violations(engine, view, (*ids)[i], slacks, found, clock_checks, std::span(out.glitches).subspan(first_glitch), *most_violations);
                 if (!failing)
                     return fail(failing.error().id, std::format("scenario {}: {}", data.name, failing.error().text));
                 for (ViolationObjects &v : *failing)
                 {
                     v.violation.scenario = (*ids)[i];
                     v.path = v.path.transform([&](std::size_t p) { return first + p; });
+                    v.clock_check = v.clock_check.transform([&](std::size_t c) { return first_check + c; });
                     v.glitch = v.glitch.transform([&](std::size_t g) { return first_glitch + g; });
                     out.violations.push_back(std::move(v));
                 }
-                const report::LiveNames names(slacks);
+                const auto shared_names = std::make_shared<const report::LiveNames>(slacks);
+                const report::LiveNames &names = *shared_names;
                 std::optional<Calculations> calculations;
                 if (args.has("-delay_calculation"))
                 {
@@ -233,18 +314,29 @@ namespace sta::results
                         return fail(made.error().id, std::format("scenario {}: {}", data.name, made.error().text));
                     calculations = std::move(*made);
                 }
+                const double slew = (options.transition_upper_pct - options.transition_lower_pct) / 100;
+                out.clock_checks.resize(first_check + clock_checks.size());
+                engine.executor().parallel_for(clock_checks.size(), 8,
+                                               [&](std::size_t begin, std::size_t end)
+                                               {
+                                                   for (std::size_t c = begin; c < end; ++c)
+                                                   {
+                                                       out.clock_checks[first_check + c] = to_objects(slacks, *clock_checks[c], shared_names, slew);
+                                                       out.clock_checks[first_check + c].check.scenario = (*ids)[i];
+                                                   }
+                                               });
                 out.paths.resize(first + found.size());
                 engine.executor().parallel_for(found.size(), 8,
                                                [&](std::size_t begin, std::size_t end)
                                                {
                                                    for (std::size_t p = begin; p < end; ++p)
                                                    {
-                                                       out.paths[first + p] = to_objects(found[p], names, (options.transition_upper_pct - options.transition_lower_pct) / 100,
-                                                                                             calculations ? &*calculations : nullptr);
+                                                       out.paths[first + p] = to_objects(found[p], names, slew, calculations ? &*calculations : nullptr);
                                                        out.paths[first + p].path.scenario = (*ids)[i];
                                                    }
                                                });
             }
+            out.snapshot.unchecked_clock_pins = static_cast<int>(std::ranges::count(unchecked, std::uint8_t{1}));
             return out;
         }
 
@@ -292,24 +384,49 @@ namespace sta::results
             const auto ids = view.create_sta_path_batch(std::move(paths));
             if (!ids)
                 return failed(ids.error());
+            std::vector<le::StaClockCheckData> clock_checks;
+            clock_checks.reserve(objects.clock_checks.size());
+            for (ClockCheckObjects &c : objects.clock_checks)
+            {
+                c.check.snapshot = *snapshot;
+                clock_checks.push_back(std::move(c.check));
+                total += c.start_clock.size() + c.end_clock.size() + c.start_master.size() + c.end_master.size();
+            }
+            const auto check_ids = view.create_sta_clock_check_batch(std::move(clock_checks));
+            if (!check_ids)
+                return failed(check_ids.error());
             std::vector<le::StaPathStepData> points;
             points.reserve(total);
             std::vector<std::pair<std::size_t, CalculationObjects>> behind; // by place in `points`
             using Owner = le::StaPathStepOwner;
+            const auto add_points = [&](std::vector<le::StaPathStepData> &list, const Owner &owner)
+            {
+                for (le::StaPathStepData &point : list)
+                {
+                    point.owner = owner;
+                    points.push_back(std::move(point));
+                }
+            };
+            for (std::size_t i = 0; i < check_ids->size(); ++i)
+            {
+                ClockCheckObjects &c = objects.clock_checks[i];
+                const le::StaClockCheckId id = (*check_ids)[i];
+                add_points(c.start_clock, Owner::check_start_clock_of(id));
+                add_points(c.end_clock, Owner::check_end_clock_of(id));
+                add_points(c.start_master, Owner::check_start_master_of(id));
+                add_points(c.end_master, Owner::check_end_master_of(id));
+            }
             for (std::size_t i = 0; i < ids->size(); ++i)
             {
                 PathObjects &p = objects.paths[i];
                 const le::StaPathId id = (*ids)[i];
                 for (auto &[step, objects_of] : p.calculations)
                     behind.emplace_back(points.size() + step, std::move(objects_of));
-                for (auto &[list, owner] : {std::pair{&p.points, Owner::path(id)}, std::pair{&p.launch_clock, Owner::start_clock_of(id)},
-                                            std::pair{&p.capture_clock, Owner::end_clock_of(id)}, std::pair{&p.launch_master, Owner::start_master_of(id)},
-                                            std::pair{&p.capture_master, Owner::end_master_of(id)}})
-                    for (le::StaPathStepData &point : *list)
-                    {
-                        point.owner = owner;
-                        points.push_back(std::move(point));
-                    }
+                add_points(p.points, Owner::path(id));
+                add_points(p.launch_clock, Owner::start_clock_of(id));
+                add_points(p.capture_clock, Owner::end_clock_of(id));
+                add_points(p.launch_master, Owner::start_master_of(id));
+                add_points(p.capture_master, Owner::end_master_of(id));
             }
             const auto steps = view.create_sta_path_step_batch(std::move(points));
             if (!steps)
@@ -361,6 +478,8 @@ namespace sta::results
                 v.violation.snapshot = *snapshot;
                 if (v.path)
                     v.violation.path = (*ids)[*v.path];
+                if (v.clock_check)
+                    v.violation.clock_check = (*check_ids)[*v.clock_check];
                 if (v.glitch)
                     v.violation.glitch = (*glitch_ids)[*v.glitch];
                 violations.push_back(std::move(v.violation));
@@ -450,6 +569,13 @@ namespace sta::results
                                                       const le::StaSnapshotId snapshot = view.root().get_sta_violation(id)->snapshot;
                                                       return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
                                                   });
+        registry.add_property<le::StaClockCheckId>({.name = "stale", .description = description},
+                                                   [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaClockCheckId id) -> le::ext::ComputedValue
+                                                   {
+                                                       const auto engine = existing_engine(ctx);
+                                                       const le::StaSnapshotId snapshot = view.root().get_sta_clock_check(id)->snapshot;
+                                                       return std::int64_t{!engine || stale(*engine, view, *view.root().get_sta_snapshot(snapshot))};
+                                                   });
         registry.add_property<le::StaGlitchId>({.name = "stale", .description = description},
                                                [](le::ext::ExtensionContext &ctx, const le::ext::ReadView &view, le::StaGlitchId id) -> le::ext::ComputedValue
                                                {

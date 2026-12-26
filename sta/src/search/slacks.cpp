@@ -1485,17 +1485,26 @@ namespace sta::search
 
         void vertex(VertexId v, std::vector<EndpointSlack> &endpoints)
         {
+            if (varied_)
+                vertex<true>(v, endpoints);
+            else
+                vertex<false>(v, endpoints);
+        }
+        // `varied`: varied_, which the loops over every arrival don't have to ask.
+        template <bool varied>
+        void vertex(VertexId v, std::vector<EndpointSlack> &endpoints)
+        {
             const auto arrivals = data_.at(v);
             if (arrivals.empty())
                 return;
             Slacks::Value *required = out_.required_.data() + data_.first(v);
-            Slacks::Value *variance = varied_ ? out_.required_variance_.data() + data_.first(v) : nullptr;
+            Slacks::Value *variance = varied ? out_.required_variance_.data() + data_.first(v) : nullptr;
             const std::size_t first = endpoints.size();
             out_.each_check(v,
                             [&](std::size_t i, const Check &check)
                             {
                                 tighten(required[i].v[check.mm][check.rf], check.required, check.mm);
-                                if (variance)
+                                if constexpr (varied)
                                     raise(variance[i].v[check.mm][check.rf], check.clock_variance + check.value_variance);
                                 auto it = std::find_if(endpoints.begin() + static_cast<std::ptrdiff_t>(first), endpoints.end(),
                                                        [&](const EndpointSlack &e) { return e.mm == check.mm && e.group == check.group; });
@@ -1527,8 +1536,9 @@ namespace sta::search
                                                     {
                                                         const double here = there.v[mm][out] - clocks_.data_delay(e, mm, in, out) - (ideal ? (*ideal)[mm][out] : 0.0);
                                                         tighten(required[i].v[mm][in], here, mm);
-                                                        if (variance && is_set(here))
-                                                            raise(variance[i].v[mm][in], out_.required_variance_[place].v[mm][out] + clocks_.data_variance(e, mm, in, out));
+                                                        if constexpr (varied)
+                                                            if (is_set(here))
+                                                                raise(variance[i].v[mm][in], out_.required_variance_[place].v[mm][out] + clocks_.data_variance(e, mm, in, out));
                                                     }
                                         }
                                 });
