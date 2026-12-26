@@ -210,12 +210,15 @@ liberty extension's `LIB-<nnn>` messages
 
 | Id | Severity | Meaning | What to do |
 |---|---|---|---|
-| `STA-VAR-001` | error | `statistical_timing` is on, but neither the libraries nor the corner say how much any cell of the design varies. | Load libraries with LVF tables, or give the corner ratios: `create_sta_cell_variation -corner c -ratio 0.05`. Or turn the option off. |
+| `STA-VAR-001` | error | `statistical_timing` is `on`, but neither the libraries nor the corner say how much any cell of the design varies. | Load libraries with LVF tables, or give the corner ratios: `create_sta_cell_variation -corner c -ratio 0.05`. Or set the option to `auto` or `off`. |
 | `STA-VAR-002` | warning | Some of the design's cell arcs have no LVF table and no ratio: statistical timing takes their delays as exact. | Give the corner a ratio for those cells; 0 when they really are exact. |
 | `STA-VAR-003` | warning | Names in the corner's cell variations match none of its library cells. | Correct them with `update_sta_cell_variation -cells`. |
 | `STA-VAR-004` | warning | The library has a table that makes some cells' variation grow with the path's distance (`ocv_derate_distance_group`), which STA doesn't use yet: their variation may be too small. | Scale it up with `set_timing_derate -pocvm_coefficient_scale_factor`. |
 | `STA-VAR-005` | error | An option that STA doesn't apply yet is on: `aocv_enabled`, `lvf_moments` or `statistical_transitions`. There is no slack, as it would be one without what the option asks for. | Turn it off. |
 | `STA-VAR-006` | warning | At some endpoints too many paths have different variations to follow them all, so their slack is a bound: it may be better than it says, never worse. | `sta_paths -to` such an endpoint shows the worst path it finds, with its exact slack. |
+| `STA-VAR-012` | info | Timing is statistical though nobody asked for it, as the corner's libraries have LVF tables or it has a `StaCellVariation`: slack is `statistical_sigmas` standard deviations worse than its mean. | None needed. `sta_set_option statistical_timing off` makes every delay exact. |
+| `STA-VAR-013` | warning | In statistical timing, some setup, hold, recovery or removal times have no LVF table: they count as exact, so slack at those endpoints leaves their variation out. Says how many and the first. | List the cells with `sta_audit -only cell_without_variation`; load libraries with LVF tables for them, or allow for it with `set_timing_derate -cell_check`. |
+| `STA-VAR-014` | warning | A cell is in several of the corner's libraries, and the first of them has no LVF tables of its delays but a later one has: the first counts, so the cell's delays count as exact, or vary by the corner's ratio. Says how many cells of the design, and the first with both libraries. | Put the library with LVF tables first: `update_sta_corner sta_corner:c -library_names {lib_lvf lib_nldm}`. |
 
 ## RPT: Reports
 

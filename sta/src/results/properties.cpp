@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -269,6 +270,55 @@ namespace sta::results
             return out;
         }
 
+        // Timing takes 0 for what no library says. That isn't shown: a property has no value then,
+        // unless something else gives it one.
+
+        // Whether a pin is of a leaf without a library cell.
+        bool no_library(const Timed &t, Index pin)
+        {
+            const Index leaf = t.netlist().pins()[pin].instance;
+            return leaf != netlist::none && !t.delays().binding(early).cells[leaf] && !t.delays().binding(late).cells[leaf];
+        }
+        // Whether one of a net's pins (its loads) has a capacitance nobody knows.
+        bool missing_loads(const Timed &t, Index net)
+        {
+            return net != netlist::none && std::ranges::any_of(t.netlist().nets()[net].pins, [&](Index p) { return t.netlist().pins()[p].loads() && no_library(t, p); });
+        }
+        // Whether nothing says how fast a pin switches: a cell without a library drives it, or
+        // a port with no drive set and no cell of a library behind it.
+        bool unknown_slew(const Timed &t, Index pin, int mm, int rf)
+        {
+            const netlist::FlatNetlist &n = t.netlist();
+            const netlist::FlatPin &p = n.pins()[pin];
+            if (p.net != netlist::none && t.delays().ideal(p.net))
+                return false;
+            const delaycalc::Overrides *overrides = t.delays().overrides();
+            const auto overridden = [&](VertexId v) { return overrides && !std::isnan(overrides->transition(v, mm, rf)); };
+            const auto undriven = [&](Index port)
+            {
+                const delaycalc::PortDrive *drive = t.delays().drive(port);
+                return (!drive || drive->kind[mm][rf] == delaycalc::DriveKind::none) && !overridden(t.graph().vertex(port, true));
+            };
+            if (p.is_port() && p.drives())
+                return undriven(pin) && missing_loads(t, p.net) && std::ranges::none_of(n.nets()[p.net].pins, [&](Index i) { return !n.pins()[i].is_port() && !no_library(t, i); });
+            bool any = false, known = false;
+            each_vertex(t.graph(), pin,
+                        [&](VertexId v)
+                        {
+                            known |= overridden(v);
+                            t.graph().for_each_in(v,
+                                                  [&](EdgeId e)
+                                                  {
+                                                      if (t.graph().edges()[e].kind != graph::EdgeKind::net)
+                                                          return;
+                                                      const Index driver = t.graph().vertices()[t.graph().edges()[e].from].pin;
+                                                      any = true;
+                                                      known |= n.pins()[driver].is_port() ? !undriven(driver) || !no_library(t, pin) : !no_library(t, driver);
+                                                  });
+                        });
+            return !known && (any || no_library(t, pin));
+        }
+
         // The most that crosstalk makes a net's delay to a pin longer (late) or shorter.
         std::optional<double> crosstalk(const Timed &t, Index pin, int mm)
         {
@@ -343,17 +393,41 @@ namespace sta::results
             return out;
         }
 
+        // 1 where it is so in one of the scenarios; no value where no library says what the cell does.
+        ComputedValue whether(const std::vector<TimedPtr> &all, Index pin, bool (*is)(const Timed &, Index))
+        {
+            if (std::ranges::any_of(all, [&](const TimedPtr &t) { return is(*t, pin); }))
+                return std::int64_t{1};
+            return std::ranges::all_of(all, [&](const TimedPtr &t) { return no_library(*t, pin); }) ? ComputedValue() : ComputedValue(std::int64_t{0});
+        }
+
         // A pin's own capacitance.
-        double own_capacitance(const Timed &t, Index pin) { return std::max(t.delays().pin_capacitance(pin, late, rise), t.delays().pin_capacitance(pin, late, fall)); }
+        std::optional<double> own_capacitance(const Timed &t, Index pin)
+        {
+            if (no_library(t, pin))
+                return std::nullopt;
+            return std::max(t.delays().pin_capacitance(pin, late, rise), t.delays().pin_capacitance(pin, late, fall));
+        }
         std::optional<double> load(const Timed &t, Index pin)
         {
             const auto of = [&](Transition rf) { return t.results.load(Pin{pin}, Analysis::setup, rf, t.scenario); };
-            return larger(of(Transition::rise), of(Transition::fall));
+            const auto out = larger(of(Transition::rise), of(Transition::fall));
+            return out == 0.0 && (no_library(t, pin) || missing_loads(t, t.netlist().pins()[pin].net)) ? std::nullopt : out;
         }
 
         // Late capacitances of a net.
-        double total_capacitance(const Timed &t, Index net) { return std::max(t.delays().net_capacitance(net, late, rise), t.delays().net_capacitance(net, late, fall)); }
+        std::optional<double> total_capacitance(const Timed &t, Index net)
+        {
+            const double out = std::max(t.delays().net_capacitance(net, late, rise), t.delays().net_capacitance(net, late, fall));
+            return out == 0 && missing_loads(t, net) ? std::nullopt : std::optional(out);
+        }
         double wire_capacitance(const Timed &t, Index net) { return std::max(t.delays().wire_capacitance(net, late, rise), t.delays().wire_capacitance(net, late, fall)); }
+        std::optional<double> pins_capacitance(const Timed &t, Index net)
+        {
+            const auto total = total_capacitance(t, net);
+            const double out = total ? *total - wire_capacitance(t, net) : 0;
+            return !total || (out == 0 && missing_loads(t, net)) ? std::nullopt : std::optional(out);
+        }
         double coupling_capacitance(Engine &engine, const ReadView &view, const Timed &t, Index net)
         {
             double out = 0;
@@ -390,12 +464,24 @@ namespace sta::results
         template <int mm, int rf>
         ComputedValue slew(const ReadView &view, const std::vector<TimedPtr> &all, Index pin)
         {
-            return shown(view, worst(all, mm, [&](const Timed &t) { return t.results.slew(Pin{pin}, static_cast<Analysis>(mm), static_cast<Transition>(rf), t.scenario); }), Unit::TIME);
+            return shown(view, worst(all, mm,
+                                     [&](const Timed &t)
+                                     {
+                                         const auto out = t.results.slew(Pin{pin}, static_cast<Analysis>(mm), static_cast<Transition>(rf), t.scenario);
+                                         return out == 0.0 && unknown_slew(t, pin, mm, rf) ? std::nullopt : out;
+                                     }),
+                         Unit::TIME);
         }
         template <int mm>
         ComputedValue crosstalk_part(const ReadView &view, const std::vector<TimedPtr> &all, Index pin)
         {
-            return shown(view, worst(all, mm, [&](const Timed &t) { return crosstalk(t, pin, mm); }), Unit::TIME);
+            return shown(view, worst(all, mm,
+                                     [&](const Timed &t)
+                                     {
+                                         const auto out = crosstalk(t, pin, mm);
+                                         return out == 0.0 && no_library(t, pin) ? std::nullopt : out;
+                                     }),
+                         Unit::TIME);
         }
 
         constexpr PinProperty pin_properties[] = {
@@ -418,11 +504,11 @@ namespace sta::results
              }},
             {"sta_constant", "0 or 1 where case analysis or a tie cell holds it there", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) { return shown(constant(all, pin)); }},
             {"sta_starts_paths", "Whether paths start here: 1 or 0", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) -> ComputedValue
-             { return std::int64_t{std::ranges::any_of(all, [&](const TimedPtr &t) { return starts_paths(*t, pin); })}; }},
+             { return whether(all, pin, &starts_paths); }},
             {"sta_ends_paths", "Whether checked paths end here: 1 or 0", [](const ReadView &, const std::vector<TimedPtr> &all, Index pin) -> ComputedValue
-             { return std::int64_t{std::ranges::any_of(all, [&](const TimedPtr &t) { return ends_paths(*t, pin); })}; }},
+             { return whether(all, pin, &ends_paths); }},
             {"sta_capacitance", "Its own capacitance", [](const ReadView &view, const std::vector<TimedPtr> &all, Index pin)
-             { return shown(view, worst(all, late, [&](const Timed &t) { return std::optional(own_capacitance(t, pin)); }), Unit::CAPACITANCE); }},
+             { return shown(view, worst(all, late, [&](const Timed &t) { return own_capacitance(t, pin); }), Unit::CAPACITANCE); }},
             {"sta_load", "The capacitance it drives, wire and pins", [](const ReadView &view, const std::vector<TimedPtr> &all, Index pin)
              { return shown(view, worst(all, late, [&](const Timed &t) { return load(t, pin); }), Unit::CAPACITANCE); }},
         };
@@ -558,11 +644,11 @@ namespace sta::results
         add_net(registry, "sta_hold_slack", "The worst hold slack of the paths over it", [](ExtensionContext &, const ReadView &view, All all, Index net)
                 { return shown(view, net_slack(all, net, early), Unit::TIME); });
         add_net(registry, "sta_capacitance", "Its capacitance, wire, pins and ports", [](ExtensionContext &, const ReadView &view, All all, Index net)
-                { return shown(view, worst(all, late, [&](const Timed &t) { return std::optional(total_capacitance(t, net)); }), Unit::CAPACITANCE); });
+                { return shown(view, worst(all, late, [&](const Timed &t) { return total_capacitance(t, net); }), Unit::CAPACITANCE); });
         add_net(registry, "sta_wire_capacitance", "The part of its capacitance that is wire", [](ExtensionContext &, const ReadView &view, All all, Index net)
                 { return shown(view, worst(all, late, [&](const Timed &t) { return std::optional(wire_capacitance(t, net)); }), Unit::CAPACITANCE); });
         add_net(registry, "sta_pin_capacitance", "The part of its capacitance that is pins and ports", [](ExtensionContext &, const ReadView &view, All all, Index net)
-                { return shown(view, worst(all, late, [&](const Timed &t) { return std::optional(total_capacitance(t, net) - wire_capacitance(t, net)); }), Unit::CAPACITANCE); });
+                { return shown(view, worst(all, late, [&](const Timed &t) { return pins_capacitance(t, net); }), Unit::CAPACITANCE); });
         add_net(registry, "sta_coupling_capacitance", "The part of its extracted wire that is to other nets, before the coupling factor",
                 [](ExtensionContext &ctx, const ReadView &view, All all, Index net)
                 {

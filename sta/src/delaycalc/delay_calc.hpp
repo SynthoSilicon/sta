@@ -122,6 +122,8 @@ namespace sta::delaycalc
         /// @brief Whether delays have a standard deviation (statistical_timing),
         /// and the corner's variations for cells without LVF tables.
         bool statistical = false;
+        /// @brief Whether it is an error when nothing says how any cell varies (on, rather than auto).
+        bool variation_expected = false;
         std::vector<CellVariation> variations;
 
         bool operator==(const Options &) const = default;
@@ -293,6 +295,10 @@ namespace sta::delaycalc
         const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const { return currents_ ? currents_->find(arc, out_rf) : nullptr; }
         /// @brief Whether an edge has a delay that comes from a table though currents were asked for.
         bool lacks_currents(graph::EdgeId e) const { return (poor_[e] & 1 << 5) != 0; }
+        /// @brief Whether timing with these delays is statistical: it is asked for, or something says how some cell varies.
+        bool varies() const { return options_.statistical && (options_.variation_expected || stats_.varied_edges); }
+        /// @brief With statistical timing, whether nothing says how a cell edge's delay varies.
+        bool lacks_variation(graph::EdgeId e) const { return (poor_[e] & 1 << 3) != 0; }
         /// @brief One case of a cell edge, which has an arc, as it is worked out, at any input slew:
         /// overrides aren't in it. Empty when it has no such transition. `wave`: gets its waveform, if any.
         std::optional<LoadedArcDelay> cell_case(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, Wave *wave = nullptr) const;

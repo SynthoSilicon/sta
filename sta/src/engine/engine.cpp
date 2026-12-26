@@ -529,7 +529,8 @@ namespace sta
                 in.currents = std::move(tables);
             }
         }
-        in.options.statistical = options.statistical_timing;
+        in.options.statistical = may_vary(root, options, s->corner);
+        in.options.variation_expected = options.statistical_timing == le::StaStatisticalTiming::ON;
         if (in.options.statistical)
             in.options.variations = cell_variations(root, s->corner);
         std::uint64_t seen = 0;
@@ -617,6 +618,28 @@ namespace sta
     }
 
     std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
+
+    bool Engine::may_vary(const le::Root &root, const le::StaAnalysisData &options, le::StaCornerId id)
+    {
+        using enum le::StaStatisticalTiming;
+        // (Depth derates allow for the same variation.)
+        if (options.statistical_timing == OFF || (options.statistical_timing == AUTO && options.aocv_enabled))
+            return false;
+        if (options.statistical_timing == ON || !root.get_sta_corner_cell_variations(id).empty())
+            return true;
+        const auto libs = libraries(root);
+        std::lock_guard lock(varied_mutex_);
+        if (varied_of_ != libs)
+        {
+            varied_ = delaycalc::with_variation(*libs);
+            varied_of_ = libs;
+        }
+        if (const le::StaCornerData *corner = root.get_sta_corner(id); corner && !varied_.empty())
+            for (const bool late : {false, true})
+                if (const auto chosen = model::corner_libraries(*corner, *libs, late); chosen && std::ranges::any_of(*chosen, [&](const auto *l) { return varied_.contains(l); }))
+                    return true;
+        return false;
+    }
 
     std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
     {
@@ -808,7 +831,7 @@ namespace sta
         const auto &sdc = (*network)->sdc_ptr();
         const auto &graph = (*network)->graph_ptr();
         const le::StaAnalysisData analysis = model::options(view.root());
-        const double sigmas = analysis.statistical_timing ? analysis.statistical_sigmas : 0;
+        const double sigmas = (*delays)->varies() ? analysis.statistical_sigmas : 0;
         const auto same_derates = [&](const Timing &t)
         {
             return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates->sigmas() == sigmas &&

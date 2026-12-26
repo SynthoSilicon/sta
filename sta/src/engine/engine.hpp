@@ -29,6 +29,7 @@
 #include <mutex>
 #include <set>
 #include <shared_mutex>
+#include <unordered_set>
 
 namespace sta
 {
@@ -181,6 +182,12 @@ namespace sta
         std::shared_ptr<const liberty::CompiledLibraries> currents_of_;
         std::shared_ptr<const delaycalc::CurrentTables> currents_;
         std::shared_ptr<const delaycalc::CurrentTables> current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries);
+        // Which of some libraries have LVF tables of cells' delays, once a scenario has asked.
+        std::mutex varied_mutex_;
+        std::shared_ptr<const liberty::CompiledLibraries> varied_of_;
+        std::unordered_set<const liberty::CompiledLibrary *> varied_;
+        // Whether to look for how a corner's cells vary: statistical timing is asked for, or its libraries or variations may say.
+        bool may_vary(const le::Root &root, const le::StaAnalysisData &options, le::StaCornerId corner);
         // The linked netlist, its leaves' cells, and the changes of its inputs
         // since they were last brought up to date (`netlist_everything_`: link again).
         std::mutex netlist_mutex_;

@@ -306,6 +306,31 @@ TEST(Audit, CellWithoutCurrents)
     EXPECT_EQ(f.found(AuditKind::cell_without_currents), without);
 }
 
+TEST(Audit, CellWithoutVariation)
+{
+    Audited f("reg2reg");
+    f.sdc({"create_clock -name clk -period 1 [get_ports clk]"});
+    EXPECT_EQ(f.found(AuditKind::cell_without_variation), Found{}); // timing isn't statistical
+    f.vary(0.1, {"DFF_X1"});
+    // Flops say nothing of their checks, and other cells nothing at all.
+    const Found found = f.found(AuditKind::cell_without_variation);
+    std::size_t flops = 0, others = 0;
+    for (const auto &[object, text] : found)
+        ++(text.starts_with("nothing says how the check from ") ? flops : others);
+    EXPECT_GT(flops, 0u);
+    EXPECT_GT(others, 0u);
+    f.vary(0.1);
+    const Found checks = f.found(AuditKind::cell_without_variation);
+    EXPECT_EQ(checks.size(), 3u); // every flop, whichever its cell
+    for (const auto &[object, text] : checks)
+        EXPECT_TRUE(text.starts_with("nothing says how the check from ")) << text;
+    {
+        le::ext::WriteView view = f.session.write("option");
+        ASSERT_TRUE(sta::model::set_option(view, "statistical_timing", "off"));
+    }
+    EXPECT_EQ(f.found(AuditKind::cell_without_variation), Found{});
+}
+
 TEST(ReportAudit, Report)
 {
     Audited f("reg2reg");
@@ -332,6 +357,7 @@ Found   What
  0      black_box                 cells without timing
 11      net_without_rc            nets without parasitics
  0      cell_without_currents     cells timed by their delay tables where others have output currents
+ 0      cell_without_variation    cells whose delays or checks count as exact in statistical timing
 ==================================
 
 clock_ideal: 1

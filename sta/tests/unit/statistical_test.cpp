@@ -5,6 +5,7 @@
 // compared with a listing of every path in the paths, crpr and latches tests.
 
 #include "check_fixture.hpp"
+#include "current_library.hpp"
 
 #include "report/paths.hpp"
 #include "report/pulses.hpp"
@@ -234,6 +235,7 @@ TEST(Statistical, LvfByHand)
     Varied f("tree", tree, {ocv_library()});
     f.sdc({clk2, propagated, "set_input_transition 0.1 [get_ports clk]"});
     f.lvf();
+    f.option("statistical_timing", "off");
     const TimingPath plain = f.path("r2/D");
     f.statistical();
     f.vary(0.4); // on the first corner: not this one's
@@ -620,6 +622,111 @@ TEST(Statistical, CrosstalkWindows)
     expect_near(window("n1").second, n1.second + 3 * sigma);
 }
 
+// Nobody has to ask for it: a library with LVF tables is enough, or a ratio.
+TEST(Statistical, OnceRead)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated});
+    // Cells come from the first library, which has no such tables: the second's are not used, and that is said.
+    EXPECT_EQ(f.path("r2/D").check.sigmas, 0);
+    EXPECT_EQ(f.reported("STA-VAR-012") + f.reported("STA-VAR-002"), 0u);
+    EXPECT_TRUE(f.message("STA-VAR-014").contains("6 cell(s) are timed without LVF tables")) << f.message("STA-VAR-014");
+    const auto unused = f.reported("STA-VAR-014");
+    f.lvf();
+    const auto automatic = f.see();
+    EXPECT_EQ(f.path("r2/D").check.sigmas, 3);
+    EXPECT_GT(f.path("r2/D").check.margin(), 0);
+    EXPECT_EQ(f.reported("STA-VAR-012"), 1u);
+    EXPECT_EQ(f.reported("STA-VAR-014"), unused);
+    f.statistical();
+    EXPECT_TRUE(f.see() == automatic);
+    EXPECT_EQ(f.reported("STA-VAR-012"), 1u); // asked for: nothing to say
+    f.option("statistical_timing", "off");
+    const auto exact = f.see();
+    EXPECT_FALSE(exact == automatic);
+    EXPECT_EQ(f.path("r2/D").check.sigmas, 0);
+    f.option("statistical_timing", "auto");
+    EXPECT_TRUE(f.see() == automatic);
+
+    // A ratio is as good as a table, and goes with it.
+    Varied g("tree", tree);
+    g.sdc({clk2, propagated});
+    const auto plain = g.see();
+    EXPECT_EQ(g.path("r2/D").check.sigmas, 0);
+    g.vary(0.1);
+    EXPECT_EQ(g.path("r2/D").check.sigmas, 3);
+    EXPECT_FALSE(g.see() == plain);
+    g.undo();
+    EXPECT_EQ(g.path("r2/D").check.sigmas, 0);
+    EXPECT_TRUE(g.see() == plain);
+    // Resizing away the only cell that varies turns it off again, and back.
+    g.vary(0.1, {"INV_X1"});
+    EXPECT_EQ(g.path("r2/D").check.sigmas, 3);
+    const auto varied = g.see();
+    g.swap("u", "INV_X2");
+    EXPECT_EQ(g.path("r2/D").check.sigmas, 0);
+    g.undo();
+    EXPECT_EQ(g.path("r2/D").check.sigmas, 3);
+    EXPECT_TRUE(g.see() == varied);
+    g.undo();
+    // One for cells that aren't there is no error, unless statistical timing was asked for.
+    g.vary(0.1, {"NAND2_X1"});
+    EXPECT_EQ(g.refused(), "");
+    g.statistical();
+    EXPECT_TRUE(g.refused().starts_with("STA-VAR-001")) << g.refused();
+}
+
+// The library that says how cells vary may come after timing was asked for, for every corner without a list.
+TEST(Statistical, FollowsTheLibrariesRead)
+{
+    Varied f("tree", tree);
+    f.sdc({clk2, propagated});
+    const auto plain = f.see();
+    const auto read = [&](const std::string &text)
+    {
+        const auto path = std::filesystem::temp_directory_path() / std::format("sta_statistical_{}.lib", getpid());
+        std::ofstream(path) << text;
+        const std::vector<std::string> files{path.string()};
+        le::ext::WriteView view = f.session.write("read");
+        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
+        std::filesystem::remove(path);
+    };
+    // The same library with tables of deviations, under the name it has.
+    const auto named = [](std::string text, const std::string &from, const std::string &to)
+    {
+        for (std::size_t at = 0; (at = text.find(from, at)) != std::string::npos; at += to.size())
+            text.replace(at, from.size(), to);
+        return text;
+    };
+    read(named(ocv_library(), "sta_tt_0p9v_ocv", "sta_tt_0p9v"));
+    const auto varied = f.see();
+    EXPECT_EQ(f.path("r2/D").check.sigmas, 3);
+    EXPECT_FALSE(varied == plain);
+    read(sta::test::standard_library());
+    EXPECT_EQ(f.path("r2/D").check.sigmas, 0);
+    EXPECT_TRUE(f.see() == plain);
+}
+
+// Setup and hold times without tables count as exact, and that is said.
+TEST(Statistical, ExactChecks)
+{
+    Varied f("tree", tree, {ocv_library()});
+    f.sdc({clk2, propagated});
+    f.vary(0.1); // cells' delays only
+    f.slacks();
+    EXPECT_TRUE(f.message("STA-VAR-013").contains("how 4 setup, hold, recovery or removal time(s) vary (first at r1/D)")) << f.message("STA-VAR-013");
+    const auto told = f.reported("STA-VAR-013");
+    EXPECT_GT(told, 0u);
+    f.option("statistical_timing", "off");
+    f.slacks();
+    EXPECT_EQ(f.reported("STA-VAR-013"), told);
+    // This library has them.
+    f.option("statistical_timing", "auto");
+    f.lvf();
+    EXPECT_GT(f.path("r2/D").check.value_variance, 0);
+    EXPECT_EQ(f.reported("STA-VAR-013"), told);
+}
+
 TEST(Statistical, Refused)
 {
     Varied f("tree", tree);
@@ -692,6 +799,10 @@ TEST(Statistical, FollowsEachDependency)
         };
     };
     follows("statistical_timing", [&] { f.option("statistical_timing", "false"); });
+    // (Nothing changes with auto, as the corner has variations.)
+    f.option("statistical_timing", "auto");
+    EXPECT_TRUE(f.see() == base);
+    f.undo();
     follows("statistical_sigmas", [&] { f.option("statistical_sigmas", "2"); });
     follows("a new variation", [&] { f.vary(0.3, {"DFF_X1"}); });
     follows("a deleted one",

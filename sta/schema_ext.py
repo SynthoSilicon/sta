@@ -129,6 +129,11 @@ def _analysis_enums():
             ("NLDM", "Non-linear delay model tables, for every cell"),
             ("CCS", "As AUTO, with a warning for cells without current source models"),
         ]),
+        enum("StaStatisticalTiming", "Whether timing is statistical", [
+            ("AUTO", "On when the corner's libraries have LVF tables of cells' delays, or it has a StaCellVariation; off with aocv_enabled"),
+            ("OFF", "Every delay is exact"),
+            ("ON", "On, with an error when nothing says how much any cell's delay varies"),
+        ]),
         enum("StaWireDelayModel", "How wire delays are calculated", [
             ("TWO_POLE", "Two-pole (D2M-style) delay and slew"),
             ("ELMORE", "Elmore delay (one pole)"),
@@ -202,7 +207,7 @@ def _analysis():
         o("aocv_enabled", "bool", False, True, "Apply AOCV derates"),
         o("aocv_default_distance", "double", 0.0, 100.0,
           "AOCV distance in microns when there is no placement (0: the table's first distance)"),
-        o("statistical_timing", "bool", False, True, "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
+        o("statistical_timing", "StaStatisticalTiming", "AUTO", "OFF", "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
         o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
         o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
         o("lvf_moments", "bool", False, True, "Use LVF mean shift and skewness"),

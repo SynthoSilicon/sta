@@ -1818,6 +1818,7 @@ namespace sta::search
         if (!done)
             return std::unexpected(done.error());
         out->report_bounds(messages);
+        out->report_exact_checks(messages);
         return out;
     }
 
@@ -1880,6 +1881,44 @@ namespace sta::search
         }
         changes = {.full = true, .worked_out = inputs.arrivals->graph().vertices().size(), .refined = 0};
         return run(root, std::move(inputs), executor, messages);
+    }
+
+    bool Slacks::lacks_variation(std::uint32_t c) const
+    {
+        const ClockNetwork &network = in_.arrivals->clocks().network();
+        const graph::CheckArc &arc = network.graph().checks()[c];
+        if (in_.arrivals->clocks().sigmas() == 0 || arc.related == graph::none || network.arcs_ptr()->check_disabled(c))
+            return false;
+        for (const int mm : {early, late})
+        {
+            const graph::CornerBinding &binding = *in_.binding[mm];
+            if (!(mm == late ? in_.setup : in_.hold) || binding.check_arc(c) < 0)
+                continue;
+            const liberty::CompiledArc &timing = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+            const auto type = type_of(timing.timing_type, mm);
+            if (!type || type->mm() != mm)
+                continue;
+            for (const auto kind : {le::LibertyTableKind::RISE_CONSTRAINT, le::LibertyTableKind::FALL_CONSTRAINT})
+                if (timing.table(kind) && !timing.variation(kind, le::LibertyTableStatistic::SIGMA, mm == late))
+                    return true;
+        }
+        return false;
+    }
+
+    void Slacks::report_exact_checks(util::MessageLog *messages) const
+    {
+        if (!messages || in_.arrivals->clocks().sigmas() == 0)
+            return;
+        const graph::TimingGraph &graph = in_.arrivals->graph();
+        std::size_t count = 0;
+        VertexId first = graph::none;
+        for (std::uint32_t c = 0; c < graph.checks().size(); ++c)
+            if (lacks_variation(c) && count++ == 0)
+                first = graph.checks()[c].constrained;
+        if (count)
+            messages->report("STA-VAR-013", util::Severity::warning,
+                             std::format("the libraries don't say how {} setup, hold, recovery or removal time(s) vary (first at {}): they count as exact", count,
+                                         graph.netlist().pin_name(graph.vertices()[first].pin)));
     }
 
     void Slacks::report_bounds(util::MessageLog *messages) const
