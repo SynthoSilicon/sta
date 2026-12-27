@@ -344,7 +344,7 @@ database:
 | Kind | Classes | Created by | Undo | Saved in `.led` | Users may |
 |---|---|---|---|---|---|
 | Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | yes | read; update; delete |
-| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`upf_read` file | yes | read; SDC's also update and delete (validated by STA's update checks, LE-6); of power intent only the whole `UpfPowerIntent` can be deleted |
+| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`read_upf` file | yes | read; SDC's also update and delete (validated by STA's update checks, LE-6); of power intent only the whole `UpfPowerIntent` can be deleted |
 | Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
 | Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
 | Imported data | libraries and everything in them | `liberty_read` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
@@ -812,7 +812,7 @@ time, within its target, and sharing needs the same corner, transitions and case
   `sta_run` its snapshot). A new way to read a value is a property or a class,
   never a new command.
 - What an SDC query returns is a Tcl list of tokens, which Tcl's own list commands and
-  LE's `get_properties` take. Very large ones are a known cost (RES-12).
+  LE's `get_properties` take. Very large ones cost about a second for each million objects (§9.3).
 - Outside SDC, names, options and report layouts are STA's own, never another timing
   tool's.
 
@@ -2562,7 +2562,7 @@ commands take that extension's prefix. It looks names up in the hierarchy itself
 the flat netlist.
 
 - Same interpreter mechanism as SDC (§5.4.1), one interpreter for the design:
-  `upf_read file` and `upf_eval script`. Each command creates or updates
+  `read_upf file` and `upf_eval script`. Each command creates or updates
   power-intent objects (§3.5.2, children of the one `UpfPowerIntent`); a file is one undo
   step, all or nothing, as for SDC.
 - Commands (IEEE 1801-2018 subset that affects timing; UPF's others are accepted, recorded,
@@ -2993,8 +2993,13 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
+<<<<<<< HEAD
 | Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_use_scenarios`, `sta_reset` |
-| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `upf_read`, `upf_eval` (the upf extension's) |
+| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
+=======
+| Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
+| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
+>>>>>>> 68-upf
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
@@ -3474,7 +3479,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
-| RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
+| RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
 ### 9.1 RES-01 findings (December 2026)
 
@@ -3569,6 +3574,50 @@ those models. A model from SPICE is for models that the libraries were made with
 an IR-drop data source and SPICE validation.
 
 ---
+
+### 9.3 RES-12 findings: designs of millions of cells (December 2026)
+
+Measured on copies of ISPD22's AES_1 with Nangate45 cells, one scenario, 8 threads, on a
+machine with 43 GB. Growth of the process, in GB:
+
+| | 1.0M cells | 2.5M cells | 5.0M cells |
+|---|---|---|---|
+| Layout Engine's netlist | 2.1 | 4.6 | 9.1 |
+| Parasitics as read (SPEF) | 1.9 | 4.7 | not measured |
+| STA's linked netlist | 0.7 | 1.7 | 3.9 |
+| Timing in full | 3.4 | 8.5 | not measured |
+| Together | 8.1 | 19.5 | about 39, by the others |
+| *Peak while the Verilog is read* | *4.1* | *10.1* | *20.1* |
+| *Time to read the Verilog* | *13 s* | *34 s* | *71 s* |
+
+- **Memory grows with the cells and no faster.** A design costs about 8 GB for each million
+  cells, half of it STA's. Five million with RC don't fit this machine beside its other
+  work, so they weren't timed; their netlist was linked, in 12 s.
+- **Reading the Verilog isn't the limit**: its peak is half of what the design takes later.
+  It is for a netlist that doesn't declare its wires, which Verilog allows: 8.8 GB for each
+  million cells (layout_engine #565). `tools/bench.py` wrote one so until this
+  measurement, so its earlier `read_verilog_s` and `peak_mb` don't compare with later ones.
+- **STA's own part** stays within its target for each million cells (§4.8), so nothing is
+  changed here. What takes it is listed there.
+
+**SDC collections stay Tcl lists of tokens.** At five million cells:
+
+| Query | Time | Memory it left |
+|---|---|---|
+| `get_cells *` | 4.1 s | 0.75 GB |
+| `get_nets *` | 5.3 s | 0.1 GB |
+| `get_pins */*` | 16.0 s | 2.2 GB |
+| `all_registers` | 0.7 s | none |
+| `set_false_path -to [get_pins */D]` | 8.1 s | 0.2 GB |
+
+(Part of the memory is what the query before had freed.) A handle to a collection would
+save most of it, but Tcl's list commands and Layout Engine's own commands, `get_properties`
+among them, couldn't take one, so every script would need commands of its own for it. A
+constraint file names all pins of a design rarely, and seconds are little beside reading
+such a design. What made real files slow was many commands of one object each: 16,000
+exceptions took 57 s at a million cells, and 6.6 s now (issue 234). If a user's constraints do spend their time in
+large queries, the first thing to try is to let an SDC command take what a query nested in
+it found, without making the tokens: that changes no script.
 
 ## 10. Milestones and issue catalogue
 

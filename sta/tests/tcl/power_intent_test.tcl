@@ -13,8 +13,12 @@ set cells_v [file join [liberty::test_data] cells.v]
 read_verilog -netlist -library d_mv $cells_v [file join $data verilog mv.v]
 link
 current_schematic [get_schematics -of design:d_mv/mv]
+<<<<<<< HEAD
 liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
-expect "read" [upf_read [file join [upf::test_data] upf mv.upf]] upf_power_intent:upf
+expect "read" [read_upf [file join [upf::test_data] upf mv.upf]] upf_power_intent:upf
+=======
+expect "read" [read_upf [file join [upf::test_data] upf mv.upf]] upf_power_intent:upf
+>>>>>>> 68-upf
 expect "domains" [lsort [get_properties [get_upf_power_domains] .name]] {PD_AON PD_CORE}
 expect "the core's instance" [get_properties upf_power_domain:PD_CORE .cells] instance:u_core
 

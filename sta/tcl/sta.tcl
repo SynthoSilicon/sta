@@ -188,7 +188,7 @@ proc sta_supplies {args} {
 }
 register_command_help sta_supplies \
     "sta_supplies \[-help\] \[-cells patterns\]" \
-    "Prints what the power intent (upf_read) and the netlist's power connections say of supplies: each power domain with its cells and primary supply, and each supply with the power pins it feeds, the power switches that feed it, and its other names. With -cells, the supply of each power pin of those cells, and what said so. Links the design first when it has to. Docs: COMMANDS.md." \
+    "Prints what the power intent (read_upf) and the netlist's power connections say of supplies: each power domain with its cells and primary supply, and each supply with the power pins it feeds, the power switches that feed it, and its other names. With -cells, the supply of each power pin of those cells, and what said so. Links the design first when it has to. Docs: COMMANDS.md." \
     {
         {-cells {type list required 0 description {The cells whose power pins to list, by full name or glob pattern}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}

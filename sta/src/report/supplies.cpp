@@ -62,7 +62,7 @@ namespace sta::report
             out += table.text();
         }
         if (supplies.supplies().empty())
-            return out + "No supplies: there is no power intent (upf_read), and the netlist connects no power pins.\n";
+            return out + "No supplies: there is no power intent (read_upf), and the netlist connects no power pins.\n";
         Table table({{"Supply"}, {"Power pins", true}, {"Switched from"}, {"Other names"}});
         table.section("Supplies");
         for (std::size_t s = 0; s < pins.size(); ++s)

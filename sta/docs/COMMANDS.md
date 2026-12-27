@@ -524,7 +524,7 @@ and link again when the netlist, Placements, libraries or these settings change;
 sta_supplies [-help] [-cells patterns]
 ```
 
-Prints which supplies the design has and what they feed, from the power intent (`upf_read`) and from
+Prints which supplies the design has and what they feed, from the power intent (`read_upf`) and from
 the power pins the netlist connects: each power domain with its cells and primary supply, and each
 supply with how many power pins it feeds, the power switches that feed it, and its other names. With
 `-cells`, each power pin of those cells with its supply and what said so. It needs no scenario.
