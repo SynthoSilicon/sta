@@ -15,7 +15,7 @@ name = "liberty"
 version = "0.1.0"
 tier = "compiled"
 source = "github:SynthoSilicon/liberty"
-rev = "3d5102455e511d2215122a584be20968bf3f885d"
+rev = "72633b1ed28a1558e58692a4f266b678ae1d097f"
 unsigned = true
 dependencies = []
 
