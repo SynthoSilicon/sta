@@ -1093,8 +1093,8 @@ TEST(CurrentSourceDesign, BenchNangate45)
     // Here the two differ by the receivers' capacitances too, which this library has above its pins'.
     compare("without wires");
     {
+        const auto netlist = *sta::netlist::FlatNetlist::link(session.read(), libraries, {.top = top});
         le::ext::WriteView view = session.write("extract");
-        const auto netlist = *sta::netlist::FlatNetlist::link(view.root(), libraries, {.top = top});
         std::mt19937 random(3);
         for (Index k = 0; k < netlist->nets().size(); ++k)
         {

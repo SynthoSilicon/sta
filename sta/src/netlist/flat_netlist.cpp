@@ -1,11 +1,10 @@
 #include "netlist/flat_netlist.hpp"
 
-#include "netlist/port_nets.hpp"
 #include "util/held_messages.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
-#include <numeric>
 #include <set>
 #include <unordered_set>
 
@@ -85,32 +84,6 @@ namespace sta::netlist
         {
             return prefix.empty() ? std::string(name) : std::format("{}/{}", prefix, name);
         }
-
-        struct UnionFind
-        {
-            std::vector<Index> parent;
-            Index add()
-            {
-                parent.push_back(static_cast<Index>(parent.size()));
-                return parent.back();
-            }
-            Index find(Index x)
-            {
-                while (parent[x] != x)
-                {
-                    parent[x] = parent[parent[x]];
-                    x = parent[x];
-                }
-                return x;
-            }
-            void unite(Index a, Index b)
-            {
-                a = find(a);
-                b = find(b);
-                if (a != b)
-                    parent[std::max(a, b)] = std::min(a, b);  // the lowest slot is the root
-            }
-        };
     }
 
     namespace
@@ -150,17 +123,37 @@ namespace sta::netlist
                 messages.report("STA-LNK-006", util::Severity::warning, std::format("net {} has loads and no driver", net.name));
         }
 
-        // A leaf's pins, connected to nothing yet, as `cell` has them.
-        void each_signal_pin(const le::Root &root, le::InstanceId id, const liberty::CompiledCell &cell, Index leaf, auto fn)
+        // A leaf's pins, connected to nothing yet, as `cell` has them. How many of
+        // them have a database Pin.
+        std::size_t each_signal_pin(const le::Root &root, le::InstanceId id, const liberty::CompiledCell &cell, Index leaf, auto fn)
         {
+            // Going through a cell's few Pins is faster than looking each up by name.
+            constexpr std::size_t few = 16;
+            const auto &pins = root.get_instance_pins(id);
+            std::array<const le::PinData *, few> data{};
+            if (pins.size() <= few)
+                std::ranges::transform(pins, data.begin(), [&](le::PinId p) { return root.get_pin(p); });
+            const auto find = [&](const std::string &name) -> std::pair<le::PinId, const le::PinData *>
+            {
+                if (pins.size() > few)
+                {
+                    const le::PinId p = root.get_pin_by_name(id, name);
+                    return {p, root.get_pin(p)};
+                }
+                for (std::size_t i = 0; i < pins.size(); ++i)
+                    if (data[i] && data[i]->name == name)
+                        return {pins[i], data[i]};
+                return {};
+            };
+            std::size_t found = 0;
             for (std::size_t i = 0; i < cell.pins.size(); ++i)
             {
                 const liberty::CompiledPin &lib_pin = cell.pins[i];
                 const PinDirection direction = from_liberty(lib_pin.direction);
                 if (direction == PinDirection::internal)
                     continue;
-                const le::PinId p = root.get_pin_by_name(id, lib_pin.name);
-                const le::PinData *pin = root.get_pin(p);
+                const auto [p, pin] = find(lib_pin.name);
+                found += pin != nullptr;
                 fn(FlatPin{.instance = leaf,
                            .pin = pin ? p : le::PinId{},
                            .lib_pin = static_cast<int>(i),
@@ -169,6 +162,7 @@ namespace sta::netlist
                            .name = lib_pin.name},
                    pin ? pin->net : le::NetId{});
             }
+            return found;
         }
         // Its database Pins the cell has no signal pin for: its supplies, or a mismatch.
         void each_other_pin(const le::Root &root, le::InstanceId id, const std::string &name, const liberty::CompiledCell &cell, Index leaf,
@@ -209,12 +203,14 @@ namespace sta::netlist
         std::unordered_map<FlatNetlist::Key, Index, FlatNetlist::KeyHash> pins_by_id;
     };
 
-    // Builds a FlatNetlist (plan §5.2).
+    // Builds a FlatNetlist (plan §5.2). Which nets are one is Layout Engine's
+    // connectivity's to say; what is added here is the Liberty cells, the names
+    // and an order that following an edit can keep.
     class Linker
     {
     public:
-        Linker(const le::Root &root, const LinkOptions &options, util::MessageLog *messages, FlatNetlist &out)
-            : root_(root), options_(options), messages_(messages), out_(out), linked_(*out.linked_)
+        Linker(const le::ReadView &view, const LinkOptions &options, util::MessageLog *messages, FlatNetlist &out)
+            : view_(view), root_(view.root()), options_(options), messages_(messages), out_(out), linked_(*out.linked_)
         {
         }
 
@@ -235,12 +231,24 @@ namespace sta::netlist
                 for (const liberty::CompiledCell &cell : library->cells())
                     cells_.try_emplace(cell.name, library.get(), &cell);
 
+            // (Held until the link is done, so before anything can write: it
+            // would be copied then.)
+            auto connectivity = view_.connectivity(options_.top, {.leaf_designs = bound_designs()});
+            if (!connectivity)
+                return fail("STA-LNK-009", connectivity.error());
+            flat_ = std::move(*connectivity);
+            for (Index hier = 1; hier < flat_->hiers().size(); ++hier)
+                hiers_.emplace(FlatNetlist::Key{flat_->hiers()[hier].parent, flat_->hiers()[hier].instance.index}, hier);
+
+            instances_.reserve(flat_->leaves().size());
+            pins_.reserve(flat_->pins().size() + flat_->ports().size());
+            linked_.leaves.reserve(flat_->leaves().size());
+            linked_.instance_occurrences.reserve(flat_->leaves().size());
+            linked_.net_segments.reserve(flat_->nets().size());
             linked_.hier.push_back(HierInstance{.parent = none, .design = options_.top, .schematic = schematic});
-            add_segments(0);
-            ancestors_.push_back(options_.top);
+            flat_hier_.push_back(0);
             add_ports(schematic);
-            if (auto walked = walk(0); !walked)
-                return walked;
+            walk(0);
             if (!placeholders_.empty())
             {
                 std::string text = std::format("{} placeholder instance{} with no design (use -allow_black_boxes to time "
@@ -276,51 +284,25 @@ namespace sta::netlist
         }
 
     private:
-        // Each (hierarchical occurrence, Net) is a union-find slot.
-        struct SchematicNets
+        // Designs with a netlist of their own that a Liberty cell stands for.
+        std::vector<le::DesignId> bound_designs() const
         {
-            std::vector<le::NetId> nets;
-            std::unordered_map<std::uint32_t, std::uint32_t> local;
-        };
-
-        const SchematicNets &nets_of(le::SchematicId schematic)
-        {
-            auto [it, made] = schematic_nets_.try_emplace(schematic.index);
-            if (made)
-            {
-                it->second.nets = root_.get_schematic_nets(schematic);
-                for (std::size_t i = 0; i < it->second.nets.size(); ++i)
-                    it->second.local.emplace(it->second.nets[i].index, static_cast<std::uint32_t>(i));
-            }
-            return it->second;
+            std::vector<le::DesignId> out;
+            root_.for_each_schematic_id(
+                [&](le::SchematicId id)
+                {
+                    const le::DesignId design = root_.get_schematic(id)->design;
+                    if (const le::DesignData *data = root_.get_design(design); data && cells_.contains(data->name) && !root_.get_schematic_instances(id).empty())
+                        out.push_back(design);
+                });
+            return out;
         }
 
-        void add_segments(Index hier)
-        {
-            base_.push_back(static_cast<Index>(uf_.parent.size()));
-            for (std::size_t i = 0; i < nets_of(linked_.hier[hier].schematic).nets.size(); ++i)
-            {
-                uf_.add();
-                slot_hier_.push_back(hier);
-            }
-            // Nets the netlist joins, as Verilog's assign does.
-            for (le::NetId net : nets_of(linked_.hier[hier].schematic).nets)
-                if (const le::NetData *data = root_.get_net(net); data && root_.get_net(data->joined_to))
-                    if (const Index other = slot(hier, data->joined_to); other != none)
-                        uf_.unite(slot(hier, net), other);
-        }
+        // The connectivity's net of `net` in occurrence `hier`, which make_nets()
+        // replaces by the flat net; none for an unset or foreign one.
+        Index connected(Index hier, le::NetId net) const { return flat_->net(flat_hier_[hier], net); }
 
-        // The slot of `net` in occurrence `hier`; none for an unset or foreign net.
-        Index slot(Index hier, le::NetId net)
-        {
-            if (!net.valid())
-                return none;
-            const SchematicNets &nets = nets_of(linked_.hier[hier].schematic);
-            auto it = nets.local.find(net.index);
-            return it == nets.local.end() ? none : base_[hier] + it->second;
-        }
-
-        Result<void> walk(Index hier)
+        void walk(Index hier)
         {
             // Copied: linked_.hier grows below.
             const le::SchematicId schematic = linked_.hier[hier].schematic;
@@ -347,53 +329,37 @@ namespace sta::netlist
                     add_leaf(hier, id, *instance, name, cell->second.first, cell->second.second);
                     continue;
                 }
-                const le::SchematicId child = root_.get_design_schematic(instance->reference_design);
-                if (child.valid() && !root_.get_schematic_instances(child).empty())
+                if (const auto child = hiers_.find(FlatNetlist::Key{flat_hier_[hier], id.index}); child != hiers_.end())
                 {
-                    if (std::ranges::find(ancestors_, instance->reference_design) != ancestors_.end())
-                        return fail("STA-LNK-009", std::format("{}: design {} is instantiated inside itself", name, design->name));
                     const Index h = static_cast<Index>(linked_.hier.size());
                     linked_.hier.push_back(HierInstance{.parent = hier,
                                                       .instance = id,
                                                       .design = instance->reference_design,
-                                                      .schematic = child,
+                                                      .schematic = flat_->hiers()[child->second].schematic,
                                                       .name = name,
                                                       .depth = linked_.hier[hier].depth + 1});
+                    flat_hier_.push_back(child->second);
                     linked_.hier_children.emplace(FlatNetlist::Key{hier, id.index}, h);
-                    add_segments(h);
-                    connect_hier_pins(hier, h, id, child);
-                    ancestors_.push_back(instance->reference_design);
-                    if (auto walked = walk(h); !walked)
-                        return walked;
-                    ancestors_.pop_back();
+                    add_hier_pins(hier, h, id);
+                    walk(h);
                     continue;
                 }
                 add_black_box(hier, id, *instance, name, design->name);
             }
-            return {};
         }
 
-        // Merges each Pin's net with the child Port's net of the same name.
-        void connect_hier_pins(Index parent, Index child, le::InstanceId id, le::SchematicId child_schematic)
+        void add_hier_pins(Index parent, Index child, le::InstanceId id)
         {
             for (le::PinId p : root_.get_instance_pins(id))
             {
                 const le::PinData *pin = root_.get_pin(p);
                 if (!pin)
                     continue;
-                const Index outer = slot(parent, pin->net);
-                linked_.hier_pins.push_back(
-                    HierPin{.hier_instance = child, .pin = p, .name = join_name(linked_.hier[child].name, pin->name), .net = outer});
-                const le::PortId port = root_.get_port_by_name(child_schematic, pin->name);
-                if (!root_.get_port(port))
-                {
+                linked_.hier_pins.push_back(HierPin{
+                    .hier_instance = child, .pin = p, .name = join_name(linked_.hier[child].name, pin->name), .net = connected(parent, pin->net)});
+                if (!root_.get_port(root_.get_port_by_name(linked_.hier[child].schematic, pin->name)))
                     warn("STA-LNK-008", std::format("{}: design {} has no port {}", linked_.hier_pins.back().name,
                                                     root_.get_design(linked_.hier[child].design)->name, pin->name));
-                    continue;
-                }
-                const Index inner = slot(child, port_net(root_, port));
-                if (outer != none && inner != none)
-                    uf_.unite(outer, inner);
             }
         }
 
@@ -406,19 +372,20 @@ namespace sta::netlist
                               .name = name,
                               .shape = cell,
                               .first_pin = static_cast<Index>(pins_.size())};
-            each_signal_pin(root_, id, *cell, index,
-                            [&](FlatPin pin, le::NetId net)
-                            {
-                                pins_.push_back(std::move(pin));
-                                pin_slots_.push_back(slot(hier, net));
-                            });
+            const std::size_t found = each_signal_pin(root_, id, *cell, index,
+                                                      [&](FlatPin pin, le::NetId net)
+                                                      {
+                                                          pin.net = connected(hier, net);
+                                                          pins_.push_back(std::move(pin));
+                                                      });
             flat.pin_count = static_cast<Index>(pins_.size()) - flat.first_pin;
-            each_other_pin(root_, id, name, *cell, index, pending_,
-                           [&](const PgConnection &pg, le::NetId net)
-                           {
-                               out_.pg_.push_back(pg);
-                               pg_slots_.push_back(slot(hier, net));
-                           });
+            if (found < root_.get_instance_pins(id).size())
+                each_other_pin(root_, id, name, *cell, index, pending_,
+                               [&](PgConnection pg, le::NetId net)
+                               {
+                                   pg.net = connected(hier, net);
+                                   out_.pg_.push_back(pg);
+                               });
             linked_.leaves.emplace(FlatNetlist::Key{hier, id.index}, index);
             linked_.instance_occurrences[id.index].push_back(index);
             instances_.push_back(std::move(flat));
@@ -445,8 +412,7 @@ namespace sta::netlist
                 if (direction == PinDirection::unknown && schematic.valid())
                     if (const le::PortData *port = root_.get_port(root_.get_port_by_name(schematic, pin->name)))
                         direction = from_signal(port->direction);
-                pins_.push_back(FlatPin{.instance = index, .pin = p, .direction = direction, .name = pin->name});
-                pin_slots_.push_back(slot(hier, pin->net));
+                pins_.push_back(FlatPin{.instance = index, .pin = p, .net = connected(hier, pin->net), .direction = direction, .name = pin->name});
             }
             flat.pin_count = static_cast<Index>(pins_.size()) - flat.first_pin;
             linked_.leaves.emplace(FlatNetlist::Key{hier, id.index}, index);
@@ -463,8 +429,7 @@ namespace sta::netlist
                 if (!port)
                     continue;
                 const Index index = static_cast<Index>(pins_.size());
-                pins_.push_back(FlatPin{.port = id, .direction = from_signal(port->direction), .name = port->name});
-                pin_slots_.push_back(slot(0, port_net(root_, id)));
+                pins_.push_back(FlatPin{.port = id, .net = flat_->ports()[flat_->port(id)].net, .direction = from_signal(port->direction), .name = port->name});
                 linked_.ports.push_back(index);
                 linked_.port_pins.emplace(id.index, index);
             }
@@ -472,63 +437,45 @@ namespace sta::netlist
 
         void make_nets()
         {
-            // One flat net per union-find root. The top's own come last, in slot
-            // order, so that a net added there is the last one.
-            const Index slots = static_cast<Index>(uf_.parent.size());
-            std::vector<Index> net_of_root(slots, none);
-            std::vector<Index> net_of_slot(slots);
+            // The top's own come last, in its Schematic's order, so that a net
+            // added there is the last one.
+            std::vector<Index> flat_net(flat_->nets().size(), none);
             Index count = 0;
-            for (Index h = static_cast<Index>(base_.size()); h-- > 0;)
-                for (Index s = base_[h], end = h + 1 < base_.size() ? base_[h + 1] : slots; s < end; ++s)
-                    if (Index &net = net_of_root[uf_.find(s)]; net == none)
+            for (Index hier = static_cast<Index>(linked_.hier.size()); hier-- > 0;)
+                for (const le::NetId id : root_.get_schematic_nets(linked_.hier[hier].schematic))
+                    if (Index &net = flat_net[connected(hier, id)]; net == none)
                         net = count++;
             nets_.resize(count);
-            for (Index s = 0; s < slots; ++s)
-            {
-                net_of_slot[s] = net_of_root[uf_.find(s)];
-                FlatNet &net = nets_[net_of_slot[s]];
-                const Index hier = slot_hier_[s];
-                const le::NetId id = nets_of(linked_.hier[hier].schematic).nets[s - base_[hier]];
-                net.segments.emplace_back(hier, id);
-                linked_.net_segments.emplace(FlatNetlist::Key{hier, id.index}, net_of_slot[s]);
-            }
-            for (FlatNet &net : nets_)
-            {
-                // As Layout Engine names it: the highest-level segment (those are all in
-                // one Schematic), a port's net before another, then the first by name.
-                const auto rank = [&](const std::pair<Index, le::NetId> &segment)
+            for (Index hier = 0; hier < linked_.hier.size(); ++hier)
+                for (const le::NetId id : root_.get_schematic_nets(linked_.hier[hier].schematic))
                 {
-                    const le::NetData *data = root_.get_net(segment.second);
-                    return std::tuple(linked_.hier[segment.first].depth, net_ports(root_, segment.second).empty(), data ? std::string_view(data->name) : std::string_view());
-                };
-                std::size_t named = 0;
-                for (std::size_t i = 1; i < net.segments.size(); ++i)
-                    if (linked_.hier[net.segments[i].first].depth <= linked_.hier[net.segments[named].first].depth && rank(net.segments[i]) < rank(net.segments[named]))
-                        named = i;
-                net.hier = net.segments[named].first;
-                net.net = net.segments[named].second;
-                for (std::size_t i = 0; i < net.segments.size(); ++i)
-                {
-                    const le::NetData *data = root_.get_net(net.segments[i].second);
-                    std::string full = join_name(linked_.hier[net.segments[i].first].name, data ? data->name : "");
-                    if (i == named)
-                        net.name = std::move(full);
-                    else
+                    const Index from = connected(hier, id);
+                    FlatNet &net = nets_[flat_net[from]];
+                    net.segments.emplace_back(hier, id);
+                    linked_.net_segments.emplace(FlatNetlist::Key{hier, id.index}, flat_net[from]);
+                    std::string full = join_name(linked_.hier[hier].name, root_.get_net(id)->name);
+                    if (flat_->nets()[from].canonical != le::FlatConnectivity::Segment{.hier = flat_hier_[hier], .net = id})
+                    {
                         net.aliases.push_back(std::move(full));
+                        continue;
+                    }
+                    net.name = std::move(full);
+                    net.hier = hier;
+                    net.net = id;
                 }
-            }
+            const auto renumber = [&](auto &item)
+            {
+                if (item.net != none)
+                    item.net = flat_net[item.net];
+            };
             for (Index p = 0; p < pins_.size(); ++p)
-                if (pin_slots_[p] != none)
-                {
-                    pins_[p].net = net_of_slot[pin_slots_[p]];
+            {
+                renumber(pins_[p]);
+                if (pins_[p].net != none)
                     nets_[pins_[p].net].pins.push_back(p);
-                }
-            for (HierPin &pin : linked_.hier_pins)
-                if (pin.net != none)
-                    pin.net = net_of_slot[pin.net];
-            for (std::size_t i = 0; i < out_.pg_.size(); ++i)
-                if (pg_slots_[i] != none)
-                    out_.pg_[i].net = net_of_slot[pg_slots_[i]];
+            }
+            std::ranges::for_each(linked_.hier_pins, renumber);
+            std::ranges::for_each(out_.pg_, renumber);
         }
 
         void place()
@@ -548,6 +495,7 @@ namespace sta::netlist
 
         void warn(std::string_view id, std::string text) { pending_.report(id, util::Severity::warning, std::move(text)); }
 
+        const le::ReadView &view_;
         const le::Root &root_;
         const LinkOptions &options_;
         util::MessageLog *messages_;
@@ -558,25 +506,23 @@ namespace sta::netlist
         std::vector<FlatNet> nets_;
         std::unordered_map<std::string_view, std::pair<const liberty::CompiledLibrary *, const liberty::CompiledCell *>> cells_;
         LeafCells leaf_cells_;
-        std::unordered_map<std::uint32_t, SchematicNets> schematic_nets_;
-        std::vector<Index> base_;       // first slot of each hierarchical occurrence
-        std::vector<Index> slot_hier_;  // the occurrence of each slot
-        UnionFind uf_;
-        std::vector<Index> pin_slots_;  // per pin, before nets are made
-        std::vector<Index> pg_slots_;
-        std::vector<le::DesignId> ancestors_;
+        std::shared_ptr<const le::FlatConnectivity> flat_;
+        // Its hierarchical occurrences, by its parent and the Instance; and which
+        // of them each of ours is.
+        std::unordered_map<FlatNetlist::Key, Index, FlatNetlist::KeyHash> hiers_;
+        std::vector<Index> flat_hier_;
         std::vector<std::string> placeholders_;
         util::HeldMessages pending_;
     };
 
-    Result<std::shared_ptr<const FlatNetlist>> FlatNetlist::link(const le::Root &root,
+    Result<std::shared_ptr<const FlatNetlist>> FlatNetlist::link(const le::ReadView &view,
                                                                   std::shared_ptr<const liberty::CompiledLibraries> libraries,
                                                                   const LinkOptions &options, util::MessageLog *messages)
     {
         auto netlist = std::make_shared<FlatNetlist>();
         netlist->linked_ = std::make_shared<Linked>();
         netlist->linked_->libraries = std::move(libraries);
-        Linker linker(root, options, messages, *netlist);
+        Linker linker(view, options, messages, *netlist);
         if (auto linked = linker.run(); !linked)
             return std::unexpected(linked.error());
         return std::shared_ptr<const FlatNetlist>(std::move(netlist));
@@ -822,7 +768,7 @@ namespace sta::netlist
                               [&](le::NetId id)
                               {
                                   new_nets_.push_back(id);
-                                  return net_ports(root_, id).empty();
+                                  return le::net_ports(root_, id).empty();
                               });
         }
 

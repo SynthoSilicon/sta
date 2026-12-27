@@ -279,7 +279,7 @@ TEST(SdcObjects, BenchExactLookups)
     std::shared_ptr<const sta::netlist::FlatNetlist> netlist;
     {
         le::ext::ReadView view = session.read();
-        auto linked = sta::netlist::FlatNetlist::link(view.root(), libraries, {.top = view.root().get_design_by_name(view.root().get_library_by_name("d_aes"), "aes")});
+        auto linked = sta::netlist::FlatNetlist::link(view, libraries, {.top = view.root().get_design_by_name(view.root().get_library_by_name("d_aes"), "aes")});
         ASSERT_TRUE(linked) << linked.error().text;
         netlist = *linked;
     }

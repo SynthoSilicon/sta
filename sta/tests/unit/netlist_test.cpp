@@ -10,6 +10,7 @@
 
 #include "design_fixture.hpp"
 
+#include <format>
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -1067,4 +1068,52 @@ TEST(Netlist, FollowsPortsOnTheNetOfTheirName)
     EXPECT_TRUE(connected("x"));
     f.redo();
     EXPECT_FALSE(connected("x"));
+}
+
+// A design that Liberty has a cell for is that cell, whatever netlist it has: the nets
+// inside it join nothing.
+TEST(Netlist, ACellsOwnNetlistIsNotLinked)
+{
+    Fixture f("celled", "module BUF_X1 (input A, output Z);\n  wire m;\n  INV_X1 a (.A(A), .Z(m));\n  INV_X1 b (.A(m), .Z(Z));\n  assign Z = A;\nendmodule\n"
+                        "module block (input i, output o);\n  BUF_X1 u (.A(i), .Z(o));\nendmodule\n"
+                        "module celled (input a, output y);\n  wire n;\n  block u1 (.i(a), .o(n));\n  BUF_X1 u2 (.A(n), .Z(y));\nendmodule\n");
+    const le::Root &root = f.session.read().root();
+    const le::DesignId buffer = root.get_instance(root.get_instance_by_name(f.schematic, "u2"))->reference_design;
+    ASSERT_FALSE(root.get_schematic_instances(root.get_design_schematic(buffer)).empty());
+    auto linked = f.link();
+    ASSERT_TRUE(linked) << linked.error().text;
+    const FlatNetlist &n = **linked;
+    EXPECT_EQ(instance_names(n, {0, 1}), (std::vector<std::string>{"u1/u", "u2"}));
+    EXPECT_EQ(n.stats().instances, 2u);
+    EXPECT_EQ(n.stats().hier_instances, 1u);
+    EXPECT_EQ(n.nets().size(), 3u);
+    EXPECT_NE(n.find_net("a"), n.find_net("n"));
+    EXPECT_EQ(n.find_net("u1/o"), n.find_net("n"));
+}
+
+// However many database Pins an instance has, the cell's find theirs, and each of the
+// others is reported.
+TEST(Netlist, FindsItsCellsPinsAmongMany)
+{
+    for (const int extra : {0, 1, 14, 15, 40})
+    {
+        SCOPED_TRACE(extra);
+        std::string ports, connections;
+        for (int i = 0; i < extra; ++i)
+        {
+            ports += std::format("input p{}, ", i);
+            connections += std::format(".p{}(a), ", i);
+        }
+        Fixture f("wide", "module BUF_X1 (" + ports + "output Z, input A);\nendmodule\n"
+                          "module wide (input a, input b, output y);\n  BUF_X1 u (" + connections + ".Z(y), .A(b));\nendmodule\n");
+        auto linked = f.link();
+        ASSERT_TRUE(linked) << linked.error().text;
+        const FlatNetlist &n = **linked;
+        ASSERT_EQ(n.instances()[0].pin_count, 2u);
+        EXPECT_TRUE(n.pins()[n.find_pin("u/A")].pin.valid());
+        EXPECT_EQ(n.pins()[n.find_pin("u/A")].net, n.find_net("b"));
+        EXPECT_EQ(n.pins()[n.find_pin("u/Z")].net, n.find_net("y"));
+        EXPECT_EQ(f.count("STA-LNK-007"), std::size_t(extra));
+        EXPECT_EQ(f.count("STA-LNK-004"), 0u);
+    }
 }
