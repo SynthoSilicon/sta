@@ -23,5 +23,5 @@ dependencies = []
 name = "sta"
 version = "0.1.0"
 tier = "compiled"
-source = "path:/home/johnd/projects/layout_engine_extensions/sta/.claude/worktrees/99-voltage-models/sta"
+source = "path:/home/johnd/projects/layout_engine_extensions/sta/sta"
 dependencies = ["liberty"]
