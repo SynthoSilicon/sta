@@ -7,6 +7,7 @@
 #include "netlist/flat_netlist.hpp"
 #include "parasitics/network.hpp"
 #include "util/messages.hpp"
+#include "util/parallel.hpp"
 
 #include <le/extension.hpp>
 
@@ -107,7 +108,7 @@ namespace sta::parasitics
         /// network changed become dirty. Malformed objects (STA-PAR-001) and
         /// objects naming a net the netlist doesn't have (STA-PAR-003) are
         /// skipped with a warning.
-        void rebuild(const le::Root &root, util::MessageLog *messages = nullptr);
+        void rebuild(const le::Root &root, util::MessageLog *messages = nullptr, util::Executor *executor = nullptr);
         /// @brief Applies NetParasitics and RcCorner changes (others are
         /// ignored): only nets whose network changed become dirty, which
         /// includes a net another net's coupling towards it changed, and one with a
@@ -116,7 +117,7 @@ namespace sta::parasitics
         /// followed from the last one or the other way round (FlatNetlist::same_link());
         /// objects on nets that differ, or that name something that wasn't there, are read again.
         void update(const le::Root &root, std::span<const le::ChangeLogEntry> changes, util::MessageLog *messages = nullptr,
-                    std::shared_ptr<const netlist::FlatNetlist> netlist = nullptr);
+                    std::shared_ptr<const netlist::FlatNetlist> netlist = nullptr, util::Executor *executor = nullptr);
         /// @brief How far a reader has read which nets changed: at first, not at all.
         struct Position
         {
@@ -161,13 +162,26 @@ namespace sta::parasitics
             std::vector<std::uint32_t> others;
         };
 
+        // What an object is, or why it is left out.
+        struct Read
+        {
+            le::NetParasiticsId id;
+            bool here = false, no_net = false; // here: it exists, at one of the corners
+            Object object;
+            std::optional<std::string> malformed;
+        };
+
         void read_corners(const le::Root &root);
-        // Reads one object into objects_/incoming_/by_net_, or counts it skipped.
-        void read_object(const le::Root &root, le::NetParasiticsId id, util::MessageLog *messages);
+        Read read(const le::Root &root, le::NetParasiticsId id) const;
+        // Puts it into objects_/incoming_/by_net_, or counts it skipped.
+        void enter(Read read, util::MessageLog *messages);
+        void read_object(const le::Root &root, le::NetParasiticsId id, util::MessageLog *messages) { enter(read(root, id), messages); }
         void forget_object(std::uint32_t index);
         // Makes the nets with a coupling to an object dirty when that isn't the net it was `before`.
         void note_neighbours(const std::unordered_map<std::uint32_t, Object> &before, std::uint32_t index);
-        std::shared_ptr<const NetRc> make(const le::Root &root, const Corner &corner, const Object &object);
+        // `loose`: whether the object is to be in loose_.
+        std::shared_ptr<const NetRc> make(const le::Root &root, const Corner &corner, const Object &object, bool &loose) const;
+        void note_loose(const Object &object, bool loose);
         // Each object's place among its corner's, by index; empty until needed.
         using Places = std::unordered_map<std::uint32_t, std::size_t>;
         // The one made last of a net's `objects` at a corner.

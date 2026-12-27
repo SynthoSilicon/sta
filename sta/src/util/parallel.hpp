@@ -131,4 +131,9 @@ namespace sta::util
         Executor &executor_;
         std::vector<std::function<void()>> tasks_;
     };
+
+    /// @brief From how many bytes on touch() is worth it.
+    inline constexpr std::size_t big_memory = std::size_t(1) << 20;
+    /// @brief Writes to every page of memory that holds nothing yet, in parallel.
+    void touch(void *memory, std::size_t bytes, Executor &executor);
 }

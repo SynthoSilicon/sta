@@ -9,7 +9,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <format>
 #include <set>
+#include <tuple>
 
 namespace
 {
@@ -411,6 +413,65 @@ endmodule
     for (EdgeId e = 0; e < g->edges().size(); ++e)
         if (g->is_delay_edge(e))
             EXPECT_LT(g->level(g->edges()[e].from), g->level(g->edges()[e].to));
+}
+
+// Rows of gates, more than one thread takes at a time, with and without loops: the same
+// graph and levels for any thread count.
+TEST(Levelize, SameForAnyThreadCount)
+{
+    constexpr int rows = 6000, length = 5;
+    for (const bool loops : {false, true})
+    {
+        std::string body;
+        for (int r = 0; r < rows; ++r)
+        {
+            const bool loop = loops && r % 1000 == 3;
+            body += std::format("  wire n{0}_0, n{0}_1, n{0}_2, n{0}_3, n{0}_4;\n  NAND2_X1 g{0}_0 (.A({1}), .B({2}), .Z(n{0}_0));\n", r, r % 100 ? std::format("n{}_4", r - 1) : "a",
+                                loop ? std::format("n{}_3", r) : "a");
+            for (int k = 1; k < length; ++k)
+                body += std::format("  INV_X1 g{0}_{1} (.A(n{0}_{2}), .Z(n{0}_{1}));\n", r, k, k - 1);
+        }
+        DesignFixture f("rows", "module rows (a, out);\n  input a;\n  output out;\n" + body + "  BUF_X1 last (.A(n5999_4), .Z(out));\nendmodule\n");
+        auto alone = build(f);
+        ASSERT_TRUE(alone);
+        ASSERT_GT(alone->netlist().instances().size(), 30000u);
+        alone->levelize();
+        EXPECT_EQ(alone->loop_breaks().size(), loops ? 6u : 0u);
+        for (EdgeId e = 0; e < alone->edges().size(); ++e)
+            if (alone->is_delay_edge(e))
+                ASSERT_LT(alone->level(alone->edges()[e].from), alone->level(alone->edges()[e].to));
+        // A level is no higher than the longest path to it.
+        for (VertexId v = 0; v < alone->vertices().size(); ++v)
+        {
+            std::uint32_t level = 0;
+            for (EdgeId e : alone->in_edges(v))
+                if (alone->is_delay_edge(e))
+                    level = std::max(level, alone->level(alone->edges()[e].from) + 1);
+            ASSERT_EQ(alone->level(v), level);
+        }
+        for (const int threads : {2, 8})
+        {
+            sta::util::Executor executor(threads);
+            auto g = TimingGraph::build(alone->netlist_ptr(), &executor);
+            g->levelize({}, nullptr, &executor);
+            ASSERT_EQ(g->vertices().size(), alone->vertices().size());
+            ASSERT_EQ(g->edges().size(), alone->edges().size());
+            ASSERT_EQ(g->checks().size(), alone->checks().size());
+            for (EdgeId e = 0; e < g->edges().size(); ++e)
+            {
+                const auto &x = g->edges()[e], &y = alone->edges()[e];
+                ASSERT_EQ(std::tuple(x.from, x.to, x.kind, x.arc, x.loop_break), std::tuple(y.from, y.to, y.kind, y.arc, y.loop_break));
+            }
+            ASSERT_EQ(g->level_count(), alone->level_count());
+            for (std::uint32_t l = 0; l < g->level_count(); ++l)
+                ASSERT_TRUE(std::ranges::equal(g->level_vertices(l), alone->level_vertices(l)));
+            for (VertexId v = 0; v < g->vertices().size(); ++v)
+            {
+                ASSERT_EQ(g->out_edges(v), alone->out_edges(v));
+                ASSERT_EQ(g->in_edges(v), alone->in_edges(v));
+            }
+        }
+    }
 }
 
 // The engine levelizes the graph it builds, and reports loops once a mode uses it

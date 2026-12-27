@@ -274,7 +274,6 @@ namespace sta::netlist
         /// @brief The leaf a Placement places, or none.
         Index placement_instance(le::PlacementId placement) const;
 
-        struct Names;
         struct Key
         {
             Index parent;
@@ -288,6 +287,7 @@ namespace sta::netlist
     private:
         friend class Linker;
         friend class Follower;
+        struct Names;
         // What linking gave, shared by every netlist that followed from it.
         struct Linked
         {
@@ -313,7 +313,8 @@ namespace sta::netlist
             mutable std::unique_ptr<Names> names;
         };
         // The names as they were linked: they hold below the counts in kept_.
-        const Names &names() const;
+        struct LinkedNames;
+        LinkedNames names() const;
         // Leaf `id` of a hierarchical occurrence, and the flat net of a Net in it.
         Index leaf_of(Index hier, le::InstanceId id) const;
         Index net_of(Index hier, le::NetId id) const;

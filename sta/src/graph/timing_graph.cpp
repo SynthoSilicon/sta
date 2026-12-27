@@ -1,7 +1,9 @@
 #include "graph/timing_graph.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <format>
+#include <functional>
 #include <map>
 #include <queue>
 #include <tuple>
@@ -62,6 +64,14 @@ namespace sta::graph
             return cell.register_class == le::LibertyRegisterClass::LATCH || cell.register_class == le::LibertyRegisterClass::LATCH_BANK;
         }
 
+        void each_chunk(util::Executor *executor, std::size_t n, std::size_t grain, const std::function<void(std::size_t, std::size_t)> &fn)
+        {
+            if (executor)
+                return executor->parallel_for(n, grain, fn);
+            for (std::size_t begin = 0; begin < n; begin += grain)
+                fn(begin, std::min(n, begin + grain));
+        }
+
         // CSR offsets and entries of `items` grouped by key(item), in item order.
         template <typename Key>
         void make_csr(std::size_t groups, std::size_t items, Key key, std::vector<std::uint32_t> &offsets, std::vector<std::uint32_t> &entries,
@@ -103,7 +113,7 @@ namespace sta::graph
 
     // Net arcs into a load: from each driver of its net but itself.
     template <typename EachDriver>
-    void TimingGraph::add_load(netlist::Index pin, EachDriver &each_driver)
+    void TimingGraph::add_load(netlist::Index pin, EachDriver &each_driver, std::vector<Edge> &edges) const
     {
         const VertexId v = vertex(pin, false);
         const netlist::Index net = netlist_->pins()[pin].net;
@@ -112,7 +122,7 @@ namespace sta::graph
                         [&](VertexId driver)
                         {
                             if (vertices_[driver].pin != pin)
-                                edges_.push_back(Edge{.from = driver, .to = v, .kind = EdgeKind::net});
+                                edges.push_back(Edge{.from = driver, .to = v, .kind = EdgeKind::net});
                         });
     }
 
@@ -120,17 +130,17 @@ namespace sta::graph
     // connecting a load to another net's driver renumbers none, and an
     // instance added last has the last ones. Checks are kept apart.
     template <typename EachDriver>
-    void TimingGraph::add_instances(netlist::Index first, EachDriver &each_driver)
+    void TimingGraph::add_instances(netlist::Index first, netlist::Index end, EachDriver &each_driver, std::vector<Edge> &edges, std::vector<CheckArc> &checks) const
     {
         const netlist::FlatNetlist &n = *netlist_;
         std::vector<netlist::Index> lib_to_flat;
-        for (netlist::Index i = first; i < n.instances().size(); ++i)
+        for (netlist::Index i = first; i < end; ++i)
         {
             const netlist::FlatInstance &instance = n.instances()[i];
             const auto loads = [&]
             {
                 for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
-                    add_load(p, each_driver);
+                    add_load(p, each_driver, edges);
             };
             if (instance.black_box())
             {
@@ -155,7 +165,7 @@ namespace sta::graph
                     continue;
                 if (is_check(arc.timing_type))
                 {
-                    checks_.push_back(CheckArc{.constrained = vertex(to, false),
+                    checks.push_back(CheckArc{.constrained = vertex(to, false),
                                                .related = from == netlist::none ? none : vertex(from, false),
                                                .instance = i,
                                                .arc = static_cast<int>(a)});
@@ -163,7 +173,7 @@ namespace sta::graph
                 }
                 if (from == netlist::none)
                     continue;
-                edges_.push_back(Edge{.from = arc_from_vertex(from),
+                edges.push_back(Edge{.from = arc_from_vertex(from),
                                       .to = arc_to_vertex(to),
                                       .kind = EdgeKind::cell,
                                       .arc = static_cast<int>(a),
@@ -183,7 +193,7 @@ namespace sta::graph
 
     bool is_delay(le::LibertyTimingType type) { return !is_check(type) && !is_ignored(type); }
 
-    std::shared_ptr<TimingGraph> TimingGraph::build(std::shared_ptr<const netlist::FlatNetlist> netlist)
+    std::shared_ptr<TimingGraph> TimingGraph::build(std::shared_ptr<const netlist::FlatNetlist> netlist, util::Executor *executor)
     {
         auto graph = std::make_shared<TimingGraph>();
         graph->netlist_ = std::move(netlist);
@@ -206,9 +216,36 @@ namespace sta::graph
                 fn(drivers[d]);
         };
         for (const netlist::Index p : n.ports())
-            graph->add_load(p, each_driver);
-        graph->add_instances(0, each_driver);
-        graph->compact();
+            graph->add_load(p, each_driver, graph->edges_);
+        // Each part of the instances makes its own lists, which are put together in order.
+        struct Part
+        {
+            std::vector<Edge> edges;
+            std::vector<CheckArc> checks;
+        };
+        constexpr std::size_t grain = 8192;
+        std::vector<Part> parts(util::Executor::chunk_count(n.instances().size(), grain));
+        each_chunk(executor, n.instances().size(), grain,
+                   [&](std::size_t begin, std::size_t end)
+                   {
+                       Part &part = parts[begin / grain];
+                       graph->add_instances(static_cast<netlist::Index>(begin), static_cast<netlist::Index>(end), each_driver, part.edges, part.checks);
+                   });
+        std::size_t edges = graph->edges_.size(), checks = 0;
+        for (const Part &part : parts)
+        {
+            edges += part.edges.size();
+            checks += part.checks.size();
+        }
+        graph->edges_.reserve(edges);
+        graph->checks_.reserve(checks);
+        for (Part &part : parts)
+        {
+            graph->edges_.insert(graph->edges_.end(), part.edges.begin(), part.edges.end());
+            graph->checks_.insert(graph->checks_.end(), part.checks.begin(), part.checks.end());
+            part = {};
+        }
+        graph->compact(executor);
         graph->index_checks();
         return graph;
     }
@@ -284,7 +321,7 @@ namespace sta::graph
             for (const netlist::Index pin : n.nets()[net].pins)
                 if (!reload(pin))
                     return nullptr;
-        graph->add_instances(changes->instances, each_driver);
+        graph->add_instances(changes->instances, static_cast<netlist::Index>(n.instances().size()), each_driver, graph->edges_, graph->checks_);
 
         const bool moved = !changed.empty() || edges.size() != last.edges_.size() || kept_edges != last.edges_.size() || graph->vertices_.size() != last.vertices_.size();
         if (moved)
@@ -360,11 +397,20 @@ namespace sta::graph
             compact();
     }
 
-    void TimingGraph::compact()
+    void TimingGraph::compact() { compact(nullptr); }
+
+    void TimingGraph::compact(util::Executor *executor)
     {
         auto live = [&](std::uint32_t e) { return !edges_[e].removed; };
-        make_csr(vertices_.size(), edges_.size(), [&](std::uint32_t e) { return edges_[e].from; }, out_offsets_, out_edges_, live);
-        make_csr(vertices_.size(), edges_.size(), [&](std::uint32_t e) { return edges_[e].to; }, in_offsets_, in_edges_, live);
+        each_chunk(executor, 2, 1,
+                   [&](std::size_t begin, std::size_t end)
+                   {
+                       for (std::size_t side = begin; side < end; ++side)
+                           if (side == 0)
+                               make_csr(vertices_.size(), edges_.size(), [&](std::uint32_t e) { return edges_[e].from; }, out_offsets_, out_edges_, live);
+                           else
+                               make_csr(vertices_.size(), edges_.size(), [&](std::uint32_t e) { return edges_[e].to; }, in_offsets_, in_edges_, live);
+                   });
         out_overflow_.clear();
         in_overflow_.clear();
         overflow_count_ = 0;
@@ -454,7 +500,7 @@ namespace sta::graph
         }
     }
 
-    void TimingGraph::levelize(std::span<const std::uint8_t> disabled, util::MessageLog *messages)
+    void TimingGraph::levelize(std::span<const std::uint8_t> disabled, util::MessageLog *messages, util::Executor *executor)
     {
         for (Edge &edge : edges_)
             edge.loop_break = false;
@@ -463,49 +509,84 @@ namespace sta::graph
 
         // Break loops until there are none: each pass breaks one edge per
         // component, the lowest-id edge entering its lowest-id vertex from inside.
-        for (;;)
+        if (!find_levels(disabled, executor))
         {
-            const auto components = cycles(*this, vertices_.size(), usable);
-            if (components.empty())
-                break;
-            for (const std::vector<VertexId> &component : components)
+            for (;;)
             {
-                const VertexId lowest = component.front();
-                EdgeId chosen = none;
-                for_each_in(lowest, [&](EdgeId e) {
-                    if (usable(e) && std::ranges::binary_search(component, edges_[e].from))
-                        chosen = std::min(chosen, e);
-                });
-                edges_[chosen].loop_break = true;
-                loop_breaks_.push_back(LoopBreak{.edge = chosen, .vertices = component});
+                const auto components = cycles(*this, vertices_.size(), usable);
+                if (components.empty())
+                    break;
+                for (const std::vector<VertexId> &component : components)
+                {
+                    const VertexId lowest = component.front();
+                    EdgeId chosen = none;
+                    for_each_in(lowest, [&](EdgeId e) {
+                        if (usable(e) && std::ranges::binary_search(component, edges_[e].from))
+                            chosen = std::min(chosen, e);
+                    });
+                    edges_[chosen].loop_break = true;
+                    loop_breaks_.push_back(LoopBreak{.edge = chosen, .vertices = component});
+                }
             }
+            find_levels(disabled, executor);
         }
         if (messages)
             report_loops(*messages);
-
-        // Kahn: a vertex's level is the longest path to it from a source.
-        std::vector<std::uint32_t> pending(vertices_.size(), 0);
-        for (EdgeId e = 0; e < edges_.size(); ++e)
-            if (usable(e))
-                ++pending[edges_[e].to];
-        level_.assign(vertices_.size(), 0);
-        std::vector<VertexId> ready;
-        for (VertexId v = 0; v < vertices_.size(); ++v)
-            if (pending[v] == 0)
-                ready.push_back(v);
-        for (std::size_t i = 0; i < ready.size(); ++i)
-        {
-            const VertexId v = ready[i];
-            for_each_out(v, [&](EdgeId e) {
-                if (!usable(e))
-                    return;
-                const VertexId to = edges_[e].to;
-                level_[to] = std::max(level_[to], level_[v] + 1);
-                if (--pending[to] == 0)
-                    ready.push_back(to);
-            });
-        }
         index_levels();
+    }
+
+    // A vertex's level is the longest path to it from a source, so a level's vertices
+    // are those whose last edge in comes from the level before it.
+    bool TimingGraph::find_levels(std::span<const std::uint8_t> disabled, util::Executor *executor)
+    {
+        constexpr std::size_t grain = 4096;
+        const std::size_t vertices = vertices_.size();
+        std::vector<std::uint32_t> pending(vertices, 0);
+        level_.assign(vertices, 0);
+        std::vector<std::vector<VertexId>> found;
+        // Puts what the chunks found together, in order.
+        const auto gather = [&]
+        {
+            std::vector<VertexId> all;
+            for (const std::vector<VertexId> &part : found)
+                all.insert(all.end(), part.begin(), part.end());
+            return all;
+        };
+        found.resize(util::Executor::chunk_count(vertices, grain));
+        each_chunk(executor, vertices, grain,
+                   [&](std::size_t begin, std::size_t end)
+                   {
+                       for (std::size_t v = begin; v < end; ++v)
+                       {
+                           for_each_in(static_cast<VertexId>(v), [&](EdgeId e) { pending[v] += is_delay_edge(e, disabled); });
+                           if (pending[v] == 0)
+                               found[begin / grain].push_back(static_cast<VertexId>(v));
+                       }
+                   });
+        std::size_t done = 0;
+        std::vector<VertexId> ready = gather();
+        for (std::uint32_t level = 0; !ready.empty(); ++level)
+        {
+            done += ready.size();
+            found.assign(util::Executor::chunk_count(ready.size(), grain), {});
+            each_chunk(ready.size() > grain ? executor : nullptr, ready.size(), grain,
+                       [&](std::size_t begin, std::size_t end)
+                       {
+                           for (std::size_t i = begin; i < end; ++i)
+                           {
+                               level_[ready[i]] = level;
+                               for_each_out(ready[i],
+                                            [&](EdgeId e)
+                                            {
+                                                const VertexId to = edges_[e].to;
+                                                if (is_delay_edge(e, disabled) && std::atomic_ref(pending[to]).fetch_sub(1, std::memory_order_relaxed) == 1)
+                                                    found[begin / grain].push_back(to);
+                                            });
+                           }
+                       });
+            ready = gather();
+        }
+        return done == vertices;
     }
 
     void TimingGraph::index_levels()
