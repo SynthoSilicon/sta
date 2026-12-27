@@ -135,6 +135,7 @@ TEST(SdcClocks, GeneratedClocks)
     EXPECT_EQ(f.error("create_generated_clock -source clk -edges {1 3 5} -edge_shift {0 1} u_out/Z"), "STA-SDC-031");
     EXPECT_EQ(f.error("create_generated_clock -source clk -multiply_by 2 -duty_cycle 100 u_out/Z"), "STA-SDC-031");
     EXPECT_EQ(f.error("create_generated_clock -divide_by 2 u_out/Z"), "STA-SDC-006");
+    EXPECT_EQ(f.error("create_generated_clock -source clk -divide_by 2 {}"), "STA-SDC-033"); // as from a get_pins that found nothing
     EXPECT_EQ(f.error("create_generated_clock -source {clk d} -divide_by 2 u_out/Z"), "STA-SDC-032");
     EXPECT_EQ(f.error("create_generated_clock -source clk -divide_by 2 -master_clock nope u_out/Z"), "STA-SDC-025");
 }

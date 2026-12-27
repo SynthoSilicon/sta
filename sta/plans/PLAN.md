@@ -3401,8 +3401,8 @@ GitHub Actions on Ubuntu 24.04 (GCC 13, as the SDK requires):
   recorded in `le_project.lock`); an STA PR that needs a later LE feature moves the pin.
   Once LE 0.3.2 (or 0.4) ships them, pin the release again
   (`version = ">=0.3, <0.4"`).
-- **tsan** (nightly): `-DCMAKE_BUILD_TYPE=Debug -fsanitize=thread`, with
-  `max_concurrency 8` tests.
+- **sanitizers** (nightly and on demand): the C++ tests with the thread sanitizer and with
+  the address sanitizer (Layout Engine's `LE_SANITIZER`), those with 2 and 8 threads among them.
 - **spice** (nightly and on demand): ngspice from apt, cached SKY130 with its extracted
   cells (§5.16.8, §7.3a), `STA_SPICE=1`.
 - **build-test** also adds `examples/slack_history` to the project, builds it and runs its test.
@@ -4235,7 +4235,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-141 · Determinism, sanitizers and parser fuzzing** · M14 · area:perf, area:infra · depends STA-091
 - Scope: thread-count invariance tests across all reports; the TSan job enabled; fuzz-style
   random mutation tests for the Liberty, SPEF, SDC and UPF parsers (no crash, bounded
-  errors).
+  errors). `tests/unit/hardening_test.cpp` has them, but for UPF, which STA-130 adds
+  with its reader.
 - Acceptance: CI jobs green.
 
 **STA-142 · User guide and command reference** · M14 · area:docs · depends all

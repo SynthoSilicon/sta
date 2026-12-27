@@ -60,3 +60,23 @@ TEST(Pattern, RegexpIsAnchored)
     ASSERT_FALSE(bad.has_value());
     EXPECT_EQ(bad.error().id, "STA-API-002");
 }
+
+// A list of names joined with | can be any length; what would run out of stack is refused.
+TEST(Pattern, RegexpTooDeep)
+{
+    std::string names = "(u0", nested(200000, '(');
+    for (int i = 1; i < 5000; ++i)
+        names += "|u" + std::to_string(i);
+    const auto many = Pattern::make(names + ")/A", true);
+    ASSERT_TRUE(many.has_value()) << many.error().text;
+    EXPECT_TRUE(many->matches("u123/A"));
+    EXPECT_TRUE(Pattern::make(std::string(1000, '(') + "a" + std::string(1000, ')'), true).has_value());
+    EXPECT_TRUE(Pattern::make(std::string(4000, 'a'), true).has_value());
+    for (const std::string &text : {nested, std::string(200000, 'a'), std::string(200000, '\\')})
+    {
+        const auto bad = Pattern::make(text, true);
+        ASSERT_FALSE(bad.has_value());
+        EXPECT_EQ(bad.error().id, "STA-API-002");
+        EXPECT_LT(bad.error().text.size(), 400u);
+    }
+}

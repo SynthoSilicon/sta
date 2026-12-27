@@ -169,6 +169,7 @@ le_add_extension(sta
         tests/unit/path_recalc_test.cpp
         tests/unit/paths_test.cpp
         tests/unit/properties_test.cpp
+        tests/unit/hardening_test.cpp
         tests/unit/pulses_test.cpp
         tests/unit/exceptions_test.cpp
         tests/unit/report_paths_test.cpp

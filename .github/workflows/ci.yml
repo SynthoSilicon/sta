@@ -1,6 +1,5 @@
-# STA's CI (plan §8). build-test runs on every push and pull request, coverage
-# and spice nightly or on demand; tsan is a placeholder, switched on by the
-# issue named beside it.
+# STA's CI (plan §8). build-test runs on every push and pull request; coverage,
+# the sanitizers and spice nightly or on demand.
 name: CI
 
 on:
@@ -13,6 +12,10 @@ on:
     inputs:
       coverage:
         description: Report test coverage instead of the usual build and test
+        type: boolean
+        default: false
+      sanitizers:
+        description: Run the tests with the thread and address sanitizers instead of the usual build and test
         type: boolean
         default: false
       spice:
@@ -38,7 +41,7 @@ env:
 
 jobs:
   build-test:
-    if: github.event_name != 'schedule' && !inputs.coverage && !inputs.spice
+    if: github.event_name != 'schedule' && !inputs.coverage && !inputs.sanitizers && !inputs.spice
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -156,13 +159,54 @@ jobs:
           path: coverage
           retention-days: 30
 
-  # Nightly thread-sanitizer run with max_concurrency 8 (plan §8). Switched on
-  # by STA-141, once there is parallel code worth checking.
-  tsan:
-    if: false
+  # sta's C++ tests with the thread sanitizer and with the address sanitizer,
+  # nightly or on demand. Layout Engine's LE_SANITIZER instruments extensions
+  # too; each is a build of its own.
+  sanitizers:
+    if: github.event_name == 'schedule' || inputs.sanitizers
     runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [thread, address]
     steps:
-      - run: echo "enabled by STA-141"
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake bison swig tcl-dev libreadline-dev \
+            libboost-dev libtbb-dev zlib1g-dev libgl-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            python3-venv ccache
+
+      # The thread sanitizer can't start where the kernel places programs more at
+      # random than it knows of.
+      - name: Let the sanitizer map its memory
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Install le
+        run: pipx install "$LE_WHEEL"
+
+      - name: Set the project to build with the sanitizer
+        run: |
+          sed -i 's|^type = "Release"$|type = "RelWithDebInfo"\ncmake_args = ["-DLE_SANITIZER=${{ matrix.sanitizer }}"]|' le_project.toml
+          grep -q LE_SANITIZER le_project.toml
+
+      - name: Install the project
+        run: le install
+
+      - name: Build the tests
+        run: cmake --build .le/build --target sta_tests -j 2
+
+      # The slowest take minutes, more than ctest gives a test on its own.
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        # (Those named ..._test run Tcl scripts.)
+        run: ctest --test-dir .le/build -R '^sta\.' -E '_test$' --no-tests=error -j 4 --timeout 3000 --output-on-failure
 
   # STA against ngspice on SKY130 (plan §5.16.8), nightly or on demand: the errors of a
   # small design's paths and a sample of the library's arcs have to stay within limits.
