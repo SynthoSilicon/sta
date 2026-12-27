@@ -1510,7 +1510,8 @@ receiver bears; the report says how many fail for each type and lists them, wors
 | `low_down` | low | below ground | fall |
 
 **The glitch.** The net's driver holds it through a resistance, from its CCS noise current, else its
-steady-state resistance, else its transition tables. The neighbours are chosen as for crosstalk
+steady-state resistance, else its transition tables. From those it is what a transistor has near its rail, and
+more for a higher glitch, since the transistor saturates. The neighbours are chosen as for crosstalk
 (`crosstalk_min_share`, `crosstalk_max_neighbours`, `sta_crosstalk_ignore` objects), and each swings by its own supply, with
 its fastest transition. Their noise is added up as far as they may switch at the same time: their
 switching windows count (unless `crosstalk_any_time` is on), and clocks that are never both there are not added

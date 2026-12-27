@@ -1,7 +1,7 @@
 * STA glitch deck: u2/A held low by u1/Z, pushed up
 * Scenario default, early loads
-* Measured: v_1 is its height in volts, by STA 0.171963368; w_1 how long it is above sta_half_height, by
-* STA 1.00039544e-10 s above half its height
+* Measured: v_1 is its height in volts, by STA 0.119127791; w_1 how long it is above sta_half_height, by
+* STA 9.81119607e-11 s above half its height
 .lib 'DATA/models.lib' tt
 .include 'DATA/cells.sp'
 .temp 25
@@ -10,7 +10,7 @@
 V_VDD VDD 0 'v_VDD'
 .param v_VSS=0
 V_VSS VSS 0 'v_VSS'
-.param sta_half_height=0.0859816839
+.param sta_half_height=0.0595638955
 
 * g: rise at 1.38998801e-09 s
 V_neighbour_g neighbour_g 0 PWL( 0 0 1.38998801e-09 0 1.48775173e-09 0.9 )

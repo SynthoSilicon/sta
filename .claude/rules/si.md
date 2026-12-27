@@ -14,7 +14,8 @@ coupling at its full value, never times `coupling_cap_factor`. `lumped_pulse()` 
 form without wire resistance.
 
 `si::holding_resistance()` (`src/si/holding.hpp`) is how strongly a cell holds an output at a
-rail, by `NoiseRegion`; a switching driver's is `delaycalc::driver_resistance()`. Both can be
+rail, by `NoiseRegion`. From transition tables it depends on the glitch's height (`HoldingResistance::at()`), so
+`GlitchCalculator::solve()` repeats until the two agree. A switching driver's is `delaycalc::driver_resistance()`. Both can be
 missing: never take that for an ideal driver, which has no noise.
 
 `parasitics::Elimination` solves an RC network's equations for many right-hand sides, loops

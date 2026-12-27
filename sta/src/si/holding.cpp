@@ -2,6 +2,7 @@
 
 #include "delaycalc/ceff.hpp"
 #include "graph/timing_graph.hpp"
+#include "si/saturating_driver.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,17 @@ namespace sta::si
             return type == T::THREE_STATE_DISABLE || type == T::THREE_STATE_DISABLE_RISE || type == T::THREE_STATE_DISABLE_FALL;
         }
 
+        // The sharpest input (canonical) that an arc's transition table has.
+        double sharpest(const liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf)
+        {
+            using Variable = le::LibertyTableVariable;
+            const auto *table = arc.table(out_rf == rise ? le::LibertyTableKind::RISE_TRANSITION : le::LibertyTableKind::FALL_TRANSITION);
+            for (std::size_t i = 0; table && i < table->dimensions(); ++i)
+                if (const Variable v = table->variable(i); (v == Variable::INPUT_NET_TRANSITION || v == Variable::INPUT_TRANSITION_TIME) && !table->axis(i).empty())
+                    return thresholds.to_canonical(table->axis(i).front(), in_rf);
+            return 0;
+        }
+
         // A stage's resistance at the rail, or 0 when it gives none there.
         double stage_resistance(const Stage &stage, NoiseRegion region, double low, double high)
         {
@@ -64,8 +76,19 @@ namespace sta::si
         }
     }
 
+    HoldingResistance HoldingResistance::at(double noise) const
+    {
+        HoldingResistance out = *this;
+        if (source == HoldingSource::transition)
+        {
+            out.ohms *= SaturatingDriver::softened(height) / SaturatingDriver::softened(noise);
+            out.height = noise;
+        }
+        return out;
+    }
+
     std::optional<HoldingResistance> holding_resistance(const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, int pin,
-                                                        NoiseRegion region, const Thresholds &thresholds, const DrivePoint &point)
+                                                        NoiseRegion region, const Thresholds &thresholds, double load)
     {
         if (pin < 0 || static_cast<std::size_t>(pin) >= cell.pins.size())
             return std::nullopt;
@@ -107,10 +130,10 @@ namespace sta::si
             const Transitions tr = transitions(arc);
             for (int in_rf : {rise, fall})
                 if (tr.has[in_rf][out_rf])
-                    raise(worst, driver_resistance(arc, thresholds, in_rf, out_rf, point.in_slew, point.load));
+                    raise(worst, driver_resistance(arc, thresholds, in_rf, out_rf, sharpest(arc, thresholds, in_rf, out_rf), load));
         }
         if (worst > 0)
-            return HoldingResistance{worst, HoldingSource::transition};
+            return HoldingResistance{worst * SaturatingDriver::held(slew_start(thresholds, out_rf), slew_end(thresholds, out_rf)), HoldingSource::transition};
         return std::nullopt;
     }
 }
