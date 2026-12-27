@@ -675,13 +675,15 @@ STA-130 starts the `upf` extension when M13 begins.
   From the first release on, a change to a saved class bumps `VERSION`, adds a migration
   (`le makemigration sta`) and a golden file, as `AGENTS.md` says.
 - `NetParasitics` and `RcCorner` (LE-9) are extraction data owned by LE; whether they
-  persist is LE's and the extraction extension's decision. Report tables (STA-072) are session-only by LE's design.
+  persist is LE's and the extraction extension's decision. They don't: read the SPEF again. Report tables (STA-072) are session-only by LE's design.
 - User preferences (report precision and the like) may go in LE's `settings.json` via
   `Registry::add_settings`. That is not the database.
-- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file; STA-142
-  extends it to a full timing run with every class populated: after `write_db`, a new
-  session's `read_db` has every input and no library or result object, `le check`
-  passes, and `liberty_read` plus `sta_run` give the same report as before.
+- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file.
+  `tests/tcl/saving_test.tcl` (STA-142) does a full timing run with an object of every
+  saved class: after `write_db`, `db_info` (what `le check` reads) names no other class, a
+  new session's `read_db` has every input and no library or result object, and with
+  `liberty_read` and `read_spef` again `sta_run` gives the same reports as before. A new
+  saved class fails it until the test sets one up.
 
 ### 4.5 Messages
 
@@ -723,19 +725,21 @@ The same inputs give byte-identical reports for any thread count and any run. Ti
 
 ### 4.8 Performance targets
 
-These are starting targets for the benchmark in STA-140. They are revised with
-measurements, never by intuition. Machine: 8 cores, `max_concurrency 8`.
+`tools/bench.py` (§7.3) measures all but the first; its results are in
+`benchmark_results/`. Targets are revised with measurements, never by intuition.
+Machine: 8 cores, `max_concurrency 8`. One thread is one processor: Layout Engine's
+`max_concurrency` is at least 2.
 
 | Metric | Target |
 |---|---|
 | Liberty lexing and parsing | ≥ 150 MB/s per thread (Nangate45 CCS, 46 MB, < 0.4 s) |
 | Full timing, 1M instances, 1 scenario, SPEF RC, NLDM+Ceff, no SI | < 60 s; ≥ 4× faster than 1 thread |
 | Extra scenario (same graph) | < 0.8 × the first scenario's time |
-| STA memory, 1M instances, 1 scenario, RC reduced (excluding LE and raw parasitics) | < 3 GB |
+| STA memory, 1M instances, 1 scenario, RC reduced (excluding LE and raw parasitics) | < 4.5 GB, with 13 timing edges an instance |
 | Incremental: one instance resized on a 1M-instance design | < 100 ms to an updated WNS |
 | `sta_paths -count 1000` after an update | < 2 s |
 | `liberty_read` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
-| `sta_run` writing 1000 paths (about 50 points each) after an up-to-date update | < 0.5 s |
+| `sta_run` writing 1000 paths (about 50 points each) and the violations after an up-to-date update | < 1 s |
 | Computed property, e.g. `.sta_setup_slack` on 1M pins with `-filter` | < 2 s |
 
 Measured so far (Release build, x86_64 under WSL2):
@@ -754,6 +758,22 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
 | 2026-12-27 | STA-122 | The same with drivers that saturate | without 0.25 s; one pass 2.35 s (6.1 s as first written), two passes 4.5 s, one thread. Followed in steps for each of up to 13 alignments; the time is spread over the steps, the crossings and the pulses |
 | 2026-12-27 | STA-123 | Glitches of the same design, 72,000 in four regions | 1.9 s, 1.0 s before a holding transistor's resistance followed the glitch's height: noise between the rails takes about three solutions instead of one |
+| 2026-12-27 | STA-140 | The whole list, on ISPD22's AES_1 61 times over (1,007,049 Nangate45 cells, 4.1M pins, 13.1M timing edges, RC on 1.03M of 1.19M nets), 8 threads; `benchmark_results/2026-12-27_1007049.json` | full timing 6.2 s, 11.1 s before this issue, and 25.1 s on one processor: 4.0×; another scenario 3.1 s, half of the first; resize 90 ms, one net's RC 71 ms, inserted buffer 0.88 s, reconnected pin 0.64 s; 1000 paths reported in 0.63 s; `sta_run` with 1000 paths 0.79 s; slack filter over all pins 6.6 s, 1.6 s for each million; library read in 0.26 s and 44 MB; STA memory 4.1 GB, of which timing in full 3.4, 5.2 before; with CCS 25.5 s. Other work ran on the machine; a run half an hour earlier took 5.6 s (4.5×), another scenario 3.4 s, a resize 76 ms |
+| 2026-12-27 | STA-034 | A file with a line for each of 16,000 pins, on the same 1M cells | `set_false_path` 6.6 s, 57 s before; `set_multicycle_path` 5.1 s, 35 s before; 4,000 lines 0.5 s and 0.35 s. Each still looks at every earlier one. In `tools/bench.py` |
+
+Two targets are others than at first:
+
+- **Memory** was to be below 3 GB. Nangate45 has an arc for each condition of a cell's
+  other inputs: 10.2M of them, 10 to an instance, and 2.9M net edges. Delay calculation
+  takes 1.9 GB of the 4.1, of which 1.0 is each edge's 80 bytes of delays and transitions
+  (`PackedTiming`); the linked netlist takes 0.7, the graph 0.55, the wires' reduced RC 0.3.
+- **`sta_run` with 1000 paths** was to take 0.5 s. It takes 0.8 s. In a
+  profile more than half of the time finds the paths, a fifth the violations (195,637
+  endpoints fail hold here) and a tenth writes objects: no one part is left that would
+  halve it.
+
+Delays aren't shared between scenarios: another one takes 0.50 to 0.62 of the first's
+time, within its target, and sharing needs the same corner, transitions and case values.
 
 ### 4.9 Tcl conventions
 
@@ -789,7 +809,7 @@ Measured so far (Release build, x86_64 under WSL2):
   `sta_run` its snapshot). A new way to read a value is a property or a class,
   never a new command.
 - What an SDC query returns is a Tcl list of tokens, which Tcl's own list commands and
-  LE's `get_properties` take. Very large ones are a known cost (RES-12).
+  LE's `get_properties` take. Very large ones cost about a second for each million objects (§9.3).
 - Outside SDC, names, options and report layouts are STA's own, never another timing
   tool's.
 
@@ -1180,7 +1200,8 @@ the nets itself; Layout Engine keeps the snapshot, about 185 MB, for the next to
   is named after its highest-level segment, of those a port's before another, then the
   first by name, as LE does, and keeps its other names as aliases.
 - **Name indexes.** Full hierarchical name → flat instance, pin or net, built lazily (on
-  the first SDC query or API lookup). Wildcard patterns scan, narrowed by any literal
+  the first SDC query or API lookup), each kind apart, as an order of indexes that is
+  searched, not a copy of the names. Wildcard patterns scan, narrowed by any literal
   hierarchical prefix. Names are unescaped, as LE stores them. A pattern's backslash
   escapes are removed before matching, except those escaping `*` or `?`.
 - **Mapping back.** Flat instance → (path of `le::InstanceId`s); `le::InstanceId` →
@@ -3360,8 +3381,11 @@ UPF where relevant, and expected values computed in the tests.
 
 `STA_BENCH_DATA` points at a directory with the ISPD22 benchmarks (Nangate45 CCS
 libraries, `design_original.v`, `design.sdc`, DEF), LE's `hier/` design and the `aes_1M`
-DEF. `tools/bench.py` runs the scenarios of §4.8 and writes `benchmark_results/*.json`;
-results are compared across commits.
+DEF. `tools/bench.py` writes a design of any size from AES_1, with RC, measures the list
+of §4.8 on it with one processor and with 8 threads, and writes
+`benchmark_results/*.json`; `--against` compares with an earlier one. It needs a Release
+build's `le_shell`. Memory is measured in a run of its own, in which Layout Engine's
+allocator gives freed memory back at once.
 
 ### 7.3a Open PDKs (fetched, not committed)
 
@@ -3435,7 +3459,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
-| RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
+| RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
 ### 9.1 RES-01 findings (December 2026)
 
@@ -3530,6 +3554,50 @@ those models. A model from SPICE is for models that the libraries were made with
 an IR-drop data source and SPICE validation.
 
 ---
+
+### 9.3 RES-12 findings: designs of millions of cells (December 2026)
+
+Measured on copies of ISPD22's AES_1 with Nangate45 cells, one scenario, 8 threads, on a
+machine with 43 GB. Growth of the process, in GB:
+
+| | 1.0M cells | 2.5M cells | 5.0M cells |
+|---|---|---|---|
+| Layout Engine's netlist | 2.1 | 4.6 | 9.1 |
+| Parasitics as read (SPEF) | 1.9 | 4.7 | not measured |
+| STA's linked netlist | 0.7 | 1.7 | 3.9 |
+| Timing in full | 3.4 | 8.5 | not measured |
+| Together | 8.1 | 19.5 | about 39, by the others |
+| *Peak while the Verilog is read* | *4.1* | *10.1* | *20.1* |
+| *Time to read the Verilog* | *13 s* | *34 s* | *71 s* |
+
+- **Memory grows with the cells and no faster.** A design costs about 8 GB for each million
+  cells, half of it STA's. Five million with RC don't fit this machine beside its other
+  work, so they weren't timed; their netlist was linked, in 12 s.
+- **Reading the Verilog isn't the limit**: its peak is half of what the design takes later.
+  It is for a netlist that doesn't declare its wires, which Verilog allows: 8.8 GB for each
+  million cells (layout_engine #565). `tools/bench.py` wrote one so until this
+  measurement, so its earlier `read_verilog_s` and `peak_mb` don't compare with later ones.
+- **STA's own part** stays within its target for each million cells (§4.8), so nothing is
+  changed here. What takes it is listed there.
+
+**SDC collections stay Tcl lists of tokens.** At five million cells:
+
+| Query | Time | Memory it left |
+|---|---|---|
+| `get_cells *` | 4.1 s | 0.75 GB |
+| `get_nets *` | 5.3 s | 0.1 GB |
+| `get_pins */*` | 16.0 s | 2.2 GB |
+| `all_registers` | 0.7 s | none |
+| `set_false_path -to [get_pins */D]` | 8.1 s | 0.2 GB |
+
+(Part of the memory is what the query before had freed.) A handle to a collection would
+save most of it, but Tcl's list commands and Layout Engine's own commands, `get_properties`
+among them, couldn't take one, so every script would need commands of its own for it. A
+constraint file names all pins of a design rarely, and seconds are little beside reading
+such a design. What made real files slow was many commands of one object each: 16,000
+exceptions took 57 s at a million cells, and 6.6 s now (issue 234). If a user's constraints do spend their time in
+large queries, the first thing to try is to let an SDC command take what a query nested in
+it found, without making the tokens: that changes no script.
 
 ## 10. Milestones and issue catalogue
 
@@ -4256,6 +4324,10 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   class and computed property in `OBJECTS.md` (tests compare `help` and the schema
   descriptor with the documents); the command-name test of §4.9 passes over every
   registered command.
+- State: the guide is written but for power intent, which waits for STA-130 to STA-133.
+  Its examples run as they are written (`tests/tcl/user_guide_test.tcl`), and
+  `tests/unit/docs_test.cpp` and `tests/tcl/docs_test.tcl` compare the references with the
+  schema, the messages and `help`.
 
 #### Research (milestone Research, label `research`)
 

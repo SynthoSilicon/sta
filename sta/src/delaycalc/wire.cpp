@@ -87,6 +87,7 @@ namespace sta::delaycalc
             // A ramp's settling is a step's, averaged over the ramp.
             settling_[i] = k * (ramp > 0 ? -std::expm1(-ramp / tau) * tau / ramp : 1.0);
             rising_[i] = ramp > 0 ? k * tau / ramp : 0;
+            lag_ += k * tau;
         }
     }
 
@@ -99,28 +100,27 @@ namespace sta::delaycalc
         {
             out.volts = t / ramp_;
             for (int i = 0; i < model_.poles; ++i)
-                out.volts += rising_[i] * std::expm1(-t / model_.tau[i]);
+            {
+                const double x = t / model_.tau[i];
+                // (Past 40 time constants it is -1 to the last bit.)
+                const double left = x > 40 ? -1.0 : std::expm1(-x);
+                out.volts += rising_[i] * left;
+                out.slope -= model_.k[i] * left;
+                out.bend += model_.k[i] / model_.tau[i] * (1 + left);
+            }
+            out.slope /= ramp_;
+            out.bend /= ramp_;
             return out;
         }
         out.volts = 1;
         for (int i = 0; i < model_.poles; ++i)
         {
-            out.settling[i] = std::exp(-(t - ramp_) / model_.tau[i]);
-            out.volts -= settling_[i] * out.settling[i];
+            const double left = settling_[i] * std::exp(-(t - ramp_) / model_.tau[i]);
+            out.volts -= left;
+            out.slope += left / model_.tau[i];
+            out.bend -= left / (model_.tau[i] * model_.tau[i]);
         }
         return out;
-    }
-
-    double RampResponse::slope(double t, const Sample &at) const
-    {
-        // The step response, at t less at t - ramp, over the ramp.
-        double s = t < ramp_ ? 1 : 0;
-        for (int i = 0; i < model_.poles; ++i)
-            if (ramp_ > 0)
-                s -= model_.k[i] * (std::exp(-t / model_.tau[i]) - at.settling[i]);
-            else
-                s += model_.k[i] / model_.tau[i] * at.settling[i];
-        return ramp_ > 0 ? s / ramp_ : s;
     }
 
     double RampResponse::crossing(double fraction) const
@@ -128,29 +128,31 @@ namespace sta::delaycalc
         const double driver = fraction * ramp_;
         if (model_.poles == 0)
             return driver;
-        // The load never leads the driver, and always gets there.
-        double low = driver, high = driver + model_.tau[0];
-        Sample at = sample(high);
-        while (at.volts < fraction)
-        {
-            low = high;
-            // (A time constant too short to show beside the driver's time adds nothing to it.)
-            high = high > driver ? high + (high - driver) : std::nextafter(high, std::numeric_limits<double>::infinity());
-            at = sample(high);
-        }
-        // Newton, bisecting when a step leaves the bracket.
         const double tolerance = 1e-12 * (ramp_ + model_.tau[0]);
-        double t = high;
+        // The load never leads the driver, and always gets there. From where a
+        // settled one crosses, which most wires are, Newton steps with the
+        // second derivative counted in.
+        constexpr double unknown = std::numeric_limits<double>::infinity();
+        double low = driver, high = unknown;
+        double t = driver + lag_;
         for (int i = 0; i < 100 && high - low > tolerance; ++i)
         {
+            const Sample at = sample(t);
             const double error = at.volts - fraction;
             (error < 0 ? low : high) = t;
-            const double next = t - error / slope(t, at);
-            const double to = next > low && next < high ? next : (low + high) / 2;
-            if (std::abs(to - t) <= tolerance)
-                return to;
+            const double step = -error / at.slope;
+            const double bent = at.bend / (2 * at.slope) * step * step;
+            // What a step leaves is far less than what the second derivative adds
+            // to it, unless the ramp ends in between: the second derivative jumps there.
+            const bool settled = std::abs(bent) <= tolerance && (t < ramp_) == (t + step < ramp_);
+            if (std::abs(step) <= tolerance || (settled && t + step > low && t + step < high))
+                return t + step - (settled ? bent : 0);
+            double to = t + step - bent;
+            if (!(to > low && to < high))
+                to = t + step;
+            if (!(to > low && to < high))
+                to = high == unknown ? low + (low - driver) + model_.tau[0] : (low + high) / 2;
             t = to;
-            at = sample(t);
         }
         return t;
     }

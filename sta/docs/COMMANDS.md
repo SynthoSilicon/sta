@@ -1,8 +1,8 @@
 # sta command reference
 
-Every `sta_*` Tcl command, grouped as in plan §5.15. Each pull request that adds or
-changes a command updates its entry here (a test in STA-142 compares this file with
-`help`). Objects are read and edited with Layout Engine's generated commands
+Every `sta_*` Tcl command, grouped as in plan §5.15; [`USER_GUIDE.md`](USER_GUIDE.md) shows
+how they go together. Each pull request that adds or changes a command updates its entry here
+(`tests/tcl/docs_test.tcl` compares this file with `help`). Objects are read and edited with Layout Engine's generated commands
 (`get_sta_<type>s`, `create_sta_<type>`, `update_sta_<type>`, `delete_sta_<type>`,
 `get_properties`, `report_properties`); those are documented in `OBJECTS.md`.
 

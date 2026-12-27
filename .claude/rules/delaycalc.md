@@ -17,7 +17,8 @@ scenario's `delaycalc::DelayCalc` (`src/delaycalc/delay_calc.hpp`), kept until t
 database changes, then updated. It holds per-edge `EdgeTiming` (`delay`/`slew[min_max][in_rf][out_rf]`,
 NaN where the edge has no such transition), vertex slews (canonical: the full 0-to-1
 ramp; convert with `Thresholds::to_table`/`to_canonical`), loads, port drives and ideal
-nets. `src/delaycalc/nldm.hpp` is the table side (`arc_delay`, `transitions`, `lookup`
+nets. The edges are kept packed (`packed_timing.hpp`), as they are most of what timing takes in memory:
+`edge()` unpacks one, and `edge_delay()` reads one case of it, for loops over many. `src/delaycalc/nldm.hpp` is the table side (`arc_delay`, `transitions`, `lookup`
 with extrapolation), plain values in, so test it without a design. The corner binding
 gives each leaf's library (`CornerBinding::libraries`); each library's `Thresholds`
 (with its conversion factors: call `derive()` after changing one by hand) is worked out

@@ -6,6 +6,7 @@
 #include <array>
 #include <format>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 namespace sta::netlist
@@ -182,25 +183,25 @@ namespace sta::netlist
         }
     }
 
-    // Name indexes: full name -> index, sorted for pattern scans.
+    // What was linked, in the order of full names and then of index: a look-up is a binary
+    // search that reads the names where they are, since a million cells have hundreds of
+    // megabytes of them. Each order is made when it is first asked for.
     struct FlatNetlist::Names
     {
-        struct Table
+        struct Order
         {
-            std::vector<std::pair<std::string, Index>> sorted;
-            std::unordered_map<std::string_view, Index> exact;
-
-            void finish()
-            {
-                std::ranges::sort(sorted);
-                exact.reserve(sorted.size());
-                for (const auto &[name, index] : sorted)
-                    exact.emplace(name, index);  // the first of equal names wins
-            }
+            std::once_flag once;
+            std::vector<Index> indexes;
         };
-        Table instances, hier, pins, ports, hier_pins, nets;
-        // (hierarchical occurrence, Pin index) -> leaf pin.
-        std::unordered_map<FlatNetlist::Key, Index, FlatNetlist::KeyHash> pins_by_id;
+        Order instances, hier, pins, ports, hier_pins;
+        // The leaf pins of database Pins, by hierarchical occurrence and Pin index.
+        Order pins_by_id;
+        struct
+        {
+            std::once_flag once;
+            // A net, and which of its names: 0 its own, else one of its aliases.
+            std::vector<std::pair<Index, Index>> names;
+        } nets;
     };
 
     // Builds a FlatNetlist (plan §5.2). Which nets are one is Layout Engine's
@@ -986,51 +987,32 @@ namespace sta::netlist
         return p.is_port() ? p.name : join_name(instances_[p.instance].name, p.name);
     }
 
-    const FlatNetlist::Names &FlatNetlist::names() const
-    {
-        std::call_once(linked_->names_once,
-                       [&l = *linked_]
-                       {
-                           auto names = std::make_unique<Names>();
-                           for (Index i = 0; i < l.instances.size(); ++i)
-                               names->instances.sorted.emplace_back(l.instances[i].name, i);
-                           for (Index i = 1; i < l.hier.size(); ++i)
-                               names->hier.sorted.emplace_back(l.hier[i].name, i);
-                           for (Index i = 0; i < l.pins.size(); ++i)
-                           {
-                               const FlatPin &pin = l.pins[i];
-                               if (pin.is_port())
-                               {
-                                   names->ports.sorted.emplace_back(pin.name, i);
-                                   continue;
-                               }
-                               const FlatInstance &instance = l.instances[pin.instance];
-                               names->pins.sorted.emplace_back(join_name(instance.name, pin.name), i);
-                               if (pin.pin.valid())
-                                   names->pins_by_id.emplace(Key{instance.hier_parent, pin.pin.index}, i);
-                           }
-                           for (Index i = 0; i < l.hier_pins.size(); ++i)
-                               names->hier_pins.sorted.emplace_back(l.hier_pins[i].name, i);
-                           for (Index i = 0; i < l.nets.size(); ++i)
-                           {
-                               names->nets.sorted.emplace_back(l.nets[i].name, i);
-                               for (const std::string &alias : l.nets[i].aliases)
-                                   names->nets.sorted.emplace_back(alias, i);
-                           }
-                           for (Names::Table *table : {&names->instances, &names->hier, &names->pins, &names->ports, &names->hier_pins, &names->nets})
-                               table->finish();
-                           l.names = std::move(names);
-                       });
-        return *linked_->names;
-    }
-
     namespace
     {
-        Index exact(const FlatNetlist::Names::Table &table, std::string_view name)
+        // The first `count` ones that `is` true of, by name.
+        std::vector<Index> in_order(std::size_t count, auto is, auto name_of)
         {
-            auto it = table.exact.find(name);
-            return it == table.exact.end() ? none : it->second;
+            std::vector<Index> out;
+            for (Index i = 0; i < count; ++i)
+                if (is(i))
+                    out.push_back(i);
+            std::ranges::sort(out, [&](Index a, Index b)
+                              {
+                                  const int order = name_of(a).compare(name_of(b));
+                                  return order < 0 || (order == 0 && a < b);
+                              });
+            return out;
         }
+        constexpr auto all = [](Index) { return true; };
+
+        // Those of `order` that have the name, or that `prefix` starts the name of.
+        std::span<const Index> named(const std::vector<Index> &order, std::string_view name, auto name_of, bool prefix = false)
+        {
+            const auto begin = std::ranges::lower_bound(order, name, {}, name_of);
+            const auto end = std::partition_point(begin, order.end(), [&](Index i) { return prefix ? std::string_view(name_of(i)).starts_with(name) : name_of(i) == name; });
+            return {begin, end};
+        }
+        Index first(std::span<const Index> found) { return found.empty() ? none : found.front(); }
 
         // A glob's literal text before its first wildcard, unescaped, and
         // whether the whole glob is literal.
@@ -1050,103 +1032,259 @@ namespace sta::netlist
             return {prefix, true};
         }
 
-        std::vector<Index> match(const FlatNetlist::Names::Table &table, const util::Pattern &pattern, bool dedupe = false)
+        // The one name a pattern can match, if it is only one; else what every
+        // name it matches starts with.
+        struct Narrowed
         {
-            std::vector<Index> out;
-            auto begin = table.sorted.begin(), end = table.sorted.end();
-            if (!pattern.nocase() && pattern.kind() != util::Pattern::Kind::regexp)
-            {
-                if (pattern.kind() == util::Pattern::Kind::exact)
-                {
-                    if (Index i = exact(table, pattern.text()); i != none)
-                        out.push_back(i);
-                    return out;
-                }
-                auto [prefix, literal] = literal_prefix(pattern.text());
-                if (literal)
-                {
-                    if (Index i = exact(table, prefix); i != none)
-                        out.push_back(i);
-                    return out;
-                }
-                const std::size_t slash = prefix.rfind('/');
-                prefix.resize(slash == std::string::npos ? 0 : slash + 1);
-                begin = std::ranges::lower_bound(table.sorted, prefix, {}, &std::pair<std::string, Index>::first);
-                end = std::find_if(begin, table.sorted.end(), [&](const auto &entry) { return !entry.first.starts_with(prefix); });
-            }
-            std::unordered_set<Index> seen;
-            for (auto it = begin; it != end; ++it)
-                if (pattern.matches(it->first) && (!dedupe || seen.insert(it->second).second))
-                    out.push_back(it->second);
-            return out;
+            bool one = false;
+            std::string text;
+        };
+        Narrowed narrow(const util::Pattern &pattern)
+        {
+            if (pattern.nocase() || pattern.kind() == util::Pattern::Kind::regexp)
+                return {};
+            if (pattern.kind() == util::Pattern::Kind::exact)
+                return {true, std::string(pattern.text())};
+            auto [text, literal] = literal_prefix(pattern.text());
+            if (!literal)
+                text.resize(text.rfind('/') + 1); // npos + 1 is 0
+            return {literal, std::move(text)};
         }
-    }
 
-    namespace
-    {
-        // The one of a table of the linked names, if it is among the `kept`
+        // The one linked under a name, `found`, if it is among the `kept`
         // first ones, else of those up to `size` added since, named by `name_of`.
-        Index exact(const FlatNetlist::Names::Table &table, std::string_view name, Index kept, std::size_t size, auto name_of)
+        Index exact(Index found, std::string_view name, Index kept, std::size_t size, auto name_of)
         {
-            if (const Index i = exact(table, name); i < kept)
-                return i;
+            if (found < kept)
+                return found;
             for (Index i = kept; i < size; ++i)
                 if (name_of(i) == name)
                     return i;
             return none;
         }
 
-        std::vector<Index> match(const FlatNetlist::Names::Table &table, const util::Pattern &pattern, bool dedupe, Index kept, std::size_t size, auto name_of)
+        // Of `found`, linked ones that match in order of name, the `kept` first ones; with
+        // those added since.
+        std::vector<Index> with_added(std::vector<Index> found, const util::Pattern &pattern, Index kept, std::size_t size, auto name_of)
         {
-            std::vector<Index> out = match(table, pattern, dedupe);
-            std::erase_if(out, [&](Index i) { return i >= kept; });
+            std::erase_if(found, [&](Index i) { return i >= kept; });
             std::vector<std::pair<std::string, Index>> added;
             for (Index i = kept; i < size; ++i)
-                if (std::string name = name_of(i); pattern.matches(name))
+                if (std::string name(name_of(i)); pattern.matches(name))
                     added.emplace_back(std::move(name), i);
             // Each before the first linked one with a later name.
             std::ranges::sort(added);
             std::size_t at = 0;
             for (auto &[name, i] : added)
             {
-                while (at < out.size() && std::string_view(name_of(out[at])) <= name)
+                while (at < found.size() && std::string_view(name_of(found[at])) <= name)
                     ++at;
-                out.insert(out.begin() + static_cast<std::ptrdiff_t>(at++), i);
+                found.insert(found.begin() + static_cast<std::ptrdiff_t>(at++), i);
             }
+            return found;
+        }
+
+        // `find`: the one with exactly some name.
+        std::vector<Index> match(const std::vector<Index> &order, const util::Pattern &pattern, auto find, auto name_of)
+        {
+            std::vector<Index> out;
+            const Narrowed names = narrow(pattern);
+            if (names.one)
+            {
+                if (const Index i = find(names.text); i != none)
+                    out.push_back(i);
+                return out;
+            }
+            for (const Index i : named(order, names.text, name_of, true))
+                if (pattern.matches(name_of(i)))
+                    out.push_back(i);
             return out;
         }
     }
 
+    // Each look-up in what was linked; `linked` is a Linked.
+    struct FlatNetlist::LinkedNames
+    {
+        const Linked &l;
+        Names &names;
+
+        explicit LinkedNames(const Linked &linked) : l(linked), names(*linked.names) {}
+
+        auto instance_name() const { return [this](Index i) -> const std::string & { return l.instances[i].name; }; }
+        auto hier_name() const { return [this](Index i) -> const std::string & { return l.hier[i].name; }; }
+        auto port_name() const { return [this](Index i) -> const std::string & { return l.pins[i].name; }; }
+        auto hier_pin_name() const { return [this](Index i) -> const std::string & { return l.hier_pins[i].name; }; }
+        auto pin_name() const { return [this](Index i) { return join_name(l.instances[l.pins[i].instance].name, l.pins[i].name); }; }
+        const std::string &net_name(const std::pair<Index, Index> &name) const
+        {
+            const FlatNet &net = l.nets[name.first];
+            return name.second == 0 ? net.name : net.aliases[name.second - 1];
+        }
+
+        const std::vector<Index> &order(Names::Order &order, auto make) const
+        {
+            std::call_once(order.once, [&] { order.indexes = make(); });
+            return order.indexes;
+        }
+        const std::vector<Index> &instances() const
+        {
+            return order(names.instances, [&] { return in_order(l.instances.size(), all, instance_name()); });
+        }
+        const std::vector<Index> &hier() const
+        {
+            return order(names.hier, [&] { return in_order(l.hier.size(), [](Index i) { return i != 0; }, hier_name()); });
+        }
+        const std::vector<Index> &ports() const
+        {
+            return order(names.ports, [&] { return in_order(l.pins.size(), [&](Index i) { return l.pins[i].is_port(); }, port_name()); });
+        }
+        const std::vector<Index> &hier_pins() const
+        {
+            return order(names.hier_pins, [&] { return in_order(l.hier_pins.size(), all, hier_pin_name()); });
+        }
+        const std::vector<Index> &pins() const
+        {
+            return order(names.pins,
+                         [&]
+                         {
+                             // An instance's pins are next to each other, as they all start with its name and a slash.
+                             std::vector<Index> of = in_order(l.instances.size(), all, [&](Index i) { return l.instances[i].name + '/'; });
+                             std::vector<Index> out;
+                             out.reserve(l.pins.size());
+                             for (const Index i : of)
+                             {
+                                 const FlatInstance &instance = l.instances[i];
+                                 const auto first = out.insert(out.end(), instance.pin_count, 0);
+                                 std::iota(first, out.end(), instance.first_pin);
+                                 std::sort(first, out.end(), [&](Index a, Index b) { return std::pair<std::string_view, Index>(l.pins[a].name, a) < std::pair<std::string_view, Index>(l.pins[b].name, b); });
+                             }
+                             // (But for one `u1` with a pin named like those of another `u1/u2`.)
+                             const auto before = [&](Index a, Index b) { return std::pair(pin_name()(a), a) < std::pair(pin_name()(b), b); };
+                             if (!std::ranges::is_sorted(out, before))
+                                 std::ranges::sort(out, before);
+                             return out;
+                         });
+        }
+        const std::vector<Index> &pins_by_id() const
+        {
+            return order(names.pins_by_id,
+                         [&]
+                         {
+                             std::vector<Index> out;
+                             for (Index i = 0; i < l.pins.size(); ++i)
+                                 if (!l.pins[i].is_port() && l.pins[i].pin.valid())
+                                     out.push_back(i);
+                             std::ranges::sort(out, [&](Index a, Index b) { return std::pair(id_of(a), a) < std::pair(id_of(b), b); });
+                             return out;
+                         });
+        }
+        std::pair<Index, std::uint32_t> id_of(Index pin) const { return {l.instances[l.pins[pin].instance].hier_parent, l.pins[pin].pin.index}; }
+        const std::vector<std::pair<Index, Index>> &nets() const
+        {
+            std::call_once(names.nets.once,
+                           [&]
+                           {
+                               for (Index i = 0; i < l.nets.size(); ++i)
+                                   for (Index k = 0; k <= l.nets[i].aliases.size(); ++k)
+                                       names.nets.names.emplace_back(i, k);
+                               std::ranges::sort(names.nets.names, [&](const auto &a, const auto &b)
+                                                 {
+                                                     const int order = net_name(a).compare(net_name(b));
+                                                     return order < 0 || (order == 0 && a < b);
+                                                 });
+                           });
+            return names.nets.names;
+        }
+
+        // The first of those with the same name.
+        Index instance(std::string_view name) const { return first(named(instances(), name, instance_name())); }
+        Index hier(std::string_view name) const { return first(named(hier(), name, hier_name())); }
+        Index port(std::string_view name) const { return first(named(ports(), name, port_name())); }
+        Index hier_pin(std::string_view name) const { return first(named(hier_pins(), name, hier_pin_name())); }
+        Index net(std::string_view name) const
+        {
+            const auto of = [&](const auto &n) -> const std::string & { return net_name(n); };
+            const auto it = std::ranges::lower_bound(nets(), name, {}, of);
+            return it == nets().end() || net_name(*it) != name ? none : it->first;
+        }
+        // By its instance, wherever that name ends.
+        Index pin(std::string_view name) const
+        {
+            Index out = none;
+            for (std::size_t slash = name.find('/'); slash != std::string_view::npos; slash = name.find('/', slash + 1))
+                for (const Index i : named(instances(), name.substr(0, slash), instance_name()))
+                    for (Index p = l.instances[i].first_pin; p < l.instances[i].first_pin + l.instances[i].pin_count; ++p)
+                        if (p < out && l.pins[p].name == name.substr(slash + 1))
+                            out = p;
+            return out;
+        }
+    };
+
+    FlatNetlist::LinkedNames FlatNetlist::names() const
+    {
+        std::call_once(linked_->names_once, [&l = *linked_] { l.names = std::make_unique<Names>(); });
+        return LinkedNames(*linked_);
+    }
+
     Index FlatNetlist::find_instance(std::string_view name) const
     {
-        return exact(names().instances, name, kept_.instances, instances_.size(), [&](Index i) -> const std::string & { return instances_[i].name; });
+        return exact(names().instance(name), name, kept_.instances, instances_.size(), [&](Index i) -> const std::string & { return instances_[i].name; });
     }
-    Index FlatNetlist::find_hier_instance(std::string_view name) const { return exact(names().hier, name); }
+    Index FlatNetlist::find_hier_instance(std::string_view name) const { return names().hier(name); }
     Index FlatNetlist::find_pin(std::string_view name) const
     {
         return name.find('/') == std::string_view::npos ? find_port(name)
-                                                        : exact(names().pins, name, kept_.pins, pins_.size(), [&](Index i) { return pin_name(i); });
+                                                        : exact(names().pin(name), name, kept_.pins, pins_.size(), [&](Index i) { return pin_name(i); });
     }
-    Index FlatNetlist::find_port(std::string_view name) const { return exact(names().ports, name); }
-    Index FlatNetlist::find_hier_pin(std::string_view name) const { return exact(names().hier_pins, name); }
+    Index FlatNetlist::find_port(std::string_view name) const { return names().port(name); }
+    Index FlatNetlist::find_hier_pin(std::string_view name) const { return names().hier_pin(name); }
     Index FlatNetlist::find_net(std::string_view name) const
     {
-        return exact(names().nets, name, kept_.nets, nets_.size(), [&](Index i) -> const std::string & { return nets_[i].name; });
+        return exact(names().net(name), name, kept_.nets, nets_.size(), [&](Index i) -> const std::string & { return nets_[i].name; });
     }
 
     std::vector<Index> FlatNetlist::match_instances(const util::Pattern &pattern) const
     {
-        return match(names().instances, pattern, false, kept_.instances, instances_.size(), [&](Index i) { return instances_[i].name; });
+        const LinkedNames n = names();
+        return with_added(match(n.instances(), pattern, [&](std::string_view name) { return n.instance(name); }, n.instance_name()), pattern, kept_.instances,
+                          instances_.size(), [&](Index i) -> const std::string & { return instances_[i].name; });
     }
-    std::vector<Index> FlatNetlist::match_hier_instances(const util::Pattern &pattern) const { return match(names().hier, pattern); }
+    std::vector<Index> FlatNetlist::match_hier_instances(const util::Pattern &pattern) const
+    {
+        const LinkedNames n = names();
+        return match(n.hier(), pattern, [&](std::string_view name) { return n.hier(name); }, n.hier_name());
+    }
     std::vector<Index> FlatNetlist::match_pins(const util::Pattern &pattern) const
     {
-        return match(names().pins, pattern, false, kept_.pins, pins_.size(), [&](Index i) { return pin_name(i); });
+        const LinkedNames n = names();
+        return with_added(match(n.pins(), pattern, [&](std::string_view name) { return n.pin(name); }, n.pin_name()), pattern, kept_.pins, pins_.size(),
+                          [&](Index i) { return pin_name(i); });
     }
-    std::vector<Index> FlatNetlist::match_ports(const util::Pattern &pattern) const { return match(names().ports, pattern); }
+    std::vector<Index> FlatNetlist::match_ports(const util::Pattern &pattern) const
+    {
+        const LinkedNames n = names();
+        return match(n.ports(), pattern, [&](std::string_view name) { return n.port(name); }, n.port_name());
+    }
     std::vector<Index> FlatNetlist::match_nets(const util::Pattern &pattern) const
     {
-        return match(names().nets, pattern, true, kept_.nets, nets_.size(), [&](Index i) { return nets_[i].name; });
+        const LinkedNames n = names();
+        std::vector<Index> found;
+        const Narrowed names = narrow(pattern);
+        if (names.one)
+        {
+            if (const Index i = n.net(names.text); i != none)
+                found.push_back(i);
+        }
+        else
+        {
+            // Each once, by the first of its names that matches.
+            std::unordered_set<Index> seen;
+            const auto begin = std::ranges::lower_bound(n.nets(), names.text, {}, [&](const auto &name) -> const std::string & { return n.net_name(name); });
+            for (auto it = begin; it != n.nets().end() && n.net_name(*it).starts_with(names.text); ++it)
+                if (pattern.matches(n.net_name(*it)) && seen.insert(it->first).second)
+                    found.push_back(it->first);
+        }
+        return with_added(std::move(found), pattern, kept_.nets, nets_.size(), [&](Index i) -> const std::string & { return nets_[i].name; });
     }
 
     Index FlatNetlist::leaf_of(Index hier, le::InstanceId id) const
@@ -1202,9 +1340,11 @@ namespace sta::netlist
         if (hier == none)
             return none;
         const auto is = [&](Index p) { return pins_[p].pin == occurrence.id && instances_[pins_[p].instance].hier_parent == hier; };
-        const Names &n = names();
-        if (const auto it = n.pins_by_id.find(Key{hier, occurrence.id.index}); it != n.pins_by_id.end() && it->second < kept_.pins && is(it->second))
-            return it->second;
+        const LinkedNames n = names();
+        const std::pair id{hier, occurrence.id.index};
+        const auto it = std::ranges::lower_bound(n.pins_by_id(), id, {}, [&](Index p) { return n.id_of(p); });
+        if (it != n.pins_by_id().end() && n.id_of(*it) == id && *it < kept_.pins && is(*it))
+            return *it;
         for (const Index p : repinned_)
             if (is(p))
                 return p;

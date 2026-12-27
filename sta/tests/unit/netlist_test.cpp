@@ -140,6 +140,92 @@ TEST(Netlist, NameLookups)
     EXPECT_EQ(std::ranges::count(nets, n.find_net("m1")), 1);
 }
 
+// Each look-up finds what going through every name does, in the order of names and then of
+// index: with names that have slashes in them, so that one instance's pins come between
+// another's, and with two of a name, where a look-up of that name gives the first.
+TEST(Netlist, LookupsFindWhatASearchDoes)
+{
+    Fixture f("slashes", R"(
+module sub (i, o);
+  input i;
+  output o;
+  wire x;
+  INV_X1 x1 (.A(i), .Z(x));
+  INV_X1 B (.A(x), .Z(o));
+endmodule
+module slashes (d, \d/A , q, z);
+  input d, \d/A ;
+  output q, z;
+  wire n, \s/x , \n/x , w;
+  INV_X1 a (.A(d), .Z(n));
+  INV_X1 \a/B (.A(n), .Z(\s/x ));
+  INV_X1 \a/B/c (.A(\s/x ), .Z(\n/x ));
+  INV_X1 a_1 (.A(\d/A ), .Z(w));
+  sub s (.i(\n/x ), .o(q));
+  sub a0 (.i(w), .o(z));
+  INV_X1 \s/x1 (.A(d), .Z());
+endmodule
+)");
+    auto linked = f.link();
+    ASSERT_TRUE(linked) << linked.error().text;
+    const FlatNetlist &n = **linked;
+    using Named = std::vector<std::pair<std::string, Index>>;
+    const auto agree = [](const char *what, Named names, const std::function<Index(std::string_view)> &find, const std::function<std::vector<Index>(const sta::util::Pattern &)> &match)
+    {
+        std::ranges::sort(names);
+        ASSERT_FALSE(names.empty()) << what;
+        std::vector<sta::util::Pattern> patterns;
+        for (const char *glob : {"*", "a*", "a/*", "a/B*", "a/B/*", "*/A", "s/*", "s/x*", "?", "?/?", "[ad]*", "d/*", "a\\/B", "n/x", "zz*", "a/B/c/*", "*n*"})
+            patterns.push_back(pattern(glob));
+        for (const char *regexp : {"a.*", ".*/x1.*", "s/x"})
+            patterns.push_back(pattern(regexp, true));
+        patterns.push_back(*sta::util::Pattern::make("A/b*", false, true));
+        std::size_t many = 0;
+        for (const sta::util::Pattern &p : patterns)
+        {
+            std::vector<Index> all;
+            const bool one = p.kind() == sta::util::Pattern::Kind::glob && !p.nocase() && p.text().find_first_of("*?[") == std::string::npos;
+            for (const auto &[name, i] : names)
+                if (p.matches(name) && std::ranges::find(all, i) == all.end() && !(one && !all.empty()))
+                    all.push_back(i);
+            EXPECT_EQ(match(p), all) << what << " " << p.text();
+            many += all.size() > 1;
+        }
+        EXPECT_GT(many, 0u) << what;
+        for (const auto &[name, i] : names)
+            EXPECT_EQ(find(name), std::ranges::find(names, name, &Named::value_type::first)->second) << what << " " << name;
+        for (const char *none_such : {"", "/", "a/", "a//A", "zz", "a/B/c/ZNN"})
+            EXPECT_EQ(find(none_such), none) << what << " " << none_such;
+    };
+    Named instances, pins, ports, nets, hier, hier_pins;
+    for (Index i = 0; i < n.instances().size(); ++i)
+        instances.emplace_back(n.instances()[i].name, i);
+    for (Index i = 0; i < n.pins().size(); ++i)
+        (n.pins()[i].is_port() ? ports : pins).emplace_back(n.pin_name(i), i);
+    for (Index i = 0; i < n.nets().size(); ++i)
+    {
+        nets.emplace_back(n.nets()[i].name, i);
+        for (const std::string &alias : n.nets()[i].aliases)
+            nets.emplace_back(alias, i);
+    }
+    for (Index i = 1; i < n.hier_instances().size(); ++i)
+        hier.emplace_back(n.hier_instances()[i].name, i);
+    for (Index i = 0; i < n.hier_pins().size(); ++i)
+        hier_pins.emplace_back(n.hier_pins()[i].name, i);
+    // Names there are two of, and pins between those of another instance.
+    EXPECT_EQ(std::ranges::count(instances, "s/x1", &Named::value_type::first), 2);
+    EXPECT_EQ(std::ranges::count(pins, "a/B/A", &Named::value_type::first), 1);
+    agree("instances", instances, [&](auto name) { return n.find_instance(name); }, [&](const auto &p) { return n.match_instances(p); });
+    agree("pins", pins, [&](auto name) { return name.contains('/') ? n.find_pin(name) : none; }, [&](const auto &p) { return n.match_pins(p); });
+    agree("ports", ports, [&](auto name) { return n.find_port(name); }, [&](const auto &p) { return n.match_ports(p); });
+    agree("nets", nets, [&](auto name) { return n.find_net(name); }, [&](const auto &p) { return n.match_nets(p); });
+    agree("hierarchical instances", hier, [&](auto name) { return n.find_hier_instance(name); }, [&](const auto &p) { return n.match_hier_instances(p); });
+    EXPECT_EQ(n.find_hier_pin("s/i"), std::ranges::find(hier_pins, "s/i", &Named::value_type::first)->second);
+    // Each pin by its occurrence.
+    for (const auto &[name, i] : pins)
+        EXPECT_EQ(n.pin(n.pin_occurrence(i)), i) << name;
+}
+
 // A module instantiated twice: each occurrence has its own flat ids, and
 // occurrences convert to flat ids and back, agreeing with LE's tokens.
 TEST(Netlist, Occurrences)

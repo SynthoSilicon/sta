@@ -21,6 +21,7 @@
 #include "delaycalc/ceff.hpp"
 #include "delaycalc/current_source.hpp"
 #include "delaycalc/nldm.hpp"
+#include "delaycalc/packed_timing.hpp"
 #include "delaycalc/variation.hpp"
 #include "delaycalc/wire.hpp"
 #include "graph/timing_graph.hpp"
@@ -45,23 +46,6 @@
 
 namespace sta::delaycalc
 {
-    inline constexpr double no_value = std::numeric_limits<double>::quiet_NaN();
-
-    /// @brief One edge's timing: NaN where the edge has no such transition
-    /// (or is disabled in the scenario, or its mode doesn't pass it).
-    struct EdgeTiming
-    {
-        double delay[2][2][2]; // [min_max][in_rf][out_rf]
-        double slew[2][2][2];
-        /// @brief How far its table lookups extrapolated, as a fraction of the
-        /// axis span (0: inside every table).
-        double beyond = 0;
-        /// @brief An effective capacitance didn't settle (its last value is used).
-        bool unsettled = false;
-
-        bool has(int mm, int in_rf, int out_rf) const { return delay[mm][in_rf][out_rf] == delay[mm][in_rf][out_rf]; }
-    };
-
     /// @brief The standard deviation of a cell edge's delays: NaN where
     /// nothing says how they vary.
     struct EdgeVariation
@@ -268,7 +252,9 @@ namespace sta::delaycalc
         /// that happen on its incoming edges (max for late, min for early), or its port's drive, or on an
         /// ideal clock network set_clock_transition's. 0 when nothing reaches it.
         double slew(graph::VertexId v, int mm, int rf) const { return slews_[v].v[mm][rf]; }
-        const EdgeTiming &edge(graph::EdgeId e) const { return edges_[e]; }
+        EdgeTiming edge(graph::EdgeId e) const { return edges_[e].unpacked(); }
+        /// @brief One case of edge().
+        double edge_delay(graph::EdgeId e, int mm, int in_rf, int out_rf) const { return edges_[e].delay(mm, in_rf, out_rf); }
         /// @brief What the user gives for delays, transitions and checks, or null. The
         /// delays and slews here have the absolute ones in them; added() is apart, for
         /// what comes after derates.
@@ -464,7 +450,7 @@ namespace sta::delaycalc
         std::vector<Waves> waves_;
         std::shared_ptr<const CurrentTables> currents_; // null unless they are asked for
         std::vector<Slews> slews_;
-        std::vector<EdgeTiming> edges_;
+        std::vector<PackedTiming> edges_;
         // By edge; empty without statistical timing.
         std::vector<EdgeVariation> variation_;
         std::vector<EdgeSkew> skew_; // empty without Options::moments too
