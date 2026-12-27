@@ -22,6 +22,6 @@ type = "Release"
 sta = { path = "sta" }
 # Pinned by commit until liberty has a signed release. For development
 # against a sibling checkout: liberty = { path = "../liberty" }
-liberty = { github = "SynthoSilicon/liberty", rev = "3d5102455e511d2215122a584be20968bf3f885d", allow_unsigned = true }
+liberty = { github = "SynthoSilicon/liberty", rev = "72633b1ed28a1558e58692a4f266b678ae1d097f", allow_unsigned = true }
 
 [trust]
