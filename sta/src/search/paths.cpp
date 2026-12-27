@@ -157,10 +157,22 @@ namespace sta::search
                 struct Data
                 {
                     State from;
-                    double delay, variance;
+                    double delay;
+                    Spread spread;
                 };
                 std::vector<Data> data;
                 std::vector<Fanin> starts;
+            };
+            // With statistical timing: what a spread costs in the search, as something that adds up.
+            struct Price
+            {
+                double variance = 0, third = 0;
+                // For the lines not going through 0.
+                double offset = 0;
+
+                double of(const Spread &s) const { return variance * s.variance + third * s.third; }
+                bool none() const { return *this == Price{}; }
+                bool operator==(const Price &) const = default;
             };
             struct Root
             {
@@ -170,12 +182,9 @@ namespace sta::search
                 // What each start gets back, by check; empty for none.
                 std::vector<Slacks::Credits> credits;
                 // The worst arrivals behind the root, less what their paths get back
-                // and with the price of their variance. Empty: they are Arrivals'.
+                // and with the price of their spread. Empty: they are Arrivals'.
                 Arrived arrived;
-                // With statistical timing: what a unit of variance costs, and what is
-                // taken off for the tangent not going through 0.
-                double price = 0;
-                double offset = 0;
+                Price price;
             };
             // A path found, waiting for those that may be worse.
             struct Ready
@@ -245,12 +254,8 @@ namespace sta::search
                 double v[2][2] = {{unset, unset}, {unset, unset}};
             };
             std::vector<Value> values_;
-            // Beside them, the largest variances (statistical timing).
-            struct Variance
-            {
-                double v[2][2] = {{0, 0}, {0, 0}};
-            };
-            std::vector<Variance> variances_;
+            // Beside them, the worst() spreads (statistical timing).
+            std::vector<Spreads> spreads_;
 
             bool wanted(int mm) const { return query_.unconstrained ? mm == late : mm == late ? query_.setup : query_.hold; }
 
@@ -276,11 +281,11 @@ namespace sta::search
                 return filtered_ ? value(s.v, a, s.matched).v[s.mm][s.rf] : a->v[s.mm][s.rf];
             }
 
-            // The largest variance of those paths.
-            double variance(const State &s) const
+            // The worst() spread of those paths.
+            Spread spread(const State &s) const
             {
                 const Arrival *a = sigmas_ == 0 ? nullptr : data_.find(s.v, s.tag);
-                return !a ? 0 : filtered_ ? variances_[place(s.v, a, s.matched)].v[s.mm][s.rf] : data_.variance(*a, s.mm, s.rf);
+                return !a ? Spread{} : filtered_ ? spreads_[place(s.v, a, s.matched)][s.mm][s.rf] : data_.spread(*a, s.mm, s.rf);
             }
 
             // Where a way that starts here starts, and the transition there.
@@ -345,7 +350,7 @@ namespace sta::search
             {
                 values_.resize(data_.size() * static_cast<std::size_t>(through_ + 1));
                 if (sigmas_ != 0)
-                    variances_.resize(values_.size());
+                    spreads_.resize(values_.size());
                 auto vertex = [&](VertexId v)
                 {
                     if (data_.at(v).empty())
@@ -358,12 +363,14 @@ namespace sta::search
                                      return;
                                  const State state{f.from, f.from_tag, f.mm, f.from_rf, before};
                                  const double from = f.kind == Fanin::Kind::data ? arrival(state) : f.before;
-                                 merge(value(v, a, here).v[f.mm][f.rf], from + f.delay + ideal(v, f.mm, f.rf), f.mm);
+                                 double &at = value(v, a, here).v[f.mm][f.rf];
                                  if (sigmas_ != 0 && is_set(from))
                                  {
-                                     double &most = variances_[place(v, a, here)].v[f.mm][f.rf];
-                                     most = std::max(most, (f.kind == Fanin::Kind::data ? variance(state) : f.before_variance) + f.variance);
+                                     const Spread way = (f.kind == Fanin::Kind::data ? spread(state) : f.before_spread) + f.spread;
+                                     Spread &most = spreads_[place(v, a, here)][f.mm][f.rf];
+                                     most = is_set(at) ? worst(most, way) : way;
                                  }
+                                 merge(at, from + f.delay + ideal(v, f.mm, f.rf), f.mm);
                              });
                 };
                 constexpr std::size_t grain = 64;
@@ -431,7 +438,7 @@ namespace sta::search
                 Check root = check;
                 const State state{v, check.launch, check.mm, check.rf, through_};
                 root.arrival = arrival(state);
-                root.arrival_variance = variance(state);
+                root.arrival_spread = spread(state);
                 if (!is_set(root.arrival))
                     return;
                 std::vector<Endpoint> &list = lists[{check.mm == late ? 0 : 1, query_.by_class ? static_cast<int>(check_class(graph_, check)) : 0, check.group}];
@@ -452,12 +459,12 @@ namespace sta::search
                 // The looser one can be the tighter with credit, for a path that varies less, or
                 // for one that switches faster.
                 if (recalc_ || root.clock_vertex != same->check.clock_vertex || root.clock_rf != same->check.clock_rf ||
-                    root.clock_variance != same->check.clock_variance || root.value_variance != same->check.value_variance)
+                    root.clock_spread != same->check.clock_spread || root.value_spread != same->check.value_spread)
                     same->others.push_back(root);
             }
 
-            // What a variance adds to an arrival of the search.
-            static double cost(const Root &root, double variance, int mm) { return root.price == 0 ? 0 : (mm == late ? root.price : -root.price) * variance; }
+            // What a spread adds to an arrival of the search.
+            static double cost(const Root &root, const Spread &spread, int mm) { return mm == late ? root.price.of(spread) : -root.price.of(spread); }
 
             // Every way into a state, in a fixed order, and the best one's place.
             std::pair<std::vector<Way>, std::size_t> ways(Root &root, const State &s)
@@ -473,7 +480,7 @@ namespace sta::search
                              const double from = f.kind == Fanin::Kind::data ? arrival(root, {f.from, f.from_tag, f.mm, f.from_rf, before}) : credited(root, f);
                              if (!is_set(from))
                                  return;
-                             out.push_back({f, before, std::abs(worst - (from + f.delay + ideal(s.v, s.mm, s.rf) + cost(root, f.variance, f.mm)))});
+                             out.push_back({f, before, std::abs(worst - (from + f.delay + ideal(s.v, s.mm, s.rf) + cost(root, f.spread, f.mm)))});
                              if (out.back().penalty < out[best].penalty)
                                  best = out.size() - 1;
                          },
@@ -498,26 +505,26 @@ namespace sta::search
                 const auto required = [&](std::size_t i)
                 {
                     const Check &c = check(root, i);
-                    return (c.mm == late ? c.required : -c.required) - root.price * (c.clock_variance + c.value_variance);
+                    return (c.mm == late ? c.required : -c.required) - root.price.of(c.clock_spread + c.value_spread);
                 };
                 for (std::size_t i = 0; i < root.credits.size(); ++i)
                 {
                     const Slacks::Credit c = root.credits[i].of(f);
-                    best = std::min(best, {(i == 0 ? 0 : required(i) - required(0)) + c.time + root.price * c.variance, i});
+                    best = std::min(best, {(i == 0 ? 0 : required(i) - required(0)) + c.time + root.price.of(c.spread), i});
                 }
                 return root.credits.empty() ? std::pair<double, std::size_t>{0.0, 0} : best;
             }
-            static double credited(Root &root, const Fanin &f) { return f.before + cost(root, f.before_variance, f.mm) + (f.mm == late ? -1 : 1) * credit(root, f).first; }
+            static double credited(Root &root, const Fanin &f) { return f.before + cost(root, f.before_spread, f.mm) + (f.mm == late ? -1 : 1) * credit(root, f).first; }
 
             // The slack of a root's best path, as the search counts it: a bound of the
             // slack of each of its paths once their penalties are added.
             double best(Root &root)
             {
-                if (root.price == 0)
+                if (root.price.none())
                     return root.check.mean_slack();
                 const Check &c = root.check;
                 const double at = arrival(root, {c.endpoint, c.launch, c.mm, c.rf, through_});
-                return (c.mm == late ? c.required - at : at - c.required) - root.price * (c.clock_variance + c.value_variance) - root.offset;
+                return (c.mm == late ? c.required - at : at - c.required) - root.price.of(c.clock_spread + c.value_spread) - root.price.offset;
             }
 
             // Works out the root's `arrived`: finds every state behind it, then goes
@@ -540,39 +547,97 @@ namespace sta::search
                 {
                     settle(root, found);
                     root.check.arrival = arrival(root, {root.check.endpoint, root.check.launch, root.check.mm, root.check.rf, through_});
-                    root.check.arrival_variance = 0;
+                    root.check.arrival_spread = {};
                     return;
                 }
                 // Towards the variance of the worst path. Any is right, and the
                 // closer, the fewer paths are looked at. Between a price whose
                 // worst path has more variance and one whose has less, neither path need
                 // be the worst: the price with the highest bound is taken.
-                const auto price = [&](double variance)
+                const auto [low, high] = ratios(root, found);
+                const auto price = [&](const Price &p)
                 {
-                    root.price = sigmas_ / (2 * std::sqrt(variance));
-                    root.offset = sigmas_ * std::sqrt(variance) / 2;
+                    root.price = p;
                     settle(root, found);
                 };
                 const double least = 1e-4 * most;
-                double at = most, less = least, more = most, chosen = at, highest = -std::numeric_limits<double>::infinity();
+                double at = most, less = least, more = most, highest = -std::numeric_limits<double>::infinity();
+                // The third moment for each unit of variance, of the worst path.
+                double ratio = high;
+                Price chosen;
                 bool turned = false;
                 for (int i = 0; i < 4 || (turned && i < 12); ++i)
                 {
-                    price(at);
+                    price(price_at(at, ratio, low, high, most));
                     if (const double bound = best(root); bound > highest)
                     {
                         highest = bound;
-                        chosen = at;
+                        chosen = root.price;
                     }
-                    const double now = std::max(path(root, steps(root, {})).check.variance(), least);
+                    const Spread spread = path(root, steps(root, {})).check.spread();
+                    const double now = std::max(spread.variance, least);
+                    ratio = std::clamp(spread.third / now, low, high);
                     if (std::abs(now - at) <= 1e-3 * at || more - less <= 1e-3 * more)
                         break;
                     turned = turned || (i > 0 && now > at);
                     (now > at ? less : more) = at;
                     at = now > less && now < more ? now : std::sqrt(less * more);
                 }
-                if (chosen != at || root.price != sigmas_ / (2 * std::sqrt(chosen)))
+                if (chosen != root.price)
                     price(chosen);
+            }
+
+            // The least and the most third moment for each unit of variance among the parts of
+            // the paths to a root: a path's own is between them.
+            static std::pair<double, double> ratios(Root &root, const std::vector<Into> &found)
+            {
+                double low = std::numeric_limits<double>::infinity(), high = -low;
+                const auto add = [&](const Spread &s)
+                {
+                    if (!(s.variance > 0))
+                        return;
+                    // (What is left of a sum by rounding has no skewness to speak of.)
+                    const double most = std::sqrt(s.variance), ratio = std::clamp(s.third / s.variance, -most, most);
+                    low = std::min(low, ratio);
+                    high = std::max(high, ratio);
+                };
+                for (const Into &x : found)
+                {
+                    for (const Into::Data &d : x.data)
+                        add(d.spread);
+                    for (const Fanin &f : x.starts)
+                    {
+                        add(f.spread);
+                        for (std::size_t i = 0; i <= root.others.size(); ++i)
+                        {
+                            const Check &c = check(root, i);
+                            add(f.before_spread + c.clock_spread + c.value_spread - root.credits[i].of(f).spread);
+                        }
+                    }
+                }
+                return low <= high ? std::pair{low, high} : std::pair{0.0, 0.0};
+            }
+
+            // Lines that margin() is never above, for spreads with a variance V up to `most` and a third
+            // moment of R * V, R from `low` to `high`; near it at the variance V0 and `ratio`.
+            // With n standard deviations and w = skew_weight(n) margin() is
+            //   n sqrt(V) + w K / V = n sqrt(V) + w K / V0 + w R (1 - V / V0),
+            // where the last R is at the most `high` below V0, and `low` counts above it. What is
+            // left of either once a line in V is taken off has one maximum.
+            Price price_at(double variance, double ratio, double low, double high, double most) const
+            {
+                const double weight = skew_weight(sigmas_), root = std::sqrt(variance);
+                if (weight == 0 || (low == 0 && high == 0))
+                    return {.variance = sigmas_ / (2 * root), .offset = sigmas_ * root / 2};
+                Price out{.variance = sigmas_ / (2 * root) - weight * ratio / variance, .third = weight / variance};
+                const auto left = [&](double r, double from, double to)
+                {
+                    const double slope = out.variance + weight * r / variance; // of n sqrt(V) - slope V + w r
+                    const double at = slope > 0 ? std::clamp(sigmas_ * sigmas_ / (4 * slope * slope), from, to) : to;
+                    return sigmas_ * std::sqrt(at) - slope * at + weight * r;
+                };
+                out.offset = std::max(left(high, 0, variance), left(low, variance, std::max(variance, most)));
+                return out;
             }
 
             std::vector<Into> behind(Root &root)
@@ -602,7 +667,7 @@ namespace sta::search
                                  if (!is_set(arrival(from)))
                                      return;
                                  reach(from);
-                                 found[i].data.push_back({from, f.delay, f.variance});
+                                 found[i].data.push_back({from, f.delay, f.spread});
                              },
                              s.mm, s.rf);
                 }
@@ -618,9 +683,9 @@ namespace sta::search
                     const double latency = ideal(s.v, s.mm, s.rf);
                     double worst = unset;
                     for (const Fanin &f : x.starts)
-                        merge(worst, credited(root, f) + (f.delay + latency) + cost(root, f.variance, s.mm), s.mm);
-                    for (const auto &[from, delay, variance] : x.data)
-                        merge(worst, arrival(root, from) + (delay + latency) + cost(root, variance, s.mm), s.mm);
+                        merge(worst, credited(root, f) + (f.delay + latency) + cost(root, f.spread, s.mm), s.mm);
+                    for (const auto &[from, delay, spread] : x.data)
+                        merge(worst, arrival(root, from) + (delay + latency) + cost(root, spread, s.mm), s.mm);
                     root.arrived[{s.v, s.tag, s.rf, s.matched}] = worst;
                 }
             }
@@ -811,9 +876,9 @@ namespace sta::search
                 return !query_.unique_pins || e.pins.insert(std::move(pins)).second;
             }
 
-            PathPoint point(VertexId v, int mm, int rf, EdgeId edge, double arrival, double before, PathUse use, double variance, double variance_before) const
+            PathPoint point(VertexId v, int mm, int rf, EdgeId edge, double arrival, double before, PathUse use, const Spread &spread, const Spread &spread_before) const
             {
-                PathPoint out{.vertex = v, .rf = rf, .edge = edge, .arrival = arrival, .incr = arrival - before, .variance = variance, .incr_variance = std::max(0.0, variance - variance_before),
+                PathPoint out{.vertex = v, .rf = rf, .edge = edge, .arrival = arrival, .incr = arrival - before, .spread = spread, .incr_spread = {std::max(0.0, spread.variance - spread_before.variance), spread.third - spread_before.third},
                               .slew = delays_.slew(v, mm, rf), .mm = mm};
                 const graph::Vertex &vertex = graph_.vertices()[v];
                 if (const Index net = graph_.netlist().pins()[vertex.pin].net; vertex.drives && net != netlist::none)
@@ -837,18 +902,19 @@ namespace sta::search
             std::vector<PathPoint> clock_way(int clock, int at, int mm, int edge, int rf, double last) const
             {
                 std::vector<PathPoint> out;
-                double before = 0, variance_before = 0;
+                double before = 0;
+                Spread spread_before;
                 bool ideal = false; // from the last point on
                 for (const ClockArrivals::Step &s : clocks_.way(clock, at, mm, edge, rf))
                 {
                     const double arrival = s.point == at ? last : clocks_.raw(clock, s.point, mm, edge, s.rf);
                     const ClockPoint &here = clocks_.network().points(clock)[static_cast<std::size_t>(s.point)];
-                    const double variance = clocks_.variance(clock, s.point, mm, edge, s.rf);
-                    out.push_back(point(here.vertex, mm, s.rf, s.edge, arrival, before, PathUse::clock, variance, variance_before));
+                    const Spread spread = clocks_.spread(clock, s.point, mm, edge, s.rf);
+                    out.push_back(point(here.vertex, mm, s.rf, s.edge, arrival, before, PathUse::clock, spread, spread_before));
                     out.back().ideal = ideal;
                     ideal = !here.propagated;
                     before = arrival;
-                    variance_before = variance;
+                    spread_before = spread;
                 }
                 return out;
             }
@@ -870,31 +936,32 @@ namespace sta::search
                 out.latency = clocks_.source_latency(clock, static_cast<std::size_t>(source), mm, edge);
                 const auto master = clocks_.source_way(clock, static_cast<std::size_t>(source), mm, edge);
                 out.master_latency = master.latency;
-                double before = 0, variance_before = 0;
+                double before = 0;
+                Spread spread_before;
                 for (const ClockArrivals::SourceStep &s : master.steps)
                 {
-                    out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before, PathUse::clock, s.variance, variance_before));
+                    out.master.push_back(point(s.vertex, mm, s.rf, s.edge, s.arrival, before, PathUse::clock, s.spread, spread_before));
                     out.master.back().network_latency = s.network_latency;
                     out.master.back().ideal = s.ideal;
                     before = s.arrival;
-                    variance_before = s.variance;
+                    spread_before = s.spread;
                 }
                 return out;
             }
 
             // The tightest of a root's checks for one path; `end`: timed again up to there.
-            Check tightest(Root &from, const Fanin &start, double arrival, double variance, const PathPoint *end = nullptr) const
+            Check tightest(Root &from, const Fanin &start, double arrival, const Spread &spread, const PathPoint *end = nullptr) const
             {
                 std::optional<Check> out;
                 for (std::size_t i = 0; i <= (from.credits.empty() && !recalc_ ? 0 : from.others.size()); ++i)
                 {
                     Check c = check(from, i);
                     c.arrival = arrival;
-                    c.arrival_variance = variance;
+                    c.arrival_spread = spread;
                     if (!from.credits.empty())
                     {
                         const Slacks::Credit credit = from.credits[i].of(start);
-                        c.add_credit(credit.time, credit.variance);
+                        c.add_credit(credit.time, credit.spread);
                     }
                     if (end)
                         recalc_->check(c, *end);
@@ -912,16 +979,17 @@ namespace sta::search
                 const Check &root = from.check; // (the others are of the same launch and clock)
                 const Tag tag = Arrivals::tag(root.launch);
                 out.start = start.kind;
-                double arrival = 0, variance = 0;
+                double arrival = 0;
+                Spread spread;
                 if (start.kind == Fanin::Kind::launch || start.kind == Fanin::Kind::clock)
                 {
-                    out.points.push_back(point(start.from, first.mm, start.from_rf, graph::none, start.before, 0, PathUse::clock, start.before_variance, 0));
+                    out.points.push_back(point(start.from, first.mm, start.from_rf, graph::none, start.before, 0, PathUse::clock, start.before_spread, {}));
                     arrival = start.before;
-                    variance = start.before_variance;
+                    spread = start.before_spread;
                 }
                 if (start.kind == Fanin::Kind::borrow)
                 {
-                    out.points.push_back(point(start_of(start, first.v), first.mm, start.data_rf, graph::none, start.before, 0, PathUse::data, 0, 0));
+                    out.points.push_back(point(start_of(start, first.v), first.mm, start.data_rf, graph::none, start.before, 0, PathUse::data, {}, {}));
                     arrival = start.before;
                     out.borrowed = start.external;
                 }
@@ -943,18 +1011,18 @@ namespace sta::search
                     const State &here = s->state;
                     const double from = f.kind == Fanin::Kind::data ? arrival : f.before;
                     const double next = from + f.delay + ideal(here.v, here.mm, here.rf);
-                    const double varied = (f.kind == Fanin::Kind::data ? variance : f.before_variance) + f.variance;
-                    out.points.push_back(point(here.v, here.mm, here.rf, f.edge, next, arrival, PathUse::data, varied, variance));
+                    const Spread varied = (f.kind == Fanin::Kind::data ? spread : f.before_spread) + f.spread;
+                    out.points.push_back(point(here.v, here.mm, here.rf, f.edge, next, arrival, PathUse::data, varied, spread));
                     arrival = next;
-                    variance = varied;
+                    spread = varied;
                 }
-                out.check = tightest(from, start, arrival, variance);
+                out.check = tightest(from, start, arrival, spread);
                 if (again)
                 {
                     out.slack_before = out.check.slack();
                     recalc_->time(out.points, first.mm);
                     const PathPoint &end = out.points.back();
-                    out.check = tightest(from, start, end.arrival, sigmas_ == 0 ? 0 : end.variance, &end);
+                    out.check = tightest(from, start, end.arrival, sigmas_ == 0 ? Spread{} : end.spread, &end);
                 }
                 if (const Check &c = out.check; c.clock_vertex != graph::none && c.clock >= 0 && !c.no_latency)
                 {

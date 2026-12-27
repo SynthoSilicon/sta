@@ -307,8 +307,7 @@ namespace sta::search
                     if (!is_set(c.opens) || !is_set(c.closes))
                         continue;
                     if (clocks_.sigmas() != 0)
-                        c.variation = clocks_.sigmas() * std::sqrt(clocks_.variance(here.clock, here.point, late, edge, open) +
-                                                                   clocks_.variance(here.clock, here.point, early, ends, close));
+                        c.variation = margin(clocks_.sigmas(), clocks_.spread(here.clock, here.point, late, edge, open) + clocks_.spread(here.clock, here.point, early, ends, close));
                     if (crpr_)
                     {
                         crpr_->way({.clock = here.clock, .point = here.point, .edge = edge, .rf = open}, late, opens);
@@ -415,8 +414,8 @@ namespace sta::search
                                         }
                                         if (clocks_.sigmas() != 0)
                                         {
-                                            const double varies = clocks_.variance(here.clock, here.point, late, edge, rf) + clocks_.variance(here.clock, from, early, from_edge, from_rf);
-                                            s.variation = clocks_.sigmas() * std::sqrt(std::max(0.0, varies - (skew_crpr_ ? skew_crpr_->shared_variance(closes, opens) : 0.0)));
+                                            const Spread varies = clocks_.spread(here.clock, here.point, late, edge, rf) + clocks_.spread(here.clock, from, early, from_edge, from_rf);
+                                            s.variation = margin(clocks_.sigmas(), varies - (skew_crpr_ ? skew_crpr_->shared_spread(closes, opens) : Spread{}));
                                         }
                                         if (!worst || s.slack() < worst->slack())
                                             worst = s;

@@ -3,6 +3,7 @@
 // filters, limits per group and per endpoint, unique pins, the points and
 // clock ways of a path, giving up, and the same order every time.
 
+#include "moment_library.hpp"
 #include "path_listing.hpp"
 
 #include "model/analysis.hpp"
@@ -86,19 +87,29 @@ namespace
 
     constexpr std::size_t every = 1000000;
 
-    // With and without statistical timing.
-    class StatisticalOrNot : public testing::TestWithParam<bool>
+    // Without statistical timing, with it, and with the library's moments too.
+    class StatisticalOrNot : public testing::TestWithParam<const char *>
     {
+    public:
+        bool moments() const { return std::string_view(GetParam()) == "Moments"; }
+        std::vector<std::string> library() const { return moments() ? std::vector{with_moments(standard_library())} : std::vector<std::string>{}; }
+        // Whether the design is timed statistically now.
+        bool vary(Paths &f) const
+        {
+            if (std::string_view(GetParam()) == "Plain")
+                return false;
+            f.vary_all();
+            return true;
+        }
     };
-    INSTANTIATE_TEST_SUITE_P(Paths, StatisticalOrNot, testing::Bool(), [](const auto &info) { return info.param ? "Statistical" : "Plain"; });
+    INSTANTIATE_TEST_SUITE_P(Paths, StatisticalOrNot, testing::Values("Plain", "Statistical", "Moments"), [](const auto &info) { return info.param; });
 }
 
 TEST_P(StatisticalOrNot, EveryPathOnce)
 {
-    Paths f("web", web);
+    Paths f("web", web, library());
     constrain(f);
-    if (GetParam())
-        f.vary_all();
+    [[maybe_unused]] const bool varied = vary(f);
     f.slacks();
     const auto all = f.all();
     const std::size_t n = compare(f, all, {.max_paths = every, .nworst = every}, "all");
@@ -112,10 +123,9 @@ TEST_P(StatisticalOrNot, EveryPathOnce)
 
 TEST_P(StatisticalOrNot, WorstPerEndpointAndGroup)
 {
-    Paths f("web", web);
+    Paths f("web", web, library());
     constrain(f);
-    if (GetParam())
-        f.vary_all();
+    [[maybe_unused]] const bool varied = vary(f);
     const Slacks &s = f.slacks();
     const auto all = f.all();
     for (std::size_t max_paths : {1, 2, 7, 50, 400})
@@ -139,7 +149,7 @@ TEST_P(StatisticalOrNot, WorstPerEndpointAndGroup)
         const auto it = std::ranges::find_if(worst, [&](const TimingPath &p) { return p.check.endpoint == e.endpoint && p.check.mm == e.mm && p.check.group == e.group; });
         ASSERT_NE(it, worst.end());
         // Statistical slack above the threshold is only a bound.
-        if (!GetParam() || e.slack < 0)
+        if (!varied || e.slack < 0)
             EXPECT_NEAR(it->slack(), e.slack, 1e-20);
         else
             EXPECT_LE(e.slack, it->slack() + 1e-20);
@@ -148,10 +158,9 @@ TEST_P(StatisticalOrNot, WorstPerEndpointAndGroup)
 
 TEST_P(StatisticalOrNot, Filters)
 {
-    Paths f("web", web);
+    Paths f("web", web, library());
     constrain(f);
-    if (GetParam())
-        f.vary_all();
+    [[maybe_unused]] const bool varied = vary(f);
     f.slacks();
     const auto all = f.all();
     auto both = [&](PathQuery q, const std::string &what)

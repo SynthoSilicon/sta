@@ -58,7 +58,7 @@ namespace sta::si
             before[mm] = progress(delays.thresholds(mm, instance).output[rf], rf) * delays.slew(driver, mm, rf);
         std::map<std::pair<int, int>, std::pair<double, double>> ranges;
         const double sigmas = clock_arrivals.sigmas();
-        const auto add = [&](int clock, int edge, double first, double last, double first_variance, double last_variance)
+        const auto add = [&](int clock, int edge, double first, double last, search::Spread first_spread, search::Spread last_spread)
         {
             if (first != first && last != last)
                 return;
@@ -66,18 +66,18 @@ namespace sta::si
             if (first != first)
             {
                 first = last;
-                first_variance = last_variance;
+                first_spread = last_spread;
             }
             if (last != last)
             {
                 last = first;
-                last_variance = first_variance;
+                last_spread = first_spread;
             }
             // As early and as late as it may come (statistical timing).
             if (sigmas != 0)
             {
-                first -= sigmas * std::sqrt(first_variance);
-                last += sigmas * std::sqrt(last_variance);
+                first -= search::margin(sigmas, first_spread);
+                last += search::margin(sigmas, last_spread);
             }
             first -= std::max(before[early], before[late]);
             last -= std::min(before[early], before[late]);
@@ -97,7 +97,7 @@ namespace sta::si
             if (tag.clock < 0)
                 out.any_time = true;
             else if (!tag.no_latency) // the same paths have one with it
-                add(tag.clock, tag.edge, a.v[early][rf], a.v[late][rf], arrivals_->variance(a, early, rf), arrivals_->variance(a, late, rf));
+                add(tag.clock, tag.edge, a.v[early][rf], a.v[late][rf], arrivals_->spread(a, early, rf), arrivals_->spread(a, late, rf));
         }
         for (const search::ClockNetwork::At &at : network.at(driver))
         {
@@ -110,7 +110,7 @@ namespace sta::si
                     out.any_time = true;
                 else
                     add(at.clock, edge, clock_arrivals.raw(at.clock, at.point, early, edge, rf), clock_arrivals.raw(at.clock, at.point, late, edge, rf),
-                        clock_arrivals.variance(at.clock, at.point, early, edge, rf), clock_arrivals.variance(at.clock, at.point, late, edge, rf));
+                        clock_arrivals.spread(at.clock, at.point, early, edge, rf), clock_arrivals.spread(at.clock, at.point, late, edge, rf));
             }
         }
         // It may switch, but nothing says when.

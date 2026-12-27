@@ -2,6 +2,8 @@
 // How much cells' delays vary, for statistical timing: one standard deviation
 // (sigma) per arc case, from the library's LVF table when the arc has one,
 // else the corner's ratio of the delay for its cell (StaCellVariation).
+// With Options::moments the library's moments (LVF mean shift, standard deviation and
+// skewness) take the place of that one table where it has them.
 // Plain values in and out: no database, no graph.
 
 #include "delaycalc/ceff.hpp"
@@ -52,14 +54,32 @@ namespace sta::delaycalc
         std::vector<std::string> unmatched_;
     };
 
-    /// @brief Whether a library says how an arc's delay varies.
-    bool varies(const liberty::CompiledArc &arc);
-    /// @brief The libraries that say how some cell's delay varies (LVF tables).
-    std::unordered_set<const liberty::CompiledLibrary *> with_variation(const liberty::CompiledLibraries &libraries);
+    /// @brief How one time varies.
+    struct Variation
+    {
+        /// @brief The standard deviation; NaN when nothing says it.
+        double sigma = 0;
+        /// @brief The third central moment, never more than sigma^3 either way (a skewness of 1).
+        double third = 0;
+        /// @brief How much later than the nominal time the mean is, whatever says the deviation.
+        double shift = 0;
+    };
 
-    /// @brief The standard deviation of one arc case whose timing is `delay`,
-    /// looked up at the same input slew and effective capacitance; NaN when
+    /// @brief Whether a library says how an arc's delay varies; `moments`: they count too.
+    bool varies(const liberty::CompiledArc &arc, bool moments = false);
+    /// @brief Whether it gives moments of it, or of a check's time.
+    bool has_moments(const liberty::CompiledArc &arc);
+    bool has_moments(const liberty::CompiledLibraries &libraries);
+    /// @brief The libraries that say how some cell's delay varies (LVF tables).
+    std::unordered_set<const liberty::CompiledLibrary *> with_variation(const liberty::CompiledLibraries &libraries, bool moments = false);
+
+    /// @brief How the time in an arc's table of this kind varies at `args`; a sigma of NaN: the
+    /// library doesn't say.
+    Variation table_variation(const liberty::CompiledArc &arc, le::LibertyTableKind kind, bool late, const liberty::TableArgs &args, bool moments);
+
+    /// @brief How the delay of one arc case whose timing is `delay` varies,
+    /// looked up at the same input slew and effective capacitance; a sigma of NaN when
     /// neither the library nor `ratios` (may be null) says.
-    double arc_sigma(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
-                     const LoadedArcDelay &delay, const CellRatios::Ratios *ratios);
+    Variation arc_variation(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
+                            const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments);
 }

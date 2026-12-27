@@ -210,7 +210,7 @@ def _analysis():
         o("statistical_timing", "StaStatisticalTiming", "AUTO", "OFF", "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
         o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
         o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
-        o("lvf_moments", "bool", False, True, "Use LVF mean shift and skewness"),
+        o("lvf_moments", "bool", True, False, "In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF)"),
         o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again on their own, with the transitions and derates they really have"),
         o("path_recalc_limit", "int", 10000, 100, "The most paths timed again at one endpoint with path_recalc worst"),
         # Signal integrity (§5.10)
@@ -1126,6 +1126,9 @@ def _result_classes():
         time("end_clock_sigma", "That of end_clock_arrival"),
         time("check_sigma", "That of check_value"),
         time("shared_clock_sigma", "The part of these that both clocks share, and slack_sigma leaves out"),
+        time("slack_skewness", "With lvf_moments, the slack's skewness as Liberty gives it: the cube root of the third central moment. "
+             "Negative: its longer tail is towards less slack"),
+        time("arrival_skewness", "That of arrival"),
         time("borrowed", "How long after the latch at its end opened the data came"),
         time("latch_opens", "When that latch opens, after the launching edge (unset: not a latch)", is_optional=True),
         time("borrow_limit", "The set_max_time_borrow there", is_optional=True),
@@ -1234,6 +1237,7 @@ def _result_classes():
         flag("settled", "Whether both settled; if not, the last pass counts"),
         flag("extrapolated", "Whether a table was read outside its range"),
         ohms("driver_resistance", "The resistance the cell drives like"),
+        time("mean_shift", "With lvf_moments, how much later the library says a delay's mean is than the delay in its tables; delay has it"),
         time("elmore", "Of a net's delay, its Elmore delay (unset: no wire resistance)", is_optional=True),
         text("wire_response", "one pole", "How the wire was modelled from its moments; empty without wire resistance"),
         time("crosstalk_delay", "The part of delay that is crosstalk"),

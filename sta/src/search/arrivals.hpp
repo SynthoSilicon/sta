@@ -9,9 +9,9 @@
 // STA-064): it starts again at the latch, launched by the edge that opens it, but
 // as late as it came.
 //
-// With statistical timing (ClockArrivals::sigmas()) an arrival has a variance
+// With statistical timing (ClockArrivals::sigmas()) an arrival has a Spread
 // too, the sum of its way's from the clock's source on. Where ways meet, the
-// worst time and the largest variance are kept, which may be two different ways':
+// worst time and the worst() spread are kept, which may be different ways':
 // a bound no way is worse than. Slacks and paths follow single ways.
 //
 // Computed level by level in parallel, the same for any thread count.
@@ -96,10 +96,10 @@ namespace sta::search
         int point = -1;
         double before = 0;
         double delay = 0;
-        /// @brief Their variances: 0 when timing isn't statistical, and for the
+        /// @brief How they vary: nothing when timing isn't statistical, and for the
         /// `before` of a borrow, which has the deviations asked for in it.
-        double before_variance = 0;
-        double variance = 0;
+        Spread before_spread;
+        Spread spread;
         /// @brief borrow: the data's transition at the latch's data pin.
         int data_rf = 0;
         /// @brief Of an input delay's `before`: the latency it is relative to
@@ -187,9 +187,15 @@ namespace sta::search
         /// @brief A vertex's arrival with a tag, or null.
         const Arrival *find(graph::VertexId v, TagId tag) const;
 
-        /// @brief The variance of one of at()'s or find()'s arrivals: the largest of the
-        /// ways to it; 0 when timing isn't statistical.
-        double variance(const Arrival &a, int mm, int rf) const { return variances_.empty() ? 0 : variances_[static_cast<std::size_t>(&a - arrivals_.data())].v[mm][rf]; }
+        /// @brief How one of at()'s or find()'s arrivals varies: the worst() of the
+        /// ways to it; nothing when timing isn't statistical.
+        Spread spread(const Arrival &a, int mm, int rf) const
+        {
+            if (variances_.empty())
+                return {};
+            const auto place = static_cast<std::size_t>(&a - arrivals_.data());
+            return {variances_[place].v[mm][rf], thirds_.empty() ? 0 : thirds_[place].v[mm][rf]};
+        }
 
         /// @brief Where at(v) starts in the list of every arrival, for values
         /// kept beside them; and the length of that list, which may have unused places.
@@ -269,7 +275,9 @@ namespace sta::search
         {
             double v[2][2]; // [early/late][transition], 0 where the arrival has none
         };
-        std::vector<Variances> variances_; // of arrivals_; empty when timing isn't statistical
+        // Of arrivals_, and their third moments; empty when timing isn't statistical, and the
+        // second unless ClockArrivals::skewed().
+        std::vector<Variances> variances_, thirds_;
         std::unordered_map<graph::VertexId, Cases> ideal_latency_;
         // Arrivals that start at a vertex, and Fanin's parts of each.
         struct Start
@@ -278,8 +286,8 @@ namespace sta::search
             double v[2][2], reference[2][2], external[2][2];
             // The worst without the reference, and its delay.
             double bare[2][2], bare_external[2][2];
-            // The largest variance, of v and of bare.
-            double variance[2][2] = {}, bare_variance[2][2] = {};
+            // The worst() spread, of v and of bare.
+            Spread spread[2][2] = {}, bare_spread[2][2] = {};
         };
         std::shared_ptr<const Exceptions> exceptions_;
         // Every state some arrival had, in order, so that arrivals are in the same
@@ -327,11 +335,11 @@ namespace sta::search
     Result<int> io_clock(const ClockNetwork &network, const le::StaIoDelayData &delay);
     /// @brief What an input or output delay is relative to besides its clock's
     /// edge: the clock's latency, or its arrival at the reference pin
-    /// (STA-SRC-015 when it doesn't get there). With the largest variance.
+    /// (STA-SRC-015 when it doesn't get there). With the worst() spread.
     struct IoReference
     {
         double time = 0;
-        double variance = 0;
+        Spread spread;
     };
     Result<IoReference> io_reference(const ClockArrivals &clocks, const le::StaIoDelayData &delay, int clock, int mm);
 }

@@ -33,7 +33,7 @@ namespace sta::search
                          for (int edge : {rise, fall})
                              for (int rf : {rise, fall})
                                  if (clocks->arrival(c, static_cast<int>(p), late, edge, rf) > clocks->arrival(c, static_cast<int>(p), early, edge, rf) ||
-                                     clocks->variance(c, static_cast<int>(p), late, edge, rf) > 0 || clocks->variance(c, static_cast<int>(p), early, edge, rf) > 0)
+                                     clocks->spread(c, static_cast<int>(p), late, edge, rf).variance > 0 || clocks->spread(c, static_cast<int>(p), early, edge, rf).variance > 0)
                                      spreads = true;
                  });
         if (!spreads && !for_ways)
@@ -85,7 +85,7 @@ namespace sta::search
                             const ClockArrivals::SourceStep &s = way.steps[i];
                             noise += edge_noise(s.edge, mm, s.rf);
                             if (i + 1 < way.steps.size())
-                                places.push_back({s.vertex, s.clock, s.point, s.clock_edge, s.rf, s.arrival, noise, s.variance});
+                                places.push_back({s.vertex, s.clock, s.point, s.clock_edge, s.rf, s.arrival, noise, s.spread});
                         }
                         std::ranges::reverse(places);
                         if (noisy)
@@ -146,7 +146,7 @@ namespace sta::search
         while (true)
         {
             out.places.push_back({points[static_cast<std::size_t>(point)].vertex, pin.clock, point, pin.edge, rf, arrival, noise(pin.clock, point, mm, pin.edge, rf),
-                                  clocks_->variance(pin.clock, point, mm, pin.edge, rf)});
+                                  clocks_->spread(pin.clock, point, mm, pin.edge, rf)});
             const std::uint32_t from = before[slot(point, mm, pin.edge, rf)];
             if (from == none)
                 break;
@@ -206,12 +206,12 @@ namespace sta::search
         return 0;
     }
 
-    double Crpr::shared_variance(const Way &late_way, const Way &early_way) const
+    Spread Crpr::shared_spread(const Way &late_way, const Way &early_way) const
     {
         for (const Place &a : late_way.places)
             for (const Place &b : early_way.places)
                 if (a.same(b) && a.rf == b.rf && a.edge == b.edge)
-                    return a.variance + b.variance;
-        return 0;
+                    return a.spread + b.spread;
+        return {};
     }
 }

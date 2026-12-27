@@ -25,17 +25,18 @@ namespace sta::search
 
         constexpr ClockArrival nothing{{{{unset, unset}, {unset, unset}}, {{unset, unset}, {unset, unset}}}};
 
-        // Arrivals with their variances, set in the same places.
+        // Arrivals with their spreads, set in the same places.
         struct Varied
         {
-            ClockArrival at = nothing, variance = nothing;
+            ClockArrival at = nothing, variance = {}, third = {};
         };
         // One of them.
         struct Sum
         {
-            double at = unset, variance = 0;
+            double at = unset;
+            Spread spread;
         };
-        Sum sum(const Varied &a, int mm, int edge, int rf) { return {a.at.v[mm][edge][rf], a.variance.v[mm][edge][rf]}; }
+        Sum sum(const Varied &a, int mm, int edge, int rf) { return {a.at.v[mm][edge][rf], {a.variance.v[mm][edge][rf], a.third.v[mm][edge][rf]}}; }
     }
 
     class ArrivalBuilder
@@ -43,7 +44,7 @@ namespace sta::search
     public:
         explicit ArrivalBuilder(ClockArrivals &out) : ArrivalBuilder(static_cast<const ClockArrivals &>(out)) { write_ = &out; }
         // Only to follow ways that were worked out.
-        explicit ArrivalBuilder(const ClockArrivals &out) : out_(out), network_(*out.network_), delays_(*out.delays_), graph_(network_.graph()), sigmas_(out.sigmas()) {}
+        explicit ArrivalBuilder(const ClockArrivals &out) : out_(out), network_(*out.network_), delays_(*out.delays_), graph_(network_.graph()), sigmas_(out.sigmas()), skewed_(out.skewed()) {}
 
         void run(util::Executor *executor)
         {
@@ -51,12 +52,15 @@ namespace sta::search
             write_->raw_.resize(count);
             write_->source_latency_.resize(count);
             write_->variance_.resize(sigmas_ == 0 ? 0 : count);
-            write_->source_variance_.resize(sigmas_ == 0 ? 0 : count);
+            write_->third_.resize(skewed_ ? count : 0);
+            write_->source_spread_.resize(sigmas_ == 0 ? 0 : count);
             for (std::size_t c = 0; c < count; ++c)
             {
                 write_->raw_[c].assign(network_.points(static_cast<int>(c)).size(), nothing);
                 if (sigmas_ != 0)
-                    write_->variance_[c].assign(network_.points(static_cast<int>(c)).size(), nothing);
+                    write_->variance_[c].assign(network_.points(static_cast<int>(c)).size(), {});
+                if (skewed_)
+                    write_->third_[c].assign(network_.points(static_cast<int>(c)).size(), {});
                 write_->source_latency_[c].assign(network_.clocks()[c].source_latency.size(), Cases{});
             }
             // A generated clock reads its master's arrivals: rank by rank.
@@ -80,14 +84,15 @@ namespace sta::search
         const ClockNetwork &network_;
         const delaycalc::DelayCalc &delays_;
         const graph::TimingGraph &graph_;
-        double sigmas_; // 0: every variance is 0
+        double sigmas_; // 0: nothing varies
+        bool skewed_;   // else every third moment is 0
 
         // Whether `a` counts over `b`: it is the worse at sigmas_ deviations.
         bool worse(const Sum &a, const Sum &b, int mm) const
         {
             if (!is_set(a.at) || !is_set(b.at))
                 return is_set(a.at);
-            const double x = sigmas_ == 0 ? 0 : sigmas_ * std::sqrt(a.variance), y = sigmas_ == 0 ? 0 : sigmas_ * std::sqrt(b.variance);
+            const double x = margin(sigmas_, a.spread), y = margin(sigmas_, b.spread);
             return mm == late ? a.at + x > b.at + y : a.at - x < b.at - y;
         }
         void merge(Varied &into, const Sum &value, int mm, int edge, int rf) const
@@ -95,28 +100,31 @@ namespace sta::search
             if (!worse(value, sum(into, mm, edge, rf), mm))
                 return;
             into.at.v[mm][edge][rf] = value.at;
-            into.variance.v[mm][edge][rf] = value.variance;
+            into.variance.v[mm][edge][rf] = value.spread.variance;
+            into.third.v[mm][edge][rf] = value.spread.third;
         }
 
         Varied arrival(int clock, int point) const
         {
             const std::size_t c = static_cast<std::size_t>(clock), p = static_cast<std::size_t>(point);
-            Varied out{out_.raw_[c][p], {}};
+            Varied out{out_.raw_[c][p], {}, {}};
             if (sigmas_ != 0)
                 out.variance = out_.variance_[c][p];
+            if (skewed_)
+                out.third = out_.third_[c][p];
             return out;
         }
 
         // Past an edge: with its delay, or none in an ideal network.
         Sum past(const Sum &from, EdgeId e, bool computed, int mm, int in, int out) const
         {
-            return {from.at + (computed ? out_.clock_delay(e, mm, in, out) : 0.0), from.variance + (computed ? out_.clock_variance(e, mm, in, out) : 0.0)};
+            return {from.at + (computed ? out_.clock_delay(e, mm, in, out) : 0.0), from.spread + (computed ? out_.clock_spread(e, mm, in, out) : Spread{})};
         }
         // Whether `from` past an edge is what was kept at its end.
         bool leads_to(const Sum &from, EdgeId e, bool computed, int mm, int in, int out, const Sum &kept) const
         {
             const Sum here = past(from, e, computed, mm, in, out);
-            return here.at == kept.at && here.variance == kept.variance;
+            return here.at == kept.at && here.spread == kept.spread;
         }
 
         // `from` past an edge, merged into `to`.
@@ -137,7 +145,10 @@ namespace sta::search
                 for (int edge : {rise, fall})
                     for (int rf : {rise, fall})
                         if (!p.reaches(edge, rf))
-                            a.at.v[mm][edge][rf] = a.variance.v[mm][edge][rf] = unset;
+                        {
+                            a.at.v[mm][edge][rf] = unset;
+                            a.variance.v[mm][edge][rf] = a.third.v[mm][edge][rf] = 0;
+                        }
         }
 
         void clock(int c)
@@ -145,7 +156,7 @@ namespace sta::search
             const std::size_t at = static_cast<std::size_t>(c);
             const Clock &clock = network_.clocks()[at];
             std::vector<Cases> &latency = write_->source_latency_[at];
-            std::vector<Cases> varied(latency.size(), Cases{});
+            std::vector<Spreads> varied(latency.size(), Spreads{});
             for (std::size_t k = 0; k < latency.size(); ++k)
             {
                 const Latency derived = clock.generated ? generated_latency(clock, k) : Latency{};
@@ -154,11 +165,11 @@ namespace sta::search
                     {
                         const double given = clock.source_latency[k][mm][edge];
                         latency[k][mm][edge] = is_set(given) ? given : derived.at[mm][edge];
-                        varied[k][mm][edge] = is_set(given) ? 0 : derived.variance[mm][edge];
+                        varied[k][mm][edge] = is_set(given) ? Spread{} : derived.spread[mm][edge];
                     }
             }
             if (sigmas_ != 0)
-                write_->source_variance_[at] = varied;
+                write_->source_spread_[at] = varied;
             const auto points = network_.points(c);
             std::vector<ClockArrival> &raw = write_->raw_[at];
             for (std::size_t i = 0; i < points.size(); ++i)
@@ -190,6 +201,8 @@ namespace sta::search
                 raw[i] = here.at;
                 if (sigmas_ != 0)
                     write_->variance_[at][i] = here.variance;
+                if (skewed_)
+                    write_->third_[at][i] = here.third;
             }
         }
 
@@ -207,8 +220,9 @@ namespace sta::search
                         a.at.v[mm][edge][rf] += delays_.drive_delay(port, clock.name, edge == fall, mm, rf);
                         if (sigmas_ == 0)
                             continue;
-                        const double sigma = delays_.drive_sigma(port, clock.name, edge == fall, mm, rf);
-                        a.variance.v[mm][edge][rf] += sigma * sigma;
+                        const Spread spread = out_.derates().spread_of(delays_.drive_variation(port, clock.name, edge == fall, mm, rf), mm);
+                        a.variance.v[mm][edge][rf] += spread.variance;
+                        a.third.v[mm][edge][rf] += spread.third;
                     }
         }
 
@@ -225,7 +239,8 @@ namespace sta::search
         // master's arrival at the -source pin, plus the way from there.
         struct Latency
         {
-            Cases at{}, variance{};
+            Cases at{};
+            Spreads spread{};
         };
         Latency generated_latency(const Clock &clock, std::size_t k) const
         {
@@ -258,7 +273,7 @@ namespace sta::search
                     if (is_set(worst.at))
                     {
                         out.at[mm][edge] = worst.at;
-                        out.variance[mm][edge] = worst.variance;
+                        out.spread[mm][edge] = worst.spread;
                     }
                 }
             return out;
@@ -372,7 +387,7 @@ namespace sta::search
                     return {};
                 entering = sum(arrival, mm, from, rf);
                 // No way is known from the -source pin on: it jumps.
-                back.push_back({clock.sources[k], edge, graph::none, entering.at, m, -1, from, 0, entering.variance});
+                back.push_back({clock.sources[k], edge, graph::none, entering.at, m, -1, from, 0, entering.spread});
             }
             else
             {
@@ -385,7 +400,7 @@ namespace sta::search
                 while (registered || !all.at(v).point)
                 {
                     bool found = false;
-                    Step step{v, rf, graph::none, value.at, m, -1, from, 0, value.variance};
+                    Step step{v, rf, graph::none, value.at, m, -1, from, 0, value.spread};
                     const Sum kept = value;
                     graph_.for_each_in(v,
                                        [&](EdgeId e)
@@ -436,7 +451,7 @@ namespace sta::search
                 return {};
             const VertexId first = points[static_cast<std::size_t>(way.front().point)].vertex;
             const double start = way.front().point == at ? entering.at : out_.raw(m, way.front().point, mm, from, way.front().rf);
-            const double start_variance = out_.variance(m, way.front().point, mm, from, way.front().rf);
+            const Spread start_spread = out_.spread(m, way.front().point, mm, from, way.front().rf);
             const int source = out_.source_index(m, first);
             out.latency = source >= 0 ? out_.source_latency(m, static_cast<std::size_t>(source), mm, from) : start;
             if (source >= 0)
@@ -445,17 +460,17 @@ namespace sta::search
                     out = std::move(master);
                     out.steps.back().rf = way.front().rf;
                     out.steps.back().arrival = start;
-                    out.steps.back().variance = start_variance;
+                    out.steps.back().spread = start_spread;
                     out.steps.back().clock = m;
                     out.steps.back().point = way.front().point;
                     out.steps.back().clock_edge = from;
                 }
             if (out.steps.empty())
-                out.steps.push_back({first, way.front().rf, graph::none, start, m, way.front().point, from, 0, start_variance});
+                out.steps.push_back({first, way.front().rf, graph::none, start, m, way.front().point, from, 0, start_spread});
             for (std::size_t i = 1; i < way.size(); ++i)
                 out.steps.push_back({points[static_cast<std::size_t>(way[i].point)].vertex, way[i].rf, way[i].edge,
                                      way[i].point == at ? entering.at : out_.raw(m, way[i].point, mm, from, way[i].rf), m, way[i].point, from, 0,
-                                     out_.variance(m, way[i].point, mm, from, way[i].rf), !points[static_cast<std::size_t>(way[i - 1].point)].propagated});
+                                     out_.spread(m, way[i].point, mm, from, way[i].rf), !points[static_cast<std::size_t>(way[i - 1].point)].propagated});
             // The way ends at `at`; a master's own steps can have some there too.
             out.steps.back().network_latency += network;
             // The master's -source pin can be the generated clock's own source.
@@ -514,12 +529,13 @@ namespace sta::search
             return out;
         changes.ways = true;
         const auto before = std::exchange(out->raw_, {});
-        const auto before_variance = std::exchange(out->variance_, {});
+        const auto before_variance = std::exchange(out->variance_, {}), before_third = std::exchange(out->third_, {});
         out->source_latency_.clear();
         ArrivalBuilder(*out).run(executor);
         for (std::size_t c = 0; c < before.size(); ++c)
             for (std::size_t p = 0; p < before[c].size(); ++p)
-                if (!util::same_bits(before[c][p].v, out->raw_[c][p].v) || (!before_variance.empty() && !util::same_bits(before_variance[c][p].v, out->variance_[c][p].v)))
+                if (!util::same_bits(before[c][p].v, out->raw_[c][p].v) || (!before_variance.empty() && !util::same_bits(before_variance[c][p].v, out->variance_[c][p].v)) ||
+                    (!before_third.empty() && !util::same_bits(before_third[c][p].v, out->third_[c][p].v)))
                     changes.vertices.push_back(out->network_->points(static_cast<int>(c))[p].vertex);
         std::ranges::sort(changes.vertices);
         const auto rest = std::ranges::unique(changes.vertices);
@@ -539,7 +555,8 @@ namespace sta::search
         const auto points = network_->points(clock);
         const graph::TimingGraph &graph = network_->graph();
         const ClockPoint &p = points[static_cast<std::size_t>(point)];
-        const double value = raw(clock, point, mm, edge, rf), variance_here = variance(clock, point, mm, edge, rf);
+        const double value = raw(clock, point, mm, edge, rf);
+        const Spread spread_here = spread(clock, point, mm, edge, rf);
         if (!is_set(value) || p.source || p.restart)
             return out;
         graph.for_each_in(p.vertex,
@@ -552,7 +569,7 @@ namespace sta::search
                               const bool computed = points[static_cast<std::size_t>(u)].propagated;
                               for (int i : {rise, fall})
                                   if (out.point < 0 && t.has[i][rf] && raw(clock, u, mm, edge, i) + (computed ? clock_delay(e, mm, i, rf) : 0.0) == value &&
-                                      (variance_.empty() || variance(clock, u, mm, edge, i) + (computed ? clock_variance(e, mm, i, rf) : 0.0) == variance_here))
+                                      (variance_.empty() || spread(clock, u, mm, edge, i) + (computed ? clock_spread(e, mm, i, rf) : Spread{}) == spread_here))
                                       out = {u, i, e};
                           });
         return out;

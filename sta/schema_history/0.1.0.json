@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "37653e9ba36718bb",
+  "fingerprint": "b015ccbcc3b7dc50",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -267,7 +267,7 @@
             "name": "lvf_moments",
             "kind": "scalar",
             "type": "bool",
-            "default": false
+            "default": true
           },
           {
             "name": "path_recalc",

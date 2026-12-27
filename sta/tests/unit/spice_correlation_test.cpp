@@ -91,7 +91,7 @@ namespace
 
     const Quantity q1{.kind = Quantity::Kind::delay, .name = "d_1", .from = "a b/{c", .to = "u1/Z", .from_rise = true, .to_rise = false, .value = 1.25e-10};
     const Quantity q2{.kind = Quantity::Kind::slew, .name = "s_1", .from = "u1/Z", .to = "u1/Z", .from_rise = false, .to_rise = false, .value = 3e-11};
-    const Quantity margin{.kind = Quantity::Kind::margin, .name = "margin", .from = "r/CK", .to = "r/D", .from_rise = true, .to_rise = false, .value = -2e-11};
+    const Quantity least{.kind = Quantity::Kind::margin, .name = "margin", .from = "r/CK", .to = "r/D", .from_rise = true, .to_rise = false, .value = -2e-11};
 
     SpiceResult result(Quantity q, std::optional<double> value, const std::string &deck = "p1_s1.sp", const std::string &message = {})
     {
@@ -302,7 +302,7 @@ TEST(SpiceCorrelation, ManifestMistakes)
 
 TEST(SpiceCorrelation, ResultsReadBack)
 {
-    std::vector<SpiceResult> all{result(q1, 1.5e-10), result(q2, std::nullopt, "p1_s2.sp", "[STA-SPC-007] it says \"{no\"\nand more"), result(margin, -3e-11, "p1_constraint.sp")};
+    std::vector<SpiceResult> all{result(q1, 1.5e-10), result(q2, std::nullopt, "p1_s2.sp", "[STA-SPC-007] it says \"{no\"\nand more"), result(least, -3e-11, "p1_constraint.sp")};
     all.back().slack = 4e-10;
     const std::string text = spice_results(all);
     const auto read = parse_spice_results(text);

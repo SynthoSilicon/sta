@@ -2,6 +2,7 @@
 // graph, whatever delays and derates there are; the worst found the same as by timing every path; what
 // stays as it was; the limit; and what the reports and snapshots have of it.
 
+#include "moment_library.hpp"
 #include "check_fixture.hpp"
 #include "current_library.hpp"
 #include "path_listing.hpp"
@@ -212,6 +213,7 @@ TEST(PathRecalc, WorstIsTheWorstOfAll)
         {"plain", [](Again &) {}},
         {"derates", [](Again &f) { f.sdc({"set_timing_derate -late 1.1", "set_timing_derate -early 0.8", "set_timing_derate -late -increment 0.005 [get_cells g1]"}); }},
         {"statistical", [](Again &f) { f.vary_all(); }},
+        {"moments", [](Again &f) { f.vary_all(); }},
         {"depth",
          [](Again &f)
          {
@@ -235,7 +237,8 @@ TEST(PathRecalc, WorstIsTheWorstOfAll)
         for (const bool currents : {false, true})
         {
             SCOPED_TRACE(what + (currents ? ", currents" : ""));
-            Again f("web", web, currents ? std::vector{with_currents(standard_library())} : std::vector<std::string>{});
+            const std::string library = what == "moments" ? with_moments(standard_library()) : standard_library();
+            Again f("web", web, {currents ? with_currents(library) : library});
             constrain(f);
             if (currents)
                 f.option("delay_calc_model", "ccs");

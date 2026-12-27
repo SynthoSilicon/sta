@@ -3,6 +3,7 @@
 // slack and paths against a listing of every path, of random clock trees too;
 // and everything kept results follow.
 
+#include "moment_library.hpp"
 #include "path_listing.hpp"
 
 #include "model/analysis.hpp"
@@ -627,7 +628,7 @@ endmodule
 TEST(Crpr, RandomDesigns)
 {
     std::size_t credited = 0, violated = 0, filtered = 0, shared = 0;
-    for (unsigned seed = 1; seed <= 80; ++seed)
+    for (unsigned seed = 1; seed <= 120; ++seed)
     {
         SCOPED_TRACE(seed);
         std::mt19937 random(seed);
@@ -667,7 +668,9 @@ TEST(Crpr, RandomDesigns)
             body += std::format("  DFF_X1 r{0} (.D(n{1}), .CK({2}), .Q(q{0}));\n", i, 8 - i, ck[1 + pick(ck.size() - 1)]);
         }
         const std::string name = std::format("crpr{}", seed);
-        Crprs f(name, "module " + name + " (clk, s, d, y);\n  input clk, s, d;\n  output y;\n" + wires + body + "  BUF_X1 o (.A(n7), .Z(y));\nendmodule\n");
+        const bool statistical = seed > 40, moments = seed > 80;
+        Crprs f(name, "module " + name + " (clk, s, d, y);\n  input clk, s, d;\n  output y;\n" + wires + body + "  BUF_X1 o (.A(n7), .Z(y));\nendmodule\n",
+                moments ? std::vector{with_moments(standard_library())} : std::vector<std::string>{});
         const std::string late_cell = std::format("set_timing_derate -late 1.6 [get_cells c{}]", pick(9)),
                           early_cell = std::format("set_timing_derate -early 0.4 [get_cells c{}]", pick(9));
         f.sdc({"create_clock -name clk -period 0.3 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d]", "set_output_delay 0.1 -clock clk [get_ports y]",
@@ -677,7 +680,6 @@ TEST(Crpr, RandomDesigns)
         f.any_transition = seed % 3 == 0;
         if (f.any_transition)
             f.option("shared_clock_credit_edges", "either");
-        const bool statistical = seed > 40;
         if (statistical)
             f.vary_all();
         matches_listing(f, "all", statistical);
@@ -685,7 +687,7 @@ TEST(Crpr, RandomDesigns)
         for (const Whole &w : all)
         {
             credited += w.check.credit > 0;
-            shared += w.check.shared_variance > 0;
+            shared += w.check.shared_spread.variance > 0;
             violated += w.slack() < 0;
         }
         for (int i = 0; i < 4; ++i)

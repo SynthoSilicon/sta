@@ -70,12 +70,14 @@ a smaller depth or a larger distance than its cells were given: anything new tha
 `Derates::changed_edges()` puts the edges with another factor into the changes that the clocks, arrivals and slacks follow.
 A new input needs a case in `depth_derates_test.cpp`'s `FollowsEachDependency`.
 
-Statistical timing (STA-112, plan §5.9.3): `Derates::sigmas()` is 0 unless it is on; variances then stand beside every
-time (`clock_variance()`, `data_variance()`, `variance()` of an arrival) and are empty otherwise. A path's slack isn't a
-sum along it: only `Check::slack()` has it, from the path's own mean and variances. Data arrivals keep the worst
-mean and the largest variance, which may be two paths', so `slack(vertex)` is a bound; `Slacks::exact_varied()` and
+Statistical timing (STA-112, plan §5.9.3): `Derates::sigmas()` is 0 unless it is on; a `Spread` (`spread.hpp`: the
+variance, and the third moment counted against the slack) then stands beside every
+time (`clock_spread()`, `data_spread()`, `spread()` of an arrival) and is empty otherwise; third moments are kept only when some cell or
+check has one. A path's slack isn't a
+sum along it: only `Check::slack()` has it, from the path's own mean and spreads, by `margin()`, which has to grow with either of the two. Data arrivals keep the worst
+mean, the largest variance and the largest third moment (`worst()`), which may be several paths', so `slack(vertex)` is a bound; `Slacks::exact_varied()` and
 `find_paths()` find the real worst path. `ClockArrivals` keeps one real way. Anything new that adds a delay to an
-arrival adds its variance there too, in `path_listing.hpp` as well. A new input needs a case in `statistical_test.cpp`'s
+arrival adds its spread there too, in `path_listing.hpp` as well. A new input needs a case in `statistical_test.cpp`'s
 `FollowsEachDependency`.
 
 CRPR (STA-066, plan §5.8.8): `search::Crpr` (`src/search/crpr.hpp`) gives what a launching and a

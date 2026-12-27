@@ -6,7 +6,7 @@
 // clock pins of an ideal one). Add the edge's time (Clock::waveform) for an
 // absolute time.
 //
-// With statistical timing (Derates::sigmas()) each arrival has a variance too,
+// With statistical timing (Derates::sigmas()) each arrival has a Spread too,
 // the sum of its way's; the way kept where several meet is the one that comes
 // last (or, early, first) at that many standard deviations.
 
@@ -69,9 +69,11 @@ namespace sta::search
 
         /// @brief How many standard deviations a path is taken at; 0: timing isn't statistical.
         double sigmas() const { return derates_->sigmas(); }
-        /// @brief The variances of clock_delay() and data_delay().
-        double clock_variance(graph::EdgeId e, int mm, int in, int out) const { return derates_->variance(*delays_, e, mm, in, out, PathUse::clock); }
-        double data_variance(graph::EdgeId e, int mm, int in, int out) const { return derates_->variance(*delays_, e, mm, in, out, PathUse::data); }
+        /// @brief How clock_delay() and data_delay() vary.
+        Spread clock_spread(graph::EdgeId e, int mm, int in, int out) const { return derates_->spread(*delays_, e, mm, in, out, PathUse::clock); }
+        Spread data_spread(graph::EdgeId e, int mm, int in, int out) const { return derates_->spread(*delays_, e, mm, in, out, PathUse::data); }
+        /// @brief Whether third moments count too.
+        bool skewed() const { return sigmas() != 0 && delays_->options().moments; }
 
         /// @brief A clock's arrival at one of its points: at an ideal
         /// clock's sink it includes the network latency. NaN for a clock with no
@@ -80,12 +82,15 @@ namespace sta::search
         /// @brief The same without the ideal network latency: what goes on
         /// through the network (and into data paths that branch off it).
         double raw(int clock, int point, int mm, int edge, int rf) const { return raw_[clock][point].v[mm][edge][rf]; }
-        /// @brief The variance of raw() and arrival(); 0 when timing isn't statistical.
-        double variance(int clock, int point, int mm, int edge, int rf) const { return variance_.empty() ? 0 : variance_[clock][point].v[mm][edge][rf]; }
+        /// @brief How raw() and arrival() vary; nothing when timing isn't statistical.
+        Spread spread(int clock, int point, int mm, int edge, int rf) const
+        {
+            return variance_.empty() ? Spread{} : Spread{variance_[clock][point].v[mm][edge][rf], third_.empty() ? 0 : third_[clock][point].v[mm][edge][rf]};
+        }
         /// @brief A clock's latency at one of its sources (0 for a virtual clock):
         /// set, or for a generated clock its master's arrival there.
         double source_latency(int clock, std::size_t source, int mm, int edge) const { return source_latency_[clock][source][mm][edge]; }
-        double source_variance(int clock, std::size_t source, int mm, int edge) const { return variance_.empty() ? 0 : source_variance_[clock][source][mm][edge]; }
+        Spread source_spread(int clock, std::size_t source, int mm, int edge) const { return variance_.empty() ? Spread{} : source_spread_[clock][source][mm][edge]; }
 
         /// @brief One pin on a clock's way through its network.
         struct Step
@@ -120,7 +125,7 @@ namespace sta::search
             /// @brief The ideal network latency that `arrival` gained here: an
             /// ideal master's, where it enters a register or a -source pin.
             double network_latency = 0;
-            double variance = 0; // of `arrival`
+            Spread spread; // of `arrival`
             /// @brief The edge's delay isn't in `arrival`: the network is ideal there.
             bool ideal = false;
         };
@@ -145,8 +150,9 @@ namespace sta::search
         std::shared_ptr<const Derates> derates_;
         std::vector<std::vector<ClockArrival>> raw_;
         std::vector<std::vector<Cases>> source_latency_;
-        // Their variances, laid out alike (NaN where raw_ is); empty when timing isn't statistical.
-        std::vector<std::vector<ClockArrival>> variance_;
-        std::vector<std::vector<Cases>> source_variance_;
+        // Their spreads, laid out alike (anything where raw_ is NaN); empty when timing isn't
+        // statistical, and third_ unless skewed().
+        std::vector<std::vector<ClockArrival>> variance_, third_;
+        std::vector<std::vector<Spreads>> source_spread_;
     };
 }

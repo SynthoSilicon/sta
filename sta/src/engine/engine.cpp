@@ -210,9 +210,8 @@ namespace sta
         // An option that isn't applied would leave the slacks wrong without a word.
         Result<void> check_applied(const le::StaAnalysisData &options)
         {
-            for (const auto &[on, name] : {std::pair(options.lvf_moments, "lvf_moments"), std::pair(options.statistical_transitions, "statistical_transitions")})
-                if (on)
-                    return fail("STA-VAR-005", std::format("slack isn't worked out: STA doesn't apply the option {} yet; turn it off", name));
+            if (options.statistical_transitions)
+                return fail("STA-VAR-005", "slack isn't worked out: STA doesn't apply the option statistical_transitions yet; turn it off");
             if (options.aocv_enabled && options.statistical_timing == le::StaStatisticalTiming::ON)
                 return fail("STA-VAR-008", "slack isn't worked out: aocv_enabled and statistical_timing are both on, and each allows for the same variation; turn one off");
             return {};
@@ -558,7 +557,10 @@ namespace sta
         in.options.statistical = may_vary(root, options, s->corner);
         in.options.variation_expected = options.statistical_timing == le::StaStatisticalTiming::ON;
         if (in.options.statistical)
+        {
             in.options.variations = cell_variations(root, s->corner);
+            in.options.moments = options.lvf_moments && has_moments(libs);
+        }
         std::uint64_t seen = 0;
         {
             std::lock_guard lock(delay_mutex_);
@@ -655,16 +657,27 @@ namespace sta
             return true;
         const auto libs = libraries(root);
         std::lock_guard lock(varied_mutex_);
-        if (varied_of_ != libs)
+        if (varied_of_ != std::pair(libs, options.lvf_moments))
         {
-            varied_ = delaycalc::with_variation(*libs);
-            varied_of_ = libs;
+            varied_ = delaycalc::with_variation(*libs, options.lvf_moments);
+            varied_of_ = {libs, options.lvf_moments};
         }
         if (const le::StaCornerData *corner = root.get_sta_corner(id); corner && !varied_.empty())
             for (const bool late : {false, true})
                 if (const auto chosen = model::corner_libraries(*corner, *libs, late); chosen && std::ranges::any_of(*chosen, [&](const auto *l) { return varied_.contains(l); }))
                     return true;
         return false;
+    }
+
+    bool Engine::has_moments(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
+    {
+        std::lock_guard lock(varied_mutex_);
+        if (moments_of_ != libraries)
+        {
+            moments_ = delaycalc::has_moments(*libraries);
+            moments_of_ = libraries;
+        }
+        return moments_;
     }
 
     std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)

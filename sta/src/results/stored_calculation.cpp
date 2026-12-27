@@ -42,6 +42,7 @@ namespace sta::results
             out.settled = c.result.converged;
             out.extrapolated = c.result.beyond > 0;
             out.driver_resistance = c.driver_ohms;
+            out.mean_shift = d.case_variation(e, mm, in_rf, out_rf, c.in_slew, c.result).shift;
         }
 
         void add_wire(const DelayCalc &d, EdgeId e, int mm, int rf, le::StaDelayCalculationData &out)

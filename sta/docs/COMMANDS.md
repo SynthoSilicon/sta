@@ -979,6 +979,15 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   (`STA-VAR-013`), which no ratio is for. `sta_audit -only cell_without_variation` lists the cells. With `statistical_timing on`, there is no slack
   when neither the libraries nor the corner say anything of any cell of the design (`STA-VAR-001`).
 - **Along a path** means add up, and so do the squares of the deviations: each cell varies on its own.
+- **Means that shift and uneven tails.** Where a library also has moments (`ocv_mean_shift_*`, `ocv_std_dev_*` and
+  `ocv_skewness_*` tables, of delays or of setup, hold, recovery and removal times), they count, as `STA-VAR-014` says;
+  `sta_set_option lvf_moments false` leaves them out. The mean shift is part of the delay. `ocv_std_dev` counts instead of
+  `ocv_sigma`. The third moments (the cubes of `ocv_skewness`) add up along a path as the squares of the deviations do, and
+  with n for `statistical_sigmas` and s for the skewness of the slack, the slack is its mean less n + s(n² − 1)/6 deviations
+  (Cornish-Fisher): more where the longer tail is towards less slack, less where it is the other way. With n of 1 or less
+  skewness doesn't count. The skewness of each delay and check counts up to 2.35n/(n² − 1) either way, 0.88 for n of 3, and never more
+  than 1, as the formula fails beyond it; `STA-VAR-015` says how many delays have 1 or more. For paths of several cells this is within about 1 % of the real distribution; for one
+  very uneven cell it can be some 5 % off. A delay or check you override is taken as the mean, with nothing added.
 - **Shared clock cells** move both clocks alike. With `shared_clock_credit`, the deviation of the cells both clocks go through,
   up to the last pin where they have the same edge and transition, is left out.
 - **Where paths meet** STA keeps the worst mean and the largest deviation, which may be two paths'. An endpoint
@@ -992,10 +1001,10 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   counts from there. Where paths meet before the latch, that is the worst mean with the largest deviation.
 - **Pulse widths** lose the deviation of both their edges, and skews between clock pins grow by it. With crosstalk, nets may switch as early and as late as their
   drivers may.
-- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`), transitions'
-  deviations, and LVF mean shift and skewness. Turning on `statistical_transitions` or `lvf_moments`
-  is an error (`STA-VAR-005`), not a slack without them.
-- **To look at it:** `sta_paths -columns sigma`.
+- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`), and transitions'
+  deviations: turning on `statistical_transitions` is an error (`STA-VAR-005`), not a slack without them.
+- **To look at it:** `sta_paths -columns sigma`; the slack's lines have the deviations, and the skewness on its own.
+  `sta_explain_delay` shows the mean shift in a delay.
 
 ```tcl
 create_sta_cell_variation -corner sta_corner:default -ratio 0.05
@@ -1905,7 +1914,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `statistical_timing` | `auto` | `auto`, `off`, `on` | Statistical timing: cells' delays vary ("Statistical timing"). `auto`: in corners whose libraries have LVF tables of cells' delays, or that have a `StaCellVariation`, unless `aocv_enabled` is on. `true` and `false` mean `on` and `off` |
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
 | `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
-| `lvf_moments` | `false` | switch | Use LVF mean shift and skewness; not applied yet (`STA-VAR-005`) |
+| `lvf_moments` | `true` | switch | In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF); `false` uses `ocv_sigma` tables only |
 | `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions ("Paths timed on their own") |
 | `path_recalc_limit` | `10000` | ≥ 1 | The most paths timed again at one endpoint with `path_recalc worst` |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |

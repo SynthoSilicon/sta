@@ -120,11 +120,10 @@ namespace sta::search
         return delay * still;
     }
 
-    double Derates::varied(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const
+    Spread Derates::varied(const delaycalc::Variation &v, graph::EdgeId e, int mm, int rf, PathUse use) const
     {
-        if (!plain_)
-            sigma *= factors(e).sigma[mm][rf][static_cast<int>(use)];
-        return sigma * sigma;
+        const double factor = plain_ ? 1.0 : factors(e).sigma[mm][rf][static_cast<int>(use)], sigma = v.sigma * factor;
+        return spread_of({.sigma = sigma, .third = v.third * factor * factor * factor}, mm);
     }
 
     double Derates::factor_at(graph::EdgeId e, int mm, int rf, PathUse use, const DepthTables::Choice &choice, const Extent &extent) const

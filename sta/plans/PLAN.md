@@ -2383,7 +2383,14 @@ derates"):
   root of the third central moment, in time units; §5.1.5). Path cumulants add.
 - The n-sigma quantile uses the Cornish–Fisher expansion
   `q = κ1 + √κ2·(n + (n² − 1)·γ_p/6)` with `γ_p = κ3/κ2^1.5` (late; early uses −n). It
-  is limited to |γ_p| ≤ 1 for stability, with a warning count.
+  is limited to |γ_p| ≤ 1 for stability, with a warning count (`STA-VAR-015`), and to 2.35n/(n² − 1) (0.88 at n = 3);
+  for n ≤ 1 the skewness term is left out. Within those limits q grows with κ2 and with κ3, whatever the other, so the
+  larger of each where ways meet is a bound (§5.9.3). It stays one when the part that the clocks share is taken out
+  later, whichever way that part's tail is; that needs the tighter limit.
+- κ3 is kept counted against the slack (`search::Spread`): positive for a tail towards less slack. So the sums for data,
+  both clocks and the check add up, and the shared clock part is taken away, as for κ2.
+- `lvf_moments` is on by default: what a library has counts once read. `ocv_std_dev` is used instead of `ocv_sigma`;
+  the mean shift is in the delay itself. An overridden delay or check gets no shift.
 - Validation against Monte-Carlo SPICE is RES-08.
 
 #### 5.9.5 Paths timed on their own (STA-114)
@@ -2960,7 +2967,7 @@ generated commands make simple inputs and read everything.
   `time_unconstrained_data false`.
 - CRPR: `shared_clock_credit true`, `shared_clock_credit_edges same`, `shared_clock_credit_below 0`.
 - Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing auto`,
-  `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments false`, `path_recalc off`,
+  `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments true`, `path_recalc off`,
   `path_recalc_limit 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
   `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,

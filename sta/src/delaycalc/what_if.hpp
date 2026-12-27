@@ -89,6 +89,8 @@ namespace sta::delaycalc
         double pin_capacitance(netlist::Index pin, int mm, int rf) const;
         Result<void> reduce(const parasitics::ParasiticCache &rc, graph::VertexId driver);
         void drive_port(const le::Root &root, netlist::Index port);
+        // Of an arc case's delay (Options::moments).
+        double mean_shift(const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r) const;
         void time(graph::VertexId v);
 
         const DelayCalc *base_;

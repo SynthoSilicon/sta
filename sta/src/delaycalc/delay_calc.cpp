@@ -57,6 +57,13 @@ namespace sta::delaycalc
             return v;
         }
 
+        // How an edge's delays vary, while it is worked out.
+        struct Varied
+        {
+            EdgeVariation variation = no_variation();
+            EdgeSkew skew = {};
+        };
+
         // The keys whose values differ, or that only one of the two has.
         template <typename Map, typename Fn>
         void each_difference(const Map &a, const Map &b, Fn fn)
@@ -404,7 +411,7 @@ namespace sta::delaycalc
         static bool same_drive(const PortDrive &a, const PortDrive &b)
         {
             return std::ranges::equal(std::span(&a.kind[0][0], 4), std::span(&b.kind[0][0], 4)) && util::same_bits(a.delay, b.delay) &&
-                   util::same_bits(a.sigma, b.sigma) && util::same_bits(a.slew, b.slew);
+                   util::same_bits(a.sigma, b.sigma) && util::same_bits(a.third, b.third) && util::same_bits(a.slew, b.slew);
         }
 
         // Those a cell of the design, or a driving cell, can be of.
@@ -446,6 +453,8 @@ namespace sta::delaycalc
             graph::refit(out_.edges_, other.edges, edges, no_timing());
             if (in_.options.statistical)
                 graph::refit(out_.variation_, other.edges, edges, no_variation());
+            if (in_.options.moments)
+                graph::refit(out_.skew_, other.edges, edges);
             graph::refit(out_.poor_, other.edges, edges);
         }
 
@@ -936,14 +945,18 @@ namespace sta::delaycalc
             const std::optional<DrivingPin> found = driving_pin(d, in_.libraries);
             if (!found)
                 return false;
-            double sigma = 0;
+            double sigma = 0, third = no_value;
             const DrivingCellTiming t = driving_cell_timing(
                 out_, d, *found, graph_.vertex(port, true), mm, rf,
                 [&](const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
                 {
-                    if (in_.options.statistical)
-                        if (const double s = arc_sigma(arc, th, mm, in_rf, rf, input, r, out_.ratios_.of(found->cell)); s > sigma)
-                            sigma = s;
+                    if (!in_.options.statistical)
+                        return 0.0;
+                    const Variation v = arc_variation(arc, th, mm, in_rf, rf, input, r, out_.ratios_.of(found->cell), in_.options.moments);
+                    if (v.sigma > sigma)
+                        sigma = v.sigma;
+                    merge(third, v.third, mm);
+                    return v.shift;
                 });
             unsettled_drives_ += t.unsettled;
             if (t.delay != t.delay)
@@ -952,6 +965,7 @@ namespace sta::delaycalc
             drive.cell[mm][rf] = id;
             drive.delay[mm][rf] = t.delay;
             drive.sigma[mm][rf] = sigma;
+            drive.third[mm][rf] = third == third ? third : 0;
             drive.slew[mm][rf] = t.slew;
             return true;
         }
@@ -1046,7 +1060,7 @@ namespace sta::delaycalc
                                 PortDrive &drive = drives[port];
                                 drive.kind[mm][rf] = DriveKind::resistance;
                                 drive.delay[mm][rf] = d->value * load;
-                                drive.sigma[mm][rf] = 0;
+                                drive.sigma[mm][rf] = drive.third[mm][rf] = 0;
                                 drive.slew[mm][rf] = d->value * load * std::log((1 - l) / (1 - h)) / (h - l);
                             }
                     }
@@ -1062,7 +1076,7 @@ namespace sta::delaycalc
                                 {
                                     drive.kind[mm][rf] = DriveKind::input_transition;
                                     drive.delay[mm][rf] = 0;
-                                    drive.sigma[mm][rf] = 0;
+                                    drive.sigma[mm][rf] = drive.third[mm][rf] = 0;
                                     drive.slew[mm][rf] = measure_.to_canonical(d->value, rf);
                                 }
                     }
@@ -1084,35 +1098,48 @@ namespace sta::delaycalc
         // Works an edge out again; whether it changed.
         bool retime(EdgeId e, EdgeWaves *waves = nullptr)
         {
-            EdgeVariation varied = no_variation();
+            Varied varied;
             const EdgeTiming now = edge_timing(e, varied, waves);
-            const bool same_variation = out_.variation_.empty() || util::same_bits(varied.sigma, out_.variation_[e].sigma);
+            const bool same_variation = (out_.variation_.empty() || util::same_bits(varied.variation.sigma, out_.variation_[e].sigma)) &&
+                                        (out_.skew_.empty() || util::same_bits(varied.skew.third, out_.skew_[e].third));
             if (same_variation && same(now, out_.edges_[e]))
                 return false;
             out_.edges_[e] = now;
             if (!same_variation)
-                out_.variation_[e] = varied;
+                keep(e, varied);
             return true;
+        }
+
+        void keep(EdgeId e, const Varied &varied)
+        {
+            if (!out_.variation_.empty())
+                out_.variation_[e] = varied.variation;
+            if (!out_.skew_.empty())
+                out_.skew_[e] = varied.skew;
         }
 
         // Works an edge out for the first time.
         void time(EdgeId e, EdgeWaves *waves = nullptr)
         {
-            EdgeVariation varied = no_variation();
+            Varied varied;
             out_.edges_[e] = edge_timing(e, varied, waves);
-            if (!out_.variation_.empty())
-                out_.variation_[e] = varied;
+            keep(e, varied);
         }
 
         // `varied`, which comes empty, gets the variation with statistical timing.
-        EdgeTiming edge_timing(EdgeId e, EdgeVariation &varied, EdgeWaves *waves) const
+        EdgeTiming edge_timing(EdgeId e, Varied &varied, EdgeWaves *waves) const
         {
             const CellRatios::Ratios *ratios[2] = {};
             if (in_.options.statistical && graph_.edges()[e].kind == graph::EdgeKind::cell)
                 for (int mm : {early, late})
                     ratios[mm] = out_.ratios_.of(in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]);
             const auto vary = [&](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
-            { varied.sigma[mm][in_rf][out_rf] = arc_sigma(arc, th, mm, in_rf, out_rf, slew, r, ratios[mm]); };
+            {
+                const Variation v = arc_variation(arc, th, mm, in_rf, out_rf, slew, r, ratios[mm], in_.options.moments);
+                varied.variation.sigma[mm][in_rf][out_rf] = v.sigma;
+                varied.skew.third[mm][in_rf][out_rf] = v.third;
+                return v.shift;
+            };
             return delaycalc::edge_timing(out_, e, passes_of(e), in_.options.statistical ? &vary : nullptr, waves);
         }
 
@@ -1272,6 +1299,8 @@ namespace sta::delaycalc
             graph::fill(out_.edges_, graph_.edges().size(), no_timing());
             if (in_.options.statistical)
                 graph::fill(out_.variation_, graph_.edges().size(), no_variation());
+            if (in_.options.moments)
+                graph::fill(out_.skew_, graph_.edges().size());
             std::vector<EdgeId> latch_edges;
             for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
             {
@@ -1300,7 +1329,7 @@ namespace sta::delaycalc
                     time(e);
         }
 
-        enum : std::uint8_t
+        enum : std::uint16_t
         {
             extrapolated = 1,
             unsettled = 2,
@@ -1309,26 +1338,29 @@ namespace sta::delaycalc
             distance = 16,
             tabled = 32, // DelayCalc::lacks_currents() reads it
             by_currents = 64,
+            moments = 128,
+            skewed = 256,
         };
 
-        void count_poor(std::uint8_t poor, bool add)
+        void count_poor(std::uint16_t poor, bool add)
         {
             Stats &stats = out_.stats_;
             for (const auto &[bit, total] : {std::pair{extrapolated, &stats.extrapolated_edges}, {unsettled, &stats.unsettled_edges},
                                              {varied, &stats.varied_edges}, {unvaried, &stats.unvaried_edges}, {distance, &stats.distance_edges},
-                                             {tabled, &stats.table_edges}, {by_currents, &stats.current_edges}})
+                                             {tabled, &stats.table_edges}, {by_currents, &stats.current_edges},
+                                             {moments, &stats.moment_edges}, {skewed, &stats.skewed_edges}})
                 if (poor & bit)
                     *total += add ? std::size_t(1) : std::size_t(-1);
         }
 
         // What statistical timing knows of an edge: varied or unvaried, for a
-        // cell edge with a delay, and distance.
-        std::uint8_t variation_bits(EdgeId e) const
+        // cell edge with a delay, distance, moments and skewed.
+        std::uint16_t variation_bits(EdgeId e) const
         {
             if (!in_.options.statistical || graph_.edges()[e].kind != graph::EdgeKind::cell)
                 return 0;
             const EdgeTiming &t = out_.edges_[e];
-            bool timed = false, missing = false, by_distance = false;
+            bool timed = false, missing = false, by_distance = false, by_moments = false, beyond = false;
             for (int mm : {early, late})
             {
                 bool any = false;
@@ -1339,12 +1371,16 @@ namespace sta::delaycalc
                             any = true;
                             const double s = out_.variation_[e].sigma[mm][i][o];
                             missing |= s != s;
+                            if (in_.options.moments && s > 0)
+                                beyond |= std::abs(out_.skew_[e].third[mm][i][o]) >= s * s * s;
                         }
+                if (any)
+                    by_moments |= in_.options.moments && has_moments(*out_.arc(e, mm));
                 if (any)
                     by_distance |= in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]->ocv_derate_distance >= 0;
                 timed |= any;
             }
-            return !timed ? 0 : static_cast<std::uint8_t>((missing ? unvaried : varied) | (by_distance ? distance : 0));
+            return !timed ? 0 : static_cast<std::uint16_t>((missing ? unvaried : varied) | (by_distance ? distance : 0) | (by_moments ? moments : 0) | (beyond ? skewed : 0));
         }
 
         // With currents asked for: whether a cell edge's delays all come from
@@ -1369,9 +1405,9 @@ namespace sta::delaycalc
         void mark_poor(EdgeId e)
         {
             const EdgeTiming &t = out_.edges_[e];
-            const std::uint8_t now = static_cast<std::uint8_t>((t.beyond > in_.options.extrapolation_warn ? extrapolated : 0) | (t.unsettled ? unsettled : 0) |
+            const std::uint16_t now = static_cast<std::uint16_t>((t.beyond > in_.options.extrapolation_warn ? extrapolated : 0) | (t.unsettled ? unsettled : 0) |
                                                                variation_bits(e) | current_bits(e));
-            const std::uint8_t old = std::exchange(out_.poor_[e], now);
+            const std::uint16_t old = std::exchange(out_.poor_[e], now);
             if (now == old)
                 return;
             count_poor(old, false);
@@ -1386,7 +1422,7 @@ namespace sta::delaycalc
             if (stats.varied_edges || !stats.unvaried_edges || !in_.options.variation_expected)
                 return {};
             return fail("STA-VAR-001", "statistical_timing is on, but nothing says how much any cell's delay varies: its libraries have no LVF tables "
-                                       "(ocv_sigma_cell_rise and ocv_sigma_cell_fall), and the corner has no StaCellVariation that fits");
+                                       "(such as ocv_sigma_cell_rise), and the corner has no StaCellVariation that fits");
         }
 
         void count()
@@ -1409,9 +1445,9 @@ namespace sta::delaycalc
             const Stats &stats = out_.stats_;
             if (!messages_)
                 return;
-            const auto first = [&](std::uint8_t what)
+            const auto first = [&](std::uint16_t what)
             {
-                const auto it = std::ranges::find_if(out_.poor_, [&](std::uint8_t p) { return (p & what) != 0; });
+                const auto it = std::ranges::find_if(out_.poor_, [&](std::uint16_t p) { return (p & what) != 0; });
                 const graph::Edge &edge = graph_.edges()[static_cast<std::size_t>(it - out_.poor_.begin())];
                 return std::format("{} -> {}", n_.pin_name(graph_.vertices()[edge.from].pin), n_.pin_name(graph_.vertices()[edge.to].pin));
             };
@@ -1442,6 +1478,16 @@ namespace sta::delaycalc
                                   std::format("{} cell arc(s) have a library table that makes their variation grow with the path's distance (first {}): "
                                               "STA doesn't use it yet, so their variation may be too small",
                                               stats.distance_edges, first(distance)));
+            if (stats.moment_edges)
+                messages_->report("STA-VAR-014", util::Severity::info,
+                                  std::format("{} cell arc(s) have a mean shift, standard deviation or skewness in their library (LVF), which count in slack; "
+                                              "sta_set_option lvf_moments false leaves them out",
+                                              stats.moment_edges));
+            if (stats.skewed_edges)
+                messages_->report("STA-VAR-015", util::Severity::warning,
+                                  std::format("{} cell arc(s) have a delay with a skewness of 1 or more either way in their library (first {}): slack counts only part of it "
+                                              "(at most 0.88 at 3 statistical_sigmas)",
+                                              stats.skewed_edges, first(skewed)));
             if (stats.current_edges)
                 messages_->report("STA-DLY-011", util::Severity::info,
                                   std::format("{} of {} cell arc(s) are timed from their library's output currents (CCS){}; sta_set_option delay_calc_model nldm "
@@ -1568,13 +1614,15 @@ namespace sta::delaycalc
                            slew, wave);
     }
 
-    double DelayCalc::case_sigma(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &delay) const
+    Variation DelayCalc::case_variation(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &delay) const
     {
         if (!options_.statistical)
-            return 0;
+            return {};
         const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[graph_->edges()[e].from].pin].instance;
-        const double sigma = arc_sigma(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]));
-        return sigma == sigma ? sigma : 0;
+        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]), options_.moments);
+        if (out.sigma != out.sigma)
+            out.sigma = 0;
+        return out;
     }
 
     bool DelayCalc::slew_given(graph::VertexId v, int mm, int rf) const
@@ -1653,10 +1701,10 @@ namespace sta::delaycalc
         return found ? found->delay[mm][rf] : 0.0;
     }
 
-    double DelayCalc::drive_sigma(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const
+    Variation DelayCalc::drive_variation(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const
     {
         const PortDrive *found = drive_for(port, clock, clock_fall, mm, rf);
-        return found ? found->sigma[mm][rf] : 0.0;
+        return found ? Variation{.sigma = found->sigma[mm][rf], .third = found->third[mm][rf]} : Variation{};
     }
 
     Result<std::shared_ptr<const DelayCalc>> DelayCalc::run(const le::Root &root, const Inputs &inputs, util::Executor *executor,

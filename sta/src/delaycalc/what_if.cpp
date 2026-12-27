@@ -176,7 +176,9 @@ namespace sta::delaycalc
                     if (const le::StaDrivingCellData *d = root.get_sta_driving_cell(drive->cell[mm][rf]))
                         if (const auto driver = driving_pin(*d, base_->libraries_))
                         {
-                            const DrivingCellTiming t = driving_cell_timing(*this, *d, *driver, v, mm, rf, [](const auto &...) {});
+                            const DrivingCellTiming t = driving_cell_timing(*this, *d, *driver, v, mm, rf,
+                                                                            [&](const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
+                                                                            { return mean_shift(arc, th, mm, in_rf, rf, input, r); });
                             if (t.delay == t.delay)
                             {
                                 now.delay[mm][rf] = t.delay;
@@ -193,6 +195,11 @@ namespace sta::delaycalc
         return now == drives_.end() || used != base_->drive(port) ? 0.0 : now->second.delay[mm][rf] - used->delay[mm][rf];
     }
 
+    double WhatIf::mean_shift(const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r) const
+    {
+        return options().moments ? arc_variation(arc, th, mm, in_rf, out_rf, slew, r, nullptr, true).shift : 0.0;
+    }
+
     // As Calculator::vertex().
     void WhatIf::time(VertexId v)
     {
@@ -203,6 +210,8 @@ namespace sta::delaycalc
         const Index pin = graph().vertices()[v].pin;
         WaveChoice choice;
         const bool waves = options().currents && graph().vertices()[v].drives;
+        const auto vary = [this](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
+        { return mean_shift(arc, th, mm, in_rf, out_rf, slew, r); };
         graph().for_each_in(v,
                             [&](EdgeId e)
                             {
@@ -213,8 +222,7 @@ namespace sta::delaycalc
                                 if (!passing)
                                     return;
                                 EdgeWaves of_edge;
-                                const EdgeTiming t =
-                                    edge_timing(*this, e, passing, static_cast<const decltype([](const auto &...) {}) *>(nullptr), waves ? &of_edge : nullptr);
+                                const EdgeTiming t = edge_timing(*this, e, passing, options().moments ? &vary : nullptr, waves ? &of_edge : nullptr);
                                 edges_[e] = t;
                                 if (edge.latch_d_q)
                                     return;

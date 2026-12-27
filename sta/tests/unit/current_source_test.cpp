@@ -833,9 +833,9 @@ endmodule
         EXPECT_EQ(sigma("m/CK", "m/Q", *both, out), 0);
     }
     const auto to_memory = worst("m/D"), from_memory = worst("r2/D");
-    EXPECT_EQ(to_memory.value_variance, 0);
-    EXPECT_GT(to_memory.arrival_variance, 0);
-    EXPECT_GT(from_memory.value_variance, 0);
+    EXPECT_EQ(to_memory.value_spread.variance, 0);
+    EXPECT_GT(to_memory.arrival_spread.variance, 0);
+    EXPECT_GT(from_memory.value_spread.variance, 0);
     EXPECT_EQ(f.reported("STA-VAR-013"), 1u);
 
     // A ratio for every cell is only for those without tables: the memory's.
