@@ -534,7 +534,7 @@ the most it has of each kind in each scenario.
 ### StaCorrelationRun
 
 `get_sta_correlation_runs`: what the SPICE decks of one directory measured
-(`sta_run_spice_correlation`, `sta_read_spice_correlation`). A directory has one, the last.
+(`sta_run_spice_correlation`, `sta_run_spice_library_check`, `sta_read_spice_correlation`). A directory has one, the last.
 `sta_run` doesn't delete them; `delete_sta_correlation_run` does.
 
 | Field | Type | |
@@ -554,13 +554,16 @@ the most it has of each kind in each scenario.
 | `run` | StaCorrelationRun | |
 | `deck`, `measure` | string | The deck's file, and the value's name in it |
 | `quantity` | `StaCorrelationQuantity` (DELAY, SLEW, ARRIVAL, MARGIN) | From one pin to the next; the transition time at a pin; from the deck's first pin; or a setup, hold, recovery or removal time |
-| `scenario_name` | string | The deck's scenario |
-| `path` | StaPath | The stored path it is of; unset when none matches, or once it is deleted |
+| `scenario_name` | string | The deck's scenario; empty for a library cell on its own |
+| `path` | StaPath | The stored path it is of; unset when none matches, once it is deleted, or for a library cell |
 | `from_name`, `from_rf`, `to_name`, `to_rf` | string, StaRiseFall | The pins it is between, and their transitions |
 | `sta_value`, `spice_value` | time | STA's, without derates and crosstalk, and the simulator's (unset when it has none) |
 | `error` | time | `sta_value` less `spice_value` |
 | `relative_error` | double | That as a fraction of `spice_value`; unset for a MARGIN, which may be near 0 |
-| `slack` | time | For a MARGIN, the path's slack with the simulator's value in place of the library's |
+| `slack` | time | For a MARGIN, the path's slack with the simulator's value in place of the library's; unset for a library cell |
+| `library_name`, `cell_name` | string | The library and cell that `sta_run_spice_library_check` simulated on its own; empty for a path |
+| `condition` | string | The arc's `when` there |
+| `input_slew`, `related_slew`, `load` | time, time, capacitance | Where in the library's tables: the input's transition time (for a MARGIN the constrained pin's, and the related pin's), and the output's load. Unset for a path |
 | `message` | string | Why there is no `spice_value` |
 
 ## Timing as properties

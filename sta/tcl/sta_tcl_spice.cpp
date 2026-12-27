@@ -39,6 +39,7 @@ int sta_write_spice_decks_cmd(const char *args)
 }
 
 int sta_run_spice_correlation_cmd(const char *args) { return make_run(args, sta::results::run_spice_correlation); }
+int sta_run_spice_library_check_cmd(const char *args) { return make_run(args, sta::results::run_spice_library_check); }
 int sta_read_spice_correlation_cmd(const char *args) { return make_run(args, sta::results::read_spice_correlation); }
 
 int sta_show_spice_correlation_cmd(const char *args, const char *date)

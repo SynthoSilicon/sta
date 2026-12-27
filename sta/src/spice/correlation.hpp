@@ -28,6 +28,8 @@ namespace sta::spice
         std::string startpoint, endpoint;
         bool start_rise = false, end_rise = false;
         double slack = 0;
+        /// @brief Of a library cell on its own, which has none of the path's above, from `scenario` on.
+        std::optional<LibraryPoint> point;
         std::vector<Quantity> quantities;
         /// @brief How to find a constraint deck's margin. Its text is in the file.
         std::optional<ConstraintDeck> search;

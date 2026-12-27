@@ -1318,7 +1318,7 @@ def _result_classes():
         text("deck", "p1_path.sp", "The deck's file"),
         text("measure", "d_1", "The value's name in the deck"),
         Field(name="quantity", description="What it is", type="StaCorrelationQuantity", example="SLEW"),
-        text("scenario_name", "func_slow", "The name of the deck's scenario"),
+        text("scenario_name", "func_slow", "The name of the deck's scenario; empty for a library cell on its own"),
         ref("path", "StaPath", "The stored path the deck is of (unset: none matches it, or it was deleted)"),
         text("from_name", "u1/A", "The pin it is measured from"),
         rf("from_rf", "The transition there"),
@@ -1330,6 +1330,12 @@ def _result_classes():
         Field(name="relative_error", description="That as a fraction of the simulator's value (unset for a margin, which may be near 0)",
               type="double", example=0.04, is_optional=True),
         time("slack", "For a margin, the path's slack with the simulator's value in place of the library's", is_optional=True),
+        text("library_name", "sta_tt", "Of a library cell on its own (sta_run_spice_library_check), its library; empty for a path's, as the next two"),
+        text("cell_name", "NAND2_X1", "The cell"),
+        text("condition", "!B", "The arc's when, empty for none"),
+        time("input_slew", "The input's transition time as the table has it; for a margin the checked pin's", is_optional=True),
+        time("related_slew", "For a margin, that of the clock or other related pin", is_optional=True),
+        Field(name="load", description="The load on the cell's output", type="capacitance", example=2e-15, is_optional=True),
         text("message", "no measurement", "Why there is no value"),
     ])
 

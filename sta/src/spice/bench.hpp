@@ -35,7 +35,8 @@ namespace sta::spice
         const Rail &rail(bool level) const { return level ? high : low; }
     };
 
-    /// @brief The supplies of a corner's cells. STA-SPC-013 for one that nothing gives a
+    /// @brief The supplies of a corner's cells, or with no corner (an invalid id) as the library
+    /// has them. STA-SPC-013 for one that nothing gives a
     /// voltage.
     class Supplies
     {
@@ -51,7 +52,7 @@ namespace sta::spice
         Result<Swing> swing(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library, int pin, const std::vector<CellPort> &ports) const;
 
     private:
-        const le::StaCornerData &corner_;
+        const le::StaCornerData *corner_; // null for none
         std::map<std::string, double, std::less<>> given_;
 
         std::optional<double> scaled(std::optional<double> volts, const liberty::CompiledLibrary &library) const;

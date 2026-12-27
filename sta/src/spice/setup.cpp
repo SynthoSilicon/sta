@@ -2,6 +2,7 @@
 
 #include "util/tcl_list.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -150,37 +151,69 @@ namespace sta::spice
         return out;
     }
 
+    namespace
+    {
+        const le::StaSpiceCornerData *spice_corner(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner)
+        {
+            for (const auto &id : root.get_sta_spice_setup_corners(setup))
+                if (const auto *d = root.get_sta_spice_corner(id); d && d->corner == corner)
+                    return d;
+            return nullptr;
+        }
+
+        Result<Setup> filled(const le::Root &root, le::StaSpiceSetupId setup, const std::optional<std::string> &section, double temperature)
+        {
+            const le::StaSpiceSetupData &data = *root.get_sta_spice_setup(setup);
+            Setup out{.data = data, .command = {}, .cell_netlists = {}, .models = {}, .temperature = temperature, .supply_nodes = {}, .pin_maps = {}};
+            auto command = command_of(data);
+            if (!command)
+                return std::unexpected(command.error());
+            out.command = std::move(*command);
+            for (const std::string &file : data.cell_netlists)
+                out.cell_netlists.push_back(absolute(file));
+            for (const auto &id : root.get_sta_spice_setup_models(setup))
+                if (const auto *d = root.get_sta_spice_model(id))
+                    out.models.push_back({absolute(d->file), d->section && section ? section : d->section});
+            for (const auto &id : root.get_sta_spice_setup_supplies(setup))
+                if (const auto *d = root.get_sta_spice_supply(id))
+                    out.supply_nodes[d->supply] = d->node;
+            for (const auto &id : root.get_sta_spice_setup_pin_maps(setup))
+                if (const auto *d = root.get_sta_spice_pin_map(id))
+                    out.pin_maps[d->cell][d->pin] = d->spice_pin;
+            return out;
+        }
+    }
+
     Result<Setup> setup_at(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner)
     {
-        const le::StaSpiceSetupData *data = root.get_sta_spice_setup(setup);
         const le::StaCornerData *at = root.get_sta_corner(corner);
-        if (!data || !at)
-            return fail("STA-SPC-008", data ? "the corner doesn't exist" : "the SPICE setup doesn't exist");
-        Setup out{.data = *data, .command = {}, .cell_netlists = {}, .models = {}, .temperature = at->temperature, .supply_nodes = {}, .pin_maps = {}};
-        auto command = command_of(*data);
-        if (!command)
-            return std::unexpected(command.error());
-        out.command = std::move(*command);
-        for (const std::string &file : data->cell_netlists)
-            out.cell_netlists.push_back(absolute(file));
+        if (!root.get_sta_spice_setup(setup) || !at)
+            return fail("STA-SPC-008", at ? "the SPICE setup doesn't exist" : "the corner doesn't exist");
+        const le::StaSpiceCornerData *own = spice_corner(root, setup, corner);
+        return filled(root, setup, own ? own->section : std::nullopt, own ? own->temperature.value_or(at->temperature) : at->temperature);
+    }
 
-        std::optional<std::string> section;
-        for (const auto &id : root.get_sta_spice_setup_corners(setup))
-            if (const auto *d = root.get_sta_spice_corner(id); d && d->corner == corner)
+    Result<Setup> library_setup(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner, const liberty::CompiledLibrary &library)
+    {
+        if (!root.get_sta_spice_setup(setup))
+            return fail("STA-SPC-008", "the SPICE setup doesn't exist");
+        const le::StaSpiceCornerData *chosen = spice_corner(root, setup, corner);
+        if (!root.get_sta_corner(corner))
+            for (const auto &id : root.get_sta_spice_setup_corners(setup))
             {
-                section = d->section;
-                out.temperature = d->temperature.value_or(out.temperature);
+                const auto *d = root.get_sta_spice_corner(id);
+                const le::StaCornerData *c = d ? root.get_sta_corner(d->corner) : nullptr;
+                if (!c)
+                    continue;
+                const auto has = [&](const std::vector<std::string> &names) { return std::ranges::find(names, library.name()) != names.end(); };
+                if (!has(c->library_names) && !has(c->early_library_names) && !has(c->late_library_names))
+                    continue;
+                if (chosen && chosen->section != d->section)
+                    return fail("STA-SPC-018", std::format("library {} is in corners {} and {}, which have different sections of the device models: say which with -corner", library.name(),
+                                                           root.get_sta_corner(chosen->corner)->name, c->name));
+                chosen = d;
             }
-        for (const auto &id : root.get_sta_spice_setup_models(setup))
-            if (const auto *d = root.get_sta_spice_model(id))
-                out.models.push_back({absolute(d->file), d->section && section ? section : d->section});
-        for (const auto &id : root.get_sta_spice_setup_supplies(setup))
-            if (const auto *d = root.get_sta_spice_supply(id))
-                out.supply_nodes[d->supply] = d->node;
-        for (const auto &id : root.get_sta_spice_setup_pin_maps(setup))
-            if (const auto *d = root.get_sta_spice_pin_map(id))
-                out.pin_maps[d->cell][d->pin] = d->spice_pin;
-        return out;
+        return filled(root, setup, chosen ? chosen->section : std::nullopt, library.data().nom_temperature);
     }
 
     std::vector<std::string> command_for(const std::vector<std::string> &command, const std::string &deck, const std::string &log, const std::string &directory)

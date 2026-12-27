@@ -222,7 +222,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p correlation
-          ctest --test-dir .le/build -R 'InNgspice|sky130_correlation' --no-tests=error --timeout 7200 -V 2>&1 | tee correlation/log.txt
+          ctest --test-dir .le/build -R 'InNgspice|sky130_' --no-tests=error --timeout 7200 -V 2>&1 | tee correlation/log.txt
 
       - name: Report
         if: always()

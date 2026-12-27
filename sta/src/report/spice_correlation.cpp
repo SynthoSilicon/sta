@@ -12,7 +12,11 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <map>
 #include <set>
+#include <string_view>
+#include <tuple>
+#include <utility>
 
 namespace sta::report
 {
@@ -45,6 +49,17 @@ namespace sta::report
         {
             const std::string to = std::format("{} {}", q.to, edge(q.to_rise));
             return q.kind == Quantity::Kind::slew ? to : std::format("{} {} to {}", q.from, edge(q.from_rise), to);
+        }
+
+        // The point of each deck of a library cell, by its file.
+        using Points = std::map<std::string_view, const spice::LibraryPoint *>;
+        Points points_of(std::span<const ListedDeck> decks)
+        {
+            Points out;
+            for (const ListedDeck &d : decks)
+                if (d.point)
+                    out.emplace(d.file, &*d.point);
+            return out;
         }
 
         // Mean, standard deviation and the value furthest from 0.
@@ -85,13 +100,17 @@ namespace sta::report
         return r.relative_error() ? std::max(time, relative * std::abs(*r.value)) : time;
     }
 
-    CorrelationSummary summarize(std::span<const SpiceResult> results, Quantity::Kind kind, const CorrelationLimits &limits)
+    namespace
+    {
+    // Of the results that `counts` says.
+    template <typename Counts>
+    CorrelationSummary summary_of(std::span<const SpiceResult> results, const CorrelationLimits &limits, Counts counts)
     {
         CorrelationSummary out;
         std::vector<double> errors, fractions;
         for (const SpiceResult &r : results)
         {
-            if (r.quantity.kind != kind)
+            if (!counts(r))
                 continue;
             if (!r.value)
             {
@@ -108,6 +127,50 @@ namespace sta::report
         sum_up(errors, out.mean, out.spread, out.largest);
         sum_up(fractions, out.mean_fraction, out.spread_fraction, out.largest_fraction);
         return out;
+    }
+
+    // The library cells, the worst first.
+    std::string cells_table(const Points &points, std::span<const SpiceResult> results, const CorrelationView &view)
+    {
+        // Each one's results are together.
+        std::vector<std::pair<std::string, CorrelationSummary>> cells;
+        const auto cell_of = [&](const SpiceResult &r) -> std::pair<std::string_view, std::string_view>
+        {
+            const auto at = points.find(r.deck);
+            return at == points.end() ? std::pair<std::string_view, std::string_view>() : std::pair<std::string_view, std::string_view>(at->second->library, at->second->cell);
+        };
+        const bool libraries = std::ranges::any_of(points, [&](const auto &p) { return p.second->library != points.begin()->second->library; });
+        for (std::size_t i = 0; i < results.size();)
+        {
+            const auto cell = cell_of(results[i]);
+            std::size_t end = i;
+            while (end < results.size() && cell_of(results[end]) == cell)
+                ++end;
+            if (!cell.second.empty())
+                cells.emplace_back(libraries ? std::format("{}/{}", cell.first, cell.second) : std::string(cell.second),
+                                   summary_of(results.subspan(i, end - i), view.limits, [](const SpiceResult &) { return true; }));
+            i = end;
+        }
+        if (cells.empty() || !view.count)
+            return "";
+        std::ranges::stable_sort(cells, [](const auto &a, const auto &b)
+                                 { return std::pair(a.second.outside, std::abs(a.second.largest_fraction)) > std::pair(b.second.outside, std::abs(b.second.largest_fraction)); });
+        Table table({{.title = "Measured", .number = true}, {.title = "Failed", .number = true}, {.title = "Outside", .number = true}, {.title = "Mean %", .number = true},
+                     {.title = "Largest %", .number = true}, {.title = "Cell"}});
+        table.section(std::format("Cells: {}", cells.size()));
+        for (const auto &[name, c] : std::span(cells).first(std::min(cells.size(), view.count)))
+            table.row({std::to_string(c.measured), std::to_string(c.failed), std::to_string(c.outside), c.fractions ? number(100 * c.mean_fraction, 1) : "-",
+                       c.fractions ? number(100 * c.largest_fraction, 1) : "-", name});
+        std::string out = table.text();
+        if (cells.size() > view.count)
+            out += std::format("{} more; -count shows more of them\n\n", cells.size() - view.count);
+        return out;
+    }
+    }
+
+    CorrelationSummary summarize(std::span<const SpiceResult> results, Quantity::Kind kind, const CorrelationLimits &limits)
+    {
+        return summary_of(results, limits, [kind](const SpiceResult &r) { return r.quantity.kind == kind; });
     }
 
     std::string spice_correlation(std::span<const ListedDeck> decks, std::span<const SpiceResult> results, const CorrelationView &view)
@@ -135,6 +198,8 @@ namespace sta::report
             summary.row(std::move(cells));
         }
         out += summary.text();
+        const Points points = points_of(decks);
+        out += cells_table(points, results, view);
 
         // Those furthest beyond what they are held to first.
         std::vector<const SpiceResult *> order, failures;
@@ -151,6 +216,17 @@ namespace sta::report
                 columns.push_back({.title = "Slack", .number = true});
             for (const char *name : {"", "Value", "Deck", "Pins"})
                 columns.push_back({.title = name});
+            if (!points.empty())
+                columns.push_back({.title = "Where"});
+            const auto where = [&](const std::string &deck) -> std::string
+            {
+                const auto at = points.find(deck);
+                if (at == points.end())
+                    return "";
+                const spice::LibraryPoint &p = *at->second;
+                return std::format("{} slew {}{}, load {}{}", p.cell, time(p.slew), p.related_slew ? std::format(" and {}", time(*p.related_slew)) : "",
+                                   number(p.load / view.capacitance, view.digits), p.when.empty() ? "" : ", when " + p.when);
+            };
             Table table(std::move(columns));
             table.section("Largest differences");
             for (const SpiceResult *r : order)
@@ -159,11 +235,15 @@ namespace sta::report
                 if (slacks)
                     cells.push_back(r->slack ? time(*r->slack) : "");
                 cells.insert(cells.end(), {beyond(*r) > 1 ? "outside" : "", r->quantity.name, r->deck, pins(r->quantity)});
+                if (!points.empty())
+                    cells.push_back(where(r->deck));
                 table.row(std::move(cells));
             }
             out += table.text();
             if (slacks)
                 out += "Slack: the path's, with SPICE's setup or hold time in place of the library's.\n\n";
+            if (!points.empty())
+                out += std::format("Where: the input's transition time, for a setup or hold time the data's and the clock's; load in {}.\n\n", view.capacitance_unit);
         }
 
         // One line for each deck: its values mostly fail for one reason.
@@ -194,7 +274,7 @@ namespace sta::report
         return out;
     }
 
-    std::string spice_correlation_csv(std::span<const SpiceResult> results)
+    std::string spice_correlation_csv(std::span<const ListedDeck> decks, std::span<const SpiceResult> results)
     {
         const auto quoted = [](const std::string &text)
         {
@@ -206,12 +286,18 @@ namespace sta::report
             return out + "\"";
         };
         const auto some = [](std::optional<double> x) { return x ? spice::number(*x) : std::string(); };
-        std::string out = "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message\n";
+        std::string out = "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message,library,cell,condition,slew,related_slew,load\n";
+        const Points points = points_of(decks);
         for (const SpiceResult &r : results)
         {
             const Quantity &q = r.quantity;
-            out += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{}\n", quoted(r.deck), quoted(q.name), spice::to_string(q.kind), quoted(q.from), edge(q.from_rise), quoted(q.to),
+            out += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{}", quoted(r.deck), quoted(q.name), spice::to_string(q.kind), quoted(q.from), edge(q.from_rise), quoted(q.to),
                                edge(q.to_rise), spice::number(q.value), some(r.value), some(r.error()), some(r.relative_error()), some(r.slack), quoted(r.message));
+            if (const auto at = points.find(r.deck); at != points.end())
+                out += std::format(",{},{},{},{},{},{}\n", quoted(at->second->library), quoted(at->second->cell), quoted(at->second->when), spice::number(at->second->slew),
+                                   some(at->second->related_slew), spice::number(at->second->load));
+            else
+                out += ",,,,,,\n";
         }
         return out;
     }
@@ -222,10 +308,13 @@ namespace sta::report
         if (!parsed)
             return std::unexpected(parsed.error());
         util::UserUnits units;
-        units.set_scale(util::Quantity::time, model::shown_unit(util::Quantity::time, le::StaModeData{}, view.user_units()));
+        for (const util::Quantity q : {util::Quantity::time, util::Quantity::capacitance})
+            units.set_scale(q, model::shown_unit(q, le::StaModeData{}, view.user_units()));
         CorrelationView how;
         how.time = units.scale(util::Quantity::time);
         how.unit = units.name(util::Quantity::time);
+        how.capacitance = units.scale(util::Quantity::capacitance);
+        how.capacitance_unit = units.name(util::Quantity::capacitance);
         how.limits.relative = parsed->number("-tolerance", how.limits.relative);
         how.limits.time = parsed->has("-time_tolerance") ? parsed->number("-time_tolerance") * how.time : how.limits.time;
         if (how.limits.relative < 0 || how.limits.time < 0)
@@ -252,17 +341,25 @@ namespace sta::report
         if (parsed->has("-csv"))
         {
             std::ofstream file(parsed->text("-csv"), std::ios::binary);
-            file << spice_correlation_csv(*results);
+            file << spice_correlation_csv(*decks, *results);
             file.close();
             if (!file)
                 return fail("STA-SPC-014", std::format("can't write {}", parsed->text("-csv")));
         }
-        std::vector<std::string> scenarios;
+        std::vector<std::string> scenarios, libraries;
+        const auto once = [](std::vector<std::string> &list, const std::string &name)
+        {
+            if (std::ranges::find(list, name) == list.end())
+                list.push_back(name);
+        };
         for (const ListedDeck &d : *decks)
-            if (std::ranges::find(scenarios, d.scenario) == scenarios.end())
-                scenarios.push_back(d.scenario);
-        return std::format("sta_show_spice_correlation {}\n{} deck{}, scenario{} {}, times in {}\nsta {}, {}\n\n", util::join_tcl_list({args.begin(), args.end()}), decks->size(),
-                           decks->size() == 1 ? "" : "s", scenarios.size() == 1 ? "" : "s", joined(scenarios), how.unit, version, date) +
+            d.point ? once(libraries, d.point->library) : once(scenarios, d.scenario);
+        std::string of;
+        for (const auto &[one, many, names] : {std::tuple("scenario", "scenarios", &scenarios), std::tuple("library", "libraries", &libraries)})
+            if (!names->empty())
+                of += std::format(", {} {}", names->size() == 1 ? one : many, joined(*names));
+        return std::format("sta_show_spice_correlation {}\n{} deck{}{}, times in {}\nsta {}, {}\n\n", util::join_tcl_list({args.begin(), args.end()}), decks->size(),
+                           decks->size() == 1 ? "" : "s", of, how.unit, version, date) +
                spice_correlation(*decks, *results, how);
     }
 }

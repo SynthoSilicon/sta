@@ -9,6 +9,7 @@
 
 #include <le/extension.hpp>
 
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -31,9 +32,12 @@ namespace sta::spice
         /// `p<path>_clock` or `p<path>_constraint`, counted from 1.
         std::string name;
         Result<Deck> deck;
+        /// @brief Of a library cell on its own (library_check.hpp); else of a path.
+        std::optional<LibraryPoint> point = std::nullopt;
     };
 
-    /// @brief One path's.
+    /// @brief One path's; or one library cell's, which have a `point`: they leave what a path
+    /// has empty.
     struct PathDecks
     {
         std::string scenario;

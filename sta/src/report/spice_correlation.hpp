@@ -42,11 +42,13 @@ namespace sta::report
         std::size_t count = 10; ///< of the largest differences, and of the failures
         double time = 1e-9;     ///< the unit
         std::string unit = "ns";
+        double capacitance = 1e-12; ///< the unit of loads, which decks of library cells have
+        std::string capacitance_unit = "pF";
         int digits = 6;
     };
     std::string spice_correlation(std::span<const spice::ListedDeck> decks, std::span<const spice::SpiceResult> results, const CorrelationView &view);
-    /// @brief Every result as comma-separated values, in seconds, after a line of titles.
-    std::string spice_correlation_csv(std::span<const spice::SpiceResult> results);
+    /// @brief Every result as comma-separated values, in seconds and farads, after a line of titles.
+    std::string spice_correlation_csv(std::span<const spice::ListedDeck> decks, std::span<const spice::SpiceResult> results);
 
     /// @brief The report for the command's arguments, from the files in its -dir, and the
     /// file of -csv. -file and -append are the caller's; `date` goes into the first lines.
