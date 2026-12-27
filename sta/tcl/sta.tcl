@@ -176,6 +176,24 @@ register_command_help sta_bind \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_supplies {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_supplies \[-help\] \[-cells patterns\] - Prints the power domains and supplies, or cells' power pins"
+    }
+    set status [sta_supplies_cmd $args]
+    sta::_print_messages
+    sta::_check sta_supplies $status
+    puts -nonewline [sta_last_result_cmd]
+    return
+}
+register_command_help sta_supplies \
+    "sta_supplies \[-help\] \[-cells patterns\]" \
+    "Prints what the power intent (upf_read) and the netlist's power connections say of supplies: each power domain with its cells and primary supply, and each supply with the power pins it feeds, the power switches that feed it, and its other names. With -cells, the supply of each power pin of those cells, and what said so. Links the design first when it has to. Docs: COMMANDS.md." \
+    {
+        {-cells {type list required 0 description {The cells whose power pins to list, by full name or glob pattern}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 # SDC (plan §5.4.1): each mode's SDC runs in its own interpreter, where
 # every SDC command is an alias of ::sta::_sdc_dispatch, so LE's own
 # commands (get_nets, get_pins, ...) in this interpreter are untouched.

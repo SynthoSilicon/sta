@@ -657,6 +657,16 @@ On a **Net**, for the whole net across the hierarchy, in late analysis:
 | `sta_fanout` | How many pins it goes to |
 | `sta_rc_source` | `parasitics:SOURCE`, or `none` for a net timed without RC |
 
+Supplies, from the power intent and the netlist's power connections (`sta_supplies` in
+[`COMMANDS.md`](COMMANDS.md) says how). They need a design that links, but no scenario, and have no
+value where the supply isn't known:
+
+| Property | |
+|---|---|
+| `sta_power_supply`, `sta_ground_supply` | Of a **Pin** or a **Port** of the design: the names of the supplies its signal switches between. Of a power pin: its own supply, as the one or the other |
+| `sta_power_domain` | Of an **Instance**, a cell or a block: its `upf_power_domain` token |
+| `sta_supplies` | Of an **Instance** of a leaf cell: a list of its power pins and their supplies, in turn (`VDD VDD_AON VSS VSS`) |
+
 On sta's own classes:
 
 | Property | |

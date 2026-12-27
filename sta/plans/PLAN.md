@@ -2564,17 +2564,29 @@ the flat netlist.
 
 #### 5.11.2 Supply resolution (STA-131)
 
-- Each leaf instance → its power domain (the most specific `-elements` match) → primary
-  supply set (power/ground nets).
-- Each instance pg_pin is connected to a supply net, in this order: explicit
-  `connect_supply_net -pins`; netlist PG connections (DB pins matching pg_pins, §5.2);
-  the domain's primary supply by `pg_type`; and for always-on, retention, isolation and
-  level-shifter cells, the strategies' supplies.
+`power::Supplies` (`src/upf/supplies.hpp`), kept by the engine and worked out again when the
+netlist, a leaf's cell or the power intent changes; shown by `sta_supplies` and properties.
+
+- A supply is a set of connected supply nets, supply ports and supply set functions; a net
+  and a port of one name are one. A supply set's function without a net is a supply too,
+  since power states can give it a voltage. A netlist's power net that the power intent
+  doesn't have is a supply by itself, so a design without UPF can have voltages too.
+- Each leaf instance → its power domain (the most specific `-elements` match, less
+  `-exclude_elements`) → primary supply set (power/ground nets).
+- Each instance pg_pin is connected to a supply, in this order: explicit
+  `connect_supply_net -pins`; connections by `-pg_type`, the most specific first; netlist PG
+  connections (DB pins matching pg_pins, §5.2); for retention, isolation, level-shifter and
+  power-switch cells and always-on cells' backup pins, the strategies' supplies; the
+  domain's primary supply by `pg_type`.
+- A strategy's cells are those its `-instance` names; others are matched by the domains of
+  the cells that their signal comes from and goes to. A level shifter without supplies of
+  its own has those of its driver and its receiver. A backup pin that nothing decides stays
+  unknown (`STA-UPF-007`) rather than guessed.
 - Each signal pin's rail comes from its Liberty `related_power_pin`/`related_ground_pin`
   through that mapping. Ports use `set_port_attributes -driver_supply/-receiver_supply`,
   else the top domain's primary supply.
 - Supply nets through power switches take the input supply's voltage when the switch is
-  on in the power state.
+  on in the power state (§5.11.3): `Supply::switches` says which switches feed one.
 
 #### 5.11.3 Power states and scenario voltages (STA-132)
 
@@ -2959,7 +2971,7 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
-| Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
+| Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `upf_read`, `upf_eval` (the upf extension's) |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |

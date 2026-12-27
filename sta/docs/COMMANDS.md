@@ -495,7 +495,7 @@ An instance with no design at all (a placeholder) is error `STA-LNK-002`, unless
 
 A leaf gets one pin per Liberty signal pin, connected or not, so unconnected
 outputs keep their arcs. Database pins named like the cell's `pg_pin`s are kept
-for power intent, not timed. Nets are merged across the hierarchy through each
+for `sta_supplies`, not timed. Nets are merged across the hierarchy through each
 hierarchical pin and the child port of the same name; a merged net is named
 after its highest-level segment (`m1`, not `u_mid1/q`), and its other names
 still find it. Names are full hierarchical paths (`u_mid1/u_leaf/u_ff/D`).
@@ -517,6 +517,45 @@ Both are saved with the design, and only when they differ from what is stored:
 linking with neither makes no `StaAnalysis`. Timing commands link by themselves,
 and link again when the netlist, Placements, libraries or these settings change;
 `sta_bind` links now and reports.
+
+### sta_supplies
+
+```
+sta_supplies [-help] [-cells patterns]
+```
+
+Prints which supplies the design has and what they feed, from the power intent (`upf_read`) and from
+the power pins the netlist connects: each power domain with its cells and primary supply, and each
+supply with how many power pins it feeds, the power switches that feed it, and its other names. With
+`-cells`, each power pin of those cells with its supply and what said so. It needs no scenario.
+
+- **One supply** is all the supply nets, supply ports and supply set functions connected to each
+  other, named after the net or port nearest the top. A power switch's output is another supply than
+  its input.
+- **A cell's domain** is that of the nearest instance above it, or itself, that a domain names.
+- **A power pin's supply** is the first of these that there is:
+  1. `connect_supply_net -pins`;
+  2. a connection by power pin type (`-pg_type`, `connect_supply_set`), the one naming the nearest
+     instance first;
+  3. the net it is on in the netlist, by the design port that a supply is connected to, or by its name;
+  4. for special cells, their strategy: see below;
+  5. its domain's primary supply.
+- **Isolation cells** have the isolation supply on their backup power pin, or on their only one.
+  **Level shifters** have the strategy's input and output supplies at their two sides, else those of
+  the cells before and after them. **Retention registers** have the retention supply on their backup
+  pin. **Power switch cells** have the switch's input and output.
+- **Which strategy** a cell implements is what `-instance` says; else it is found from where the cell's
+  signal comes from and goes to, seen through other level shifters and isolation cells. A buffer
+  between a cell and the domain's boundary hides it.
+- **Another cell's backup pin** has the one other supply its domain has, if there is just one. When
+  there is none and the primary supply isn't switched, it has that; else its supply isn't known
+  (`STA-UPF-007`).
+- **A signal pin** switches between its cell's `related_power_pin` and `related_ground_pin`. **A port**
+  has the `-driver_supply` (inputs) or `-receiver_supply` (outputs) of `set_port_attributes`, else its
+  `-related_power_port` and `-related_ground_port`, else the top design's domain's primary supply.
+
+The properties `sta_power_supply`, `sta_ground_supply`, `sta_power_domain` and `sta_supplies` give the
+same for one object: see [`OBJECTS.md`](OBJECTS.md). Timing doesn't use the supplies' voltages yet.
 
 ## SDC
 
