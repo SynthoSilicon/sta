@@ -171,6 +171,43 @@ the others: its results have the reason (`.message`), and `STA-SPC-021` says how
 The simulator is started as the setup says now; the decks have the models and netlists it
 named when they were written.
 
+### sta_run_spice_library_check
+
+```
+sta_run_spice_library_check [-help] -setup setup -libraries list -dir directory [-cells patterns]
+    [-points corners|diagonal|all] [-type list] [-corner corner] [-jobs n]
+```
+
+Compares libraries themselves with SPICE: whether the tables are what the transistors in the
+setup's `cell_netlists` do. It needs no design, only the libraries (`liberty_read`) and a setup.
+
+```
+sta_run_spice_library_check -setup nominal -libraries sky130_fd_sc_hd__tt_025C_1v80 -cells {*__inv_1 *__dfxtp_1} -dir check
+sta_show_spice_correlation -dir check
+get_sta_correlation_results -filter {.cell_name == sky130_fd_sc_hd__inv_1 && .relative_error > 0.05}
+```
+
+It simulates each arc and check of the cells at points of its own tables, at the library's own
+voltages and temperature (`nom_temperature`), whatever a corner scales them to. Each is a deck of
+one cell: a ramp with the table's transition time at the input and the table's load at the output.
+The values are stored and reported as those of `sta_run_spice_correlation`, which also simulates
+the directory's decks again, and the directory's earlier decks and run are treated the same way.
+
+| Option | |
+|---|---|
+| `-libraries` | The Liberty libraries, by token or name |
+| `-cells` | The cells, by name or glob pattern. Default: every cell, which for a whole library is tens of thousands of simulations |
+| `-points` | The points of each table: `corners` (the default) for the first and last of each index, `diagonal` for those and from the first of both to the last of both, or `all` |
+| `-type` | Any of `arc` (delays and transition times, `<cell>_1_arc.sp`...) and `constraint` (setup, hold, recovery, removal and non-sequential times, `<cell>_2_constraint.sp`..., which take several simulations each). Default: both |
+| `-corner` | The corner whose `StaSpiceCorner` says the section of the device models. Default: that of the corners with the library, and the models' own if none has one; an error if they differ (`STA-SPC-018`) |
+| `-jobs` | As for `sta_run_spice_correlation` |
+
+An arc that switches an output off has no delay to measure and is left out, as is an input's
+transition that can't switch the output, though the library has it, where the other can. Where an arc can't be
+simulated, `manifest.tcl` says why once, not at each point. In a check the cell's outputs have the smallest load
+of its delay tables. The delay of a slow input into a small load can be near 0 or negative: a large
+percentage there may be a small time.
+
 ### sta_read_spice_correlation
 
 ```
@@ -195,13 +232,17 @@ outside the limits, then the mean, the spread (standard deviation) and the large
 and as a percentage of SPICE's value. Then the `-count` (default 10) values furthest beyond
 their limits, and the decks that failed.
 
+For decks of `sta_run_spice_library_check` it also lists the `-count` cells that are furthest off, and
+for each of the largest differences where in the tables it is: the cell, the transition time (for a
+check the data's, then the clock's), the load and the arc's `when`.
+
 An error is STA's value less SPICE's. A value is outside when it is off by more than
 `-tolerance` of SPICE's value (default 0.05) and by more than `-time_tolerance` (in user
 units; default 5 ps): a large part of a very short delay matters little. For a setup, hold,
 recovery or removal time only the second counts, since it may be near 0; `Slack` is the
 path's slack with SPICE's value in place of the library's.
 
-`-csv` also writes every value to a file, in seconds.
+`-csv` also writes every value to a file, in seconds and farads.
 
 ## Timing
 

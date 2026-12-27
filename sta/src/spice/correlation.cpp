@@ -154,8 +154,11 @@ namespace sta::spice
             Taker own(std::move(options), "-search");
             ConstraintDeck out;
             for (const auto &[name, into] : {std::pair("ample", &out.ample), {"none", &out.none}, {"value", &out.value}, {"resolution", &out.resolution}, {"pushout", &out.pushout},
-                                             {"glitch_threshold", &out.glitch_threshold}, {"low", &out.low}, {"high", &out.high}, {"slack_at_none", &out.slack_at_none}})
+                                             {"glitch_threshold", &out.glitch_threshold}, {"low", &out.low}, {"high", &out.high}})
                 *into = own.number(name);
+            // (A library cell's has none.)
+            if (const auto none = own.maybe("slack_at_none"))
+                out.slack_at_none = own.number("slack_at_none", *none);
             if (const auto most = own.maybe("most_slack"))
                 out.most_slack = own.number("most_slack", *most);
             out.switches = own.one_of("switches", "1", "0");
@@ -199,13 +202,27 @@ namespace sta::spice
                 take.wrong("there twice");
             d.setup = take.text("-setup");
             d.simulator = take.text("-simulator");
-            d.scenario = take.text("-scenario");
-            d.late = take.one_of("-check", "setup", "hold");
-            d.startpoint = take.text("-startpoint");
-            d.start_rise = take.one_of("-start_edge", "rise", "fall");
-            d.endpoint = take.text("-endpoint");
-            d.end_rise = take.one_of("-end_edge", "rise", "fall");
-            d.slack = take.number("-slack");
+            if (auto library = take.maybe("-library"))
+            {
+                LibraryPoint &p = d.point.emplace();
+                p.library = std::move(*library);
+                p.cell = take.text("-cell");
+                p.when = take.text("-when");
+                p.slew = take.number("-slew");
+                if (const auto related = take.maybe("-related_slew"))
+                    p.related_slew = take.number("-related_slew", *related);
+                p.load = take.number("-load");
+            }
+            else
+            {
+                d.scenario = take.text("-scenario");
+                d.late = take.one_of("-check", "setup", "hold");
+                d.startpoint = take.text("-startpoint");
+                d.start_rise = take.one_of("-start_edge", "rise", "fall");
+                d.endpoint = take.text("-endpoint");
+                d.end_rise = take.one_of("-end_edge", "rise", "fall");
+                d.slack = take.number("-slack");
+            }
             if (auto error = take.maybe("-error"))
                 d.error = std::move(*error);
             else
@@ -226,6 +243,8 @@ namespace sta::spice
                     d.search = search_of(take, *search);
                 if ((d.type == to_string(DeckType::constraint)) != d.search.has_value() || (d.search && d.quantities.size() != 1))
                     take.wrong("a constraint deck, and no other, has one measure and a -search");
+                if (d.search && std::isnan(d.search->slack_at_none) != d.point.has_value())
+                    take.wrong("-search: a path's deck, and no other, has a slack_at_none");
             }
             if (const auto wrong = take.done())
                 return std::unexpected(*wrong);
@@ -423,7 +442,8 @@ namespace sta::spice
             }
             SpiceResult &r = results[d].front();
             r.value = found[s]->margin;
-            r.slack = searches[s].slack(found[s]->margin);
+            if (!std::isnan(searches[s].slack_at_none))
+                r.slack = searches[s].slack(found[s]->margin);
         }
         std::vector<SpiceResult> out;
         for (auto &own : results)

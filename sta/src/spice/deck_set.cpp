@@ -85,13 +85,26 @@ namespace sta::spice
                     add("-type", std::string(to_string(d.deck->type)));
                 add("-setup", p.spice_setup);
                 add("-simulator", std::string(le::to_string(p.simulator)));
-                add("-scenario", p.scenario);
-                add("-check", p.setup ? "setup" : "hold");
-                add("-startpoint", p.startpoint);
-                add("-start_edge", edge(p.start_rise));
-                add("-endpoint", p.endpoint);
-                add("-end_edge", edge(p.end_rise));
-                add("-slack", number(p.slack));
+                if (d.point)
+                {
+                    add("-library", d.point->library);
+                    add("-cell", d.point->cell);
+                    add("-when", d.point->when);
+                    add("-slew", number(d.point->slew));
+                    if (d.point->related_slew)
+                        add("-related_slew", number(*d.point->related_slew));
+                    add("-load", number(d.point->load));
+                }
+                else
+                {
+                    add("-scenario", p.scenario);
+                    add("-check", p.setup ? "setup" : "hold");
+                    add("-startpoint", p.startpoint);
+                    add("-start_edge", edge(p.start_rise));
+                    add("-endpoint", p.endpoint);
+                    add("-end_edge", edge(p.end_rise));
+                    add("-slack", number(p.slack));
+                }
                 if (d.deck)
                 {
                     std::vector<std::string> measures;
@@ -105,8 +118,9 @@ namespace sta::spice
                                                         "value",    number(c->value),   "resolution",       number(c->resolution),
                                                         "pushout",  number(c->pushout), "glitch_threshold", number(c->glitch_threshold),
                                                         "switches", c->switches ? "1" : "0", "low",         number(c->low),
-                                                        "high",     number(c->high),    "ends_high",        c->ends_high ? "1" : "0",
-                                                        "slack_at_none", number(c->slack_at_none)};
+                                                        "high",     number(c->high),    "ends_high",        c->ends_high ? "1" : "0"};
+                        if (!std::isnan(c->slack_at_none))
+                            search.insert(search.end(), {"slack_at_none", number(c->slack_at_none)});
                         if (std::isfinite(c->most_slack))
                             search.insert(search.end(), {"most_slack", number(c->most_slack)});
                         add("-search", util::join_tcl_list(search));

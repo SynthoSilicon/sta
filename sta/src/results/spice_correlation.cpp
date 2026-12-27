@@ -5,7 +5,9 @@
 #include "results/snapshot.hpp"
 #include "spice/correlation.hpp"
 #include "spice/deck_set.hpp"
+#include "spice/library_check.hpp"
 #include "spice/setup.hpp"
+#include "util/tcl_list.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +52,48 @@ namespace sta::results
             return text.size() > 1 && text.ends_with('/') ? text.substr(0, text.size() - 1) : text;
         }
 
+        const sdc::ArgSpec &library_spec()
+        {
+            static const sdc::ArgSpec out{.flags = {{.name = "-setup", .type = T::string, .unit = {}, .required = true, .since = {}},
+                                                    {.name = "-libraries", .type = T::list, .unit = {}, .required = true, .since = {}},
+                                                    {.name = "-dir", .type = T::string, .unit = {}, .required = true, .since = {}},
+                                                    {.name = "-cells", .type = T::list, .unit = {}, .since = {}},
+                                                    {.name = "-corner", .type = T::string, .unit = {}, .since = {}},
+                                                    {.name = "-points", .type = T::string, .unit = {}, .since = {}},
+                                                    {.name = "-type", .type = T::list, .unit = {}, .since = {}},
+                                                    {.name = "-jobs", .type = T::integer, .unit = {}, .since = {}}},
+                                          .positionals = {},
+                                          .exclusive = {}};
+            return out;
+        }
+
+        // By its token or its name.
+        Result<le::StaSpiceSetupId> named_setup(const le::ext::ReadView &view, const std::string &name)
+        {
+            const auto token = view.resolve_token<le::StaSpiceSetupId>(name);
+            const auto setup = token ? std::optional(*token) : spice::find_setup(view.root(), name);
+            if (!setup)
+                return fail("STA-SPC-018", std::format("no SPICE setup is named {}", name));
+            return *setup;
+        }
+
+        // Says in the messages how many decks were written; `of` is what they are of.
+        void report_decks(Engine &engine, std::span<const spice::PathDecks> decks, const char *of, const std::string &directory)
+        {
+            std::size_t written = 0, failed = 0;
+            std::string why;
+            for (const spice::PathDecks &p : decks)
+                for (const spice::NamedDeck &d : p.decks)
+                {
+                    ++(d.deck ? written : failed);
+                    if (!d.deck && why.empty())
+                        why = std::format("{}: [{}] {}", d.name, d.deck.error().id, d.deck.error().text);
+                }
+            engine.messages().report("STA-SPC-019", util::Severity::info, std::format("{} deck(s) of {} {}(s) in {}", written, decks.size(), of, directory));
+            if (failed)
+                engine.messages().report("STA-SPC-020", util::Severity::warning, std::format("{} deck(s) couldn't be made, as manifest.tcl says; the first is {}", failed, why));
+        }
+
         // The path of a snapshot that a deck is of: the newest where its ends and slack match.
         class StoredPaths
         {
@@ -68,6 +112,8 @@ namespace sta::results
 
             std::optional<le::StaPathId> find(const ListedDeck &d) const
             {
+                if (d.point)
+                    return std::nullopt;
                 const auto at = paths_.find({d.scenario, d.late, d.startpoint, d.endpoint, d.start_rise, d.end_rise});
                 if (at == paths_.end())
                     return std::nullopt;
@@ -140,6 +186,7 @@ namespace sta::results
             for (SpiceResult &r : results)
             {
                 const auto &[deck, path] = by_file.at(r.deck);
+                const spice::LibraryPoint cell = deck->point.value_or(spice::LibraryPoint{});
                 all.push_back({.run = *run,
                                .deck = r.deck,
                                .measure = r.quantity.name,
@@ -155,6 +202,12 @@ namespace sta::results
                                .error = r.error(),
                                .relative_error = r.relative_error(),
                                .slack = r.slack,
+                               .library_name = cell.library,
+                               .cell_name = cell.cell,
+                               .condition = cell.when,
+                               .input_slew = deck->point ? std::optional(cell.slew) : std::nullopt,
+                               .related_slew = cell.related_slew,
+                               .load = deck->point ? std::optional(cell.load) : std::nullopt,
                                .message = std::move(r.message)});
             }
             if (const auto made = view.create_sta_correlation_result_batch(std::move(all)); !made)
@@ -190,12 +243,9 @@ namespace sta::results
             const le::ext::ReadView view = ctx.read();
             engine.sync_concurrency(view);
             const le::Root &root = view.root();
-            // Its token or its name.
-            const std::string name = parsed->text("-setup");
-            const auto token = view.resolve_token<le::StaSpiceSetupId>(name);
-            const auto setup = token ? std::optional(*token) : spice::find_setup(root, name);
+            const auto setup = named_setup(view, parsed->text("-setup"));
             if (!setup)
-                return fail("STA-SPC-018", std::format("no SPICE setup is named {}", name));
+                return std::unexpected(setup.error());
 
             // The paths, in runs of one scenario.
             std::vector<std::pair<le::StaScenarioId, std::vector<le::StaPathId>>> groups;
@@ -252,18 +302,7 @@ namespace sta::results
         const std::string directory = parsed->text("-dir");
         if (const auto done = spice::write_decks(directory, decks, command); !done)
             return done;
-        std::size_t written = 0, failed = 0;
-        std::string why;
-        for (const spice::PathDecks &p : decks)
-            for (const spice::NamedDeck &d : p.decks)
-            {
-                ++(d.deck ? written : failed);
-                if (!d.deck && why.empty())
-                    why = std::format("{}: [{}] {}", d.name, d.deck.error().id, d.deck.error().text);
-            }
-        engine.messages().report("STA-SPC-019", util::Severity::info, std::format("{} deck(s) of {} path(s) in {}", written, decks.size(), directory));
-        if (failed)
-            engine.messages().report("STA-SPC-020", util::Severity::warning, std::format("{} deck(s) couldn't be made, as manifest.tcl says; the first is {}", failed, why));
+        report_decks(engine, decks, "path", directory);
         return {};
     }
 
@@ -317,6 +356,98 @@ namespace sta::results
         }
         engine.messages().report("STA-SPC-021", failed ? util::Severity::warning : util::Severity::info, text);
         return make_objects(ctx, directory, *decks, std::move(results));
+    }
+
+    Result<le::StaCorrelationRunId> run_spice_library_check(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args)
+    {
+        const auto parsed = report::parse(library_spec(), "sta_run_spice_library_check", args);
+        if (!parsed)
+            return std::unexpected(parsed.error());
+        spice::LibraryDecks wanted;
+        const auto types = report::chosen(*parsed, "-type", std::array{"arc", "constraint"});
+        if (!types)
+            return std::unexpected(types.error());
+        if (parsed->has("-type"))
+        {
+            wanted.arcs = (*types)[0];
+            wanted.checks = (*types)[1];
+        }
+        const std::string points = parsed->text("-points", "corners");
+        if (points == "diagonal")
+            wanted.points = spice::TablePoints::diagonal;
+        else if (points == "all")
+            wanted.points = spice::TablePoints::all;
+        else if (points != "corners")
+            return fail("STA-RPT-001", std::format("-points {}: expected corners, diagonal or all", points));
+        // (Before the decks are written.)
+        const auto jobs = report::count(*parsed, "-jobs", 1);
+        if (!jobs)
+            return std::unexpected(jobs.error());
+        const std::vector<std::string> cells = parsed->has("-cells") ? parsed->list("-cells") : std::vector<std::string>{"*"};
+        for (const std::string &cell : cells)
+        {
+            auto pattern = util::Pattern::make(cell);
+            if (!pattern)
+                return std::unexpected(pattern.error());
+            wanted.cells.push_back(std::move(*pattern));
+        }
+
+        const std::string directory = absolute(parsed->text("-dir"));
+        std::vector<spice::PathDecks> decks;
+        std::vector<std::string> command;
+        {
+            const le::ext::ReadView view = ctx.read();
+            const le::Root &root = view.root();
+            const auto setup = named_setup(view, parsed->text("-setup"));
+            if (!setup)
+                return std::unexpected(setup.error());
+            le::StaCornerId corner;
+            if (parsed->has("-corner"))
+            {
+                const std::string name = parsed->text("-corner");
+                const auto token = view.resolve_token<le::StaCornerId>(name);
+                corner = token ? *token : root.get_sta_corner_by_name(name);
+                if (!root.get_sta_corner(corner))
+                    return fail("STA-SPC-018", std::format("no corner is named {}", name));
+            }
+            const auto libraries = engine.libraries(root);
+            std::set<le::LibertyLibraryId> done;
+            std::optional<spice::CellNetlists> netlists;
+            int next = 1;
+            for (const std::string &name : parsed->list("-libraries"))
+            {
+                const auto token = view.resolve_token<le::LibertyLibraryId>(name);
+                const auto found = std::ranges::find_if(libraries->libraries(), [&](const auto &l) { return token ? l->id() == *token : l->name() == name; });
+                if (found == libraries->libraries().end())
+                    return fail("STA-SPC-018", std::format("no Liberty library is named {}", name));
+                if (!done.insert((*found)->id()).second)
+                    continue;
+                const auto at = spice::library_setup(root, *setup, corner, **found);
+                if (!at)
+                    return std::unexpected(at.error());
+                command = at->command;
+                if (!netlists) // (the setup's: the same for every library)
+                {
+                    auto read = spice::CellNetlists::read(at->cell_netlists);
+                    if (!read)
+                        return std::unexpected(read.error());
+                    netlists = std::move(*read);
+                }
+                std::ranges::move(spice::library_decks(root, *at, *netlists, **found, wanted, next), std::back_inserter(decks));
+            }
+            if (done.empty())
+                return fail("STA-SPC-018", "-libraries is empty");
+        }
+        if (decks.empty())
+            return fail("STA-SPC-018", std::format("no cell that -cells {} names has an arc or a check to simulate", util::join_tcl_list(cells)));
+        if (const auto written = spice::write_decks(directory, decks, command); !written)
+            return std::unexpected(written.error());
+        report_decks(engine, decks, "cell", directory);
+
+        std::vector<std::string> run{"-dir", directory};
+        if (parsed->has("-jobs"))
+            run.insert(run.end(), {"-jobs", std::to_string(*jobs)});
+        return run_spice_correlation(ctx, engine, run);
     }
 
     Result<le::StaCorrelationRunId> read_spice_correlation(le::ext::ExtensionContext &ctx, Engine &, std::span<const std::string> args)

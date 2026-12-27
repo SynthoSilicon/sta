@@ -6,6 +6,7 @@
 #include "spice/cell_logic.hpp"
 #include "util/error.hpp"
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -39,6 +40,17 @@ namespace sta::spice
         /// @brief For a check, its level in the end when the order is wrong.
         Level violated = Level::unknown;
     };
+
+    /// @brief Whether an arc of this type makes its output switch, so that a delay can be
+    /// measured: not one that switches it off, nor a check.
+    bool makes_output_switch(le::LibertyTimingType type);
+    struct CheckType
+    {
+        bool related_rises = false;
+        bool constrained_first = false; ///< setup, recovery; else hold, removal
+    };
+    /// @brief A check that sensitize() knows; empty for anything else.
+    std::optional<CheckType> check_type(le::LibertyTimingType type);
 
     /// @brief The shortest way for `from`'s transition to make `to`'s, for an arc or a
     /// setup, hold, recovery, removal or non-sequential check (`from` is then the related

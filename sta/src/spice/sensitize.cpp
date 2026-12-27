@@ -407,6 +407,20 @@ namespace sta::spice
         const char *edge(bool rise) { return rise ? "rising" : "falling"; }
     }
 
+    bool makes_output_switch(le::LibertyTimingType type)
+    {
+        const Kind kind = type_of(type).kind;
+        return kind == Kind::delay || kind == Kind::enable;
+    }
+
+    std::optional<CheckType> check_type(le::LibertyTimingType type)
+    {
+        const Type t = type_of(type);
+        if (t.kind != Kind::data_first && t.kind != Kind::data_last)
+            return std::nullopt;
+        return CheckType{.related_rises = *t.from, .constrained_first = t.kind == Kind::data_first};
+    }
+
     Result<Sensitization> sensitize(const CellLogic &logic, const liberty::CompiledCell &cell, const liberty::CompiledArc &arc, bool from_rise, bool to_rise,
                                     std::span<const Bit> constants)
     {

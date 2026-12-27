@@ -11,8 +11,10 @@ namespace sta::spice
     using liberty::CompiledCell;
     using liberty::CompiledLibrary;
 
-    Supplies::Supplies(const le::Root &root, le::StaCornerId corner) : corner_(*root.get_sta_corner(corner))
+    Supplies::Supplies(const le::Root &root, le::StaCornerId corner) : corner_(root.get_sta_corner(corner))
     {
+        if (!corner_)
+            return;
         for (const auto &id : root.get_sta_corner_supply_voltages(corner))
             if (const auto *d = root.get_sta_supply_voltage(id))
                 given_[d->name] = d->voltage;
@@ -77,14 +79,15 @@ namespace sta::spice
 
     std::optional<double> Supplies::scaled(std::optional<double> volts, const CompiledLibrary &library) const
     {
-        if (volts && corner_.voltage && *volts == library.data().nom_voltage)
-            return corner_.voltage;
+        if (volts && corner_ && corner_->voltage && *volts == library.data().nom_voltage)
+            return corner_->voltage;
         return volts;
     }
 
     std::unexpected<Error> Supplies::unknown(const CompiledCell &cell, const std::string &net) const
     {
-        return fail("STA-SPC-013", std::format("cell {}: corner {} and the library have no voltage for {}", cell.name, corner_.name, net));
+        return fail("STA-SPC-013", std::format("cell {}: {}the library {} no voltage for {}", cell.name, corner_ ? std::format("corner {} and ", corner_->name) : "",
+                                                corner_ ? "have" : "has", net));
     }
 
     Result<Netlisted> Bench::find(const CompiledCell &cell, const CompiledLibrary &library) const

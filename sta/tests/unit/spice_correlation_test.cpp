@@ -1,94 +1,12 @@
 // SPICE correlation (STA-084, plan §5.16.7): stored paths to decks and back, the files
 // between, a pretend simulator that is off by a known part, and the report.
 
-#include "spice_fixture.hpp"
+#include "spice_correlation_fixture.hpp"
 
-#include "report/spice_correlation.hpp"
 #include "results/live_path.hpp"
-#include "results/snapshot.hpp"
-#include "results/spice_correlation.hpp"
-#include "spice/correlation.hpp"
 
 namespace
 {
-    using Args = std::vector<std::string>;
-
-    struct Correlated : Spiced
-    {
-        std::filesystem::path dir = std::filesystem::temp_directory_path() / std::format("sta_correlation_{}_{}", getpid(), ::testing::UnitTest::GetInstance()->current_test_info()->name());
-
-        explicit Correlated(const std::string &design = "spiced", const std::string &text = gated) : Spiced(design, text) { std::filesystem::create_directories(dir); }
-        ~Correlated() { std::filesystem::remove_all(dir); }
-
-        std::vector<le::StaPathId> store(const Args &args = {"-count", "100", "-per_endpoint", "100"})
-        {
-            const auto made = sta::results::run(ctx, *engine, args);
-            EXPECT_TRUE(made) << (made ? "" : made.error().text);
-            return session.read().root().get_sta_snapshot_paths(*made);
-        }
-        std::string tokens(const std::vector<le::StaPathId> &ids)
-        {
-            le::ext::ReadView view = session.read();
-            Args out;
-            for (const le::StaPathId id : ids)
-                out.push_back(view.format_token(id));
-            return sta::util::join_tcl_list(out);
-        }
-        sta::Result<void> write(const std::vector<le::StaPathId> &ids, const Args &more = {})
-        {
-            Args args{"-setup", "sta_spice_setup:ours", "-paths", tokens(ids), "-dir", (dir / "decks").string()};
-            args.insert(args.end(), more.begin(), more.end());
-            return sta::results::write_spice_decks(ctx, *engine, args);
-        }
-        sta::Result<le::StaCorrelationRunId> simulate_all() { return sta::results::run_spice_correlation(ctx, *engine, Args{"-dir", (dir / "decks").string(), "-jobs", "4"}); }
-        sta::Result<le::StaCorrelationRunId> read_again() { return sta::results::read_spice_correlation(ctx, *engine, Args{"-dir", (dir / "decks").string()}); }
-        sta::Result<std::string> show(const Args &more = {})
-        {
-            Args args{"-dir", (dir / "decks").string()};
-            args.insert(args.end(), more.begin(), more.end());
-            return sta::report::show_spice_correlation(session.read(), args, "TODAY");
-        }
-        std::vector<le::StaCorrelationResultData> results(le::StaCorrelationRunId run)
-        {
-            le::ext::ReadView view = session.read();
-            std::vector<le::StaCorrelationResultData> out;
-            for (const auto id : view.root().get_sta_correlation_run_results(run))
-                out.push_back(*view.root().get_sta_correlation_result(id));
-            return out;
-        }
-
-        // The simulator of tests/data/spice/pretend_simulator.sh, with its settings.
-        void pretend(const Args &settings = {})
-        {
-            Args words{"env"};
-            words.insert(words.end(), settings.begin(), settings.end());
-            words.insert(words.end(), {spice_dir + "/pretend_simulator.sh", "%deck", "%log"});
-            command(words);
-        }
-        void command(const Args &words)
-        {
-            le::ext::WriteView view = session.write("command");
-            const auto done = view.update_sta_spice_setup(setup, {.command = sta::util::join_tcl_list(words)});
-            ASSERT_TRUE(done) << (done ? "" : done.error());
-        }
-        std::string last_message()
-        {
-            std::string out;
-            for (const std::string &line : engine->messages().take_output())
-                out += line + "\n";
-            return out;
-        }
-        std::size_t runs()
-        {
-            std::size_t n = 0;
-            session.read().root().for_each_sta_correlation_run_id([&](le::StaCorrelationRunId) { ++n; });
-            return n;
-        }
-    };
-
-    std::string text_of(const auto &result) { return result ? "" : result.error().id + " " + result.error().text; }
-    bool is(const auto &result, std::string_view id, std::string_view part) { return !result && result.error().id == id && result.error().text.contains(part); }
-
     const Quantity q1{.kind = Quantity::Kind::delay, .name = "d_1", .from = "a b/{c", .to = "u1/Z", .from_rise = true, .to_rise = false, .value = 1.25e-10};
     const Quantity q2{.kind = Quantity::Kind::slew, .name = "s_1", .from = "u1/Z", .to = "u1/Z", .from_rise = false, .to_rise = false, .value = 3e-11};
     const Quantity least{.kind = Quantity::Kind::margin, .name = "margin", .from = "r/CK", .to = "r/D", .from_rise = true, .to_rise = false, .value = -2e-11};
@@ -269,9 +187,10 @@ TEST(SpiceCorrelation, ManifestReadsBack)
 TEST(SpiceCorrelation, ManifestMistakes)
 {
     const std::string start = "sta_spice_deck -deck a.sp ", ends = "-setup s -simulator NGSPICE -scenario x -check setup -startpoint a -start_edge rise -endpoint b -end_edge fall -slack 1e-9 ",
-                      type = "-type stage ", measures = "-measures {{d_0 delay a rise b fall 1e-10}}";
+                      cell = "-setup s -simulator NGSPICE -library l -cell c -when {!A & B} -slew 1e-11 -load 1e-15 ", type = "-type stage ", measures = "-measures {{d_0 delay a rise b fall 1e-10}}";
     ASSERT_TRUE(parse_manifest(start + ends + type + measures));
     ASSERT_TRUE(parse_manifest("# nothing\n\n")) << "a design without paths";
+    ASSERT_TRUE(parse_manifest(start + cell + type + measures)) << text_of(parse_manifest(start + cell + type + measures));
     EXPECT_TRUE(parse_manifest(start + ends + "-error {[X-1] no}"));
     const std::pair<std::string, const char *> cases[] = {
         {"exec touch /tmp/x", "line 1: expected sta_spice_deck, not exec"},
@@ -295,6 +214,13 @@ TEST(SpiceCorrelation, ManifestMistakes)
         {start + ends + "-type constraint " + measures + " -search {ample 1}", "-search: no none"},
         {start + ends + type + measures + " -search {ample 1 none 0 value 0 resolution 1 pushout 0 glitch_threshold 0 low 0 high 1 slack_at_none 0 switches 1 ends_high 1}",
          "has one measure and a -search"},
+        {start + ends + "-type constraint " + measures + " -search {ample 1 none 0 value 0 resolution 1 pushout 0 glitch_threshold 0 low 0 high 1 switches 1 ends_high 1}",
+         "a path's deck, and no other, has a slack_at_none"},
+        {start + cell + "-type constraint " + measures + " -search {ample 1 none 0 value 0 resolution 1 pushout 0 glitch_threshold 0 low 0 high 1 slack_at_none 0 switches 1 ends_high 1}",
+         "a path's deck, and no other, has a slack_at_none"},
+        {start + cell + "-scenario x " + type + measures, "unknown option -scenario"},
+        {start + "-setup s -simulator NGSPICE -library l -cell c -when {} -slew 1e-11 " + type + measures, "no -load"},
+        {start + ends + "-cell c " + type + measures, "unknown option -cell"},
     };
     for (const auto &[text, expected] : cases)
         EXPECT_TRUE(is(parse_manifest(text), "STA-SPC-017", expected)) << text << "\n" << text_of(parse_manifest(text));
@@ -364,10 +290,10 @@ TEST(SpiceCorrelation, Statistics)
     EXPECT_TRUE(text.contains("no such edge"));
     EXPECT_TRUE(sta::report::spice_correlation(decks, results, {.count = 1}).contains("1 more; -count shows more of them"));
 
-    EXPECT_EQ(sta::report::spice_correlation_csv(std::vector{result(q1, 1.5625e-10), result(q2, std::nullopt, "p1_s2.sp", "say \"no\", twice")}),
-              "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message\n"
-              "p1_s1.sp,d_1,delay,a b/{c,rise,u1/Z,fall,1.25e-10,1.5625e-10,-3.125e-11,-0.2,,\n"
-              "p1_s2.sp,s_1,slew,u1/Z,fall,u1/Z,fall,3e-11,,,,,\"say \"\"no\"\", twice\"\n");
+    EXPECT_EQ(sta::report::spice_correlation_csv(decks, std::vector{result(q1, 1.5625e-10), result(q2, std::nullopt, "p1_s2.sp", "say \"no\", twice")}),
+              "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message,library,cell,condition,slew,related_slew,load\n"
+              "p1_s1.sp,d_1,delay,a b/{c,rise,u1/Z,fall,1.25e-10,1.5625e-10,-3.125e-11,-0.2,,,,,,,,\n"
+              "p1_s2.sp,s_1,slew,u1/Z,fall,u1/Z,fall,3e-11,,,,,\"say \"\"no\"\", twice\",,,,,,\n");
 }
 
 // Stored paths to decks, a simulator, objects and the report.

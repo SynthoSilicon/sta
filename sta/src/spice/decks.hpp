@@ -59,6 +59,19 @@ namespace sta::spice
     };
     std::string_view to_string(Quantity::Kind kind);
 
+    /// @brief Where in a library's tables a deck of one of its cells is. Slews are as the
+    /// tables have them, in seconds.
+    struct LibraryPoint
+    {
+        std::string library, cell;
+        std::string when; ///< the arc's
+        /// @brief The input's; for a check the constrained pin's.
+        double slew = 0;
+        std::optional<double> related_slew; ///< a check's
+        double load = 0;                    ///< in farads
+        bool operator==(const LibraryPoint &) const = default;
+    };
+
     struct Deck
     {
         DeckType type = DeckType::stage;

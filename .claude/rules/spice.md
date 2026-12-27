@@ -11,7 +11,8 @@ paths:
 # SPICE correlation
 
 Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but for
-`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), the decks (STA-082, §5.16.2-3), and the search for a check's limit (STA-083, §5.16.5), and the commands around them (STA-084, §5.16.7):
+`Setup`, and what the inputs of a cell must do (STA-081, §5.16.4), the decks (STA-082,
+§5.16.2-3), the search for a check's limit (STA-083, §5.16.5), the commands around them (STA-084, §5.16.7), and library cells on their own (STA-086, §5.16.9):
 
 - `setup.hpp`: `setup_at(root, setup, corner)` is what a `StaSpiceSetup` means at a
   corner, with absolute file names (a simulator runs in another directory). Use it
@@ -68,6 +69,12 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   and `simulate_decks`. The files are parsed, never evaluated: they may come from someone
   else. A word added to the manifest needs `parse_manifest` too, which refuses what it
   doesn't know.
+- `library_check.hpp`: `library_decks`, decks of a library's cells at points of its own
+  tables (STA-086, §5.16.9), with `library_setup` in place of `setup_at` and `Supplies`
+  without a corner: the library's own voltages and temperature. Such a deck has a
+  `LibraryPoint`, in the manifest, the objects and the report, and no path, scenario or
+  slack. Slews in a `LibraryPoint` are the table's own; `arc_deck` and `constraint_deck`
+  take canonical ones.
 - `results/live_path.hpp` puts a stored path back on the timing graph, so that its decks are
   those of the path it was stored from; a field that decks need and `StaPath` lacks has to
   be found again there. `results/spice_correlation.hpp` has the commands and makes the
@@ -89,6 +96,7 @@ with Magic from the layouts: the netlists in SKY130 and GF180MCU have no parasit
 cells are too fast. After a change to what it makes, count up the number at the end of
 `sky130_extracted_source`, or a directory that is there already stays as it is.
 `tests/tcl/sky130_correlation_test.tcl` (with `STA_SPICE=1`) holds STA to limits against
-ngspice at a typical, a slow and a fast corner, nightly in the CI job `spice`; the limits and why are in the plan's RES-09. ngspice reads SKY130's and GF180MCU's models as they
+ngspice at a typical, a slow and a fast corner, nightly in the CI job `spice`; the limits and why are in the plan's RES-09.
+`tests/tcl/sky130_library_test.tcl` does so for three cells of the library on their own. ngspice reads SKY130's and GF180MCU's models as they
 are; IHP's MOS models need its Verilog-A compact models compiled first (its
 `libs.tech/verilog-a/openvaf-compile-va.sh`, with OpenVAF).

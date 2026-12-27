@@ -113,6 +113,7 @@ le_add_extension(sta
         src/spice/correlation.cpp
         src/spice/deck_set.cpp
         src/spice/decks.cpp
+        src/spice/library_check.cpp
         src/spice/results.cpp
         src/spice/runner.cpp
         src/spice/sensitize.cpp
@@ -183,6 +184,7 @@ le_add_extension(sta
         tests/unit/spice_constraint_test.cpp
         tests/unit/spice_correlation_test.cpp
         tests/unit/spice_decks_test.cpp
+        tests/unit/spice_library_check_test.cpp
         tests/unit/spice_netlists_test.cpp
         tests/unit/spice_results_test.cpp
         tests/unit/spice_runner_test.cpp

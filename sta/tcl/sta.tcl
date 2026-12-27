@@ -964,6 +964,30 @@ register_command_help sta_run_spice_correlation \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_run_spice_library_check {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_run_spice_library_check \[-help\] \[options\] - Simulates library cells on their own and compares them with their library's tables"
+    }
+    set status [sta_run_spice_library_check_cmd $args]
+    sta::_print_messages
+    sta::_check sta_run_spice_library_check $status
+    return [sta_last_result_cmd]
+}
+register_command_help sta_run_spice_library_check \
+    "sta_run_spice_library_check \[-help\] -setup setup -libraries list -dir directory \[-cells patterns\] \[-points value\] \[-type list\] \[-corner corner\] \[-jobs n\]" \
+    "Simulates each arc and check of library cells at points of their own tables, at the library's voltage and temperature, without a design. Writes the decks and results.tcl into a directory, stores the values as a StaCorrelationRun in place of an earlier run there, and returns it. sta_show_spice_correlation prints how far the library is from SPICE. Docs: COMMANDS.md." \
+    {
+        {-setup {type str required 1 description {The StaSpiceSetup, by token or name}}}
+        {-libraries {type list required 1 description {The Liberty libraries, by token or name}}}
+        {-dir {type str required 1 description {The directory for the decks; made if need be}}}
+        {-cells {type list required 0 description {The cells, by name or glob pattern (default: every cell)}}}
+        {-points {type str required 0 description {The points of each table: corners (default), diagonal (corners, and from the smallest to the largest) or all}}}
+        {-type {type list required 0 description {Any of arc (delays and transition times) and constraint (setup, hold, recovery and removal times); default: both}}}
+        {-corner {type str required 0 description {The corner whose StaSpiceCorner says the section of the device models (default: that of the corners with the library)}}}
+        {-jobs {type int required 0 description {The most simulations at once (default: the setting max_concurrency)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_read_spice_correlation {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_read_spice_correlation \[-help\] -dir directory - Stores what a directory's decks measured before"

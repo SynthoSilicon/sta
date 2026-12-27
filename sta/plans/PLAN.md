@@ -3192,8 +3192,7 @@ compares the results with Liberty:
 
 ```
 sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
-    ?-voltages {list}? ?-points corners|diagonal|all? ?-quantities {delay slew constraint}?
-    -dir d ?-jobs n?
+    ?-points corners|diagonal|all? ?-type {arc constraint}? ?-corner c? -dir d ?-jobs n?
 ```
 
 - For each cell, arc and chosen index point (`corners`: the table's corner points;
@@ -3204,12 +3203,16 @@ sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
   `nom_temperature`. Constraints use the bisection of §5.16.5.
 - **At a library's own voltage**, results are compared with that library's tables: a
   check of the library against the SPICE models.
-- **At other voltages** (`-voltages`, inside the libraries' range), results are
+- The device models' section is that of the `StaSpiceCorner` of `-corner`, else of the
+  corners with the library, which must agree. An arc's deck is one measurement of its delay
+  and slew, so `-type` chooses between arcs and checks, as in `sta_write_spice_decks`.
+- **At other voltages** (`-voltages`, inside the libraries' range; made with STA-134), results are
   compared with interpolation between the bracketing libraries, by both methods, and
   the run makes a `StaVoltageModel` with `source spice` (§5.11.6).
 - Results are a `StaCorrelationRun` with one `StaCorrelationResult` per quantity
-  (`quantity` `library_delay`, `library_slew`, `library_constraint`), reported by
-  `sta_show_spice_correlation`. Runs use the runner of §5.16.7, at most
+  (`quantity` `DELAY`, `SLEW` or `MARGIN`, with `library_name`, `cell_name`, `condition`,
+  `input_slew`, `related_slew` and `load` instead of a path), reported by
+  `sta_show_spice_correlation`, by cell too. Runs use the runner of §5.16.7, at most
   `max_concurrency` simulator processes at once.
 
 ---
@@ -3378,7 +3381,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
+| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
@@ -4036,9 +4039,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 - Scope: §5.16.9, `sta_run_spice_library_check`; arc decks without a design; library
   results in `StaCorrelationRun`. The voltage model it makes comes with STA-134.
 - Acceptance: on SKY130 with ngspice (`STA_SPICE=1`), `inv_1`, `nand2_1` and `dfxtp_1`
-  at the tt library's voltage match its tables within the RES-09 tolerances; a run at
-  an in-between voltage on IHP SG13G2 (two libraries per corner) gives the interpolation
-  error there, recorded in §9.2 as the second process.
+  at the tt library's voltage match its tables within the RES-09 tolerances.
 
 #### M9 Incremental
 
@@ -4162,7 +4163,7 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-134 · Voltage models** · M13 · area:upf · depends STA-017, STA-086
 - Scope: §5.11.6; `StaVoltageModel` (made only by analysis; its update check only
   raises margins); `sta_analyze_voltage_scaling` (leave-one-out, ≥ 3 libraries); the
-  model from a `sta_run_spice_library_check` run; `sta_show_voltage_models`; library
+  model from a `sta_run_spice_library_check` run, with that command's `-voltages`; `sta_show_voltage_models`; library
   hashes; `sta_write_voltage_models` and `sta_set_voltage_model`.
 - Acceptance: leave-one-out on SKY130 ss −40 °C reproduces §9.2's statistics (from the
   research script) within 0.1 %; two libraries fail with a pointer to the SPICE check;
@@ -4170,7 +4171,9 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   lowered; a model written and sourced into a new session (and a new design) is equal
   field for field; a changed library refuses its model with `STA-UPF-022`, both from a
   `.led` file and from a model file; a bad `sta_set_voltage_model` fails with
-  `STA-UPF-023` and changes nothing.
+  `STA-UPF-023` and changes nothing; a check at an in-between voltage on IHP SG13G2 (two
+  libraries per corner; its models need OpenVAF's OSDI files in ngspice) gives the
+  interpolation error there, recorded in §9.2 as the second process.
 
 #### M14 Hardening
 
