@@ -108,5 +108,31 @@ expect "the setup is saved" [regexp {StaSpiceSetup } $info] 1
 expect "the results aren't" [regexp {StaCorrelation} $info] 0
 delete_sta_correlation_run $runs
 expect "deleted" [get_sta_correlation_results] {}
+
+# Neighbours: what they add to a stage, and the glitches they make.
+create_rc_corner -name typ
+proc rc {net from to coupling other} {
+    return [create_net_parasitics -rc_corner rc_corner:typ -net $net -source mock -node_count 2 \
+        -node_pins [list $from $to] -node_pin_index {0 1} -res_a {0} -res_b {1} -res_ohms {0.4} \
+        -cap_node {0 1} -cap_farads {0.003 0.003} -cc_node {1} -cc_other [list $other] -cc_other_node {0} -cc_farads [list $coupling]]
+}
+set n2 [rc net:n2 pin:g2/Z pin:r3/D 0.0001 {}]
+rc net:n1 pin:g1/Z pin:g2/A1 0.006 $n2
+expect_error "nothing given" {*STA-SPC-018*} { sta_write_spice_decks -setup ours -dir $decks }
+sta_run -count 3
+expect_error "no crosstalk" {*STA-SPC-018*sta_set_option crosstalk*} { sta_write_spice_decks -setup ours -paths [get_sta_paths] -type crosstalk -dir $decks }
+sta_set_option crosstalk true
+sta_set_option crosstalk_any_time true
+sta_set_option glitches true
+sta_set_option glitch_min_height 0.001
+sta_run -count 3
+sta_write_spice_decks -setup ours -paths [get_sta_paths] -type crosstalk -glitches [get_sta_glitches] -dir $decks
+sta_run_spice_correlation -dir $decks
+set heights [get_sta_correlation_results -filter {.quantity == GLITCH_HEIGHT}]
+expect "a height for each glitch" [llength $heights] [llength [get_sta_glitches]]
+lassign [get_properties [lindex $heights 0] {.sta_voltage .spice_voltage .voltage_error .sta_value .glitch.height}] sta spice error time own
+if {$time ne "" || abs($spice - 1.25 * $sta) > 1e-3 || abs($sta - $spice - $error) > 1e-3 || abs($own - $sta) > 1e-3} { error "$sta $spice $error $time $own" }
+expect "one width each" [llength [get_sta_correlation_results -filter {.quantity == GLITCH_WIDTH && .spice_value > 0}]] [llength $heights]
+if {![llength [get_sta_correlation_results -filter {.quantity == CROSSTALK}]]} { error "no crosstalk decks" }
 cd /
 file delete -force $work

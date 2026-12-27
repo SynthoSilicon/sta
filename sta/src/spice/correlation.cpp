@@ -109,7 +109,7 @@ namespace sta::spice
             bool one_of(const char *name, std::string_view yes, std::string_view no) { return one_of(name, text(name), yes, no); }
             Quantity::Kind kind(const char *name, const std::string &word)
             {
-                for (const auto k : {Quantity::Kind::delay, Quantity::Kind::slew, Quantity::Kind::arrival, Quantity::Kind::margin})
+                for (const auto k : quantity_kinds)
                     if (word == to_string(k))
                         return k;
                 wrong(std::format("{}: no kind of value is {}", name, word));
@@ -213,6 +213,15 @@ namespace sta::spice
                     p.related_slew = take.number("-related_slew", *related);
                 p.load = take.number("-load");
             }
+            else if (auto receiver = take.maybe("-receiver"))
+            {
+                d.scenario = take.text("-scenario");
+                const std::string type = take.text("-glitch");
+                const auto known = le::sta_glitch_type_from_string(type);
+                if (!known)
+                    take.wrong(std::format("-glitch: no type of glitch is {}", type));
+                d.glitch = GlitchPoint{take.text("-net"), std::move(*receiver), known.value_or(le::StaGlitchType{})};
+            }
             else
             {
                 d.scenario = take.text("-scenario");
@@ -245,6 +254,10 @@ namespace sta::spice
                     take.wrong("a constraint deck, and no other, has one measure and a -search");
                 if (d.search && std::isnan(d.search->slack_at_none) != d.point.has_value())
                     take.wrong("-search: a path's deck, and no other, has a slack_at_none");
+                const auto count = [&](Quantity::Kind kind) { return std::ranges::count(d.quantities, kind, &Quantity::kind); };
+                if ((d.type == to_string(DeckType::glitch)) != d.glitch.has_value() || count(Quantity::Kind::height) != d.glitch.has_value() ||
+                    count(Quantity::Kind::width) != d.glitch.has_value())
+                    take.wrong("a glitch's deck, and no other, measures one height and one width");
             }
             if (const auto wrong = take.done())
                 return std::unexpected(*wrong);
@@ -284,7 +297,7 @@ namespace sta::spice
 
     std::string spice_results(std::span<const SpiceResult> results)
     {
-        std::string out = "# What the simulator measured in STA's SPICE decks, beside STA's values, in seconds.\n";
+        std::string out = "# What the simulator measured in STA's SPICE decks, beside STA's values, in seconds; heights in volts.\n";
         for (const SpiceResult &r : results)
         {
             const Quantity &q = r.quantity;
@@ -370,19 +383,35 @@ namespace sta::spice
         std::vector<Job> jobs;
         std::vector<std::size_t> of;
         std::vector<std::string> outputs;
+        const auto add_job = [&](std::size_t d, const std::filesystem::path &file)
+        {
+            const std::string log = (directory / file.stem()).string() + ".log";
+            outputs.push_back(results_file(simulator.kind, file.string(), log));
+            // Results left by an earlier run aren't this one's.
+            std::filesystem::remove(outputs.back(), ignored);
+            jobs.push_back({.command = command_for(simulator.command, file.string(), log, directory.string()),
+                            .directory = directory.string(),
+                            .output = "",
+                            .time_limit = simulator.time_limit});
+            of.push_back(d);
+        };
+        const auto text_of = [](const std::filesystem::path &file)
+        {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
         std::vector<ConstraintDeck> searches;
         std::vector<std::string> names;
         std::vector<std::size_t> searched;
         for (std::size_t d = 0; d < decks.size(); ++d)
         {
-            const std::filesystem::path file = directory / decks[d].file, stem = directory / file.stem();
+            const std::filesystem::path file = directory / decks[d].file;
             if (!decks[d].error.empty())
                 continue;
             if (decks[d].search)
             {
-                std::ifstream in(file, std::ios::binary);
                 ConstraintDeck deck = *decks[d].search;
-                deck.text.assign(std::istreambuf_iterator<char>(in), {});
+                deck.text = text_of(file);
                 if (!deck.adjustable())
                 {
                     failed(d, std::format("[STA-SPC-017] can't read {}, or it has no sta_margin", file.string()));
@@ -393,39 +422,62 @@ namespace sta::spice
                 searched.push_back(d);
                 continue;
             }
-            const std::string log = stem.string() + ".log";
-            outputs.push_back(results_file(simulator.kind, file.string(), log));
-            // Results left by an earlier run aren't this one's.
-            std::filesystem::remove(outputs.back(), ignored);
-            jobs.push_back({.command = command_for(simulator.command, file.string(), log, directory.string()),
-                            .directory = directory.string(),
-                            .output = "",
-                            .time_limit = simulator.time_limit});
-            of.push_back(d);
+            add_job(d, file);
         }
 
-        const std::vector<Outcome> outcomes = run_jobs(jobs, at_once);
-        for (std::size_t j = 0; j < jobs.size(); ++j)
+        // Runs the jobs, and takes those of their decks' values that `wanted` says.
+        const auto run = [&](auto wanted)
         {
-            const std::size_t d = of[j];
-            // A simulator may end badly after it measured everything, or well after nothing.
-            const auto measured = read_results(simulator.kind, outputs[j]);
-            if (outcomes[j].status == Outcome::Status::timed_out || outcomes[j].status == Outcome::Status::not_started || !measured)
+            const std::vector<Outcome> outcomes = run_jobs(jobs, at_once);
+            for (std::size_t j = 0; j < jobs.size(); ++j)
             {
-                failed(d, outcomes[j].status == Outcome::Status::done ? std::format("[{}] {}", measured.error().id, measured.error().text)
-                                                                      : std::format("[STA-SPC-016] the simulation didn't work: {}", outcomes[j].why));
+                // A simulator may end badly after it measured everything, or well after nothing.
+                const auto measured = read_results(simulator.kind, outputs[j]);
+                std::string why = "[STA-SPC-007] the simulator didn't measure it";
+                const bool useless = outcomes[j].status == Outcome::Status::timed_out || outcomes[j].status == Outcome::Status::not_started || !measured;
+                if (useless)
+                    why = outcomes[j].status == Outcome::Status::done ? std::format("[{}] {}", measured.error().id, measured.error().text)
+                                                                      : std::format("[STA-SPC-016] the simulation didn't work: {}", outcomes[j].why);
+                for (SpiceResult &r : results[of[j]])
+                {
+                    if (!wanted(r))
+                        continue;
+                    r.value.reset();
+                    if (!useless)
+                        if (const auto found = std::ranges::find(measured->front(), r.quantity.name, &Measurement::name); found != measured->front().end())
+                            r.value = found->value;
+                    r.message = r.value ? "" : why;
+                }
+            }
+            jobs.clear();
+            of.clear();
+            outputs.clear();
+        };
+        run([](const SpiceResult &) { return true; });
+
+        // Widths again, at half of the heights that these simulations have.
+        for (std::size_t d = 0; d < decks.size(); ++d)
+        {
+            if (!decks[d].glitch || !decks[d].error.empty())
                 continue;
-            }
-            for (SpiceResult &r : results[d])
-            {
-                const auto &values = measured->front();
-                const auto found = std::ranges::find(values, r.quantity.name, &Measurement::name);
-                if (found != values.end() && found->value)
-                    r.value = found->value;
-                else
-                    r.message = "[STA-SPC-007] the simulator didn't measure it";
-            }
+            SpiceResult &height = *std::ranges::find(results[d], Quantity::Kind::height, [](const SpiceResult &r) { return r.quantity.kind; });
+            SpiceResult &width = *std::ranges::find(results[d], Quantity::Kind::width, [](const SpiceResult &r) { return r.quantity.kind; });
+            width.value.reset();
+            width.message = height.message;
+            if (!height.value)
+                continue;
+            const std::filesystem::path file = directory / decks[d].file, again = directory / (file.stem().string() + "_half.sp");
+            const auto text = with_parameter(text_of(file), half_height, *height.value / 2);
+            if (!(*height.value > 0))
+                width.message = "[STA-SPC-007] the net didn't move";
+            else if (!text)
+                width.message = std::format("[STA-SPC-017] can't read {}, or it has no {}", file.string(), half_height);
+            else if (std::ofstream out(again, std::ios::binary); !(out << *text) || !out.flush())
+                width.message = std::format("[STA-SPC-014] can't write {}", again.string());
+            else
+                add_job(d, again);
         }
+        run([](const SpiceResult &r) { return r.quantity.kind == Quantity::Kind::width; });
 
         Setup setup;
         setup.data.simulator = simulator.kind;

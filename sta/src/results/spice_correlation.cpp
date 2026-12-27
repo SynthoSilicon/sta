@@ -34,7 +34,8 @@ namespace sta::results
         const sdc::ArgSpec &write_spec()
         {
             static const sdc::ArgSpec out{.flags = {{.name = "-setup", .type = T::string, .unit = {}, .required = true, .since = {}},
-                                                    {.name = "-paths", .type = T::list, .unit = {}, .required = true, .since = {}},
+                                                    {.name = "-paths", .type = T::list, .unit = {}, .since = {}},
+                                                    {.name = "-glitches", .type = T::list, .unit = {}, .since = {}},
                                                     {.name = "-dir", .type = T::string, .unit = {}, .required = true, .since = {}},
                                                     {.name = "-type", .type = T::list, .unit = {}, .since = {}},
                                                     {.name = "-side_loads", .type = T::string, .unit = {}, .since = {}},
@@ -77,8 +78,8 @@ namespace sta::results
             return *setup;
         }
 
-        // Says in the messages how many decks were written; `of` is what they are of.
-        void report_decks(Engine &engine, std::span<const spice::PathDecks> decks, const char *of, const std::string &directory)
+        // Says in the messages how many decks were written; `of` is what they are of, counted.
+        void report_decks(Engine &engine, std::span<const spice::PathDecks> decks, const std::string &of, const std::string &directory)
         {
             std::size_t written = 0, failed = 0;
             std::string why;
@@ -89,17 +90,28 @@ namespace sta::results
                     if (!d.deck && why.empty())
                         why = std::format("{}: [{}] {}", d.name, d.deck.error().id, d.deck.error().text);
                 }
-            engine.messages().report("STA-SPC-019", util::Severity::info, std::format("{} deck(s) of {} {}(s) in {}", written, decks.size(), of, directory));
+            engine.messages().report("STA-SPC-019", util::Severity::info, std::format("{} deck(s) of {} in {}", written, of, directory));
             if (failed)
                 engine.messages().report("STA-SPC-020", util::Severity::warning, std::format("{} deck(s) couldn't be made, as manifest.tcl says; the first is {}", failed, why));
         }
 
-        // The path of a snapshot that a deck is of: the newest where its ends and slack match.
-        class StoredPaths
+        // Whether a stored value is the one that a file has nine digits of.
+        bool same_value(double stored, double written) { return std::abs(stored - written) <= 1e-15 + 1e-8 * std::abs(stored); }
+
+        // The path or glitch of a snapshot that a deck is of: the newest where its ends and
+        // slack match, or its receiver, type and height.
+        class Stored
         {
         public:
-            explicit StoredPaths(const le::Root &root) : root_(root)
+            explicit Stored(const le::Root &root) : root_(root)
             {
+                root.for_each_sta_glitch_id(
+                    [&](le::StaGlitchId id)
+                    {
+                        const le::StaGlitchData &g = *root.get_sta_glitch(id);
+                        if (const auto *scenario = root.get_sta_scenario(g.scenario))
+                            glitches_[{scenario->name, g.receiver, g.type}].push_back(id);
+                    });
                 root.for_each_sta_path_id(
                     [&](le::StaPathId id)
                     {
@@ -110,32 +122,50 @@ namespace sta::results
                     });
             }
 
-            std::optional<le::StaPathId> find(const ListedDeck &d) const
+            std::optional<le::StaGlitchId> glitch(const ListedDeck &d) const
             {
-                if (d.point)
+                const auto at = d.glitch ? glitches_.find({d.scenario, d.glitch->receiver, d.glitch->type}) : glitches_.end();
+                if (at == glitches_.end())
+                    return std::nullopt;
+                const auto height = std::ranges::find(d.quantities, Quantity::Kind::height, &Quantity::kind);
+                return height == d.quantities.end() ? std::nullopt
+                                                    : newest(at->second, [&](le::StaGlitchId id) { return root_.get_sta_glitch(id); },
+                                                             [&](const le::StaGlitchData &g) { return same_value(g.height, height->value); });
+            }
+
+            std::optional<le::StaPathId> path(const ListedDeck &d) const
+            {
+                if (d.point || d.glitch)
                     return std::nullopt;
                 const auto at = paths_.find({d.scenario, d.late, d.startpoint, d.endpoint, d.start_rise, d.end_rise});
                 if (at == paths_.end())
                     return std::nullopt;
-                std::optional<le::StaPathId> out;
-                int newest = -1;
-                for (const le::StaPathId id : at->second)
+                return newest(at->second, [&](le::StaPathId id) { return root_.get_sta_path(id); }, [&](const le::StaPathData &p) { return same_value(p.slack, d.slack); });
+            }
+
+        private:
+            // Of those that `matches`, the one in the newest snapshot.
+            template <typename Id, typename Get, typename Matches>
+            std::optional<Id> newest(const std::vector<Id> &ids, Get get, Matches matches) const
+            {
+                std::optional<Id> out;
+                int number = -1;
+                for (const Id id : ids)
                 {
-                    const le::StaPathData &p = *root_.get_sta_path(id);
-                    const auto *snapshot = root_.get_sta_snapshot(p.snapshot);
-                    // The file has nine digits of it.
-                    if (std::abs(p.slack - d.slack) > 1e-15 + 1e-8 * std::abs(p.slack) || !snapshot || snapshot->number <= newest)
+                    const auto &data = *get(id);
+                    const auto *snapshot = root_.get_sta_snapshot(data.snapshot);
+                    if (!snapshot || snapshot->number <= number || !matches(data))
                         continue;
-                    newest = snapshot->number;
+                    number = snapshot->number;
                     out = id;
                 }
                 return out;
             }
 
-        private:
             using Key = std::tuple<std::string, bool, std::string, std::string, bool, bool>;
             const le::Root &root_;
             std::map<Key, std::vector<le::StaPathId>> paths_;
+            std::map<std::tuple<std::string, std::string, le::StaGlitchType>, std::vector<le::StaGlitchId>> glitches_;
         };
 
         le::StaCorrelationQuantity quantity(Quantity::Kind kind)
@@ -150,6 +180,12 @@ namespace sta::results
                 return le::StaCorrelationQuantity::ARRIVAL;
             case Quantity::Kind::margin:
                 break;
+            case Quantity::Kind::crosstalk:
+                return le::StaCorrelationQuantity::CROSSTALK;
+            case Quantity::Kind::height:
+                return le::StaCorrelationQuantity::GLITCH_HEIGHT;
+            case Quantity::Kind::width:
+                return le::StaCorrelationQuantity::GLITCH_WIDTH;
             }
             return le::StaCorrelationQuantity::MARGIN;
         }
@@ -177,15 +213,18 @@ namespace sta::results
                                                               .missing = static_cast<int>(missing)});
             if (!run)
                 return fail("STA-SPC-022", "can't store the results: " + run.error());
-            const StoredPaths stored(root);
-            std::map<std::string, std::pair<const ListedDeck *, std::optional<le::StaPathId>>> by_file;
+            const Stored stored(root);
+            std::map<std::string, std::tuple<const ListedDeck *, std::optional<le::StaPathId>, std::optional<le::StaGlitchId>>> by_file;
             for (const ListedDeck &d : decks)
-                by_file.emplace(d.file, std::pair(&d, stored.find(d)));
+                by_file.emplace(d.file, std::tuple(&d, stored.path(d), stored.glitch(d)));
             std::vector<le::StaCorrelationResultData> all;
             all.reserve(results.size());
             for (SpiceResult &r : results)
             {
-                const auto &[deck, path] = by_file.at(r.deck);
+                const auto &[deck, path, glitch] = by_file.at(r.deck);
+                // A value is a time or a voltage: the fields of the other stay unset.
+                const bool volts = spice::in_volts(r.quantity.kind);
+                const auto only = [](bool wanted, std::optional<double> value) { return wanted ? value : std::nullopt; };
                 const spice::LibraryPoint cell = deck->point.value_or(spice::LibraryPoint{});
                 all.push_back({.run = *run,
                                .deck = r.deck,
@@ -193,13 +232,17 @@ namespace sta::results
                                .quantity = quantity(r.quantity.kind),
                                .scenario_name = deck->scenario,
                                .path = path.value_or(le::StaPathId{}),
+                               .glitch = glitch.value_or(le::StaGlitchId{}),
                                .from_name = r.quantity.from,
                                .from_rf = rf(r.quantity.from_rise),
                                .to_name = r.quantity.to,
                                .to_rf = rf(r.quantity.to_rise),
-                               .sta_value = r.quantity.value,
-                               .spice_value = r.value,
-                               .error = r.error(),
+                               .sta_value = only(!volts, r.quantity.value),
+                               .spice_value = only(!volts, r.value),
+                               .error = only(!volts, r.error()),
+                               .sta_voltage = only(volts, r.quantity.value),
+                               .spice_voltage = only(volts, r.value),
+                               .voltage_error = only(volts, r.error()),
                                .relative_error = r.relative_error(),
                                .slack = r.slack,
                                .library_name = cell.library,
@@ -226,18 +269,21 @@ namespace sta::results
         const auto parsed = report::parse(write_spec(), "sta_write_spice_decks", args);
         if (!parsed)
             return std::unexpected(parsed.error());
-        const auto types = report::chosen(*parsed, "-type", std::array{"stage", "path", "clock", "constraint", "all"});
+        const auto types = report::chosen(*parsed, "-type", std::array{"stage", "path", "clock", "constraint", "crosstalk", "all"});
         if (!types)
             return std::unexpected(types.error());
         spice::DeckTypes wanted{.stage = true, .path = true, .clock = false, .constraint = true};
         if (parsed->has("-type"))
-            wanted = {.stage = (*types)[0] || (*types)[4], .path = (*types)[1] || (*types)[4], .clock = (*types)[2] || (*types)[4], .constraint = (*types)[3] || (*types)[4]};
+        {
+            const auto has = [&](std::size_t i) { return (*types)[i] || (*types)[5]; };
+            wanted = {.stage = has(0), .path = has(1), .clock = has(2), .constraint = has(3), .crosstalk = has(4), .needs_crosstalk = (*types)[4]};
+        }
         const std::string loads = parsed->text("-side_loads", "cells");
         if (loads != "cells" && loads != "capacitances")
             return fail("STA-RPT-001", std::format("-side_loads {}: expected cells or capacitances", loads));
         const spice::DeckOptions options{.load_cells = loads == "cells", .clock_tree = parsed->has("-with_clocks")};
 
-        std::vector<spice::PathDecks> decks;
+        std::vector<spice::PathDecks> decks, glitch_decks;
         std::vector<std::string> command;
         {
             const le::ext::ReadView view = ctx.read();
@@ -247,27 +293,54 @@ namespace sta::results
             if (!setup)
                 return std::unexpected(setup.error());
 
-            // The paths, in runs of one scenario.
-            std::vector<std::pair<le::StaScenarioId, std::vector<le::StaPathId>>> groups;
+            // They can't be of a snapshot that timing has left behind.
             std::set<le::StaSnapshotId> fresh;
+            const auto current = [&](const std::string &word, le::StaSnapshotId of, le::StaScenarioId scenario, const char *what) -> Result<void>
+            {
+                const le::StaSnapshotData &snapshot = *root.get_sta_snapshot(of);
+                if (!fresh.contains(of) && stale(engine, view, snapshot))
+                    return fail("STA-SPC-018", std::format("the design or its constraints changed since {} was made: run sta_run and take its {}", snapshot.name, what));
+                fresh.insert(of);
+                if (!root.get_sta_scenario(scenario))
+                    return fail("STA-SPC-018", std::format("{}: its scenario was deleted", word));
+                return {};
+            };
+            const auto add_to = [](auto &groups, le::StaScenarioId scenario, auto one)
+            {
+                if (groups.empty() || groups.back().first != scenario)
+                    groups.push_back({scenario, {}});
+                groups.back().second.push_back(std::move(one));
+            };
+
+            // The paths and the glitches, in runs of one scenario.
+            std::vector<std::pair<le::StaScenarioId, std::vector<le::StaPathId>>> groups;
+            std::vector<std::pair<le::StaScenarioId, std::vector<spice::GlitchPoint>>> glitches;
             for (const std::string &word : parsed->list("-paths"))
             {
                 const auto id = view.resolve_token<le::StaPathId>(word);
                 if (!id)
                     return fail("STA-SPC-018", std::format("-paths: {} isn't a path of a snapshot ([get_sta_paths])", word));
                 const le::StaPathData &p = *root.get_sta_path(*id);
-                const le::StaSnapshotData &snapshot = *root.get_sta_snapshot(p.snapshot);
-                if (!fresh.contains(p.snapshot) && stale(engine, view, snapshot))
-                    return fail("STA-SPC-018", std::format("the design or its constraints changed since {} was made: run sta_run and take its paths", snapshot.name));
-                fresh.insert(p.snapshot);
-                if (!root.get_sta_scenario(p.scenario))
-                    return fail("STA-SPC-018", std::format("{}: its scenario was deleted", word));
-                if (groups.empty() || groups.back().first != p.scenario)
-                    groups.emplace_back(p.scenario, std::vector<le::StaPathId>());
-                groups.back().second.push_back(*id);
+                if (const auto usable = current(word, p.snapshot, p.scenario, "paths"); !usable)
+                    return usable;
+                add_to(groups, p.scenario, *id);
             }
-            if (groups.empty())
-                return fail("STA-SPC-018", "-paths is empty");
+            for (const std::string &word : parsed->list("-glitches"))
+            {
+                const auto id = view.resolve_token<le::StaGlitchId>(word);
+                if (!id)
+                    return fail("STA-SPC-018", std::format("-glitches: {} isn't a glitch of a snapshot ([get_sta_glitches])", word));
+                const le::StaGlitchData &g = *root.get_sta_glitch(*id);
+                if (const auto usable = current(word, g.snapshot, g.scenario, "glitches"); !usable)
+                    return usable;
+                add_to(glitches, g.scenario, spice::GlitchPoint{g.net_name, g.receiver, g.type});
+            }
+            if (groups.empty() && glitches.empty())
+                return fail("STA-SPC-018", parsed->has("-glitches") ? (parsed->has("-paths") ? "-paths and -glitches are empty" : "-glitches is empty")
+                                           : parsed->has("-paths")  ? "-paths is empty"
+                                                                    : "-paths or -glitches has to say what to write decks for");
+            if (groups.empty() && parsed->has("-type"))
+                return fail("STA-RPT-001", "-type is for the decks of -paths");
 
             int first = 1;
             for (const auto &[scenario, ids] : groups)
@@ -297,12 +370,28 @@ namespace sta::results
                 first += static_cast<int>(ids.size());
                 std::ranges::move(*made, std::back_inserter(decks));
             }
+            first = 1;
+            for (const auto &[scenario, points] : glitches)
+            {
+                const auto at = spice::setup_at(root, *setup, root.get_sta_scenario(scenario)->corner);
+                if (!at)
+                    return std::unexpected(at.error());
+                command = at->command;
+                auto made = spice::glitch_decks(engine, view, *setup, scenario, points, options, first);
+                if (!made)
+                    return std::unexpected(made.error());
+                first += static_cast<int>(points.size());
+                std::ranges::move(*made, std::back_inserter(glitch_decks));
+            }
         }
 
         const std::string directory = parsed->text("-dir");
+        const std::size_t paths = decks.size(), count = glitch_decks.size();
+        std::ranges::move(glitch_decks, std::back_inserter(decks));
         if (const auto done = spice::write_decks(directory, decks, command); !done)
             return done;
-        report_decks(engine, decks, "path", directory);
+        const std::string glitches_of = std::format("{} glitch(es)", count);
+        report_decks(engine, decks, count == 0 ? std::format("{} path(s)", paths) : paths == 0 ? glitches_of : std::format("{} path(s) and {}", paths, glitches_of), directory);
         return {};
     }
 
@@ -442,7 +531,7 @@ namespace sta::results
             return fail("STA-SPC-018", std::format("no cell that -cells {} names has an arc or a check to simulate", util::join_tcl_list(cells)));
         if (const auto written = spice::write_decks(directory, decks, command); !written)
             return std::unexpected(written.error());
-        report_decks(engine, decks, "cell", directory);
+        report_decks(engine, decks, std::format("{} cell(s)", decks.size()), directory);
 
         std::vector<std::string> run{"-dir", directory};
         if (parsed->has("-jobs"))

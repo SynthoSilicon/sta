@@ -2,8 +2,8 @@
 # A pretend simulator: every value it measures is STA's own, from manifest.tcl, times
 # FACTOR (1.25), and a register captures from its setup or hold time times FACTOR on.
 # $1 is the deck and $2 the log. Values whose name matches $SKIP fail.
-# The search for a margin has a numbered copy of the deck for each try.
-name=$(basename "$1" | sed "s/_constraint_[0-9]*\.sp$/_constraint.sp/")
+# The search for a margin has a numbered copy of the deck for each try, and a glitch has a second deck.
+name=$(basename "$1" | sed "s/_constraint_[0-9]*\.sp$/_constraint.sp/; s/_half\.sp$/.sp/")
 if [ "$name" = "$FAIL" ]; then
     echo "pretend simulator: no" >&2
     exit 1

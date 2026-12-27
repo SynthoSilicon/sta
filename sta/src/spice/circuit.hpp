@@ -6,6 +6,7 @@
 #include "spice/setup.hpp"
 
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -20,6 +21,10 @@ namespace sta::spice
         std::string node;
         double volts = 0;
         bool rise = true;
+        /// @brief The last time it does, else the first.
+        bool last = false;
+        /// @brief The deck's parameter that is the level, in place of `volts`.
+        std::string parameter = {};
     };
 
     class Circuit
@@ -38,6 +43,10 @@ namespace sta::spice
         void resistor(const std::string &a, const std::string &b, double ohms);
         /// @brief To ground; none for 0.
         void capacitor(const std::string &node, double farads);
+        /// @brief Between two nodes; none for 0.
+        void coupling(const std::string &a, const std::string &b, double farads);
+        /// @brief Holds `node` at the voltage of `plus` less that of `minus`, without loading them.
+        void difference(const std::string &node, const std::string &plus, const std::string &minus);
         /// @brief `nodes` in the .subckt's port order.
         void cell(std::string_view name, const Subckt &subckt, std::span<const std::string> nodes);
         /// @brief A voltage source along (time, volts) points.
@@ -47,7 +56,7 @@ namespace sta::spice
         void source(const std::string &node, std::span<const std::pair<double, double>> points, std::span<const std::pair<double, double>> moving, const std::string &parameter,
                     int sign);
         void parameter(const std::string &name, double value);
-        /// @brief Measures the time from one crossing to another, each the first after `start`.
+        /// @brief Measures the time from one crossing to another, both after `start`.
         void measure(const std::string &name, const Crossing &from, const Crossing &to, double start);
 
         /// @brief A node's voltage at a time.
@@ -70,4 +79,7 @@ namespace sta::spice
     /// @brief A number as SPICE and Tcl read it: as short as it can be without
     /// losing anything a measurement would show (9 digits).
     std::string number(double value);
+
+    /// @brief A deck's text with another value for a parameter of it; empty when it has none of that name.
+    std::optional<std::string> with_parameter(std::string_view text, std::string_view name, double value);
 }

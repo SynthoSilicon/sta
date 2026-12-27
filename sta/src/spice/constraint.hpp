@@ -40,7 +40,7 @@ namespace sta::spice
     struct ConstraintDeck
     {
         std::string text;
-        /// @brief The text with another margin.
+        /// @brief The text with another margin; to call when it is adjustable().
         std::string at(double margin) const;
         /// @brief Whether the text has the parameter: one from a file may not.
         bool adjustable() const;

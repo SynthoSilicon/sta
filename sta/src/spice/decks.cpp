@@ -10,6 +10,7 @@
 #include <cmath>
 #include <format>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <set>
 #include <utility>
@@ -42,8 +43,13 @@ namespace sta::spice
             double measured() const { return at(chain.phases.size() - 1); }
             double stop(double step) const
             {
+                return run_end(at(chain.phases.size()), measured() + last().back().second, step);
+            }
+            // The part of the source's last change that is done, and when.
+            Shape last() const
+            {
                 const Shape &own = source[chain.phases.back().rise ? rise : fall];
-                return run_end(at(chain.phases.size()), measured() + (own.empty() ? slew : own.back().second), step);
+                return own.empty() ? ramp(slew) : own;
             }
             // The waveform of the source (link -1) or of another input.
             std::vector<std::pair<double, double>> wave(int link, int pin, bool start, const Swing &swing) const
@@ -112,14 +118,24 @@ namespace sta::spice
             {
                 add({kind, std::format("{}_{}", kind == Quantity::Kind::arrival ? "a" : "d", n), from.pin, to.pin, from.rise, to.rise, value}, from.delay(), to.delay());
             }
-            void slew(int n, const Probe &at, double canonical)
+            void slew(int n, const Probe &at, double canonical, bool last = false)
             {
-                add({Quantity::Kind::slew, std::format("s_{}", n), at.pin, at.pin, at.rise, at.rise, at.measured(canonical)}, at.slew(true), at.slew(false));
+                add({Quantity::Kind::slew, std::format("s_{}", n), at.pin, at.pin, at.rise, at.rise, at.measured(canonical)}, at.slew(true), at.slew(false), last);
+            }
+            // How much later than without its neighbours a pin switches.
+            void crosstalk(int n, const Probe &quiet, const Probe &disturbed, double value, bool last)
+            {
+                const Quantity q{Quantity::Kind::crosstalk, std::format("x_{}", n), quiet.pin, quiet.pin, quiet.rise, quiet.rise, value};
+                Crossing to = disturbed.delay();
+                to.last = last;
+                circuit.measure(q.name, quiet.delay(), to, start);
+                quantities.push_back(q);
             }
 
         private:
-            void add(Quantity quantity, const Crossing &from, const Crossing &to)
+            void add(Quantity quantity, Crossing from, Crossing to, bool last = false)
             {
+                from.last = to.last = last;
                 circuit.measure(quantity.name, from, to, start);
                 quantities.push_back(std::move(quantity));
             }
@@ -140,6 +156,10 @@ namespace sta::spice
             return "constraint";
         case DeckType::arc:
             return "arc";
+        case DeckType::crosstalk:
+            return "crosstalk";
+        case DeckType::glitch:
+            return "glitch";
         }
         return "";
     }
@@ -156,6 +176,12 @@ namespace sta::spice
             return "arrival";
         case Quantity::Kind::margin:
             return "margin";
+        case Quantity::Kind::crosstalk:
+            return "crosstalk";
+        case Quantity::Kind::height:
+            return "height";
+        case Quantity::Kind::width:
+            return "width";
         }
         return "";
     }
@@ -179,34 +205,11 @@ namespace sta::spice
         // its net, else each point is.
         Result<Deck> make(DeckType type, std::span<const PathPoint> points, double slew)
         {
-            slew = std::max(slew, in_.setup.data.step);
-            // The cells, and what each does.
-            std::vector<Link> links;
-            for (std::size_t i = 1; i < points.size(); ++i)
-                if (is_cell(points[i]))
-                {
-                    auto link = link_of(points[i - 1], points[i]);
-                    if (!link)
-                        return std::unexpected(link.error());
-                    links.push_back(std::move(*link));
-                    on_path_.insert(pin_of(points[i]).instance);
-                }
-            auto phases = chain(links, points.front().rf == rise);
-            if (!phases)
-                return std::unexpected(phases.error());
-
-            // STA's values along it.
-            std::vector<Timing> timing{{.slew = slew}};
-            double slowest = slew;
-            for (std::size_t i = 1; i < points.size(); ++i)
-            {
-                const auto t = nominal(points[i], points[i - 1].rf, timing.back());
-                if (!t)
-                    return fail("STA-SPC-010", std::format("{} to {} has no delay in this corner", n_.pin_name(g_.vertices()[points[i - 1].vertex].pin),
-                                                           n_.pin_name(g_.vertices()[points[i].vertex].pin)));
-                slowest = std::max(slowest, t->slew);
-                timing.push_back({timing.back().delay + t->delay, t->slew, t->wave});
-            }
+            auto row = row_of(points, slew);
+            if (!row)
+                return std::unexpected(row.error());
+            const std::vector<Timing> &timing = row->timing;
+            double slowest = row->slowest;
             std::vector<std::pair<PathPoint, Timing>> loads;
             double total = timing.back().delay;
             if (type == DeckType::stage)
@@ -223,21 +226,8 @@ namespace sta::spice
                                     slowest = std::max(slowest, t->slew);
                                     total = std::max(total, timing.back().delay + t->delay);
                                 });
-            Schedule schedule{std::move(*phases), gap(total, slowest), slew};
-            if (points.size() > 1 && is_cell(points[1]))
-                for (const int rf : {rise, fall})
-                {
-                    const Index pin = pin_index(points.front()), instance = n_.pins()[pin].instance;
-                    schedule.source[rf] = driver_shape(*d_.binding(mm_).libraries[instance], d_.thresholds(mm_, instance), *d_.lib_pin(pin, mm_), rf, slew);
-                }
-
-            const auto laid = lay(points, links, schedule,
-                                  [&](const std::string &node, const Swing &swing)
-                                  {
-                                      bench_.circuit.comment(std::format("{}: {} at {} s", n_.pin_name(pin_index(points.front())), edge_name(points.front().rf == rise),
-                                                                         number(schedule.measured())));
-                                      bench_.circuit.source(node, schedule.wave(-1, -1, schedule.chain.start, swing));
-                                  });
+            const Schedule schedule = schedule_of(points, std::move(*row), gap(total, slowest));
+            const auto laid = lay(points, row->links, schedule);
             if (!laid)
                 return std::unexpected(laid.error());
             const std::vector<Probe> &probes = *laid;
@@ -271,6 +261,161 @@ namespace sta::spice
             Quantity whole{.from = probes.front().pin, .to = probes.back().pin, .from_rise = probes.front().rise, .to_rise = probes.back().rise};
             const auto lines = title(type, whole, std::format("Scenario {}, {} delays", in_.scenario, mm_ == delaycalc::late ? "late" : "early"), measured.quantities);
             return Deck{type, bench_.circuit.text(lines, schedule.stop(in_.setup.data.step)), std::move(measured.quantities), {}};
+        }
+
+        // A stage, `points` being its cell's input and output and the load that `detail`
+        // is of, or an input port and the load (DeckWriter::crosstalk). Empty when no
+        // neighbour switches near it.
+        std::optional<Result<Deck>> crosstalk(std::span<const PathPoint> points, const si::CaseDetail &detail)
+        {
+            const PathPoint &out = points[1];
+            std::vector<Disturbance> neighbours;
+            for (std::size_t i = 0; i < detail.delta.starts.size(); ++i)
+                if (const double start = detail.delta.starts[i]; start == start)
+                {
+                    const si::CaseAggressor &a = detail.aggressors[i];
+                    neighbours.push_back({.net = a.from.net, .couplings = a.from.couplings, .ramp = a.ramp, .start = start, .swing = a.swing, .rise = (out.rf == rise) != (mm_ == delaycalc::late)});
+                }
+            if (neighbours.empty())
+                return std::nullopt;
+            const auto made = [&]() -> Result<Deck>
+            {
+                if (!is_cell(out))
+                    return fail("STA-SPC-010", std::format("{}: an input port has no driver to simulate, so nothing says what its neighbours do to it", n_.pin_name(pin_index(points[0]))));
+                auto row = row_of(points, d_.slew(points[0].vertex, mm_, points[0].rf));
+                if (!row)
+                    return std::unexpected(row.error());
+                const std::vector<Timing> timing = row->timing;
+                const auto swing = swing_of(out);
+                if (!swing)
+                    return std::unexpected(swing.error());
+                // STA has their times from the start of the ramp that stands for the cell's output:
+                // here, from the source's change.
+                double begin = timing[1].delay - progress(d_.thresholds(mm_, pin_of(out).instance).output[out.rf], out.rf) * d_.slew(out.vertex, mm_, out.rf);
+                Schedule schedule = schedule_of(points, std::move(*row), 0);
+                begin += when(schedule.last(), progress(d_.thresholds(mm_, pin_of(points[0]).instance).input[points[0].rf], points[0].rf));
+                double first = 0, last = timing[2].delay, slowest = row->slowest;
+                for (Disturbance &n : neighbours)
+                {
+                    n.ramp = std::max(n.ramp, in_.setup.data.step);
+                    n.start += begin;
+                    n.swing = volts(n.net, n.swing * (swing->high.volts - swing->low.volts));
+                    first = std::min(first, n.start);
+                    last = std::max(last, n.start + n.ramp);
+                    slowest = std::max(slowest, n.ramp);
+                }
+                schedule.gap = gap(last - first, slowest);
+
+                bench_.circuit.comment("with its neighbours still");
+                const auto still = lay(points, row->links, schedule);
+                if (!still)
+                    return std::unexpected(still.error());
+                bench_.circuit.comment("with its neighbours switching");
+                disturb(std::move(neighbours), schedule.measured());
+                const auto moving = lay(points, row->links, schedule);
+                if (!moving)
+                    return std::unexpected(moving.error());
+
+                const bool late = mm_ == delaycalc::late;
+                Measured measured{bench_.circuit, schedule.measured(), {}};
+                measured.delay(Quantity::Kind::delay, 1, still->front(), still->back(), timing[2].delay);
+                measured.start += first;
+                measured.crosstalk(1, still->back(), moving->back(), detail.delta.delay, late);
+                measured.slew(1, moving->back(), timing[2].slew + detail.delta.slew, late);
+                const Quantity whole{.from = still->front().pin, .to = still->back().pin, .from_rise = still->front().rise, .to_rise = still->back().rise};
+                const auto lines = title(DeckType::crosstalk, whole, std::format("Scenario {}, neighbours that make it {}; s_1 is with them", in_.scenario, late ? "later" : "earlier"),
+                                         measured.quantities);
+                const double corner = std::max(schedule.measured() + schedule.last().back().second, schedule.measured() + last);
+                return Deck{DeckType::crosstalk, bench_.circuit.text(lines, run_end(schedule.at(schedule.chain.phases.size()), corner, in_.setup.data.step)), std::move(measured.quantities), {}};
+            };
+            return made();
+        }
+
+        Result<Deck> glitch(const si::GlitchDetail &detail)
+        {
+            const si::Glitch &g = detail.glitch;
+            const VertexId driver = g_.edges()[g.edge].from;
+            const bool high = g.region == si::NoiseRegion::below_high || g.region == si::NoiseRegion::above_high;
+            const bool up = g.region == si::NoiseRegion::above_low || g.region == si::NoiseRegion::above_high;
+            const int held = high ? rise : fall;
+            const std::string name = n_.pin_name(g_.vertices()[driver].pin);
+            // The arcs that take it to its level, the weakest first.
+            struct Way
+            {
+                double ohms;
+                PathPoint from, to;
+            };
+            std::vector<Way> ways;
+            const Thresholds &thresholds = d_.thresholds(mm_, n_.pins()[g_.vertices()[driver].pin].instance);
+            g_.for_each_in(driver,
+                           [&](graph::EdgeId e)
+                           {
+                               const liberty::CompiledArc *arc = g_.edges()[e].kind == graph::EdgeKind::cell ? d_.arc(e, mm_) : nullptr;
+                               for (const int in : {rise, fall})
+                                   if (arc && d_.edge(e).has(mm_, in, held))
+                                       ways.push_back({delaycalc::driver_resistance(*arc, thresholds, in, held, d_.slew(g_.edges()[e].from, mm_, in), d_.load(driver, mm_, held)),
+                                                       {.vertex = g_.edges()[e].from, .rf = in},
+                                                       {.vertex = driver, .rf = held, .edge = e}});
+                           });
+            std::ranges::stable_sort(ways, std::ranges::greater(), &Way::ohms);
+            std::optional<Error> why;
+            std::vector<PathPoint> points;
+            std::optional<Row> row;
+            for (const Way &w : ways)
+            {
+                points = {w.from, w.to, {.vertex = g_.edges()[g.edge].to, .rf = held, .edge = g.edge}};
+                on_path_.clear();
+                auto made = row_of(points, d_.slew(w.from.vertex, mm_, w.from.rf));
+                if (made)
+                {
+                    row = std::move(*made);
+                    break;
+                }
+                if (!why)
+                    why = made.error();
+            }
+            if (!row)
+                return why ? std::unexpected(*why) : fail("STA-SPC-010", std::format("{}: no arc of a cell takes it {}, so nothing says what holds it there", name, high ? "high" : "low"));
+            const auto swing = swing_of(points[1]);
+            if (!swing)
+                return std::unexpected(swing.error());
+
+            std::vector<Disturbance> neighbours;
+            double first = std::numeric_limits<double>::infinity(), last = 0, slowest = std::max(row->slowest, g.width);
+            for (const si::GlitchDetail::Neighbour &n : detail.neighbours)
+                if (n.start == n.start)
+                {
+                    const double ramp = std::max(n.ramp, in_.setup.data.step);
+                    neighbours.push_back({.net = n.net, .couplings = n.couplings, .ramp = ramp, .start = n.start, .swing = volts(n.net, n.swing), .rise = up});
+                    first = std::min(first, n.start);
+                    slowest = std::max(slowest, ramp);
+                }
+            for (Disturbance &n : neighbours)
+            {
+                n.start -= first;
+                last = std::max(last, n.start + n.ramp);
+            }
+            Schedule schedule = schedule_of(points, std::move(*row), gap(row->timing.back().delay, slowest));
+            // Once the net has settled at its level.
+            const double begin = schedule.at(schedule.chain.phases.size()), end = begin + last + schedule.gap;
+            disturb(std::move(neighbours), begin);
+            const auto laid = lay(points, row->links, schedule);
+            if (!laid)
+                return std::unexpected(laid.error());
+            const Probe &at = laid->back();
+            Circuit &circuit = bench_.circuit;
+            const std::string half(half_height), rail = bench_.rail(swing->rail(high)), noise = circuit.name("glitch");
+            circuit.parameter(half, g.height / 2);
+            circuit.comment(std::format("{} from its level, {}", at.pin, up ? "up" : "down"));
+            circuit.difference(noise, up ? at.node : rail, up ? rail : at.node);
+            circuit.extreme("v_1", noise, true, begin, end);
+            circuit.measure("w_1", {.node = noise, .rise = true, .parameter = half}, {.node = noise, .rise = false, .parameter = half}, begin);
+            std::vector<Quantity> quantities{{Quantity::Kind::height, "v_1", name, at.pin, up, up, g.height}, {Quantity::Kind::width, "w_1", name, at.pin, up, up, g.width}};
+            const std::vector<std::string> lines{std::format("STA glitch deck: {} held {} by {}, pushed {}", at.pin, high ? "high" : "low", name, up ? "up" : "down"),
+                                                 std::format("Scenario {}, {} loads", in_.scenario, mm_ == delaycalc::late ? "late" : "early"),
+                                                 std::format("Measured: v_1 is its height in volts, by STA {}; w_1 how long it is above {}, by", number(g.height), half),
+                                                 std::format("STA {} s above half its height", number(g.width))};
+            return Deck{DeckType::glitch, circuit.text(lines, run_end(end, begin + last, in_.setup.data.step)), std::move(quantities), {}};
         }
 
         // The check at the end of a path (DeckWriter::constraint).
@@ -432,6 +577,24 @@ namespace sta::spice
             double delay = 0, slew = 0;
             delaycalc::Wave wave{}; // of a cell's output from its currents
         };
+        // Consecutive points, ready to be simulated: what each cell does, and STA's values.
+        struct Row
+        {
+            std::vector<Link> links;
+            Chain chain;
+            std::vector<Timing> timing; // per point, the delays from the first
+            double slowest = 0;         // of the slews
+        };
+        // A neighbour of the net a deck is about, that switches once.
+        struct Disturbance
+        {
+            Index net = netlist::none; // none: neighbours that an RC estimate doesn't know
+            std::vector<si::Injection> couplings;
+            double ramp = 0, start = 0;
+            double swing = 0; // volts
+            bool rise = false;
+            std::string node = {};
+        };
 
         DeckWriter &w_;
         const DeckInputs &in_;
@@ -443,6 +606,89 @@ namespace sta::spice
         std::map<Index, std::string> nodes_; // of the loads placed so far, by flat pin
         std::set<Index> on_path_;            // the instances the deck is about
         std::set<Index> checked_;            // the pins of a check, whose cell comes last
+        std::vector<Disturbance> neighbours_; // what couples to the next net laid
+
+        // `slew`: the first point's, canonical.
+        Result<Row> row_of(std::span<const PathPoint> points, double slew)
+        {
+            slew = std::max(slew, in_.setup.data.step);
+            Row out{.links = {}, .chain = {}, .timing = {{.slew = slew}}, .slowest = slew};
+            for (std::size_t i = 1; i < points.size(); ++i)
+                if (is_cell(points[i]))
+                {
+                    auto link = link_of(points[i - 1], points[i]);
+                    if (!link)
+                        return std::unexpected(link.error());
+                    out.links.push_back(std::move(*link));
+                    on_path_.insert(pin_of(points[i]).instance);
+                }
+            auto phases = chain(out.links, points.front().rf == rise);
+            if (!phases)
+                return std::unexpected(phases.error());
+            out.chain = std::move(*phases);
+            for (std::size_t i = 1; i < points.size(); ++i)
+            {
+                const auto t = nominal(points[i], points[i - 1].rf, out.timing.back());
+                if (!t)
+                    return fail("STA-SPC-010",
+                                std::format("{} to {} has no delay in this corner", n_.pin_name(pin_index(points[i - 1])), n_.pin_name(pin_index(points[i]))));
+                out.slowest = std::max(out.slowest, t->slew);
+                out.timing.push_back({out.timing.back().delay + t->delay, t->slew, t->wave});
+            }
+            return out;
+        }
+
+        // Takes the row's chain.
+        Schedule schedule_of(std::span<const PathPoint> points, Row &&row, double gap) const
+        {
+            const double slew = row.timing.front().slew;
+            Schedule out{std::move(row.chain), gap, slew};
+            if (points.size() > 1 && is_cell(points[1]))
+                for (const int rf : {rise, fall})
+                {
+                    const Index pin = pin_index(points.front()), instance = n_.pins()[pin].instance;
+                    out.source[rf] = driver_shape(*d_.binding(mm_).libraries[instance], d_.thresholds(mm_, instance), *d_.lib_pin(pin, mm_), rf, slew);
+                }
+            return out;
+        }
+
+        // How far a neighbour swings: what its driver's supplies say, else `otherwise`.
+        double volts(Index net, double otherwise) const
+        {
+            if (net != netlist::none)
+                for (const Index pin : n_.nets()[net].pins)
+                    if (n_.pins()[pin].drives() && cell_pin(pin) >= 0)
+                        if (const auto swing = swing_of(pin))
+                            return swing->high.volts - swing->low.volts;
+            return otherwise;
+        }
+
+        // Has these couple to the next net that is laid; their starts are after `from`.
+        void disturb(std::vector<Disturbance> neighbours, double from)
+        {
+            for (Disturbance &n : neighbours)
+            {
+                const std::string name = n.net == netlist::none ? "unknown neighbours" : n_.nets()[n.net].name;
+                n.start += from;
+                n.node = bench_.circuit.name("neighbour_" + name);
+                bench_.circuit.comment(std::format("{}: {} at {} s", name, edge_name(n.rise), number(n.start)));
+                const double before = n.rise ? 0 : n.swing;
+                bench_.circuit.source(n.node, std::vector<std::pair<double, double>>{{0, before}, {n.start, before}, {n.start + n.ramp, n.swing - before}});
+            }
+            neighbours_ = std::move(neighbours);
+        }
+
+        // lay() with the schedule's source.
+        Result<std::vector<Probe>> lay(std::span<const PathPoint> points, std::span<const Link> links, const Schedule &schedule)
+        {
+            return lay(points, links, schedule,
+                       [&](const std::string &node, const Swing &swing)
+                       {
+                           bench_.circuit.comment(
+                               std::format("{}: {} at {} s", n_.pin_name(pin_index(points.front())), edge_name(points.front().rf == rise), number(schedule.measured())));
+                           bench_.circuit.source(node, schedule.wave(-1, -1, schedule.chain.start, swing));
+                       });
+        }
 
         // The circuit of a row of points, from the front, whose source `drive` makes; gives
         // where each point is measured.
@@ -647,9 +893,11 @@ namespace sta::spice
             const auto &flat = n_.nets()[net];
             bench_.circuit.comment(std::format("net {}", flat.name));
             std::function<std::string(Index)> node_of;
-            if (const auto rc = resistive(driver, net))
+            const std::vector<Disturbance> neighbours = std::exchange(neighbours_, {});
+            if (const auto rc = neighbours.empty() ? resistive(driver, net) : in_.parasitics.find(net, *d_.rc_corner(mm_)))
             {
-                std::vector<double> caps = rc->ground_caps(d_.options().coupling_factor);
+                // Those of neighbours that stay still are as they are.
+                std::vector<double> caps = rc->ground_caps(neighbours.empty() ? d_.options().coupling_factor : 1.0);
                 std::vector<std::uint32_t> a(rc->res_a.begin(), rc->res_a.end()), b(rc->res_b.begin(), rc->res_b.end());
                 std::vector<double> ohms(rc->res_ohms.begin(), rc->res_ohms.end());
                 double scale = rc->scales.r;
@@ -685,6 +933,13 @@ namespace sta::spice
                         names[i] = bench_.circuit.name(std::format("{}_{}", flat.name, i));
                 for (const parasitics::Edge &e : shape->edges)
                     bench_.circuit.resistor(names[e.a], names[e.b], e.ohms);
+                for (const Disturbance &n : neighbours)
+                    for (const si::Injection &c : n.couplings)
+                    {
+                        caps[c.node] = std::max(0.0, caps[c.node] - c.farads);
+                        if (const std::uint32_t at_node = shape->node[c.node]; at_node != parasitics::Topology::none)
+                            bench_.circuit.coupling(names[at_node], n.node, c.farads);
+                    }
                 const std::vector<double> lumped = shape->lump(caps);
                 for (std::uint32_t i = 0; i < shape->count; ++i)
                     bench_.circuit.capacitor(names[i], lumped[i]);
@@ -764,6 +1019,31 @@ namespace sta::spice
                 out.push_back(PathDeck(*this, mm).make(DeckType::stage, std::span(points).subspan(i - 1, 2), slew(i - 1)));
         return out;
     }
+
+    std::vector<std::pair<int, Result<Deck>>> DeckWriter::crosstalk(const search::TimingPath &path, const Engine::CrosstalkDetails &behind)
+    {
+        std::vector<std::pair<int, Result<Deck>>> out;
+        const auto &points = path.points;
+        const int mm = path.check.mm;
+        const auto &edges = in_.delays.graph().edges();
+        int stage = 0;
+        for (std::size_t i = 1; i < points.size(); ++i)
+        {
+            const bool net = edges[points[i].edge].kind == graph::EdgeKind::net;
+            // stages() counts a net at the front, and each cell.
+            stage += !net || i == 1;
+            if (!net)
+                continue;
+            const auto detail = behind(points[i].edge, mm, points[i].rf);
+            if (!detail)
+                out.emplace_back(stage, std::unexpected(detail.error()));
+            else if (auto deck = PathDeck(*this, mm).crosstalk(std::span(points).subspan(i == 1 ? 0 : i - 2, i == 1 ? 2 : 3), *detail))
+                out.emplace_back(stage, std::move(*deck));
+        }
+        return out;
+    }
+
+    Result<Deck> DeckWriter::glitch(const si::GlitchDetail &detail) { return PathDeck(*this, detail.mm).glitch(detail); }
 
     Result<Deck> DeckWriter::path(const search::TimingPath &path)
     {

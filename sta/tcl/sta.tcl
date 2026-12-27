@@ -926,7 +926,7 @@ register_command_help sta_explain_delay \
 
 proc sta_write_spice_decks {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
-        return "sta_write_spice_decks \[-help\] \[options\] - Writes SPICE decks that measure what STA calculated for paths"
+        return "sta_write_spice_decks \[-help\] \[options\] - Writes SPICE decks that measure what STA calculated for paths and glitches"
     }
     set status [sta_write_spice_decks_cmd $args]
     sta::_print_messages
@@ -934,14 +934,15 @@ proc sta_write_spice_decks {args} {
     return
 }
 register_command_help sta_write_spice_decks \
-    "sta_write_spice_decks \[-help\] -setup setup -paths list -dir directory \[-type list\] \[-side_loads value\] \[-with_clocks\]" \
-    "Writes SPICE decks for paths of the last sta_run into a directory, with manifest.tcl, which says what each one measures and STA's values, and run_all.sh. sta_run_spice_correlation simulates them. Timing has to be as it was when the paths were stored. Docs: COMMANDS.md." \
+    "sta_write_spice_decks \[-help\] -setup setup -dir directory \[-paths list\] \[-glitches list\] \[-type list\] \[-side_loads value\] \[-with_clocks\]" \
+    "Writes SPICE decks for paths and glitches of the last sta_run into a directory, with manifest.tcl, which says what each one measures and STA's values, and run_all.sh. sta_run_spice_correlation simulates them. Timing has to be as it was when they were stored. Docs: COMMANDS.md." \
     {
         {-setup {type str required 1 description {The StaSpiceSetup: the simulator, cell netlists and models}}}
-        {-paths {type str required 1 description {Paths of a snapshot, such as [get_sta_paths -filter {.slack < 0}]}}}
+        {-paths {type str required 0 description {Paths of a snapshot, such as [get_sta_paths -filter {.slack < 0}]. This or -glitches has to be there}}}
+        {-glitches {type str required 0 description {Glitches of a snapshot, such as [get_sta_glitches]}}}
         {-dir {type str required 1 description {The directory, made if need be. Decks of the same names there are replaced}}}
-        {-type {type str required 0 description {Any of stage (each cell with its net), path, clock (the capturing clock's way) and constraint (the setup or hold time at the end), or all. Default: stage, path and constraint}}}
-        {-side_loads {type str required 0 description {What stands for the other loads on a path's nets: cells (the default) or capacitances}}}
+        {-type {type str required 0 description {Any of stage (each cell with its net), path, clock (the capturing clock's way), constraint (the setup or hold time at the end) and crosstalk (each cell with its net's neighbours switching), or all. Default: stage, path and constraint}}}
+        {-side_loads {type str required 0 description {What stands for the other loads on the nets: cells (the default) or capacitances}}}
         {-with_clocks {type flag required 0 description {Simulate the clocks' cells too, instead of starting at the registers' clock pins}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }

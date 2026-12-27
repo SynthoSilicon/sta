@@ -972,6 +972,9 @@ def _result_enums():
             ("SLEW", "The transition time at a pin, between its library's thresholds"),
             ("ARRIVAL", "From the deck's first pin to one after it"),
             ("MARGIN", "A setup, hold, recovery or removal time"),
+            ("CROSSTALK", "What a net's neighbours add to the delay to a pin; negative for less"),
+            ("GLITCH_HEIGHT", "The height of a glitch, a voltage"),
+            ("GLITCH_WIDTH", "How long a glitch is above half its height"),
         ], persistent=False),
         enum("StaViolationKind", "What a violation fails", [
             ("SETUP", "As StaCheckKind's, with OUTPUT_SETUP's"),
@@ -1253,8 +1256,8 @@ def _result_classes():
         time("start", "When it starts to switch for the worst delay, after the net's driver does (unset: never during this transition)", is_optional=True),
     ])
 
-    def volts(name, description):
-        return Field(name=name, description=description, type="voltage", example=0.25)
+    def volts(name, description, **extra):
+        return Field(name=name, description=description, type="voltage", example=0.25, **extra)
 
     glitch = result_class("StaGlitch", "A glitch that neighbouring nets make on a net that doesn't switch, higher than a receiver bears", [
         Field(name="snapshot", description="The snapshot it is in", type="StaSnapshot", parent="glitches"),
@@ -1320,13 +1323,17 @@ def _result_classes():
         Field(name="quantity", description="What it is", type="StaCorrelationQuantity", example="SLEW"),
         text("scenario_name", "func_slow", "The name of the deck's scenario; empty for a library cell on its own"),
         ref("path", "StaPath", "The stored path the deck is of (unset: none matches it, or it was deleted)"),
+        ref("glitch", "StaGlitch", "The stored glitch the deck is of (unset: likewise)"),
         text("from_name", "u1/A", "The pin it is measured from"),
         rf("from_rf", "The transition there"),
         text("to_name", "u1/Z", "The pin it is measured to"),
         rf("to_rf", "The transition there"),
-        time("sta_value", "STA's value, without derates and crosstalk"),
+        time("sta_value", "STA's value, without derates, and without crosstalk but in decks of it (unset: a GLITCH_HEIGHT)", is_optional=True),
         time("spice_value", "The simulator's (unset: it has none)", is_optional=True),
         time("error", "STA's value less the simulator's", is_optional=True),
+        volts("sta_voltage", "For a GLITCH_HEIGHT, STA's value", is_optional=True),
+        volts("spice_voltage", "The simulator's", is_optional=True),
+        volts("voltage_error", "STA's less the simulator's", is_optional=True),
         Field(name="relative_error", description="That as a fraction of the simulator's value (unset for a margin, which may be near 0)",
               type="double", example=0.04, is_optional=True),
         time("slack", "For a margin, the path's slack with the simulator's value in place of the library's", is_optional=True),

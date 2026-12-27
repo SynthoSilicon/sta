@@ -33,6 +33,9 @@ namespace sta::si
         double width = 0;
         /// @brief Per source: what it adds where the glitch is highest.
         std::vector<double> parts;
+        /// @brief Per source: when its ramp starts for that, after any one time; NaN for one
+        /// that is left out.
+        std::vector<double> starts;
     };
 
     /// @brief The highest glitch over `placements`; with none, the sources may

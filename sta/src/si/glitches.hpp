@@ -19,6 +19,9 @@ namespace sta::si
 {
     inline constexpr std::array noise_regions{NoiseRegion::above_low, NoiseRegion::below_high, NoiseRegion::above_high, NoiseRegion::below_low};
 
+    /// @brief What the stored glitches call a region.
+    le::StaGlitchType glitch_type(NoiseRegion region);
+
     struct GlitchOptions
     {
         CrosstalkOptions neighbours;
@@ -56,6 +59,8 @@ namespace sta::si
     struct GlitchDetail
     {
         Glitch glitch;
+        /// @brief The analysis it is of, delaycalc::early or late.
+        int mm = 0;
         HoldingResistance holding;
         struct Neighbour
         {
@@ -64,6 +69,10 @@ namespace sta::si
             double ramp;
             /// @brief The height of its noise alone, and what it adds to the glitch.
             double height, adds;
+            /// @brief Its supply, and when its ramp starts, as in CombinedGlitch.
+            double swing, start;
+            /// @brief Where it couples, by the nodes of the net's RC.
+            std::vector<Injection> couplings;
         };
         std::vector<Neighbour> neighbours;
     };

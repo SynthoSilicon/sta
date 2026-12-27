@@ -185,6 +185,7 @@ le_add_extension(sta
         tests/unit/spice_correlation_test.cpp
         tests/unit/spice_decks_test.cpp
         tests/unit/spice_library_check_test.cpp
+        tests/unit/spice_crosstalk_test.cpp
         tests/unit/spice_netlists_test.cpp
         tests/unit/spice_results_test.cpp
         tests/unit/spice_runner_test.cpp
