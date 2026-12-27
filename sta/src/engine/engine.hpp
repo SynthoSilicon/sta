@@ -118,8 +118,16 @@ namespace sta
         Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
         /// @brief The corner's binding, with each cell from the library of its supplies' voltages
         /// in the scenario's mode (plan §5.11.4). corner_binding() itself when nothing gives a
-        /// supply a voltage. STA-UPF-021 for a cell that no library of the corner has at its voltages.
+        /// supply a voltage. STA-UPF-021 for a cell that no library of the corner has at its voltages,
+        /// and that can't be interpolated between two (voltage_scaling).
         Result<std::shared_ptr<const graph::CornerBinding>> scenario_binding(const le::ReadView &view, le::StaScenarioId scenario, bool late);
+        /// @brief What times a cell where a LibraryChooser of `libraries` says.
+        struct TimedCell
+        {
+            graph::BoundCell bound;
+            std::shared_ptr<const delaycalc::InterpolatedCell> interpolated; // has bound.cell; null: a library's
+        };
+        Result<TimedCell> timed_cell(const std::shared_ptr<const liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice);
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with the
         /// netlist, NetParasitics and RcCorner changes seen since the last call.
@@ -254,11 +262,16 @@ namespace sta
             std::uint32_t generation = 0;
             std::uint64_t changes = 0; // changes_seen_ when it was last found to be so
             std::shared_ptr<const graph::CornerBinding> corner;
-            std::vector<const liberty::CompiledLibrary *> libraries; // by leaf; null: the corner's
+            std::vector<graph::BoundCell> cells; // by leaf; null: the corner's
             std::shared_ptr<const graph::CornerBinding> binding;
             std::vector<std::string> warnings; // of voltages(), reported
         };
         std::map<std::pair<std::uint32_t, bool>, VoltageBinding> voltage_bindings_;
+        // The interpolated cells that something has, of these libraries, so that the same cell at
+        // the same place is the same object.
+        std::mutex interpolated_mutex_;
+        std::shared_ptr<const liberty::CompiledLibraries> interpolated_of_;
+        std::map<std::pair<std::string, delaycalc::VoltagePlace>, std::weak_ptr<const delaycalc::InterpolatedCell>> interpolated_;
         // An error when a cell of a corner's early or late binding is in two of its libraries that model it differently.
         Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index, const std::shared_ptr<const graph::CornerBinding> (&binding)[2]);
         // The RC networks, and the parasitics changes since they were last

@@ -7,6 +7,8 @@
 #include <liberty/compiled.hpp>
 
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace sta::delaycalc
 {
@@ -55,6 +57,12 @@ namespace sta::delaycalc
         /// @brief The inverse: a canonical slew in this library's table terms.
         double to_table(double canonical, int rf) const { return canonical * table_factor[rf]; }
     };
+
+    /// @brief Whether two libraries' thresholds and derates are the same.
+    bool alike(const Thresholds &a, const Thresholds &b);
+    /// @brief The points of two tables' axes for the same variable, in order; of one alone when the
+    /// other's table doesn't depend on it. Those closer than a millionth of the whole are one.
+    std::vector<double> both_axes(std::span<const double> a, std::span<const double> b);
 
     /// @brief A table value and how far outside its axes the lookup was: the
     /// largest distance beyond an axis's ends, as a fraction of its span (0

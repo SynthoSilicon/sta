@@ -252,7 +252,7 @@ timing would be if it were interpolated between two libraries, and keep the answ
 `StaVoltageModel`: which way to interpolate, and by how much to move the values so that they are safe.
 STA has no margins of its own to fall back on, as they differ from process to process.
 
-`sta_run` doesn't interpolate yet: each corner is timed with its libraries as they are.
+`sta_run` interpolates only with a model, and only when asked to: see "Between two libraries' voltages" under `sta_voltages`.
 
 ### sta_analyze_voltage_scaling
 
@@ -616,6 +616,32 @@ create_sta_supply_voltage -corner sta_corner:slow -name VDD_CORE -voltage 0.72
 - A power state's voltages are nominal. Where the corner's libraries are for others, such as 0.81 V
   for a slow corner of a 0.9 V supply, give the corner its own with `create_sta_supply_voltage`.
 - `set_driving_cell` has the first library with the cell, or its `-library`, whatever the voltages.
+
+**Between two libraries' voltages** a cell can be interpolated, but only where the error was measured:
+
+```tcl
+sta_analyze_voltage_scaling -libraries {slow_0p72 slow_0p80 slow_0p88}
+sta_set_option voltage_scaling interpolate
+create_sta_supply_voltage -corner sta_corner:slow -name VDD_CORE -voltage 0.76
+```
+
+A cell with no library at its voltages is then timed between the two next to them, if a voltage model
+("Voltage models") has both, its range has the voltage, and they are no further apart than the model
+was measured for. All the model's libraries have to be the corner's, with the contents they were measured
+with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
+
+- Delays and transition times are interpolated by the model's method, and moved to the safe side by its
+  margin: up by `late_margin` for late analysis, down by `early_margin` for early. This goes for
+  output currents (CCS) too.
+- Setup, hold and other constraint times, capacitances and variation (LVF) are linear, with no margin.
+- Limits (`max_transition`, `max_capacitance`, minimum pulse widths and so on) are the stricter of the two
+  libraries'. `set_timing_derate`, depth derates and `create_sta_cell_variation` for a library cell are those of
+  the library below.
+- CCS noise currents aren't interpolated: for glitches (`sta_glitches`), such a cell holds its output as strongly
+  as its steady-state resistances say, or else its transition tables.
+- The two libraries have to model the cell alike: with other arcs, tables or thresholds in one, it is `STA-UPF-021`.
+
+`sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
 
 ## SDC
 

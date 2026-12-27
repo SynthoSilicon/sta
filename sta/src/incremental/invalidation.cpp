@@ -49,6 +49,7 @@ namespace sta::incremental
         case K::StaOperatingConditions:
         case K::StaWireLoadSetting:
         case K::StaVoltage:
+        case K::StaVoltageModel: // for voltage_scaling interpolate
         case K::StaCrosstalkIgnore:
         case K::StaDelayOverride:
         case K::StaTransitionOverride:
@@ -64,7 +65,6 @@ namespace sta::incremental
         case K::StaSpiceCorner:
         case K::StaSpiceSupply:
         case K::StaSpicePinMap:
-        case K::StaVoltageModel:
         case K::StaSnapshot:
         case K::StaSummary:
         case K::StaPath:

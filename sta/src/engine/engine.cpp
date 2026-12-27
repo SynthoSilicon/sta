@@ -1187,11 +1187,12 @@ namespace sta
         auto among = model::corner_libraries(*root.get_sta_corner(data->corner), *libs, late);
         if (!among)
             return std::unexpected(among.error());
-        power::LibraryChooser chooser(std::move(*among));
+        power::LibraryChooser chooser(root, *libs, std::move(*among), late, model::options(root).voltage_scaling == le::StaVoltageScaling::INTERPOLATE);
         const auto &leaves = (*corner)->leaves->leaves;
-        std::vector<const liberty::CompiledLibrary *> chosen(leaves.size());
+        std::vector<graph::BoundCell> chosen(leaves.size());
+        auto interpolated = std::make_shared<delaycalc::InterpolatedCells>();
         // By cell and its supplies, of which there are few.
-        std::map<std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>>, const liberty::CompiledLibrary *> known;
+        std::map<std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>>, graph::BoundCell> known;
         std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>> key;
         for (netlist::Index i = 0; i < leaves.size(); ++i)
         {
@@ -1208,11 +1209,14 @@ namespace sta
                 power::PinVolts pins;
                 for (const netlist::Index s : key.second)
                     pins.push_back(s == netlist::none ? std::nullopt : volts[s].volts[late]);
-                const auto &made = chooser.choose(*cell, pins);
+                const auto &choice = chooser.choose(*cell, pins);
+                const auto made = choice ? timed_cell(libs, cell->name, *choice) : std::unexpected(choice.error());
                 if (!made)
                     return fail(made.error().id, std::format("scenario {}, {} analysis, cell {}: {}", data->name, late ? "late" : "early",
                                                              (*supplies)->netlist()->instances()[i].name, made.error().text));
-                at = known.emplace(key, *made).first;
+                if (made->interpolated)
+                    interpolated->add(made->interpolated);
+                at = known.emplace(key, made->bound).first;
             }
             chosen[i] = at->second;
         }
@@ -1221,11 +1225,18 @@ namespace sta
             return std::unexpected(timing.error());
         std::lock_guard lock(binding_mutex_);
         VoltageBinding &cache = voltage_bindings_[{scenario.index, late}];
-        // Library pointers are only compared while the corner's binding is of the same libraries.
-        if (!cache.binding || cache.corner != *corner || cache.libraries != chosen)
+        // Cells are only compared while the corner's binding is of the same libraries, and the cached one holds the interpolated.
+        if (!cache.binding || cache.corner != *corner || cache.cells != chosen)
         {
-            const bool others = std::ranges::any_of(std::views::iota(std::size_t{0}, chosen.size()), [&](std::size_t i) { return chosen[i] && chosen[i] != (*corner)->libraries[i]; });
-            cache.binding = others ? std::make_shared<const graph::CornerBinding>(graph::with_libraries(**corner, **timing, chosen, &messages_)) : *corner;
+            const bool others = std::ranges::any_of(std::views::iota(std::size_t{0}, chosen.size()), [&](std::size_t i) { return chosen[i].cell && chosen[i].cell != (*corner)->cells[i]; });
+            cache.binding = *corner;
+            if (others)
+            {
+                graph::CornerBinding own = graph::with_cells(**corner, **timing, chosen, &messages_);
+                if (!interpolated->empty())
+                    own.interpolated = std::move(interpolated);
+                cache.binding = std::make_shared<const graph::CornerBinding>(std::move(own));
+            }
         }
         // Once, not after each edit; and early and late analysis have the same.
         if (late && cache.warnings != warnings)
@@ -1236,8 +1247,35 @@ namespace sta
         cache.generation = scenario.generation;
         cache.changes = seen;
         cache.corner = std::move(*corner);
-        cache.libraries = std::move(chosen);
+        cache.cells = std::move(chosen);
         return cache.binding;
+    }
+
+    Result<Engine::TimedCell> Engine::timed_cell(const std::shared_ptr<const liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice)
+    {
+        if (!choice.library)
+            return TimedCell{};
+        if (!choice.place)
+            return TimedCell{.bound = {choice.library->cell(cell), choice.library}, .interpolated = {}};
+        std::lock_guard lock(interpolated_mutex_);
+        if (interpolated_of_ != libraries)
+        {
+            interpolated_.clear();
+            interpolated_of_ = libraries;
+        }
+        const std::pair key{cell, *choice.place};
+        auto found = interpolated_.find(key);
+        auto made = found == interpolated_.end() ? nullptr : found->second.lock();
+        if (!made)
+        {
+            std::erase_if(interpolated_, [](const auto &one) { return one.second.expired(); });
+            auto built = delaycalc::InterpolatedCell::make(cell, *choice.place);
+            if (!built)
+                return std::unexpected(built.error());
+            made = std::move(*built);
+            interpolated_[key] = made;
+        }
+        return TimedCell{.bound = {&made->cell(), choice.library}, .interpolated = std::move(made)};
     }
 
     Result<void> Engine::check_one_model(const le::StaCornerData &corner, std::uint32_t index, const std::shared_ptr<const graph::CornerBinding> (&binding)[2])
@@ -1248,9 +1286,10 @@ namespace sta
             const auto it = bindings_.find({index, late});
             if (it == bindings_.end() || it->second.mixed.empty())
                 continue;
-            for (const liberty::CompiledCell *cell : binding[late]->cells)
-                if (const auto found = it->second.mixed.find(cell); found != it->second.mixed.end())
+            for (netlist::Index i = 0; i < binding[late]->cells.size(); ++i)
+                if (const auto found = it->second.mixed.find(binding[late]->library_cell(i)); found != it->second.mixed.end())
                 {
+                    const liberty::CompiledCell *cell = found->first;
                     const delaycalc::MixedModels &m = found->second;
                     return fail("STA-DLY-012",
                                 std::format("delays aren't worked out: corner {} has cell {} in two libraries that model it differently: {} ({}) and {} ({}). Read only one of these files, "

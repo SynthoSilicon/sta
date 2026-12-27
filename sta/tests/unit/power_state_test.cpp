@@ -388,7 +388,8 @@ TEST(PowerState, IsTheSameInASavedDesign)
     Powered f;
     f.state("PD_CORE.SLEEP");
     f.corner_volts("VDD_AON", 0.88);
-    const std::string before = f.body(sta::report::voltages);
+    // Without what is said of the libraries, which aren't saved.
+    const std::string all = f.body(sta::report::voltages), before = all.substr(0, all.find("It can't be timed"));
     const std::filesystem::path path = std::filesystem::temp_directory_path() / std::format("sta_power_state_{}.led", ::getpid());
     ASSERT_TRUE(f.session.write().write_db(path.string()));
     le::Session reopened;

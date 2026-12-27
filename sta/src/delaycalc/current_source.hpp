@@ -10,6 +10,7 @@
 #include "delaycalc/wave.hpp"
 #include "util/parallel.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -25,6 +26,9 @@ namespace sta::delaycalc
         /// @brief None when a waveform is missing, or isn't one of a transition to `out_rf`:
         /// its times go back, or its charge has the wrong sign.
         static std::optional<CurrentTable> of(const liberty::CompiledTable &table, int out_rf);
+        /// @brief One with the slews and loads of both, and at each `time(one's, the other's)` for each
+        /// fraction, but never one before the last.
+        static CurrentTable combined(const CurrentTable &a, const CurrentTable &b, const std::function<double(double, double)> &time);
 
         /// @brief When the output passes each fraction, after the input passes its delay threshold.
         /// `slew`: as in the library's tables. Extrapolated past the table's ends.

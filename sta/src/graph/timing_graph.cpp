@@ -1,5 +1,7 @@
 #include "graph/timing_graph.hpp"
 
+#include "delaycalc/interpolated_cell.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <format>
@@ -757,13 +759,8 @@ namespace sta::graph
                 return {nullptr, nullptr};
             }
 
-            // The same from one library, which has it.
-            std::pair<const liberty::CompiledCell *, const liberty::CompiledLibrary *> cell(const netlist::LeafCells::Leaf &leaf, const liberty::CompiledLibrary *library)
-            {
-                const liberty::CompiledCell *found = library->cell(leaf.cell->name);
-                ++maps_[{leaf.cell, found}].instances;
-                return {found, library};
-            }
+            // Another leaf that has `here`.
+            void count(const netlist::LeafCells::Leaf &leaf, const liberty::CompiledCell *here) { ++maps_[{leaf.cell, here}].instances; }
 
             // Arc `index` of a leaf's own cell in the one it has here, or -1.
             int arc(const liberty::CompiledCell *own, const liberty::CompiledCell *here, int index)
@@ -958,18 +955,26 @@ namespace sta::graph
         return out;
     }
 
-    CornerBinding with_libraries(const CornerBinding &corner, const TimingGraph &graph, std::span<const liberty::CompiledLibrary *const> libraries, util::MessageLog *messages)
+    const liberty::CompiledCell *CornerBinding::library_cell(netlist::Index leaf) const
+    {
+        const delaycalc::InterpolatedCell *made = interpolated ? interpolated->find(cells[leaf]) : nullptr;
+        return made ? &made->below() : cells[leaf];
+    }
+
+    CornerBinding with_cells(const CornerBinding &corner, const TimingGraph &graph, std::span<const BoundCell> cells, util::MessageLog *messages)
     {
         CornerBinding out = corner;
         const std::vector<const liberty::CompiledLibrary *> none;
         Binder binder(none);
         ArcPatch edges(out.edge_arcs), checks(out.check_arcs);
-        for (netlist::Index i = 0; i < libraries.size(); ++i)
+        for (netlist::Index i = 0; i < cells.size(); ++i)
         {
-            if (!libraries[i] || libraries[i] == corner.libraries[i])
+            if (!cells[i].cell || cells[i].cell == corner.cells[i])
                 continue;
             const netlist::LeafCells::Leaf &leaf = corner.leaves->leaves[i];
-            std::tie(out.cells[i], out.libraries[i]) = binder.cell(leaf, libraries[i]);
+            binder.count(leaf, cells[i].cell);
+            out.cells[i] = cells[i].cell;
+            out.libraries[i] = cells[i].library;
             bind_arcs(graph, i, leaf.cell, out.cells[i], binder, edges, checks);
         }
         if (messages)

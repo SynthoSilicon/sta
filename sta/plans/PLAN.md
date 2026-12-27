@@ -2651,15 +2651,18 @@ How it is built:
   default margins or gap limits: every number used comes from an analysis of the
   user's own libraries. Otherwise it is an error (`STA-UPF-021`, naming the libraries
   and voltage and the command to analyse them). `voltage_scaling` is `exact` by
-  default, so designs whose rails all have exact libraries need no analysis;
-  `nearest` times with the nearest library under a warning, for exploration only.
+  default, so designs whose rails all have exact libraries need no analysis.
   IR-drop-aware timing (per-instance voltages, RES-05) goes through the same gate.
-- **How it interpolates.** Lookup results are interpolated in voltage, not the tables,
-  so each library's thresholds stay valid. The model's `method` says how: `log`
+- **How it interpolates.** `delaycalc::InterpolatedCell` is a cell with tables of its own, which
+  has the points of both libraries' tables and at each what their lookups give in between, so the
+  libraries may have different points. Everything that reads a cell then times it, and the same cell at the
+  same place is one object (`Engine::timed_cell`), which is how incremental timing sees that a
+  voltage or model changed. The two have to have the same thresholds, arcs and tables. The model's `method` says how: `log`
   (`d(V) = d1·(d2/d1)^((V − V1)/(V2 − V1))`, linear when either value is ≤ 0, since
   50 % delays can be negative at slow input slews) or `linear`, chosen by the analysis
   as the one with the smaller p95 error. Constraints, capacitances and sigmas are
-  always linear.
+  always linear. Output currents (CCS) are interpolated as the times each fraction of the
+  charge takes; CCS noise stages are left out. Limits are the stricter library's.
 - **Margins from the model.** An interpolated delay or slew `d` is taken as
   `d + late_margin·|d|` for late analysis and `d − early_margin·|d|` for early analysis (a
   delay may be negative), with the margins the model measured (§5.11.6). On SKY130 interpolation errs slow at about
@@ -2667,8 +2670,8 @@ How it is built:
   the model measures both, since other libraries may differ.
 - **Range.** A voltage outside the model's validated range, or a bracket wider than its
   `max_gap`, is an error, not an extrapolation.
-- `sta_voltages` lists every interpolated instance with its bracket, model, method
-  and margins, and warns when its constraints come from interpolated libraries.
+- `sta_voltages` counts the interpolated cells by voltage and bracket, with the method and
+  margins, and says how many have constraints, which get no margin.
 - **Cross-domain nets:** a driver at `V_d` and a receiver at `V_r`. The receiver's
   arrival is at `p_r·V_r` on the driver's waveform (0 → `V_d`). For a ramp:
   `shift = (p_r·V_r − p_d·V_d)/V_d · S` (rising; mirrored for falling). If

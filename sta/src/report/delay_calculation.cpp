@@ -143,6 +143,13 @@ namespace sta::report
                 }
                 line("  {}, {}{}{}", lower(le::to_string(arc->timing_type)), lower(le::to_string(arc->timing_sense)), arc->when.empty() ? "" : ", when ",
                      arc->when);
+                if (const auto &made = d_.binding(mm_).interpolated)
+                    if (const delaycalc::InterpolatedCell *cell = made->find(d_.binding(mm_).cells[inst]))
+                    {
+                        const delaycalc::VoltagePlace &place = cell->place();
+                        line("  Interpolated between libraries {} and {} to {:g} V, with {:+.1f} % on delays and transitions", place.below->name(), place.above->name(), place.volts,
+                             place.margin * 100);
+                    }
                 const Thresholds &th = d_.thresholds(mm_, inst);
                 bool any = false;
                 for (int out_rf : {rise, fall})

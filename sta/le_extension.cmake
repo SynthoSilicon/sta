@@ -26,6 +26,7 @@ le_add_extension(sta
         src/delaycalc/packed_timing.cpp
         src/delaycalc/library_models.cpp
         src/delaycalc/variation.cpp
+        src/delaycalc/interpolated_cell.cpp
         src/delaycalc/voltage_scaling.cpp
         src/delaycalc/what_if.cpp
         src/delaycalc/wave.cpp
@@ -212,6 +213,7 @@ le_add_extension(sta
         tests/unit/stored_calculation_test.cpp
         tests/unit/violations_test.cpp
         tests/unit/library_choice_test.cpp
+        tests/unit/interpolated_cell_test.cpp
         tests/unit/voltage_binding_test.cpp
         tests/unit/voltage_models_test.cpp
         tests/unit/timing_api_test.cpp

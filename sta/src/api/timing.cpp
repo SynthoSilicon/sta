@@ -2,6 +2,7 @@
 
 #include "api/results.hpp"
 #include "engine/engine.hpp"
+#include "model/analysis.hpp"
 #include "model/scenario.hpp"
 #include "results/snapshot.hpp"
 #include "search/what_if.hpp"
@@ -418,12 +419,14 @@ namespace sta
                     const auto same = std::ranges::find(own->pg_pins, pin.name, &liberty::CompiledPgPin::name);
                     volts.push_back(same == own->pg_pins.end() ? std::nullopt : same->voltage);
                 }
-                power::LibraryChooser chooser(*of_corner);
+                power::LibraryChooser chooser(root, *libraries, *of_corner, mm == delaycalc::late, model::options(root).voltage_scaling == le::StaVoltageScaling::INTERPOLATE);
                 const auto &chosen = chooser.choose(*other.cell[mm], volts);
-                if (!chosen)
-                    return std::unexpected(chosen.error());
-                other.library[mm] = *chosen;
-                other.cell[mm] = (*chosen)->cell(lib_cell);
+                const auto timed = chosen ? engine->timed_cell(libraries, std::string(lib_cell), *chosen) : std::unexpected(chosen.error());
+                if (!timed)
+                    return std::unexpected(timed.error());
+                other.library[mm] = timed->bound.library;
+                other.cell[mm] = timed->bound.cell;
+                other.interpolated[mm] = timed->interpolated;
             }
             if (!own || !netlist::alike(*own, *other.cell[mm]))
                 return fail("STA-API-008", std::format("{} can't take the place of {} ({}): it has other pins, functions or arcs", lib_cell, name, own ? own->name : "no library cell"));
