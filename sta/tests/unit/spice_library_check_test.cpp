@@ -139,7 +139,7 @@ TEST(SpiceLibraryCheck, WhatCanNotBeSimulated)
     // it, though a library may have both transitions.
     std::string text = file_text(std::filesystem::path(LIBERTY_TEST_DATA_DIR) / "sta_tt_0p9v_nldm.lib");
     text.replace(text.find("library (sta_tt_0p9v)"), 21, "library (both)");
-    const std::size_t enable = text.find("three_state_enable"), sense = text.rfind("negative_unate", enable);
+    const std::size_t enable = text.find("three_state_enable"), sense = text.rfind("positive_unate", enable);
     ASSERT_LT(enable - sense, 100u);
     text.replace(sense, 14, "non_unate");
     f.read_library(text);
