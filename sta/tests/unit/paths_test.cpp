@@ -751,7 +751,7 @@ TEST(Paths, GivesUpAndSaysSo)
 TEST(Paths, SameEveryTime)
 {
     std::string ports, outs, body;
-    for (int i = 0; i < 200; ++i)
+    for (int i = 0; i < 600; ++i) // more endpoints than one thread takes at a time
     {
         ports += std::format(", o{}", i);
         outs += std::format("  output o{};\n", i);
@@ -766,9 +766,11 @@ TEST(Paths, SameEveryTime)
     auto list = [&](sta::util::Executor *executor)
     {
         std::vector<std::tuple<double, VertexId, int, VertexId, EdgeId>> out;
-        for (const TimingPath &p : find_paths(s, {.through = {f.set({"d", "r5/Q", "r60/Q", "r61/Q", "r170/Q"})}, .max_paths = 300, .nworst = 7}, executor))
-            for (const PathPoint &x : p.points)
-                out.emplace_back(p.slack(), p.check.endpoint, x.rf, x.vertex, x.edge);
+        for (const PathQuery &q : {PathQuery{.through = {f.set({"d", "r5/Q", "r60/Q", "r61/Q", "r170/Q"})}, .max_paths = 300, .nworst = 7}, PathQuery{.max_paths = every},
+                                   PathQuery{.unconstrained = true, .max_paths = every}})
+            for (const TimingPath &p : find_paths(s, q, executor))
+                for (const PathPoint &x : p.points)
+                    out.emplace_back(p.slack(), p.check.endpoint, x.rf, x.vertex, x.edge);
         return out;
     };
     const auto first = list(nullptr);

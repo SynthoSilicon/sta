@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <queue>
@@ -40,7 +41,7 @@ namespace sta::search
             PathFinder(const Slacks &slacks, const PathQuery &query, util::Executor *executor)
                 : slacks_(slacks), query_(query), data_(slacks.arrivals()), clocks_(data_.clocks()), delays_(*clocks_.delays_ptr()), graph_(data_.graph()),
                   through_(static_cast<int>(query.through.size())), filtered_(query.from || through_ > 0), sigmas_(clocks_.sigmas()),
-                  waits_(sigmas_ != 0 || query.recalc == Recalc::worst)
+                  waits_(sigmas_ != 0 || query.recalc == Recalc::worst), executor_(executor)
             {
                 if (query.recalc != Recalc::off)
                     recalc_.emplace(slacks);
@@ -53,15 +54,7 @@ namespace sta::search
                 std::vector<TimingPath> out;
                 if (query_.max_paths == 0 || query_.nworst == 0)
                     return out;
-                Lists lists;
-                VertexId last = graph::none;
-                if (query_.unconstrained)
-                    for (VertexId v = 0; v < graph_.vertices().size(); ++v)
-                        read_end(v, lists);
-                else
-                    for (const EndpointSlack &e : slacks_.endpoints())
-                        if (e.endpoint != last)
-                            read_endpoint(last = e.endpoint, lists);
+                Lists lists = read_ends(executor_);
                 std::size_t gave_up = 0;
                 VertexId example = graph::none;
                 for (auto &[key, endpoints] : lists)
@@ -241,6 +234,7 @@ namespace sta::search
             const bool filtered_;
             const double sigmas_; // 0: timing isn't statistical
             const bool waits_;    // paths come in another order than their slacks
+            util::Executor *const executor_;
             std::optional<PathRecalc> recalc_;
             // Endpoints where Recalc::worst came to its limit, and the lowest slack a path it
             // didn't look at may have.
@@ -422,6 +416,42 @@ namespace sta::search
                         if (is_set(a.v[late][rf]))
                             read_root(v, {.kind = CheckKind::unconstrained, .mm = late, .endpoint = v, .launch = a.tag, .rf = rf, .group = slacks_.default_group(), .sigmas = sigmas_}, lists);
                 }
+            }
+
+            // Every endpoint's checks that the query wants. Each part of the design makes its
+            // own lists, which are put together in order: the same for any thread count.
+            Lists read_ends(util::Executor *executor)
+            {
+                const std::vector<EndpointSlack> &ends = slacks_.endpoints();
+                const std::size_t n = query_.unconstrained ? graph_.vertices().size() : ends.size();
+                constexpr std::size_t grain = 1024;
+                std::vector<Lists> parts(util::Executor::chunk_count(n, grain));
+                const auto body = [&](std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t i = begin; i < end; ++i)
+                        if (Lists &part = parts[i / grain]; query_.unconstrained)
+                            read_end(static_cast<VertexId>(i), part);
+                        else if (i == 0 || ends[i].endpoint != ends[i - 1].endpoint) // it has one for each group
+                            read_endpoint(ends[i].endpoint, part);
+                };
+                if (executor)
+                    executor->parallel_for(n, grain, body);
+                else
+                    body(0, n);
+                std::map<Lists::key_type, std::size_t> sizes;
+                for (const Lists &part : parts)
+                    for (const auto &[key, endpoints] : part)
+                        sizes[key] += endpoints.size();
+                Lists out;
+                for (const auto &[key, size] : sizes)
+                    out[key].reserve(size);
+                for (Lists &part : parts)
+                {
+                    for (auto &[key, endpoints] : part)
+                        std::ranges::move(endpoints, std::back_inserter(out[key]));
+                    part.clear();
+                }
+                return out;
             }
 
             void read_endpoint(VertexId v, Lists &lists)

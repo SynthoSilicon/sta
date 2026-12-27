@@ -45,11 +45,6 @@ namespace sta::delaycalc
                     fn(*c, *d);
         }
 
-        bool same(const EdgeTiming &a, const EdgeTiming &b)
-        {
-            return util::same_bits(a.delay, b.delay) && util::same_bits(a.slew, b.slew) && util::same_bits(a.beyond, b.beyond) && a.unsettled == b.unsettled;
-        }
-
         EdgeVariation no_variation()
         {
             EdgeVariation v;
@@ -363,7 +358,7 @@ namespace sta::delaycalc
             const auto again = std::ranges::unique(latches);
             latches.erase(again.begin(), again.end());
             for (EdgeId e : latches)
-                if (passes_of(e) && retime(e))
+                if (EdgeTiming timing; passes_of(e) && retime(e, timing))
                     changes.edges.push_back(e);
             for (EdgeId e : changes.edges)
                 mark_poor(e);
@@ -450,7 +445,7 @@ namespace sta::delaycalc
             graph::refit(out_.slews_, other.vertices, vertices);
             graph::refit(out_.own_cap_, other.vertices, vertices);
             graph::refit(out_.happens_, other.vertices, vertices, std::uint8_t(0b1111));
-            graph::refit(out_.edges_, other.edges, edges, no_timing());
+            graph::refit(out_.edges_, other.edges, edges);
             if (in_.options.statistical)
                 graph::refit(out_.variation_, other.edges, edges, no_variation());
             if (in_.options.moments)
@@ -596,7 +591,7 @@ namespace sta::delaycalc
         void compute_loads(util::Executor *executor)
         {
             const auto &nets = n_.nets();
-            graph::fill(out_.nets_, nets.size());
+            graph::fill(out_.nets_, nets.size(), {}, executor);
             auto body = [&](std::size_t begin, std::size_t end)
             {
                 for (std::size_t k = begin; k < end; ++k)
@@ -607,9 +602,16 @@ namespace sta::delaycalc
             else
                 body(0, nets.size());
             // Each driver's own pin capacitance, which its load leaves out.
-            graph::fill(out_.own_cap_, graph_.vertices().size());
-            for (VertexId v = 0; v < graph_.vertices().size(); ++v)
-                own_cap(v);
+            graph::fill(out_.own_cap_, graph_.vertices().size(), {}, executor);
+            const auto own_caps = [&](std::size_t begin, std::size_t end)
+            {
+                for (std::size_t v = begin; v < end; ++v)
+                    own_cap(static_cast<VertexId>(v));
+            };
+            if (executor)
+                executor->parallel_for(graph_.vertices().size(), 4096, own_caps);
+            else
+                own_caps(0, graph_.vertices().size());
         }
 
         void own_cap(VertexId v)
@@ -787,19 +789,42 @@ namespace sta::delaycalc
             graph::fill(out_.edge_moments_, graph_.edges().size(), graph::none);
             if (!in_.parasitics)
                 return {};
-            std::vector<Reduction> work;
-            for (VertexId v = 0; v < graph_.vertices().size(); ++v)
+            const std::size_t vertices = graph_.vertices().size();
+            constexpr std::size_t grain = 4096;
+            std::vector<std::vector<Reduction>> parts(util::Executor::chunk_count(vertices, grain));
+            const auto body = [&](std::size_t begin, std::size_t end)
             {
-                const graph::Vertex &vertex = graph_.vertices()[v];
-                const Index net = n_.pins()[vertex.pin].net;
-                if (!vertex.drives || net == netlist::none)
-                    continue;
-                Reduction r = reduction(v, net);
-                if (!r.rc[early] && !r.rc[late])
-                    continue;
+                for (std::size_t v = begin; v < end; ++v)
+                {
+                    const graph::Vertex &vertex = graph_.vertices()[v];
+                    const Index net = n_.pins()[vertex.pin].net;
+                    if (!vertex.drives || net == netlist::none)
+                        continue;
+                    if (Reduction r = reduction(static_cast<VertexId>(v), net); r.rc[early] || r.rc[late])
+                        parts[v / grain].push_back(std::move(r));
+                }
+            };
+            if (executor)
+                executor->parallel_for(vertices, grain, body);
+            else
+                body(0, vertices);
+            std::vector<Reduction> work;
+            std::size_t drivers = 0;
+            for (const std::vector<Reduction> &part : parts)
+                drivers += part.size();
+            work.reserve(drivers);
+            for (std::vector<Reduction> &part : parts)
+                std::ranges::move(part, std::back_inserter(work));
+            // At the most: a load with two drivers counts for each.
+            std::size_t loads = 0;
+            for (const Reduction &r : work)
+                loads += n_.nets()[r.net].pins.size() - 1;
+            graph::make_room(out_.reduced_, drivers, executor);
+            graph::make_room(out_.load_moments_, loads, executor);
+            if (out_.currents_)
+                graph::make_room(out_.waves_, drivers, executor);
+            for (const Reduction &r : work)
                 place(r);
-                work.push_back(std::move(r));
-            }
             return reduce_all(work, executor, nullptr);
         }
 
@@ -1095,16 +1120,17 @@ namespace sta::delaycalc
 
         std::uint8_t passes_of(EdgeId e) const { return in_.passes ? (*in_.passes)[e] : std::uint8_t(0b1111); }
 
-        // Works an edge out again; whether it changed.
-        bool retime(EdgeId e, EdgeWaves *waves = nullptr)
+        // Works an edge out again; whether it changed. `timing`: gets what it is now.
+        bool retime(EdgeId e, EdgeTiming &timing, EdgeWaves *waves = nullptr)
         {
             Varied varied;
-            const EdgeTiming now = edge_timing(e, varied, waves);
+            timing = edge_timing(e, varied, waves);
+            PackedTiming now(timing);
             const bool same_variation = (out_.variation_.empty() || util::same_bits(varied.variation.sigma, out_.variation_[e].sigma)) &&
                                         (out_.skew_.empty() || util::same_bits(varied.skew.third, out_.skew_[e].third));
-            if (same_variation && same(now, out_.edges_[e]))
+            if (same_variation && now.same(out_.edges_[e]))
                 return false;
-            out_.edges_[e] = now;
+            out_.edges_[e] = std::move(now);
             if (!same_variation)
                 keep(e, varied);
             return true;
@@ -1119,11 +1145,13 @@ namespace sta::delaycalc
         }
 
         // Works an edge out for the first time.
-        void time(EdgeId e, EdgeWaves *waves = nullptr)
+        EdgeTiming time(EdgeId e, EdgeWaves *waves = nullptr)
         {
             Varied varied;
-            out_.edges_[e] = edge_timing(e, varied, waves);
+            const EdgeTiming out = edge_timing(e, varied, waves);
+            out_.edges_[e] = out;
             keep(e, varied);
+            return out;
         }
 
         // `varied`, which comes empty, gets the variation with statistical timing.
@@ -1167,11 +1195,11 @@ namespace sta::delaycalc
                                    fed = true;
                                    if (waves)
                                        of_edge = {};
+                                   EdgeTiming t;
                                    if (!changed)
-                                       time(e, waves ? &of_edge : nullptr);
-                                   else if (retime(e, waves ? &of_edge : nullptr))
+                                       t = time(e, waves ? &of_edge : nullptr);
+                                   else if (retime(e, t, waves ? &of_edge : nullptr))
                                        changed->push_back(e);
-                                   const EdgeTiming &t = out_.edges_[e];
                                    for (int mm : {early, late})
                                        for (int i : {rise, fall})
                                            for (int o : {rise, fall})
@@ -1293,14 +1321,14 @@ namespace sta::delaycalc
         void propagate(util::Executor *executor)
         {
             const std::size_t vertices = graph_.vertices().size();
-            graph::fill(out_.slews_, vertices);
+            graph::fill(out_.slews_, vertices, {}, executor);
             graph::fill(out_.happens_, vertices, std::uint8_t(0b1111));
             mark_vertices();
-            graph::fill(out_.edges_, graph_.edges().size(), no_timing());
+            graph::fill(out_.edges_, graph_.edges().size(), {}, executor);
             if (in_.options.statistical)
-                graph::fill(out_.variation_, graph_.edges().size(), no_variation());
+                graph::fill(out_.variation_, graph_.edges().size(), no_variation(), executor);
             if (in_.options.moments)
-                graph::fill(out_.skew_, graph_.edges().size());
+                graph::fill(out_.skew_, graph_.edges().size(), {}, executor);
             std::vector<EdgeId> latch_edges;
             for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
             {
@@ -1359,7 +1387,7 @@ namespace sta::delaycalc
         {
             if (!in_.options.statistical || graph_.edges()[e].kind != graph::EdgeKind::cell)
                 return 0;
-            const EdgeTiming &t = out_.edges_[e];
+            const EdgeTiming t = out_.edge(e);
             bool timed = false, missing = false, by_distance = false, by_moments = false, beyond = false;
             for (int mm : {early, late})
             {
@@ -1389,7 +1417,7 @@ namespace sta::delaycalc
         {
             if (!out_.currents_ || graph_.edges()[e].kind != graph::EdgeKind::cell)
                 return 0;
-            const EdgeTiming &t = out_.edges_[e];
+            const EdgeTiming t = out_.edge(e);
             bool timed = false, missing = false;
             for (int mm : {early, late})
                 for (int o : {rise, fall})
@@ -1404,8 +1432,8 @@ namespace sta::delaycalc
         // Keeps poor_ and the counts with an edge's timing.
         void mark_poor(EdgeId e)
         {
-            const EdgeTiming &t = out_.edges_[e];
-            const std::uint16_t now = static_cast<std::uint16_t>((t.beyond > in_.options.extrapolation_warn ? extrapolated : 0) | (t.unsettled ? unsettled : 0) |
+            const PackedTiming &t = out_.edges_[e];
+            const std::uint16_t now = static_cast<std::uint16_t>((t.beyond() > static_cast<float>(in_.options.extrapolation_warn) ? extrapolated : 0) | (t.unsettled() ? unsettled : 0) |
                                                                variation_bits(e) | current_bits(e));
             const std::uint16_t old = std::exchange(out_.poor_[e], now);
             if (now == old)

@@ -104,34 +104,32 @@ namespace sta::sdc
             Targets targets;
         };
 
-        // A point set's identity: role, place, transition and the objects as named.
-        std::string signature(le::StaPointRole role, int index, RF rf, const std::vector<std::string> &clocks,
-                              const std::vector<std::string> &objects)
+        // Whether a stored point set is `p`: its role, place and transition, and the
+        // objects as named. The names come last, as most sets differ before them.
+        bool same_point(const le::StaExceptionPointData &old, const PointSet &p)
         {
-            std::string out = std::format("{}:{}:{}:", static_cast<int>(role), index, static_cast<int>(rf));
-            for (const std::string &c : clocks)
-                out += "c" + c + " ";
-            for (const std::string &o : objects)
-                out += o + " ";
-            return out;
+            return old.role == p.role && old.through_index == p.through_index && old.rf == p.rf &&
+                   old.objects == p.targets.objects && old.clocks == p.targets.clocks;
         }
 
-        std::vector<std::string> signatures(const std::vector<PointSet> &points)
+        // Whether a stored exception is on `points`, in whatever order it keeps them.
+        bool same_points(const le::Root &root, le::StaExceptionId id, const std::vector<PointSet> &points)
         {
-            std::vector<std::string> out;
-            for (const PointSet &p : points)
-                out.push_back(signature(p.role, p.through_index, p.rf, p.targets.clocks, p.targets.objects));
-            return out;
-        }
-
-        std::vector<std::string> signatures(const le::Root &root, le::StaExceptionId id)
-        {
-            std::vector<std::string> out;
-            for (const auto point_id : root.get_sta_exception_points(id))
-                if (const le::StaExceptionPointData *p = root.get_sta_exception_point(point_id))
-                    out.push_back(signature(p->role, p->through_index, p->rf, p->clocks, p->objects));
-            std::ranges::sort(out);
-            return out;
+            const auto &ids = root.get_sta_exception_points(id);
+            // A command's sets all differ in role or place, so as many stored
+            // ones, with one for each, are the same sets.
+            return std::ranges::all_of(points,
+                                       [&](const PointSet &p)
+                                       {
+                                           return std::ranges::any_of(ids,
+                                                                      [&](const auto point_id)
+                                                                      {
+                                                                          const auto *old = root.get_sta_exception_point(point_id);
+                                                                          return old && same_point(*old, p);
+                                                                      });
+                                       }) &&
+                   std::ranges::count_if(ids, [&](const auto point_id) { return root.get_sta_exception_point(point_id) != nullptr; }) ==
+                       std::ssize(points);
         }
 
         // The -from/-through/-to options, in the order given.
@@ -168,8 +166,6 @@ namespace sta::sdc
         // the same kind, checks, transition and points.
         Result<std::string> put(SdcContext &context, le::StaExceptionData data, const std::vector<PointSet> &points)
         {
-            std::vector<std::string> mine = signatures(points);
-            std::ranges::sort(mine);
             const auto listed = context.root().get_sta_mode_exceptions(context.mode());
             const std::vector ids(listed.begin(), listed.end());
             for (const auto id : ids)
@@ -179,7 +175,7 @@ namespace sta::sdc
                     continue;
                 // A path is in one group: a group_path on the same points replaces any other.
                 const bool same = data.kind == Kind::GROUP_PATH || (old->setup_hold == data.setup_hold && old->rf == data.rf);
-                if (same && signatures(context.root(), id) == mine)
+                if (same && same_points(context.root(), id, points))
                     if (auto deleted = context.view().delete_sta_exception(id); !deleted)
                         return refused(deleted.error());
             }

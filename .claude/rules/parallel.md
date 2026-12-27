@@ -17,3 +17,7 @@ Layout Engine does), else `threads`. After
 changing parallel code, run the parallel tests under each backend:
 `cmake -DSTA_PARALLEL=<backend> .le/build`, then build `sta_tests` and run
 `ctest -R sta.Parallel --repeat until-fail:10`, and set it back to `auto`.
+
+Never ask the engine for one of its steps (`parasitics()`, `graph()`, ...)
+from inside `parallel_for`: some hold their lock while they run parallel work
+themselves, so a full set of threads waiting for that lock would never end.

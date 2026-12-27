@@ -338,14 +338,14 @@ namespace
 
     struct ParasiticsFixture
     {
-        DesignFixture f{"chain"};
+        DesignFixture f;
         le::ext::ExtensionContext ctx{f.session.handle(), "sta"};
         std::shared_ptr<sta::Engine> engine = sta::engine(ctx);
         std::shared_ptr<const sta::netlist::FlatNetlist> netlist;
         le::RcCornerId corner;
         std::map<Index, le::NetParasiticsId> objects;
 
-        ParasiticsFixture()
+        explicit ParasiticsFixture(const std::string &design = "chain", const std::string &text = {}) : f(design, text)
         {
             {
                 le::ext::ReadView view = f.session.read();
@@ -538,6 +538,46 @@ TEST(Parasitics, CouplingsAreMirroredAndDeduplicated)
     // n1's own couplings didn't change, and n3's (its own entry replacing the
     // mirrored one) has the same values: neither is dirty.
     EXPECT_TRUE(p.dirty().empty());
+}
+
+// More nets than one thread reads at a time, some with two objects: the
+// same for any thread count, when read first and when read again.
+TEST(Parasitics, ReadsTheSameForAnyThreadCount)
+{
+    std::string body;
+    for (int i = 0; i < 1500; ++i)
+        body += std::format("  wire n{0};\n  INV_X1 g{0} (.A({1}), .Z(n{0}));\n", i, i % 50 ? std::format("n{}", i - 1) : "a");
+    ParasiticsFixture p("many", "module many (a, out);\n  input a;\n  output out;\n" + body + "  BUF_X1 last (.A(n1499), .Z(out));\nendmodule\n");
+    ASSERT_GT(p.objects.size(), 1400u);
+    {
+        le::ext::WriteView view = p.f.session.write("again");
+        for (const char *name : {"n3", "n700", "n1400"})
+            ASSERT_TRUE((Extractor{*p.netlist, 30}.build(p.net(name))->create(view, p.corner, p.netlist->net_occurrence(p.net(name)), "mock")));
+    }
+    ParasiticCache alone(p.netlist);
+    alone.rebuild(p.f.session.read().root());
+    ParasiticCache::Position from_alone;
+    const auto changed = alone.changed_since(from_alone);
+    for (const int threads : {1, 2, 8})
+    {
+        sta::util::Executor executor(threads);
+        ParasiticCache cache(p.netlist);
+        ParasiticCache::Position position;
+        cache.rebuild(p.f.session.read().root(), nullptr, &executor);
+        EXPECT_EQ(cache.changed_since(position), changed);
+        for (int again = 0; again < 2; ++again)
+        {
+            for (Index net = 0; net < p.netlist->nets().size(); ++net)
+            {
+                const auto a = cache.find(net, p.corner), b = alone.find(net, p.corner);
+                ASSERT_EQ(!a, !b);
+                ASSERT_TRUE(!a || a->same_network(*b));
+                ASSERT_EQ(!a, !p.objects.contains(net));
+            }
+            cache.rebuild(p.f.session.read().root(), nullptr, &executor);
+            EXPECT_TRUE(cache.changed_since(position)->empty());
+        }
+    }
 }
 
 // Of a net's two objects the one made last counts, whatever slot it is in and
