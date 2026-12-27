@@ -172,6 +172,11 @@ namespace sta::spice
                     if (d.point->related_slew)
                         add("-related_slew", number(*d.point->related_slew));
                     add("-load", number(d.point->load));
+                    if (d.point->volts)
+                    {
+                        add("-library_above", d.point->library_above);
+                        add("-voltage", number(*d.point->volts));
+                    }
                 }
                 else if (d.glitch)
                 {

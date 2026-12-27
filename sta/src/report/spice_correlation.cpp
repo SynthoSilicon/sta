@@ -13,6 +13,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <tuple>
@@ -136,26 +137,33 @@ namespace sta::report
         return out;
     }
 
-    // The library cells, the worst first.
+    // The library cells, at each voltage between two libraries', the worst first.
     std::string cells_table(const Points &points, std::span<const SpiceResult> results, const CorrelationView &view)
     {
         // Each one's results are together.
         std::vector<std::pair<std::string, CorrelationSummary>> cells;
-        const auto cell_of = [&](const SpiceResult &r) -> std::pair<std::string_view, std::string_view>
+        using Cell = std::tuple<std::string_view, std::string_view, std::optional<double>>; // of a library, at a voltage
+        const auto cell_of = [&](const SpiceResult &r) -> Cell
         {
             const auto at = points.find(r.deck);
-            return at == points.end() ? std::pair<std::string_view, std::string_view>() : std::pair<std::string_view, std::string_view>(at->second->library, at->second->cell);
+            return at == points.end() ? Cell() : Cell(at->second->library, at->second->cell, at->second->volts);
         };
+        std::set<std::pair<std::string_view, std::string_view>> names;
         const bool libraries = std::ranges::any_of(points, [&](const auto &p) { return p.second->library != points.begin()->second->library; });
         for (std::size_t i = 0; i < results.size();)
         {
-            const auto cell = cell_of(results[i]);
+            const Cell cell = cell_of(results[i]);
+            const auto &[library, name, volts] = cell;
             std::size_t end = i;
             while (end < results.size() && cell_of(results[end]) == cell)
                 ++end;
-            if (!cell.second.empty())
-                cells.emplace_back(libraries ? std::format("{}/{}", cell.first, cell.second) : std::string(cell.second),
+            if (!name.empty())
+            {
+                // (Libraries that are interpolated between count as one, of several voltages.)
+                names.emplace(volts ? std::string_view() : library, name);
+                cells.emplace_back((libraries && !volts ? std::format("{}/{}", library, name) : std::string(name)) + (volts ? std::format(" at {:.6g} V", *volts) : ""),
                                    summary_of(results.subspan(i, end - i), view.limits, [](const SpiceResult &) { return true; }));
+            }
             i = end;
         }
         if (cells.empty() || !view.count)
@@ -164,7 +172,7 @@ namespace sta::report
                                  { return std::pair(a.second.outside, std::abs(a.second.largest_fraction)) > std::pair(b.second.outside, std::abs(b.second.largest_fraction)); });
         Table table({{.title = "Measured", .number = true}, {.title = "Failed", .number = true}, {.title = "Outside", .number = true}, {.title = "Mean %", .number = true},
                      {.title = "Largest %", .number = true}, {.title = "Cell"}});
-        table.section(std::format("Cells: {}", cells.size()));
+        table.section(std::format("Cells: {}", names.size()));
         for (const auto &[name, c] : std::span(cells).first(std::min(cells.size(), view.count)))
             table.row({std::to_string(c.measured), std::to_string(c.failed), std::to_string(c.outside), c.fractions ? number(100 * c.mean_fraction, 1) : "-",
                        c.fractions ? number(100 * c.largest_fraction, 1) : "-", name});
@@ -235,7 +243,8 @@ namespace sta::report
                     return "";
                 const spice::LibraryPoint &p = *at->second;
                 return std::format("{} slew {}{}, load {}{}", p.cell, time(p.slew), p.related_slew ? std::format(" and {}", time(*p.related_slew)) : "",
-                                   number(p.load / view.capacitance, view.digits), p.when.empty() ? "" : ", when " + p.when);
+                                   number(p.load / view.capacitance, view.digits), p.when.empty() ? "" : ", when " + p.when) +
+                       (p.volts ? std::format(", at {:.6g} V", *p.volts) : "");
             };
             Table table(std::move(columns));
             table.section("Largest differences");
@@ -297,7 +306,7 @@ namespace sta::report
             return out + "\"";
         };
         const auto some = [](std::optional<double> x) { return x ? spice::number(*x) : std::string(); };
-        std::string out = "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message,library,cell,condition,slew,related_slew,load\n";
+        std::string out = "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message,library,cell,condition,slew,related_slew,load,library_above,voltage\n";
         const Points points = points_of(decks);
         for (const SpiceResult &r : results)
         {
@@ -305,10 +314,10 @@ namespace sta::report
             out += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{}", quoted(r.deck), quoted(q.name), spice::to_string(q.kind), quoted(q.from), edge(q.from_rise), quoted(q.to),
                                edge(q.to_rise), spice::number(q.value), some(r.value), some(r.error()), some(r.relative_error()), some(r.slack), quoted(r.message));
             if (const auto at = points.find(r.deck); at != points.end())
-                out += std::format(",{},{},{},{},{},{}\n", quoted(at->second->library), quoted(at->second->cell), quoted(at->second->when), spice::number(at->second->slew),
-                                   some(at->second->related_slew), spice::number(at->second->load));
+                out += std::format(",{},{},{},{},{},{},{},{}\n", quoted(at->second->library), quoted(at->second->cell), quoted(at->second->when), spice::number(at->second->slew),
+                                   some(at->second->related_slew), spice::number(at->second->load), quoted(at->second->library_above), some(at->second->volts));
             else
-                out += ",,,,,,\n";
+                out += ",,,,,,,,\n";
         }
         return out;
     }
@@ -366,7 +375,11 @@ namespace sta::report
                 list.push_back(name);
         };
         for (const ListedDeck &d : *decks)
+        {
             d.point ? once(libraries, d.point->library) : once(scenarios, d.scenario);
+            if (d.point && d.point->volts)
+                once(libraries, d.point->library_above);
+        }
         std::string of;
         for (const auto &[one, many, names] : {std::tuple("scenario", "scenarios", &scenarios), std::tuple("library", "libraries", &libraries)})
             if (!names->empty())

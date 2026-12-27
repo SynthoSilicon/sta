@@ -975,17 +975,99 @@ proc sta_run_spice_library_check {args} {
     return [sta_last_result_cmd]
 }
 register_command_help sta_run_spice_library_check \
-    "sta_run_spice_library_check \[-help\] -setup setup -libraries list -dir directory \[-cells patterns\] \[-points value\] \[-type list\] \[-corner corner\] \[-jobs n\]" \
-    "Simulates each arc and check of library cells at points of their own tables, at the library's voltage and temperature, without a design. Writes the decks and results.tcl into a directory, stores the values as a StaCorrelationRun in place of an earlier run there, and returns it. sta_show_spice_correlation prints how far the library is from SPICE. Docs: COMMANDS.md." \
+    "sta_run_spice_library_check \[-help\] -setup setup -libraries list -dir directory \[-voltages list\] \[-cells patterns\] \[-points value\] \[-type list\] \[-corner corner\] \[-jobs n\]" \
+    "Simulates each arc and check of library cells at points of their own tables, at the library's voltage and temperature, without a design. Writes the decks and results.tcl into a directory, stores the values as a StaCorrelationRun in place of an earlier run there, and returns it. sta_show_spice_correlation prints how far the library is from SPICE. With -voltages it simulates the cells at voltages between those of the libraries instead, compares with what these interpolate to, and stores a StaVoltageModel. Docs: COMMANDS.md." \
     {
         {-setup {type str required 1 description {The StaSpiceSetup, by token or name}}}
         {-libraries {type list required 1 description {The Liberty libraries, by token or name}}}
         {-dir {type str required 1 description {The directory for the decks; made if need be}}}
+        {-voltages {type list required 0 description {Voltages, in volts, between those of the libraries, which must differ only in voltage; default: each library at its own}}}
         {-cells {type list required 0 description {The cells, by name or glob pattern (default: every cell)}}}
         {-points {type str required 0 description {The points of each table: corners (default), diagonal (corners, and from the smallest to the largest) or all}}}
         {-type {type list required 0 description {Any of arc (delays and transition times) and constraint (setup, hold, recovery and removal times); default: both}}}
         {-corner {type str required 0 description {The corner whose StaSpiceCorner says the section of the device models (default: that of the corners with the library)}}}
         {-jobs {type int required 0 description {The most simulations at once (default: the setting max_concurrency)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_analyze_voltage_scaling {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_analyze_voltage_scaling \[-help\] \[options\] - Measures how well libraries interpolate between their voltages"
+    }
+    set status [sta_analyze_voltage_scaling_cmd $args]
+    sta::_print_messages
+    sta::_check sta_analyze_voltage_scaling $status
+    lassign [sta_last_result_cmd] model text
+    puts -nonewline $text
+    return $model
+}
+register_command_help sta_analyze_voltage_scaling \
+    "sta_analyze_voltage_scaling \[-help\] -libraries list \[-cells patterns\]" \
+    "Measures how far off timing is when it is interpolated between libraries of other voltages: works out each library but the lowest and the highest from the two next to it, at the points of its own tables, and compares. Needs three or more libraries that differ only in voltage. Prints the errors at each voltage, and stores the method and margins they lead to as a StaVoltageModel in place of an earlier one of the same libraries, which it returns. Docs: COMMANDS.md." \
+    {
+        {-libraries {type list required 1 description {The Liberty libraries, by token or name}}}
+        {-cells {type list required 0 description {The cells, by name or glob pattern (default: every cell)}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_show_voltage_models {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_show_voltage_models \[-help\] \[-libraries list\] - Prints the voltage models"
+    }
+    sta::_check sta_show_voltage_models [sta_show_voltage_models_cmd $args]
+    puts -nonewline [sta_last_result_cmd]
+    return
+}
+register_command_help sta_show_voltage_models \
+    "sta_show_voltage_models \[-help\] \[-libraries list\]" \
+    "Prints each StaVoltageModel: its libraries and supplies, the voltages it is for, how to interpolate, the margins and the errors behind them, what it was measured against and by which command, and whether its libraries are loaded as they were measured. Docs: COMMANDS.md." \
+    {
+        {-libraries {type list required 0 description {Only models with all of these libraries, by token or name}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_write_voltage_models {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_write_voltage_models \[-help\] file \[-libraries list\] - Writes voltage models to a file for other designs"
+    }
+    sta::_check sta_write_voltage_models [sta_write_voltage_models_cmd $args [clock format [clock seconds] -format "%Y-%m-%d %H:%M:%S"]]
+    return [sta_last_result_cmd]
+}
+register_command_help sta_write_voltage_models \
+    "sta_write_voltage_models \[-help\] file \[-libraries list\]" \
+    "Writes the voltage models to a Tcl file, one sta_set_voltage_model command each. Read it with source in any session that has the same libraries, whatever its design. Returns the file's name. Docs: COMMANDS.md." \
+    {
+        {<file> {type str required 1 description {The file to write}}}
+        {-libraries {type list required 0 description {Only models with all of these libraries, by token or name}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_set_voltage_model {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_set_voltage_model \[-help\] \[options\] - Makes a voltage model as sta_write_voltage_models wrote it"
+    }
+    sta::_check sta_set_voltage_model [sta_set_voltage_model_cmd $args]
+    return [sta_last_result_cmd]
+}
+register_command_help sta_set_voltage_model \
+    "sta_set_voltage_model \[-help\] -libraries list -library_hashes list -rails list -range {min max} -max_gap volts -method log|linear -statistics list -early_margin fraction -late_margin fraction -cells n -points n -source leave_one_out|spice -made_by command \[-library_files list\] \[-run_directory directory\]" \
+    "Makes a StaVoltageModel from values, in place of an earlier one of the same libraries and supplies, and returns it: what a file of sta_write_voltage_models consists of. Voltages are in volts and times in seconds, whatever the user units. A library that is loaded must have the SHA-256 given; one that isn't is checked when the model is used. Docs: COMMANDS.md." \
+    {
+        {-libraries {type list required 1 description {The libraries' names, the one with the lowest voltage first}}}
+        {-library_hashes {type list required 1 description {The SHA-256 of each one's contents}}}
+        {-library_files {type list required 0 description {The file each was read from}}}
+        {-rails {type list required 1 description {The supplies that have the voltage; empty for the libraries' nominal voltage}}}
+        {-range {type list required 1 description {The lowest and the highest voltage it is for}}}
+        {-max_gap {type double required 1 description {The furthest that two libraries may be apart}}}
+        {-method {type str required 1 description {How to interpolate delays and transition times: log or linear}}}
+        {-statistics {type list required 1 description {For delay, slew and, if measured, constraint and capacitance: the median error, the one that 95 % stay below, the largest, and the share that is too high}}}
+        {-early_margin {type double required 1 description {How much earlier interpolated values are taken for early analysis, as a fraction}}}
+        {-late_margin {type double required 1 description {How much later they are for late analysis}}}
+        {-cells {type int required 1 description {How many cells were measured}}}
+        {-points {type int required 1 description {How many values were compared}}}
+        {-source {type str required 1 description {What they were measured against: leave_one_out or spice}}}
+        {-run_directory {type str required 0 description {With spice: the directory of the run}}}
+        {-made_by {type str required 1 description {The command that measured them}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 

@@ -41,6 +41,9 @@ namespace sta::spice
         std::optional<LibraryPoint> point = std::nullopt;
         /// @brief Of a glitch.
         std::optional<GlitchPoint> glitch = std::nullopt;
+        /// @brief Of a library cell between two voltages: what linear interpolation gives for
+        /// each of the deck's quantities, whose own value is by the logarithm. Not written.
+        std::vector<double> linear = {};
     };
 
     /// @brief One path's; or one library cell's, which have a `point`, or one glitch's, which

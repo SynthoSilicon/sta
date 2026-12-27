@@ -291,9 +291,9 @@ TEST(SpiceCorrelation, Statistics)
     EXPECT_TRUE(sta::report::spice_correlation(decks, results, {.count = 1}).contains("1 more; -count shows more of them"));
 
     EXPECT_EQ(sta::report::spice_correlation_csv(decks, std::vector{result(q1, 1.5625e-10), result(q2, std::nullopt, "p1_s2.sp", "say \"no\", twice")}),
-              "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message,library,cell,condition,slew,related_slew,load\n"
-              "p1_s1.sp,d_1,delay,a b/{c,rise,u1/Z,fall,1.25e-10,1.5625e-10,-3.125e-11,-0.2,,,,,,,,\n"
-              "p1_s2.sp,s_1,slew,u1/Z,fall,u1/Z,fall,3e-11,,,,,\"say \"\"no\"\", twice\",,,,,,\n");
+              "deck,measure,quantity,from,from_edge,to,to_edge,sta,spice,error,relative_error,slack,message,library,cell,condition,slew,related_slew,load,library_above,voltage\n"
+              "p1_s1.sp,d_1,delay,a b/{c,rise,u1/Z,fall,1.25e-10,1.5625e-10,-3.125e-11,-0.2,,,,,,,,,,\n"
+              "p1_s2.sp,s_1,slew,u1/Z,fall,u1/Z,fall,3e-11,,,,,\"say \"\"no\"\", twice\",,,,,,,,\n");
 }
 
 // Stored paths to decks, a simulator, objects and the report.

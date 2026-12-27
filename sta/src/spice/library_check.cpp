@@ -1,6 +1,7 @@
 #include "spice/library_check.hpp"
 
 #include "delaycalc/nldm.hpp"
+#include "delaycalc/voltage_scaling.hpp"
 #include "spice/sensitize.hpp"
 
 #include <algorithm>
@@ -55,9 +56,12 @@ namespace sta::spice
         {
         public:
             CellDecks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell,
-                      TablePoints points, int &next)
-                : root_(root), setup_(setup), netlists_(netlists), library_(library), cell_(cell), thresholds_(delaycalc::Thresholds::of(&library)), points_(points), next_(next)
+                      TablePoints points, int &next, const Between *between)
+                : root_(root), setup_(setup), netlists_(netlists), library_(library), cell_(cell), thresholds_(delaycalc::Thresholds::of(&library)), points_(points), next_(next),
+                  between_(between), above_(between ? between->above.cell(cell.name) : nullptr)
             {
+                if (above_)
+                    arcs_above_ = delaycalc::equal_arcs(cell, *above_);
                 out.spice_setup = setup.data.name;
                 out.simulator = setup.data.simulator;
             }
@@ -71,7 +75,11 @@ namespace sta::spice
                 {
                     const liberty::CompiledTable *table = arc.table(to == rise ? Kind::CELL_RISE : Kind::CELL_FALL);
                     const auto deck = [&](int in, double slew, double load)
-                    { return arc_deck(root_, setup_, netlists_, {}, {library_, cell_, arc, in == rise, to == rise, thresholds_.to_canonical(slew, in), load}); };
+                    {
+                        return both(arc,
+                                    [&](const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, const liberty::CompiledArc &one)
+                                    { return arc_deck(root_, setup_, netlists_, {}, {library, cell, one, in == rise, to == rise, thresholds_.to_canonical(slew, in), load}); });
+                    };
                     if (!has.has[rise][to] && !has.has[fall][to])
                         continue;
                     const std::vector<double> slews = axis(*table, Variable::INPUT_NET_TRANSITION, 0), loads = axis(*table, Variable::TOTAL_OUTPUT_NET_CAPACITANCE, 0);
@@ -79,7 +87,7 @@ namespace sta::spice
                     // where only one does: an enable that lets the output rise.
                     std::array<bool, 2> can{};
                     for (const int in : {rise, fall})
-                        can[in] = has.has[in][to] && deck(in, slews.front(), loads.front());
+                        can[in] = has.has[in][to] && deck(in, slews.front(), loads.front()).deck;
                     for (const int in : {rise, fall})
                         if (has.has[in][to] && (can[in] || !can[1 - in]))
                             each_point(slews, loads, [&](double slew, double load) { return add("arc", at(arc, slew, std::nullopt, load), deck(in, slew, load)); });
@@ -96,15 +104,20 @@ namespace sta::spice
                                    [&](double slew, double related)
                                    {
                                        return add("constraint", at(arc, slew, related, load),
-                                                  limit(arc, type, rf,
-                                                        constraint_deck(root_, setup_, netlists_, {},
-                                                                        {library_, cell_, arc, type.related_rises, rf == rise, thresholds_.to_canonical(related, related_rf),
-                                                                         thresholds_.to_canonical(slew, rf), load})));
+                                                  both(arc,
+                                                       [&](const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, const liberty::CompiledArc &one)
+                                                       {
+                                                           return limit(one, type, rf,
+                                                                        constraint_deck(root_, setup_, netlists_, {},
+                                                                                        {library, cell, one, type.related_rises, rf == rise, thresholds_.to_canonical(related, related_rf),
+                                                                                         thresholds_.to_canonical(slew, rf), load}),
+                                                                        cell);
+                                                       }));
                                    });
             }
 
             // The whole cell has none.
-            void none(Error why) { add("arc", LibraryPoint{.library = library_.name(), .cell = cell_.name, .when = {}, .slew = 0, .related_slew = {}, .load = 0}, std::unexpected(std::move(why))); }
+            void none(Error why) { add("arc", LibraryPoint{.library = library_.name(), .cell = cell_.name, .when = {}, .slew = 0, .related_slew = {}, .load = 0, .library_above = {}, .volts = {}}, {std::unexpected(std::move(why)), {}}); }
 
         private:
             const le::Root &root_;
@@ -115,10 +128,47 @@ namespace sta::spice
             const delaycalc::Thresholds thresholds_;
             const TablePoints points_;
             int &next_;
+            const Between *between_;
+            const liberty::CompiledCell *above_;                  // the cell in the library above
+            std::vector<const liberty::CompiledArc *> arcs_above_; // by the cell's arcs
+
+            // A deck, and for one between two libraries linear interpolation's values.
+            struct Made
+            {
+                Result<Deck> deck;
+                std::vector<double> linear;
+            };
+            // The deck `make` gives for the library, its values interpolated where there are two.
+            template <typename Make>
+            Made both(const liberty::CompiledArc &arc, Make make) const
+            {
+                Made out{make(library_, cell_, arc), {}};
+                if (!between_ || !out.deck)
+                    return out;
+                const liberty::CompiledArc *other = above_ ? arcs_above_[static_cast<std::size_t>(&arc - cell_.arcs.data())] : nullptr;
+                if (!other)
+                    return {fail("STA-SPC-010", std::format("cell {}: library {} doesn't have the arc", cell_.name, between_->above.name())), {}};
+                // Only its values count: the circuit is the same.
+                const Result<Deck> second = make(between_->above, *above_, *other);
+                if (!second)
+                    return {std::unexpected(second.error()), {}};
+                for (std::size_t i = 0; i < out.deck->quantities.size(); ++i)
+                {
+                    double &value = out.deck->quantities[i].value;
+                    const auto by = [&](le::StaVoltageMethod method)
+                    { return delaycalc::between(method, between_->volts_below, value, between_->volts_above, second->quantities[i].value, between_->volts); };
+                    out.linear.push_back(by(le::StaVoltageMethod::LINEAR));
+                    value = out.deck->constraint ? out.linear.back() : by(le::StaVoltageMethod::LOG);
+                }
+                if (out.deck->constraint)
+                    out.deck->constraint->value = out.deck->quantities.front().value;
+                return out;
+            }
 
             LibraryPoint at(const liberty::CompiledArc &arc, double slew, std::optional<double> related, double load) const
             {
-                return {.library = library_.name(), .cell = cell_.name, .when = arc.when, .slew = slew, .related_slew = related, .load = load};
+                return {.library = library_.name(), .cell = cell_.name, .when = arc.when, .slew = slew, .related_slew = related, .load = load,
+                        .library_above = between_ ? between_->above.name() : std::string(), .volts = between_ ? std::optional(between_->volts) : std::nullopt};
             }
 
             // Until one can't be made: the arc's others can't be either.
@@ -130,22 +180,22 @@ namespace sta::spice
                         return;
             }
 
-            bool add(const char *what, LibraryPoint point, Result<Deck> deck)
+            bool add(const char *what, LibraryPoint point, Made made)
             {
-                const bool made = deck.has_value();
-                out.decks.push_back({std::format("{}_{}_{}", file_name(cell_.name), next_++, what), std::move(deck), std::move(point)});
-                return made;
+                const bool done = made.deck.has_value();
+                out.decks.push_back({std::format("{}_{}_{}", file_name(cell_.name), next_++, what), std::move(made.deck), std::move(point), std::nullopt, std::move(made.linear)});
+                return done;
             }
 
-            Result<Deck> limit(const liberty::CompiledArc &arc, const CheckType &type, int rf, Result<ConstraintDeck> deck) const
+            Result<Deck> limit(const liberty::CompiledArc &arc, const CheckType &type, int rf, Result<ConstraintDeck> deck, const liberty::CompiledCell &cell) const
             {
                 if (!deck)
                     return std::unexpected(std::move(deck.error()));
                 // From the edge that should come first.
                 Quantity margin{.kind = Quantity::Kind::margin,
                                 .name = "t_pair",
-                                .from = cell_.pins[arc.to_pin].name,
-                                .to = cell_.pins[arc.from_pin].name,
+                                .from = cell.pins[arc.to_pin].name,
+                                .to = cell.pins[arc.from_pin].name,
                                 .from_rise = rf == rise,
                                 .to_rise = type.related_rises,
                                 .value = deck->value};
@@ -180,14 +230,14 @@ namespace sta::spice
     }
 
     std::vector<PathDecks> library_decks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const liberty::CompiledLibrary &library,
-                                         const LibraryDecks &wanted, int &first)
+                                         const LibraryDecks &wanted, int &first, const Between *between)
     {
         std::vector<PathDecks> out;
         for (const liberty::CompiledCell &cell : library.cells())
         {
             if (std::ranges::none_of(wanted.cells, [&](const util::Pattern &p) { return p.matches(cell.name); }))
                 continue;
-            CellDecks decks(root, setup, netlists, library, cell, wanted.points, first);
+            CellDecks decks(root, setup, netlists, library, cell, wanted.points, first, between);
             for (const liberty::CompiledArc &arc : cell.arcs)
             {
                 if (arc.from_pin < 0 || arc.to_pin < 0)

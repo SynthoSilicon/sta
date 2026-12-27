@@ -7,6 +7,7 @@
 
 #include <le/extension.hpp>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -33,6 +34,10 @@ namespace sta::spice
         std::vector<std::string> cell_netlists;
         std::vector<ModelFile> models;
         double temperature = 25;
+        /// @brief For a library cell on its own at another voltage than its library's: those
+        /// supplies' voltages by name, and that of what has the library's nominal voltage.
+        std::map<std::string, double, std::less<>> voltages;
+        std::optional<double> voltage;
         /// @brief The netlists' node of each supply net that has one.
         std::map<std::string, std::string> supply_nodes;
         /// @brief By cell, then Liberty pin: the .subckt's port.

@@ -51,6 +51,30 @@ namespace
         const auto spice = view.create_sta_spice_setup(setup);
         ASSERT_TRUE(spice) << spice.error();
         ASSERT_TRUE(view.create_sta_spice_model({.setup = *spice, .file = "models.lib", .section = "tt"}));
+
+        le::StaVoltageModelData model{};
+        model.library_names = {"low", "high"};
+        model.library_files = {"low.lib", "high.lib"};
+        model.library_hashes = {std::string(64, 'a'), std::string(64, 'b')};
+        model.rails = {"VDD"};
+        model.voltage_min = 0.72;
+        model.voltage_max = 0.9;
+        model.max_gap = 0.18;
+        model.method = le::StaVoltageMethod::LOG;
+        model.source = le::StaVoltageModelSource::SPICE;
+        model.run_directory = "/run";
+        model.made_by = "sta_run_spice_library_check";
+        model.delay_median = model.slew_median = 0.01;
+        model.delay_p95 = model.slew_p95 = 0.03;
+        model.delay_max = model.slew_max = 0.1;
+        model.constraint_median = model.constraint_p95 = model.constraint_max = 5e-12;
+        model.constraint_too_high = 0.5;
+        model.early_margin = 0.04;
+        model.late_margin = 0.02;
+        model.cells = 34;
+        model.points = 1000;
+        const auto made = view.create_sta_voltage_model(model);
+        ASSERT_TRUE(made) << made.error();
         le::StaCornerData slow{};
         slow.name = "golden_slow";
         const auto corner = view.create_sta_corner(slow);
@@ -86,6 +110,21 @@ namespace
         EXPECT_EQ(corner->section, "ss") << where;
         ASSERT_EQ(root.get_sta_spice_setup_supplies(id).size(), 1u) << where;
         EXPECT_EQ(root.get_sta_spice_supply(root.get_sta_spice_setup_supplies(id)[0])->node, "vdd") << where;
+
+        std::vector<le::StaVoltageModelData> models;
+        root.for_each_sta_voltage_model_id([&](le::StaVoltageModelId model) { models.push_back(*root.get_sta_voltage_model(model)); });
+        ASSERT_EQ(models.size(), 1u) << where;
+        const le::StaVoltageModelData &model = models.front();
+        EXPECT_EQ(model.library_names, (std::vector<std::string>{"low", "high"})) << where;
+        EXPECT_EQ(model.library_hashes, (std::vector<std::string>{std::string(64, 'a'), std::string(64, 'b')})) << where;
+        EXPECT_EQ(model.rails, std::vector<std::string>{"VDD"}) << where;
+        EXPECT_DOUBLE_EQ(model.voltage_min, 0.72) << where;
+        EXPECT_EQ(model.method, le::StaVoltageMethod::LOG) << where;
+        EXPECT_EQ(model.source, le::StaVoltageModelSource::SPICE) << where;
+        EXPECT_EQ(model.constraint_p95, 5e-12) << where;
+        EXPECT_EQ(model.capacitance_p95, std::nullopt) << where;
+        EXPECT_DOUBLE_EQ(model.early_margin, 0.04) << where;
+        EXPECT_EQ(model.points, 1000) << where;
         ASSERT_EQ(root.get_sta_spice_setup_pin_maps(id).size(), 1u) << where;
         EXPECT_EQ(root.get_sta_spice_pin_map(root.get_sta_spice_setup_pin_maps(id)[0])->spice_pin, "in") << where;
     }

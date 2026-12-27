@@ -212,6 +212,11 @@ namespace sta::spice
                 if (const auto related = take.maybe("-related_slew"))
                     p.related_slew = take.number("-related_slew", *related);
                 p.load = take.number("-load");
+                if (auto above = take.maybe("-library_above"))
+                {
+                    p.library_above = std::move(*above);
+                    p.volts = take.number("-voltage");
+                }
             }
             else if (auto receiver = take.maybe("-receiver"))
             {

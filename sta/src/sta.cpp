@@ -6,6 +6,7 @@
 #include "model/constraints.hpp"
 #include "model/mode.hpp"
 #include "model/scenario.hpp"
+#include "model/voltage_model.hpp"
 #include "results/properties.hpp"
 #include "results/snapshot.hpp"
 #include "spice/setup.hpp"
@@ -40,6 +41,7 @@ void le_ext_sta_register(le::ext::Registry &registry)
     sta::model::register_constraint_checks(registry);
     sta::model::register_scenario_checks(registry);
     sta::model::register_override_checks(registry);
+    sta::model::register_voltage_model_checks(registry);
     sta::spice::register_checks(registry);
     sta::results::register_properties(registry);
     sta::results::register_timing_properties(registry);

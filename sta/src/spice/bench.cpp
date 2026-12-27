@@ -11,10 +11,15 @@ namespace sta::spice
     using liberty::CompiledCell;
     using liberty::CompiledLibrary;
 
-    Supplies::Supplies(const le::Root &root, le::StaCornerId corner) : corner_(root.get_sta_corner(corner))
+    Supplies::Supplies(const le::Root &root, const Setup &setup, le::StaCornerId corner) : corner_(root.get_sta_corner(corner))
     {
         if (!corner_)
+        {
+            given_ = setup.voltages;
+            nominal_ = setup.voltage;
             return;
+        }
+        nominal_ = corner_->voltage;
         for (const auto &id : root.get_sta_corner_supply_voltages(corner))
             if (const auto *d = root.get_sta_supply_voltage(id))
                 given_[d->name] = d->voltage;
@@ -79,8 +84,8 @@ namespace sta::spice
 
     std::optional<double> Supplies::scaled(std::optional<double> volts, const CompiledLibrary &library) const
     {
-        if (volts && corner_ && corner_->voltage && *volts == library.data().nom_voltage)
-            return corner_->voltage;
+        if (volts && nominal_ && *volts == library.data().nom_voltage)
+            return nominal_;
         return volts;
     }
 

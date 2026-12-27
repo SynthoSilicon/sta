@@ -79,7 +79,10 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   without a corner: the library's own voltages and temperature. Such a deck has a
   `LibraryPoint`, in the manifest, the objects and the report, and no path, scenario or
   slack. Slews in a `LibraryPoint` are the table's own; `arc_deck` and `constraint_deck`
-  take canonical ones.
+  take canonical ones. With a `Between` (`-voltages`, STA-134) the deck is the lower library's
+  at `Setup::voltages`, and its quantities have the value interpolated by the logarithm (a
+  check's along a line); `NamedDeck::linear` has the linear ones, for the `StaVoltageModel`
+  that `run_spice_library_check` makes from the run.
 - `results/live_path.hpp` puts a stored path back on the timing graph, so that its decks are
   those of the path it was stored from; a field that decks need and `StaPath` lacks has to
   be found again there. `results/spice_correlation.hpp` has the commands and makes the

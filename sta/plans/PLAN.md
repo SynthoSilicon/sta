@@ -473,7 +473,7 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 | `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
 | `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
 | `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
-| `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rail`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
+| `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rails`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `name` (the id), `severity`, `count`, `printed`, `first_text`, `first_source`, `muted`, `limit` (one object per message id) |
 
 **Snapshots.** `sta_run` brings timing up to date and writes one
@@ -2602,9 +2602,9 @@ connectivity snapshot (LE-13).
   50 % delays can be negative at slow input slews) or `linear`, chosen by the analysis
   as the one with the smaller p95 error. Constraints, capacitances and sigmas are
   always linear.
-- **Margins from the model.** Interpolated delays and slews are scaled by
-  `1 + late_margin` for late analysis and `1 − early_margin` for early analysis, with
-  the margins the model measured (§5.11.6). On SKY130 interpolation errs slow at about
+- **Margins from the model.** An interpolated delay or slew `d` is taken as
+  `d + late_margin·|d|` for late analysis and `d − early_margin·|d|` for early analysis (a
+  delay may be negative), with the margins the model measured (§5.11.6). On SKY130 interpolation errs slow at about
   90 % of points (RES-05, §9.2), so the early margin is the one that matters for hold;
   the model measures both, since other libraries may differ.
 - **Range.** A voltage outside the model's validated range, or a bracket wider than its
@@ -2642,15 +2642,15 @@ update check lets users raise its margins but never lower them or widen its rang
 
 | Field | Meaning |
 |---|---|
-| `library_names` | the libraries, sorted by voltage, that differ only in that rail's voltage (same cells, process and temperature; checked); by name, because libraries aren't saved (§3.5.1) |
+| `library_names` | the libraries, sorted by voltage, that differ only in those rails' voltage (same cells, process, temperature and thresholds; checked); by name, because libraries aren't saved (§3.5.1) |
 | `library_files`, `library_hashes` | each library's file name and the SHA-256 of its contents when the model was made |
-| `rail`, `voltage_min`, `voltage_max` | the rail and the validated range |
+| `rails`, `voltage_min`, `voltage_max` | the rails that change, all together (a cell's supply and its wells are several names in `voltage_map`; empty where cells have no `pg_pin`s and `nom_voltage` counts), and the validated range |
 | `source` | `leave_one_out` or `spice`; for SPICE, the run directory (correlation runs are results and aren't saved) |
 | `made_by` | the command that made it (kept when the model is written and set again) |
 | `method` | `log` or `linear` (the smaller p95 delay error) |
 | `max_gap` | the widest bracket the analysis measured |
-| `delay_*`, `slew_*`, `constraint_*`, `capacitance_*` | median, p95, max error and the share of points interpolated too slow |
-| `early_margin`, `late_margin` | p95 of the one-sided error that makes early (late) analysis optimistic, for delays and slews |
+| `delay_*`, `slew_*`, `constraint_*`, `capacitance_*` | median, p95, max error and the share of points interpolated too high, over all inner voltages. Delays and slews are relative to max(real, 10 ps), capacitances to the real value; constraints are times |
+| `early_margin`, `late_margin` | p95 of the one-sided error that makes early (late) analysis optimistic, for delays and slews: the largest at any voltage, as a fraction of the interpolated value, which is what timing has |
 | `cells`, `points` | what was measured |
 
 Two ways to make one:
@@ -2658,15 +2658,16 @@ Two ways to make one:
 - **`sta_analyze_voltage_scaling -libraries libs ?-cells pattern?`**: the
   leave-one-out check of RES-05, in C++. Each inner library is predicted from its
   neighbours at its own index points and compared. It needs three or more libraries;
-  with two it fails and points to the SPICE check. It measures brackets twice as wide
+  with two it fails and points to the SPICE check. The rails must change together: with
+  libraries that differ in two of them apart, one of the two has to be held. It measures brackets twice as wide
   as the ones used in timing, so its margins are conservative. It takes seconds and
   reads only the library objects.
-- **`sta_run_spice_library_check`** (§5.16.9), given voltages between the libraries':
-  SPICE values at those voltages are the truth, so the model measures exactly the
+- **`sta_run_spice_library_check -voltages`** (§5.16.9), given voltages between the
+  libraries', at least one in each bracket from the lowest to the highest measured: SPICE values at those voltages are the truth, so the model measures exactly the
   brackets used in timing, and also how far the libraries themselves are from the
   SPICE models.
 
-Each run replaces any earlier model for the same libraries. `sta_show_voltage_models`
+Each run replaces any earlier model for the same libraries and rails. `sta_show_voltage_models`
 prints them.
 
 **Checking the libraries.** `liberty_read` records each library's SHA-256. A model
@@ -2681,10 +2682,10 @@ be kept beside them. Like every file STA writes for itself (§4.9), a model file
 - **`sta_write_voltage_models file ?-libraries libs?`** writes the models (all, or those
   covering the given libraries) as one `sta_set_voltage_model` command each, after a
   comment naming the STA version and the date.
-- **`sta_set_voltage_model -libraries libs -library_hashes hashes -rail r -range {min max}
-  -method log|linear -max_gap v -statistics {quantity {median p95 max optimistic} ...}
+- **`sta_set_voltage_model -libraries libs -library_hashes hashes -rails r -range {min max}
+  -method log|linear -max_gap v -statistics {quantity {median p95 max too_high} ...}
   -early_margin m -late_margin m -cells n -points n -source leave_one_out|spice
-  ?-run_directory d? -made_by command`** makes the model, replacing any for the same
+  ?-library_files files? ?-run_directory d? -made_by command`** makes the model, replacing any for the same
   libraries; it is one undo step and all or nothing. Read a file with `source`.
   Arguments are checked (`STA-UPF-023`: missing or out-of-range values, statistics
   inconsistent with the margins). A library that is loaded must have the hash given
@@ -3232,7 +3233,8 @@ compares the results with Liberty:
 
 ```
 sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
-    ?-points corners|diagonal|all? ?-type {arc constraint}? ?-corner c? -dir d ?-jobs n?
+    ?-voltages volts? ?-points corners|diagonal|all? ?-type {arc constraint}? ?-corner c?
+    -dir d ?-jobs n?
 ```
 
 - For each cell, arc and chosen index point (`corners`: the table's corner points;
@@ -3248,7 +3250,8 @@ sta_run_spice_library_check -setup s -libraries libs ?-cells pattern?
   and slew, so `-type` chooses between arcs and checks, as in `sta_write_spice_decks`.
 - **At other voltages** (`-voltages`, inside the libraries' range; made with STA-134), results are
   compared with interpolation between the bracketing libraries, by both methods, and
-  the run makes a `StaVoltageModel` with `source spice` (§5.11.6).
+  the run makes a `StaVoltageModel` with `source spice` (§5.11.6). The points are those of the
+  lower library's tables; the results keep the logarithm's value (a line's for constraints).
 - Results are a `StaCorrelationRun` with one `StaCorrelationResult` per quantity
   (`quantity` `DELAY`, `SLEW` or `MARGIN`, with `library_name`, `cell_name`, `condition`,
   `input_slew`, `related_slew` and `load` instead of a path), reported by
@@ -3508,6 +3511,12 @@ to hold generally, but not its size. So STA ships no default margins or gap limi
 interpolation needs a voltage model measured on the user's libraries (§5.11.6), by the
 leave-one-out check above or by SPICE (STA-086), which also gives the second process
 (IHP SG13G2).
+
+**In STA (STA-134).** `sta_analyze_voltage_scaling` gives the figures above for delays, slews and
+constraints exactly (`sky130_voltage_test.tcl`). Against SPICE between two libraries the errors are
+the libraries' own too: five cells between ss 1.40 and 1.60 V are off by 10 % / 23 % with SKY130's
+public models, but by 2 % / 3 % against the 1.44 V library, since that library is itself up to 37 % off
+those models. A model from SPICE is for models that the libraries were made with.
 
 **Still open in RES-05:** IR-drop-aware timing (per-instance voltage annotation) needs
 an IR-drop data source and SPICE validation.

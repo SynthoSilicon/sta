@@ -1,8 +1,11 @@
 #include "results/spice_correlation.hpp"
 
+#include "delaycalc/voltage_scaling.hpp"
+#include "model/voltage_model.hpp"
 #include "report/common.hpp"
 #include "results/live_path.hpp"
 #include "results/snapshot.hpp"
+#include "results/voltage_models.hpp"
 #include "spice/correlation.hpp"
 #include "spice/deck_set.hpp"
 #include "spice/library_check.hpp"
@@ -10,11 +13,13 @@
 #include "util/tcl_list.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -58,6 +63,7 @@ namespace sta::results
             static const sdc::ArgSpec out{.flags = {{.name = "-setup", .type = T::string, .unit = {}, .required = true, .since = {}},
                                                     {.name = "-libraries", .type = T::list, .unit = {}, .required = true, .since = {}},
                                                     {.name = "-dir", .type = T::string, .unit = {}, .required = true, .since = {}},
+                                                    {.name = "-voltages", .type = T::list, .unit = {}, .since = {}},
                                                     {.name = "-cells", .type = T::list, .unit = {}, .since = {}},
                                                     {.name = "-corner", .type = T::string, .unit = {}, .since = {}},
                                                     {.name = "-points", .type = T::string, .unit = {}, .since = {}},
@@ -246,6 +252,8 @@ namespace sta::results
                                .relative_error = r.relative_error(),
                                .slack = r.slack,
                                .library_name = cell.library,
+                               .library_above = cell.library_above,
+                               .voltage = cell.volts,
                                .cell_name = cell.cell,
                                .condition = cell.when,
                                .input_slew = deck->point ? std::optional(cell.slew) : std::nullopt,
@@ -395,57 +403,166 @@ namespace sta::results
         return {};
     }
 
-    Result<le::StaCorrelationRunId> run_spice_correlation(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args)
+    namespace
     {
-        static const sdc::ArgSpec spec{.flags = {{.name = "-dir", .type = T::string, .unit = {}, .required = true, .since = {}}, {.name = "-jobs", .type = T::integer, .unit = {}, .since = {}}},
-                                       .positionals = {},
-                                       .exclusive = {}};
-        const auto parsed = report::parse(spec, "sta_run_spice_correlation", args);
-        if (!parsed)
-            return std::unexpected(parsed.error());
-        const std::string directory = absolute(parsed->text("-dir"));
-        const auto decks = spice::read_manifest(directory);
-        if (!decks)
-            return std::unexpected(decks.error());
-        spice::Simulator simulator;
-        std::size_t jobs = 1;
+        // run_spice_correlation(); `measured` gets what the decks gave.
+        Result<le::StaCorrelationRunId> run_decks(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args, std::vector<SpiceResult> *measured)
         {
-            const le::ext::ReadView view = ctx.read();
-            engine.sync_concurrency(view);
-            const auto wanted = report::count(*parsed, "-jobs", static_cast<std::int64_t>(engine.executor().concurrency()));
-            if (!wanted)
-                return std::unexpected(wanted.error());
-            jobs = *wanted;
-            if (!decks->empty())
+            static const sdc::ArgSpec spec{.flags = {{.name = "-dir", .type = T::string, .unit = {}, .required = true, .since = {}}, {.name = "-jobs", .type = T::integer, .unit = {}, .since = {}}},
+                                           .positionals = {},
+                                           .exclusive = {}};
+            const auto parsed = report::parse(spec, "sta_run_spice_correlation", args);
+            if (!parsed)
+                return std::unexpected(parsed.error());
+            const std::string directory = absolute(parsed->text("-dir"));
+            const auto decks = spice::read_manifest(directory);
+            if (!decks)
+                return std::unexpected(decks.error());
+            spice::Simulator simulator;
+            std::size_t jobs = 1;
             {
-                const std::string &name = decks->front().setup;
-                const auto id = spice::find_setup(view.root(), name);
-                if (!id)
-                    return fail("STA-SPC-018", std::format("no SPICE setup is named {}, which the decks were made with", name));
-                auto found = spice::simulator_of(view.root(), *id);
-                if (!found)
-                    return std::unexpected(found.error());
-                simulator = std::move(*found);
-                for (const ListedDeck &d : *decks)
-                    if (d.setup != name || d.simulator != le::to_string(simulator.kind))
-                        return fail("STA-SPC-018", std::format("{} is for {} with SPICE setup {}, which is for {} now: write the decks again", d.file, d.simulator, d.setup,
-                                                               le::to_string(simulator.kind)));
+                const le::ext::ReadView view = ctx.read();
+                engine.sync_concurrency(view);
+                const auto wanted = report::count(*parsed, "-jobs", static_cast<std::int64_t>(engine.executor().concurrency()));
+                if (!wanted)
+                    return std::unexpected(wanted.error());
+                jobs = *wanted;
+                if (!decks->empty())
+                {
+                    const std::string &name = decks->front().setup;
+                    const auto id = spice::find_setup(view.root(), name);
+                    if (!id)
+                        return fail("STA-SPC-018", std::format("no SPICE setup is named {}, which the decks were made with", name));
+                    auto found = spice::simulator_of(view.root(), *id);
+                    if (!found)
+                        return std::unexpected(found.error());
+                    simulator = std::move(*found);
+                    for (const ListedDeck &d : *decks)
+                        if (d.setup != name || d.simulator != le::to_string(simulator.kind))
+                            return fail("STA-SPC-018", std::format("{} is for {} with SPICE setup {}, which is for {} now: write the decks again", d.file, d.simulator, d.setup,
+                                                                   le::to_string(simulator.kind)));
+                }
             }
+
+            std::vector<SpiceResult> results = spice::simulate_decks(directory, *decks, simulator, jobs);
+            if (const auto done = spice::write_spice_results(directory, results); !done)
+                return std::unexpected(done.error());
+            const auto failed = std::ranges::count_if(results, [](const SpiceResult &r) { return !r.value; });
+            std::string text = std::format("{} value(s) measured in {}", static_cast<std::ptrdiff_t>(results.size()) - failed, directory);
+            if (failed)
+            {
+                const SpiceResult &first = *std::ranges::find_if(results, [](const SpiceResult &r) { return !r.value; });
+                text += std::format("; {} failed, the first {} in {}: {}", failed, first.quantity.name, first.deck, first.message);
+            }
+            engine.messages().report("STA-SPC-021", failed ? util::Severity::warning : util::Severity::info, text);
+            if (measured)
+                *measured = results;
+            return make_objects(ctx, directory, *decks, std::move(results));
         }
 
-        std::vector<SpiceResult> results = spice::simulate_decks(directory, *decks, simulator, jobs);
-        if (const auto done = spice::write_spice_results(directory, results); !done)
-            return std::unexpected(done.error());
-        const auto failed = std::ranges::count_if(results, [](const SpiceResult &r) { return !r.value; });
-        std::string text = std::format("{} value(s) measured in {}", static_cast<std::ptrdiff_t>(results.size()) - failed, directory);
-        if (failed)
+        // -voltages of sta_run_spice_library_check: the libraries, and the pair around each voltage.
+        struct BetweenLibraries
         {
-            const SpiceResult &first = *std::ranges::find_if(results, [](const SpiceResult &r) { return !r.value; });
-            text += std::format("; {} failed, the first {} in {}: {}", failed, first.quantity.name, first.deck, first.message);
+            delaycalc::VoltageLibraries libraries;
+            std::vector<double> volts;
+            std::vector<std::size_t> below; // by voltage: the library next to it, the other is the next
+            double low = 0, high = 0;       // what the pairs span
+        };
+        Result<BetweenLibraries> between_libraries(std::span<const liberty::CompiledLibrary *const> chosen, std::span<const util::Pattern> cells, const std::vector<std::string> &voltages)
+        {
+            const auto refuse = [](const std::string &text) { return fail("STA-UPF-024", "-voltages " + text); };
+            auto libraries = delaycalc::voltage_libraries(chosen, cells);
+            if (!libraries)
+                return std::unexpected(libraries.error());
+            BetweenLibraries out{.libraries = std::move(*libraries), .volts = {}, .below = {}};
+            for (const std::string &word : voltages)
+            {
+                double volts = 0;
+                const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), volts);
+                if (error != std::errc() || end != word.data() + word.size())
+                    return refuse(std::format("{}: expected volts", word));
+                const auto below = out.libraries.below(volts);
+                if (!below)
+                    return refuse(std::format("{}: the libraries have {} to {} V", word, out.libraries.volts.front(), out.libraries.volts.back()));
+                if (const auto own = out.libraries.at(volts))
+                    return refuse(std::format("{}: library {} has that voltage, so nothing is interpolated there", word, out.libraries.libraries[*own]->name()));
+                out.volts.push_back(volts);
+            }
+            if (out.volts.empty())
+                return refuse("is empty");
+            std::ranges::sort(out.volts);
+            const auto rest = std::ranges::unique(out.volts);
+            out.volts.erase(rest.begin(), rest.end());
+            for (const double volts : out.volts)
+            {
+                const std::size_t below = *out.libraries.below(volts);
+                // A model is for all voltages from its lowest to its highest.
+                if (!out.below.empty() && below > out.below.back() + 1)
+                    return refuse(std::format("has none between {} and {} V, though some below and above", out.libraries.volts[out.below.back() + 1], out.libraries.volts[out.below.back() + 2]));
+                out.below.push_back(below);
+            }
+            out.low = out.libraries.volts[out.below.front()];
+            out.high = out.libraries.volts[out.below.back() + 1];
+            return out;
         }
-        engine.messages().report("STA-SPC-021", failed ? util::Severity::warning : util::Severity::info, text);
-        return make_objects(ctx, directory, *decks, std::move(results));
+
+        // How far interpolation is from what the decks measured.
+        delaycalc::Measured interpolation_errors(const BetweenLibraries &between, std::span<const spice::PathDecks> decks, std::span<const SpiceResult> results)
+        {
+            using Errors = delaycalc::VoltageErrors;
+            delaycalc::Measured out{.errors = Errors(between.volts), .cells = 0, .unmatched = 0, .first_unmatched = {}, .max_gap = 0};
+            std::map<std::pair<std::string, std::string>, std::tuple<const spice::NamedDeck *, std::size_t>> by_name;
+            for (const spice::PathDecks &cell : decks)
+                for (const spice::NamedDeck &d : cell.decks)
+                    if (d.deck)
+                        for (std::size_t i = 0; i < d.deck->quantities.size(); ++i)
+                            by_name.emplace(std::pair(d.name + ".sp", d.deck->quantities[i].name), std::tuple(&d, i));
+            std::set<std::string> cells;
+            for (const SpiceResult &r : results)
+            {
+                const auto found = by_name.find({r.deck, r.quantity.name});
+                if (!r.value || found == by_name.end())
+                    continue;
+                const auto &[deck, i] = found->second;
+                const Quantity &q = deck->deck->quantities[i];
+                const auto kind = q.kind == Quantity::Kind::delay ? Errors::delay : q.kind == Quantity::Kind::slew ? Errors::slew : Errors::constraint;
+                const auto at = static_cast<std::size_t>(std::ranges::find(between.volts, *deck->point->volts) - between.volts.begin());
+                out.errors.add(kind, at, *r.value, deck->linear[i], q.value);
+                cells.insert(deck->point->cell);
+            }
+            out.cells = cells.size();
+            for (const std::size_t below : between.below)
+                out.max_gap = std::max(out.max_gap, between.libraries.volts[below + 1] - between.libraries.volts[below]);
+            return out;
+        }
+
+        // Stores the voltage model that a run leads to, or says why there is none.
+        void model_from_run(le::ext::ExtensionContext &ctx, Engine &engine, const BetweenLibraries &between, std::span<const spice::PathDecks> decks, std::span<const SpiceResult> results,
+                            const std::string &directory, const std::string &made_by)
+        {
+            const auto none = [&](const Error &why)
+            { engine.messages().report("STA-UPF-027", util::Severity::warning, std::format("no voltage model was made: [{}] {}", why.id, why.text)); };
+            const auto data = make_voltage_model(between.libraries, interpolation_errors(between, decks, results), between.low, between.high, le::StaVoltageModelSource::SPICE, directory, made_by);
+            if (!data)
+                return none(data.error());
+            std::string token;
+            {
+                le::ext::WriteView view = ctx.write(made_by);
+                const auto id = model::store_voltage_model(view, *data);
+                if (!id)
+                {
+                    view.fail();
+                    return none(id.error());
+                }
+                token = view.format_token(*id);
+            }
+            engine.messages().report("STA-UPF-027", util::Severity::info,
+                                     std::format("{} is for {} to {} V, with margins of {:.2f} % early and {:.2f} % late (sta_show_voltage_models)", token, data->voltage_min, data->voltage_max,
+                                                 100 * data->early_margin, 100 * data->late_margin));
+        }
     }
+
+    Result<le::StaCorrelationRunId> run_spice_correlation(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args) { return run_decks(ctx, engine, args, nullptr); }
 
     Result<le::StaCorrelationRunId> run_spice_library_check(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args)
     {
@@ -484,6 +601,11 @@ namespace sta::results
         const std::string directory = absolute(parsed->text("-dir"));
         std::vector<spice::PathDecks> decks;
         std::vector<std::string> command;
+        std::shared_ptr<const liberty::CompiledLibraries> libraries; // (keeps those of `between`)
+        std::optional<BetweenLibraries> between;
+        if (parsed->has("-voltages") && !wanted.arcs)
+            return fail("STA-UPF-024", "-voltages needs the arcs: a voltage model is about delays before it is about constraints");
+        std::vector<std::string> made_by{"sta_run_spice_library_check"};
         {
             const le::ext::ReadView view = ctx.read();
             const le::Root &root = view.root();
@@ -499,44 +621,104 @@ namespace sta::results
                 if (!root.get_sta_corner(corner))
                     return fail("STA-SPC-018", std::format("no corner is named {}", name));
             }
-            const auto libraries = engine.libraries(root);
-            std::set<le::LibertyLibraryId> done;
+            libraries = engine.libraries(root);
+            std::vector<const liberty::CompiledLibrary *> chosen;
             std::optional<spice::CellNetlists> netlists;
             int next = 1;
             for (const std::string &name : parsed->list("-libraries"))
             {
-                const auto token = view.resolve_token<le::LibertyLibraryId>(name);
-                const auto found = std::ranges::find_if(libraries->libraries(), [&](const auto &l) { return token ? l->id() == *token : l->name() == name; });
-                if (found == libraries->libraries().end())
+                const liberty::CompiledLibrary *found = named_library(view, *libraries, name);
+                if (!found)
                     return fail("STA-SPC-018", std::format("no Liberty library is named {}", name));
-                if (!done.insert((*found)->id()).second)
-                    continue;
-                const auto at = spice::library_setup(root, *setup, corner, **found);
-                if (!at)
-                    return std::unexpected(at.error());
-                command = at->command;
+                if (!std::ranges::contains(chosen, found))
+                    chosen.push_back(found);
+            }
+            if (chosen.empty())
+                return fail("STA-SPC-018", "-libraries is empty");
+            const auto add = [&](const spice::Setup &at, const liberty::CompiledLibrary &library, const spice::Between *pair) -> Result<void>
+            {
+                command = at.command;
                 if (!netlists) // (the setup's: the same for every library)
                 {
-                    auto read = spice::CellNetlists::read(at->cell_netlists);
+                    auto read = spice::CellNetlists::read(at.cell_netlists);
                     if (!read)
                         return std::unexpected(read.error());
                     netlists = std::move(*read);
                 }
-                std::ranges::move(spice::library_decks(root, *at, *netlists, **found, wanted, next), std::back_inserter(decks));
+                std::ranges::move(spice::library_decks(root, at, *netlists, library, wanted, next, pair), std::back_inserter(decks));
+                return {};
+            };
+            if (parsed->has("-voltages"))
+            {
+                auto pairs = between_libraries(chosen, wanted.cells, parsed->list("-voltages"));
+                if (!pairs)
+                    return std::unexpected(pairs.error());
+                between = std::move(*pairs);
+                const delaycalc::VoltageLibraries &set = between->libraries;
+                for (std::size_t i = 0; i < between->volts.size(); ++i)
+                {
+                    const std::size_t below = between->below[i];
+                    auto at = spice::library_setup(root, *setup, corner, *set.libraries[below]);
+                    const auto above = spice::library_setup(root, *setup, corner, *set.libraries[below + 1]);
+                    if (!at || !above)
+                        return std::unexpected((at ? above : at).error());
+                    if (at->models != above->models)
+                        return fail("STA-SPC-018", std::format("libraries {} and {} are in corners with different sections of the device models: say which with -corner",
+                                                               set.libraries[below]->name(), set.libraries[below + 1]->name()));
+                    if (set.rails.empty())
+                        at->voltage = between->volts[i];
+                    for (const std::string &rail : set.rails)
+                        at->voltages[rail] = between->volts[i];
+                    const spice::Between pair{*set.libraries[below + 1], set.volts[below], set.volts[below + 1], between->volts[i]};
+                    if (const auto added = add(*at, *set.libraries[below], &pair); !added)
+                        return std::unexpected(added.error());
+                }
+                std::vector<std::string> names, volts;
+                for (const liberty::CompiledLibrary *library : set.libraries)
+                    names.push_back(library->name());
+                for (const double v : between->volts)
+                    volts.push_back(std::format("{}", v));
+                made_by.insert(made_by.end(), {"-setup", root.get_sta_spice_setup(*setup)->name, "-libraries", util::join_tcl_list(names), "-voltages", util::join_tcl_list(volts)});
+                if (parsed->has("-cells"))
+                    made_by.insert(made_by.end(), {"-cells", util::join_tcl_list(cells)});
+                if (parsed->has("-type"))
+                    made_by.insert(made_by.end(), {"-type", util::join_tcl_list(parsed->list("-type"))});
+                if (parsed->has("-corner"))
+                    made_by.insert(made_by.end(), {"-corner", root.get_sta_corner(corner)->name});
+                made_by.insert(made_by.end(), {"-points", points});
             }
-            if (done.empty())
-                return fail("STA-SPC-018", "-libraries is empty");
+            else
+                for (const liberty::CompiledLibrary *library : chosen)
+                {
+                    const auto at = spice::library_setup(root, *setup, corner, *library);
+                    if (!at)
+                        return std::unexpected(at.error());
+                    if (const auto added = add(*at, *library, nullptr); !added)
+                        return std::unexpected(added.error());
+                }
         }
         if (decks.empty())
             return fail("STA-SPC-018", std::format("no cell that -cells {} names has an arc or a check to simulate", util::join_tcl_list(cells)));
         if (const auto written = spice::write_decks(directory, decks, command); !written)
             return std::unexpected(written.error());
-        report_decks(engine, decks, std::format("{} cell(s)", decks.size()), directory);
+        std::string of = std::format("{} cell(s)", decks.size());
+        if (between)
+        {
+            std::set<std::string_view> names; // each cell has decks at each voltage
+            for (const spice::PathDecks &cell : decks)
+                names.insert(cell.decks.front().point->cell);
+            of = std::format("{} cell(s) at {} voltage(s)", names.size(), between->volts.size());
+        }
+        report_decks(engine, decks, of, directory);
 
         std::vector<std::string> run{"-dir", directory};
         if (parsed->has("-jobs"))
             run.insert(run.end(), {"-jobs", std::to_string(*jobs)});
-        return run_spice_correlation(ctx, engine, run);
+        std::vector<SpiceResult> measured;
+        const auto out = run_decks(ctx, engine, run, between ? &measured : nullptr);
+        if (out && between)
+            model_from_run(ctx, engine, *between, decks, measured, directory, util::join_tcl_list(made_by));
+        return out;
     }
 
     Result<le::StaCorrelationRunId> read_spice_correlation(le::ext::ExtensionContext &ctx, Engine &, std::span<const std::string> args)

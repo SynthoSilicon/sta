@@ -164,7 +164,7 @@ namespace sta::spice
         Result<Setup> filled(const le::Root &root, le::StaSpiceSetupId setup, const std::optional<std::string> &section, double temperature)
         {
             const le::StaSpiceSetupData &data = *root.get_sta_spice_setup(setup);
-            Setup out{.data = data, .command = {}, .cell_netlists = {}, .models = {}, .temperature = temperature, .supply_nodes = {}, .pin_maps = {}};
+            Setup out{.data = data, .command = {}, .cell_netlists = {}, .models = {}, .temperature = temperature, .voltages = {}, .voltage = {}, .supply_nodes = {}, .pin_maps = {}};
             auto command = command_of(data);
             if (!command)
                 return std::unexpected(command.error());

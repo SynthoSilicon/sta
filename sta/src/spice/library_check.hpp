@@ -37,12 +37,22 @@ namespace sta::spice
         std::vector<util::Pattern> cells;
     };
 
+    /// @brief Where a cell is simulated between the voltages of two libraries: values are then
+    /// compared with what the two interpolate to.
+    struct Between
+    {
+        /// @brief The one with the higher voltage.
+        const liberty::CompiledLibrary &above;
+        double volts_below = 0, volts_above = 0, volts = 0;
+    };
+
     /// @brief The decks of a library's cells, one PathDecks for each cell that has an arc or a
     /// check wanted. They are named `<cell>_<n>_arc` or `<cell>_<n>_constraint`, counted from
     /// `first`, which goes on. `setup` is library_setup()'s. The supplies have the library's own
     /// voltages. An arc that can't be simulated has one entry that says why, as has a cell
     /// without a netlist. The output of a check's cell has the smallest load of the cell's
-    /// delay tables.
+    /// delay tables. With `between`, `library` is the one of the lower voltage, and `setup` has
+    /// the voltages between; the points are those of its tables.
     std::vector<PathDecks> library_decks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const liberty::CompiledLibrary &library,
-                                         const LibraryDecks &wanted, int &first);
+                                         const LibraryDecks &wanted, int &first, const Between *between = nullptr);
 }
