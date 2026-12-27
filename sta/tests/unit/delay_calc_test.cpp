@@ -127,6 +127,30 @@ TEST(DelayCalc, ThresholdsAndLookups)
             EXPECT_TRUE(d.has[rise][rise] && d.has[rise][fall]);
             EXPECT_FALSE(d.has[fall][rise] || d.has[fall][fall]);
         }
+    // A three-state enable: the edge its sense names, both outputs.
+    std::size_t enables = 0;
+    for (const liberty::CompiledArc &a : lib->cell("TBUF_X1")->arcs)
+    {
+        if (!is_three_state(a.timing_type))
+            continue;
+        ++enables;
+        for (const auto &[sense, rises, falls] : {std::tuple(le::LibertyTimingSense::POSITIVE_UNATE, true, false), std::tuple(le::LibertyTimingSense::NEGATIVE_UNATE, false, true),
+                                                  std::tuple(le::LibertyTimingSense::NON_UNATE, true, true)})
+        {
+            liberty::CompiledArc copy = a;
+            copy.timing_sense = sense;
+            const Transitions d = transitions(copy);
+            for (const int out : {rise, fall})
+            {
+                EXPECT_EQ(d.has[rise][out], rises) << le::to_string(sense);
+                EXPECT_EQ(d.has[fall][out], falls) << le::to_string(sense);
+            }
+            copy.timing_type = le::LibertyTimingType::THREE_STATE_ENABLE_RISE;
+            EXPECT_EQ(transitions(copy).has[rise][rise], rises);
+            EXPECT_FALSE(transitions(copy).has[rise][fall] || transitions(copy).has[fall][fall]);
+        }
+    }
+    EXPECT_EQ(enables, 2u);
     // Inside the table, and linear extrapolation past its last load.
     auto in = arc_delay(arc, lt, fall, rise, 0.1 * ns, 0.01 * pf);
     ASSERT_TRUE(in);
