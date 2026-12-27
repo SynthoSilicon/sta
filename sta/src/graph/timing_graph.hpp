@@ -7,6 +7,7 @@
 
 #include "netlist/flat_netlist.hpp"
 #include "util/messages.hpp"
+#include "util/parallel.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -94,7 +95,7 @@ namespace sta::graph
     {
     public:
         /// @brief Builds the graph of `netlist` (kept alive by the graph).
-        static std::shared_ptr<TimingGraph> build(std::shared_ptr<const netlist::FlatNetlist> netlist);
+        static std::shared_ptr<TimingGraph> build(std::shared_ptr<const netlist::FlatNetlist> netlist, util::Executor *executor = nullptr);
         /// @brief build() and levelize(), from `last`, a graph levelized with nothing
         /// disabled, of a netlist that `netlist` followed from or the other way
         /// round. Null when it takes a new graph: where a combinational loop is
@@ -154,7 +155,7 @@ namespace sta::graph
         /// the longest path from a source (Kahn). Delay edges only: not check
         /// arcs, latch D->Q edges, removed edges or those `disabled[edge]`
         /// marks (a user's disable that already breaks a loop wins).
-        void levelize(std::span<const std::uint8_t> disabled = {}, util::MessageLog *messages = nullptr);
+        void levelize(std::span<const std::uint8_t> disabled = {}, util::MessageLog *messages = nullptr, util::Executor *executor = nullptr);
         /// @brief Reports each loop_breaks() entry as STA-GRF-005.
         void report_loops(util::MessageLog &messages) const;
         bool levelized() const { return !level_.empty() || vertices_.empty(); }
@@ -172,11 +173,14 @@ namespace sta::graph
         // the instances from `instance` on. `each_driver(net, fn)`: the net's, in pin order.
         void add_vertices(netlist::Index pin);
         template <typename EachDriver>
-        void add_load(netlist::Index pin, EachDriver &each_driver);
+        void add_load(netlist::Index pin, EachDriver &each_driver, std::vector<Edge> &edges) const;
         template <typename EachDriver>
-        void add_instances(netlist::Index instance, EachDriver &each_driver);
+        void add_instances(netlist::Index instance, netlist::Index end, EachDriver &each_driver, std::vector<Edge> &edges, std::vector<CheckArc> &checks) const;
+        void compact(util::Executor *executor);
         void index_checks();
         void index_levels();
+        // Kahn: each vertex's level; false when some are on or after a loop.
+        bool find_levels(std::span<const std::uint8_t> disabled, util::Executor *executor);
         // Brings the levels up to date where the edges into `changed` are others;
         // false when there is a loop.
         bool relevelize(std::span<const VertexId> changed);
@@ -239,16 +243,26 @@ namespace sta::graph
     };
     /// @brief That; nothing when anything may differ.
     std::optional<GraphChanges> difference(const TimingGraph &a, const TimingGraph &b);
-    /// @brief Makes `values` one of `value` for each of a graph's vertices, edges, ...,
-    /// with room for some more, so that refit() seldom has to move them all.
+    /// @brief Room in `values` for `size` of them and some more, so that refit() seldom has
+    /// to move them all. What they were is lost when there wasn't enough.
     template <typename T>
-    void fill(std::vector<T> &values, std::size_t size, const T &value = {})
+    void make_room(std::vector<T> &values, std::size_t size, util::Executor *executor = nullptr)
     {
-        if (values.capacity() < size)
-        {
-            values = {};
-            values.reserve(size + size / 16 + 64);
-        }
+        if (values.capacity() >= size)
+            return;
+        values = {};
+        values.reserve(size + size / 16 + 64);
+        // The system gives new memory out a page at a time, when it is first
+        // written, which takes longer than the writing.
+        if (executor && size * sizeof(T) >= util::big_memory)
+            util::touch(values.data(), size * sizeof(T), *executor);
+    }
+    /// @brief Makes `values` one of `value` for each of a graph's vertices, edges, ...,
+    /// with make_room() for them.
+    template <typename T>
+    void fill(std::vector<T> &values, std::size_t size, const T &value = {}, util::Executor *executor = nullptr)
+    {
+        make_room(values, size, executor);
         values.assign(size, value);
     }
     /// @brief Makes the values kept for each of a graph's vertices, edges, ... those for

@@ -363,9 +363,42 @@ TEST(WireDelay, FitsAndFallbacks)
     }
 }
 
-// The far end of a line, where the fit's zero is negative: the response dips
-// below 0 at first, and every fraction is still crossed once, where the exact
-// response crosses it.
+// Crossings of any fit, from wires that settle at once to ones that outlast their ramp,
+// against halving the bracket until nothing is left of it.
+TEST(WireDelay, CrossingsMatchBisection)
+{
+    std::mt19937 random(7);
+    const auto log_uniform = [&](double low, double high) { return low * std::pow(high / low, std::uniform_real_distribution<>()(random)); };
+    int dips = 0;
+    for (int i = 0; i < 20000; ++i)
+    {
+        const double ramp = i % 10 == 0 ? 0 : log_uniform(0.1 * ps, 1000 * ps), slow = log_uniform(1e-6 * ps, 1000 * ps);
+        WireModel w = WireModel::elmore(slow);
+        if (i % 3 != 0)
+        {
+            // Above 1, the faster pole takes away: the load dips below 0 at first, or starts late.
+            const double k = i % 3 == 1 ? std::uniform_real_distribution<>()(random) : log_uniform(1, 20);
+            w = {.fit = sta::delaycalc::WireFit::two_pole_zero, .poles = 2, .tau = {slow, slow * log_uniform(1e-6, 0.99)}, .k = {k, 1 - k}};
+            if (!(w.k[0] * w.tau[0] + w.k[1] * w.tau[1] > 0))
+                continue;
+            dips += w.response(1e-3 * w.tau[1], ramp) < 0;
+        }
+        for (const double x : {0.1, 0.5, 0.9})
+        {
+            double low = 0, high = ramp + slow;
+            while (w.response(high, ramp) < x)
+                high *= 2;
+            for (int n = 0; n < 200; ++n)
+            {
+                const double middle = (low + high) / 2;
+                (w.response(middle, ramp) < x ? low : high) = middle;
+            }
+            ASSERT_NEAR(w.crossing(x, ramp), high, 1e-10 * (ramp + slow)) << std::format("case {}: ramp {:g}, tau {:g} {:g}, k {:g}, at {}", i, ramp, w.tau[0], w.tau[1], w.k[0], x);
+        }
+    }
+    EXPECT_GT(dips, 100);
+}
+
 // A time constant that doesn't show in the driver's time: the load follows the driver.
 TEST(WireDelay, TinyTimeConstants)
 {
@@ -374,6 +407,9 @@ TEST(WireDelay, TinyTimeConstants)
             near_rel(WireModel::elmore(tau).crossing(x, 1e-9), x * 1e-9, 1e-9);
 }
 
+// The far end of a line, where the fit's zero is negative: the response dips
+// below 0 at first, and every fraction is still crossed once, where the exact
+// response crosses it.
 TEST(WireDelay, FarEndOfALine)
 {
     Tree line;

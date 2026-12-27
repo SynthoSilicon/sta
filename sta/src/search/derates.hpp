@@ -84,7 +84,7 @@ namespace sta::search
         /// are found again by comparing sums, which must round the same.
         double delay(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int in, int out, PathUse use) const
         {
-            const double delay = delays.edge(e).delay[mm][in][out];
+            const double delay = delays.edge_delay(e, mm, in, out);
             const double with_derate = plain_ ? delay : derated(delays, delay, e, mm, out, use);
             return delays.overrides() ? with_derate + delays.added(e, mm, out) : with_derate;
         }

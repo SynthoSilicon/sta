@@ -93,7 +93,7 @@ namespace sta::test
             EXPECT_NE(found, sta::graph::none) << from << " -> " << to;
             return found;
         }
-        const delaycalc::EdgeTiming &edge(std::string_view from, std::string_view to, const delaycalc::DelayCalc &dc) const { return dc.edge(edge_id(from, to, dc)); }
+        delaycalc::EdgeTiming edge(std::string_view from, std::string_view to, const delaycalc::DelayCalc &dc) const { return dc.edge(edge_id(from, to, dc)); }
 
         void option(const char *name, const char *value)
         {

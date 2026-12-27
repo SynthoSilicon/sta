@@ -46,7 +46,7 @@ namespace sta::delaycalc
 
         // What edge_timing() asks for: DelayCalc's, where nothing is different.
         const graph::TimingGraph &graph() const { return base_->graph(); }
-        const EdgeTiming &edge(graph::EdgeId e) const
+        EdgeTiming edge(graph::EdgeId e) const
         {
             const auto it = edges_.find(e);
             return it == edges_.end() ? base_->edge(e) : it->second;

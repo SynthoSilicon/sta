@@ -72,15 +72,21 @@ namespace sta::util
             arena->execute(
                 [&]
                 {
-                    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, chunks, 1),
-                                      [&](const tbb::blocked_range<std::size_t> &range)
-                                      {
-                                          const int index = std::max(0, tbb::this_task_arena::current_thread_index());
-                                          Scope scope(this, index);
-                                          for (std::size_t c = range.begin(); c < range.end(); ++c)
-                                              fn(c * grain, std::min(n, (c + 1) * grain));
-                                      },
-                                      tbb::simple_partitioner());
+                    // Isolated: a thread that waits here takes on no other caller's
+                    // work, which may want a lock that this caller holds.
+                    tbb::this_task_arena::isolate(
+                        [&]
+                        {
+                            tbb::parallel_for(tbb::blocked_range<std::size_t>(0, chunks, 1),
+                                              [&](const tbb::blocked_range<std::size_t> &range)
+                                              {
+                                                  const int index = std::max(0, tbb::this_task_arena::current_thread_index());
+                                                  Scope scope(this, index);
+                                                  for (std::size_t c = range.begin(); c < range.end(); ++c)
+                                                      fn(c * grain, std::min(n, (c + 1) * grain));
+                                              },
+                                              tbb::simple_partitioner());
+                        });
                 });
         }
     };
@@ -246,5 +252,12 @@ namespace sta::util
         if (current.owner != impl_.get())
             return 0;
         return std::min(current.index, impl_->concurrency - 1);
+    }
+
+    void touch(void *memory, std::size_t bytes, Executor &executor)
+    {
+        constexpr std::size_t page = 4096;
+        auto *const first = static_cast<volatile std::byte *>(memory);
+        executor.parallel_for(bytes, 512 * page, [&](std::size_t begin, std::size_t end) { for (std::size_t i = begin; i < end; i += page) first[i] = std::byte{}; });
     }
 }

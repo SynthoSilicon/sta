@@ -23,6 +23,7 @@ le_add_extension(sta
         src/delaycalc/delay_calc.cpp
         src/delaycalc/explain.cpp
         src/delaycalc/nldm.cpp
+        src/delaycalc/packed_timing.cpp
         src/delaycalc/library_models.cpp
         src/delaycalc/variation.cpp
         src/delaycalc/voltage_scaling.cpp
@@ -210,6 +211,7 @@ le_add_extension(sta
         tests/unit/violations_test.cpp
         tests/unit/voltage_models_test.cpp
         tests/unit/timing_api_test.cpp
+        tests/unit/packed_timing_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/supplies_test.cpp
         tests/unit/tcl_list_test.cpp

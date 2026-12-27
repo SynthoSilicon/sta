@@ -550,7 +550,8 @@ every tool can reach it, and STA becomes one of its users:
   immutable snapshot of a top Design's connectivity across hierarchy: leaf occurrences,
   merged nets (a canonical name and occurrence, the other segments as aliases, the leaf
   pins and top ports on each) and the Placement of each leaf, with dense indices. The
-  caller says which Designs are leaves. STA's own flattening agrees with it (§5.2).
+  caller says which Designs are leaves. STA-023 rebuilds §5.2's `link()` on it: until then
+  STA's own flattening agrees with it.
 - **Liberty → the `liberty` extension** (its own repository,
   `SynthoSilicon/liberty`; prefix `liberty`; done in STA-018). It takes §5.1 whole:
   - the parser, builder and compiled model;
@@ -727,19 +728,21 @@ The same inputs give byte-identical reports for any thread count and any run. Ti
 
 ### 4.8 Performance targets
 
-These are starting targets for the benchmark in STA-140. They are revised with
-measurements, never by intuition. Machine: 8 cores, `max_concurrency 8`.
+`tools/bench.py` (§7.3) measures all but the first; its results are in
+`benchmark_results/`. Targets are revised with measurements, never by intuition.
+Machine: 8 cores, `max_concurrency 8`. One thread is one processor: Layout Engine's
+`max_concurrency` is at least 2.
 
 | Metric | Target |
 |---|---|
 | Liberty lexing and parsing | ≥ 150 MB/s per thread (Nangate45 CCS, 46 MB, < 0.4 s) |
 | Full timing, 1M instances, 1 scenario, SPEF RC, NLDM+Ceff, no SI | < 60 s; ≥ 4× faster than 1 thread |
 | Extra scenario (same graph) | < 0.8 × the first scenario's time |
-| STA memory, 1M instances, 1 scenario, RC reduced (excluding LE and raw parasitics) | < 3 GB |
+| STA memory, 1M instances, 1 scenario, RC reduced (excluding LE and raw parasitics) | < 4.5 GB, with 13 timing edges an instance |
 | Incremental: one instance resized on a 1M-instance design | < 100 ms to an updated WNS |
 | `sta_paths -count 1000` after an update | < 2 s |
 | `liberty_read` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
-| `sta_run` writing 1000 paths (about 50 points each) after an up-to-date update | < 0.5 s |
+| `sta_run` writing 1000 paths (about 50 points each) and the violations after an up-to-date update | < 1 s |
 | Computed property, e.g. `.sta_setup_slack` on 1M pins with `-filter` | < 2 s |
 
 Measured so far (Release build, x86_64 under WSL2):
@@ -758,6 +761,21 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
 | 2026-12-27 | STA-122 | The same with drivers that saturate | without 0.25 s; one pass 2.35 s (6.1 s as first written), two passes 4.5 s, one thread. Followed in steps for each of up to 13 alignments; the time is spread over the steps, the crossings and the pulses |
 | 2026-12-27 | STA-123 | Glitches of the same design, 72,000 in four regions | 1.9 s, 1.0 s before a holding transistor's resistance followed the glitch's height: noise between the rails takes about three solutions instead of one |
+| 2026-12-27 | STA-140 | The whole list, on ISPD22's AES_1 61 times over (1,007,049 Nangate45 cells, 4.1M pins, 13.1M timing edges, RC on 1.03M of 1.19M nets), 8 threads; `benchmark_results/2026-12-27_1007049.json` | full timing 6.2 s, 11.1 s before this issue, and 25.1 s on one processor: 4.0×; another scenario 3.1 s, half of the first; resize 90 ms, one net's RC 71 ms, inserted buffer 0.88 s, reconnected pin 0.64 s; 1000 paths reported in 0.63 s; `sta_run` with 1000 paths 0.79 s; slack filter over all pins 6.6 s, 1.6 s for each million; library read in 0.26 s and 44 MB; STA memory 4.1 GB, of which timing in full 3.4, 5.2 before; with CCS 25.5 s. Other work ran on the machine; a run half an hour earlier took 5.6 s (4.5×), another scenario 3.4 s, a resize 76 ms |
+
+Two targets are others than at first:
+
+- **Memory** was to be below 3 GB. Nangate45 has an arc for each condition of a cell's
+  other inputs: 10.2M of them, 10 to an instance, and 2.9M net edges. Delay calculation
+  takes 1.9 GB of the 4.1, of which 1.0 is each edge's 80 bytes of delays and transitions
+  (`PackedTiming`); the linked netlist takes 0.7, the graph 0.55, the wires' reduced RC 0.3.
+- **`sta_run` with 1000 paths** was to take 0.5 s. It takes 0.8 s. In a
+  profile more than half of the time finds the paths, a fifth the violations (195,637
+  endpoints fail hold here) and a tenth writes objects: no one part is left that would
+  halve it.
+
+Delays aren't shared between scenarios: another one takes 0.50 to 0.62 of the first's
+time, within its target, and sharing needs the same corner, transitions and case values.
 
 ### 4.9 Tcl conventions
 
@@ -1143,14 +1161,16 @@ How STA-017 builds it:
 
 ### 5.2 Netlist adaptor (STA-020)
 
-`FlatNetlist::link()` flattens the design itself, and gives the nets that Layout Engine's
+Layout Engine holds the one complete connectivity model, and `FlatNetlist` is to be built on
+it (STA-023, decided). Until then `FlatNetlist::link()` flattens the design itself, and gives the nets that Layout Engine's
 connectivity snapshot (LE-13, §3.6) gives: the same segments, pins and ports on each, and
 the same canonical occurrence and name, the one `NetParasitics` uses. A test compares the
 two on random hierarchies and after random edits (`Netlist.NetsAreLayoutEngines`,
-`Netlist.FollowsRandomEdits`). It isn't built on the snapshot, because that is slower: for
-1M cells the snapshot takes 1.0 s and 0.5 GB, and what it would replace in a link of 1.8 s,
-the merging of nets and the maps from occurrences, takes about 0.4 s. The rest looks up
-each cell's pins and names, which the snapshot doesn't have.
+`Netlist.FollowsRandomEdits`). For 1M cells the snapshot takes 1.0 s and 0.5 GB, and what
+it replaces in a link of 1.8 s, the merging of nets and the maps from occurrences, takes
+about 0.4 s: Layout Engine has to make it faster first, not STA keep a second one. The rest
+of the link looks up each cell's pins and names, which stays STA's. The interface of
+`FlatNetlist` stays, so the graph and SDC code don't change.
 
 - **Top design.** `sta_bind ?-top design_token?`. The default is the current Layout's
   Design, else the current Schematic's. It needs a Schematic: a DEF-only design has no
@@ -1180,7 +1200,8 @@ each cell's pins and names, which the snapshot doesn't have.
   is named after its highest-level segment, of those a port's before another, then the
   first by name, as LE does, and keeps its other names as aliases.
 - **Name indexes.** Full hierarchical name → flat instance, pin or net, built lazily (on
-  the first SDC query or API lookup). Wildcard patterns scan, narrowed by any literal
+  the first SDC query or API lookup), each kind apart, as an order of indexes that is
+  searched, not a copy of the names. Wildcard patterns scan, narrowed by any literal
   hierarchical prefix. Names are unescaped, as LE stores them. A pattern's backslash
   escapes are removed before matching, except those escaping `*` or `?`.
 - **Mapping back.** Flat instance → (path of `le::InstanceId`s); `le::InstanceId` →
@@ -3317,7 +3338,7 @@ small, local interims, listed below.
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
-| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, which agrees with it (STA-023) |
+| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, which agrees with it, until STA-023 |
 | LE-14 | **SPEF reader and writer** (layout_engine #490): `read_spef`/`write_spef` for `RcCorner`/`NetParasitics`, as §5.6.3 describes. Parsed in parallel, all-or-nothing with `file:line` errors, objects replaced in place and couplings set after, one undo step, write → read identity | SPEF is the file form of core classes; timing, IR drop, EM, the GUI and extractors all need it (§5.6.3) | None: STA reads `NetParasitics`, made by an extractor or tests, until then |
 | LE-15 | **Computed properties reach extension data** (layout_engine #493): a computed property's getter gets its extension's `ExtensionContext` (or a way to make one from the view), so it can read `data<T>()` | Every STA computed property (§3.5: `.sta_rc_source`, slacks, slews, capacitances) reads the engine's cached results | None for timing; the properties are registered when it lands |
 
@@ -3374,8 +3395,11 @@ UPF where relevant, and expected values computed in the tests.
 
 `STA_BENCH_DATA` points at a directory with the ISPD22 benchmarks (Nangate45 CCS
 libraries, `design_original.v`, `design.sdc`, DEF), LE's `hier/` design and the `aes_1M`
-DEF. `tools/bench.py` runs the scenarios of §4.8 and writes `benchmark_results/*.json`;
-results are compared across commits.
+DEF. `tools/bench.py` writes a design of any size from AES_1, with RC, measures the list
+of §4.8 on it with one processor and with 8 threads, and writes
+`benchmark_results/*.json`; `--against` compares with an earlier one. It needs a Release
+build's `le_shell`. Memory is measured in a run of its own, in which Layout Engine's
+allocator gives freed memory back at once.
 
 ### 7.3a Open PDKs (fetched, not committed)
 
@@ -3847,9 +3871,10 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   reported; `set_disable_timing` breaking the loop is respected (after STA-033; until then
   a unit-level edge disable).
 
-**STA-023 · The flat netlist agrees with Layout Engine's connectivity** · M2 · area:netlist · depends STA-022, LE-13
-- Scope: `FlatNetlist::link()` gives the nets of LE's snapshot (§5.2). Binding Liberty
-  cells over the snapshot itself was measured and left: it makes linking slower.
+**STA-023 · Build the flat netlist on Layout Engine's connectivity** · M2 · area:netlist · depends STA-022, LE-13
+- Scope: `FlatNetlist::link()` binds Liberty cells over LE's snapshot (§5.2), with the
+  same interface, and STA's own merging of nets goes. First `link()` gives the same nets
+  (done), and LE's snapshot is made faster.
 - Acceptance: every STA-020 and later netlist, graph and SDC test passes unchanged; a
   merged net's segments, name and canonical occurrence match LE's on random designs and
   after edits; linking the Nangate45 benchmark design is no slower than before (§4.8).

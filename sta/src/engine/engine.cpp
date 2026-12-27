@@ -166,16 +166,16 @@ namespace sta
         std::lock_guard lock(parasitics_mutex_);
         const bool followed = parasitics_ && !parasitics_everything_ && parasitics_->netlist_ptr() != *linked && parasitics_->netlist_ptr()->same_link(**linked);
         if (followed)
-            parasitics_->update(view.root(), parasitics_log_, &messages_, *linked);
+            parasitics_->update(view.root(), parasitics_log_, &messages_, *linked, &executor_);
         else if (!parasitics_ || parasitics_->netlist_ptr() != *linked)
         {
             parasitics_ = std::make_shared<parasitics::ParasiticCache>(*linked);
-            parasitics_->rebuild(view.root(), &messages_);
+            parasitics_->rebuild(view.root(), &messages_, &executor_);
         }
         else if (parasitics_everything_)
-            parasitics_->rebuild(view.root(), &messages_);
+            parasitics_->rebuild(view.root(), &messages_, &executor_);
         else if (!parasitics_log_.empty())
-            parasitics_->update(view.root(), parasitics_log_, &messages_);
+            parasitics_->update(view.root(), parasitics_log_, &messages_, nullptr, &executor_);
         parasitics_log_.clear();
         parasitics_everything_ = false;
         return parasitics_;
@@ -799,8 +799,8 @@ namespace sta
             return graph_;
         if (auto followed = graph_ ? graph::TimingGraph::follow(*graph_, linked) : nullptr)
             return graph_ = std::move(followed);
-        graph_ = graph::TimingGraph::build(std::move(linked));
-        graph_->levelize(); // loops are reported by mode_graph()
+        graph_ = graph::TimingGraph::build(std::move(linked), &executor_);
+        graph_->levelize({}, nullptr, &executor_); // loops are reported by mode_graph()
         return graph_;
     }
 

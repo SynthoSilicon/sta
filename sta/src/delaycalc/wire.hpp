@@ -68,14 +68,13 @@ namespace sta::delaycalc
     private:
         struct Sample
         {
-            double volts = 0;
-            double settling[2] = {}; // per pole, once the ramp has ended: how far from it
+            double volts = 0, slope = 0, bend = 0; // the last two: its first and second derivatives
         };
         Sample sample(double t) const;
-        double slope(double t, const Sample &at) const;
 
         WireModel model_;
         double ramp_;
+        double lag_ = 0;                          // how far behind the ramp the load ends up while it lasts
         double rising_[2] = {}, settling_[2] = {}; // per pole: its weight during the ramp and after it
     };
 
