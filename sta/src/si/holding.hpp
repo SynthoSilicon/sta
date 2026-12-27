@@ -35,14 +35,13 @@ namespace sta::si
     {
         double ohms = 0;
         HoldingSource source = HoldingSource::transition;
-    };
+        /// @brief The most noise that `ohms` is for, a fraction of the supply; 0 is little. A
+        /// transistor holds its net less strongly the farther that is from the rail.
+        double height = 0;
 
-    /// @brief The input slew (canonical) and output load the transition
-    /// tables are looked up at.
-    struct DrivePoint
-    {
-        double in_slew = 0;
-        double load = 0;
+        /// @brief The resistance for noise up to `height`. Only one from transition tables
+        /// changes: the others are what the library says.
+        HoldingResistance at(double height) const;
     };
 
     /// @brief The resistance `cell` holds its output `pin` with. A cell holds an
@@ -53,10 +52,12 @@ namespace sta::si
     /// - dc_current: the slope of the last stage's output current over the
     ///   tenth of the supply next to the rail, on the region's side;
     /// - Liberty's steady-state resistance for the region;
-    /// - driver_resistance() towards the rail at `point`.
+    /// - driver_resistance() towards the rail near `load`, for the sharpest input its tables have (a
+    ///   held net's inputs are still, and a slow one would hide the output's transistors), less by what a transistor has near its rail
+    ///   and not on the way there (SaturatingDriver).
     ///
     /// Empty when none does (a table that doesn't depend on its load, a pin
     /// nothing drives).
     std::optional<HoldingResistance> holding_resistance(const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, int pin,
-                                                        NoiseRegion region, const delaycalc::Thresholds &thresholds, const DrivePoint &point);
+                                                        NoiseRegion region, const delaycalc::Thresholds &thresholds, double load);
 }

@@ -27,6 +27,13 @@ namespace sta::si
         /// @brief How fast it moves the net when that is `left` from where the driver takes
         /// it; the other way when `left` is negative.
         double speed(double left) const { return rate_ * (left < 0 ? -part(-left) : part(left)); }
+        /// @brief What part of the current of a resistance, that gives as much as the driver does near the
+        /// rail, the driver gives `left` from there: less the farther, since it saturates.
+        static double softened(double left) { return left > 0 ? part(left) * knee / (2 * left) : 1; }
+        /// @brief How much less that resistance is than one which takes a net from `lower` to `upper`
+        /// in the time the driver does.
+        static double held(double lower, double upper) { return knee / 2 * std::log((1 - lower) / (1 - upper)) / (when(upper) - when(lower)); }
+
         /// @brief How far noise that would move the net at `noise` (1/s, less than rate())
         /// keeps it from where the driver takes it.
         double offset(double noise) const { return knee * (1 - std::sqrt(1 - noise / rate_)); }

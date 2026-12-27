@@ -1,6 +1,7 @@
 #include "si/glitches.hpp"
 
 #include "search/mode_arcs.hpp"
+#include "si/saturating_driver.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -121,6 +122,15 @@ namespace sta::si
         return std::span(both).first(alike_ ? 1 : 2);
     }
 
+    double GlitchCalculator::rail(Index net, int mm) const
+    {
+        double volts = swing(net, mm);
+        for (const Index pin : n_.nets()[net].pins)
+            if (!(volts > 0))
+                volts = supply(pin, mm);
+        return volts;
+    }
+
     GlitchCalculator::Neighbours GlitchCalculator::neighbours(const parasitics::NetRc &rc, int mm, int rf, double farads) const
     {
         Neighbours out;
@@ -138,10 +148,7 @@ namespace sta::si
         out.aggressors = select_aggressors(rc, parasitics_, farads, options_.limits, left_out);
         std::erase_if(out.aggressors, [](const Aggressor &a) { return a.net == netlist::none; });
         const std::size_t n = out.aggressors.size();
-        double volts = swing(rc.net, mm);
-        for (const Index pin : n_.nets()[rc.net].pins)
-            if (!(volts > 0))
-                volts = supply(pin, mm);
+        const double volts = rail(rc.net, mm);
         std::vector<Switching> when(n);
         for (std::size_t i = 0; i < n; ++i)
         {
@@ -185,22 +192,15 @@ namespace sta::si
             const double low = slew_start(th, rf), high = slew_end(th, rf);
             if (!(slew > 0) || !(farads > 0))
                 return std::nullopt;
-            return HoldingResistance{slew * (high - low) / (farads * std::log((1 - low) / (1 - high))), HoldingSource::transition};
+            const double ohms = slew * (high - low) / (farads * std::log((1 - low) / (1 - high)));
+            return HoldingResistance{ohms * SaturatingDriver::held(low, high), HoldingSource::transition};
         }
         const liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
         if (!lib)
             return std::nullopt;
         const graph::CornerBinding &binding = delays_.binding(mm);
         const liberty::CompiledCell &cell = *binding.cells[instance];
-        double in_slew = 0;
-        graph_.for_each_in(driver,
-                           [&](EdgeId e)
-                           {
-                               for (int in_rf : {rise, fall})
-                                   in_slew = std::max(in_slew, delays_.slew(graph_.edges()[e].from, late, in_rf));
-                           });
-        return holding_resistance(*binding.libraries[instance], cell, static_cast<int>(lib - cell.pins.data()), region, delays_.thresholds(mm, instance),
-                                  {.in_slew = in_slew, .load = farads});
+        return holding_resistance(*binding.libraries[instance], cell, static_cast<int>(lib - cell.pins.data()), region, delays_.thresholds(mm, instance), farads);
     }
 
     Result<GlitchCalculator::Case> GlitchCalculator::solve(VertexId driver, int mm, NoiseRegion region, std::span<const Load> loads) const
@@ -233,26 +233,56 @@ namespace sta::si
             const Thresholds &th = delays_.thresholds(mm, n_.pins()[pin].instance);
             const double low = slew_start(th, rf), high = slew_end(th, rf);
             usual = out.holding->ohms * farads * std::log((1 - low) / (1 - high)) / (high - low);
+            if (out.holding->source == HoldingSource::transition)
+                usual /= SaturatingDriver::held(low, high);
         }
-        const auto held_net = solver(pin, *rc, caps, out.holding->ohms);
-        if (!held_net)
-            return std::unexpected(held_net.error());
-        for (std::size_t i = 0; i < out.neighbours.aggressors.size(); ++i)
-        {
-            double &ramp = out.neighbours.ramps[i];
+        for (double &ramp : out.neighbours.ramps)
             if (!(ramp > 0))
                 ramp = usual;
-            auto pulses = noise(*held_net, *rc, out.neighbours.aggressors[i], ramp, loads);
-            if (!pulses)
-                return std::unexpected(pulses.error());
-            out.pulses.push_back(std::move(*pulses));
-        }
-        std::vector<GlitchSource> sources(out.pulses.size());
-        for (std::size_t k = 0; k < loads.size(); ++k)
+        const auto disturb = [&]() -> Result<void>
         {
-            for (std::size_t i = 0; i < sources.size(); ++i)
-                sources[i] = {&out.pulses[i][k], out.neighbours.swings[i]};
-            out.glitches.push_back(worst_glitch(sources, out.neighbours.placements, out.neighbours.apart));
+            const auto held_net = solver(pin, *rc, caps, out.holding->ohms);
+            if (!held_net)
+                return std::unexpected(held_net.error());
+            out.pulses.clear();
+            out.glitches.clear();
+            for (std::size_t i = 0; i < out.neighbours.aggressors.size(); ++i)
+            {
+                auto pulses = noise(*held_net, *rc, out.neighbours.aggressors[i], out.neighbours.ramps[i], loads);
+                if (!pulses)
+                    return std::unexpected(pulses.error());
+                out.pulses.push_back(std::move(*pulses));
+            }
+            std::vector<GlitchSource> sources(out.pulses.size());
+            for (std::size_t k = 0; k < loads.size(); ++k)
+            {
+                for (std::size_t i = 0; i < sources.size(); ++i)
+                    sources[i] = {&out.pulses[i][k], out.neighbours.swings[i]};
+                out.glitches.push_back(worst_glitch(sources, out.neighbours.placements, out.neighbours.apart));
+            }
+            return {};
+        };
+        const double volts = rail(net, mm);
+        if (out.holding->source != HoldingSource::transition || !(volts > 0) || region == NoiseRegion::above_high || region == NoiseRegion::below_low)
+        {
+            // Beyond the rail a transistor holds more than near it: not counted.
+            if (auto done = disturb(); !done)
+                return std::unexpected(done.error());
+            return out;
+        }
+        // The farther the net is from the rail the less a transistor holds it. With the resistance for
+        // a height, no glitch up to that is too low; so from half the supply down (or up),
+        // until the glitch is about as high as what it was made for.
+        double height = SaturatingDriver::knee;
+        for (int i = 0; i < 4; ++i)
+        {
+            out.holding = out.holding->at(height);
+            if (auto done = disturb(); !done)
+                return std::unexpected(done.error());
+            const double reached = std::ranges::max(out.glitches, {}, &CombinedGlitch::height).height / volts;
+            if (std::abs(reached - height) < 0.02)
+                break;
+            height = reached;
         }
         return out;
     }
@@ -287,9 +317,8 @@ namespace sta::si
             return;
         }
         double volts = supply(pin, mm);
-        for (const Index other : n_.nets()[n_.pins()[pin].net].pins)
-            if (!(volts > 0))
-                volts = supply(other, mm);
+        if (!(volts > 0))
+            volts = rail(n_.pins()[pin].net, mm);
         glitch.from = GlitchLimit::option;
         glitch.limit = glitch_options_.min_height * volts;
     }

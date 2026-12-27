@@ -231,6 +231,53 @@ TEST(Glitches, TooNarrowToMatter)
     EXPECT_EQ(row[2], "none");
 }
 
+// A library without noise data: as high as on the same net held by a transistor that saturates,
+// followed in small steps, or a little higher.
+TEST(Glitches, HeldByATransistor)
+{
+    Noisy f;
+    // The neighbour is a port's net, which switches as fast however much couples to it.
+    f.sdc({"set_input_transition 1 [get_ports a]", "set_input_transition 0.01 [get_ports b]"});
+    const le::NetParasiticsId fast = f.wire("b", "b", "w1/A", {}, 0);
+    // A cell's, and an input port's, which has no supply of its own.
+    for (const auto &[net, from, to] : {std::tuple("v", "u1/Z", "u2/A"), std::tuple("a", "a", "u1/A")})
+    {
+        double most = 0;
+        for (const double coupling : {0.5, 2.0, 6.0, 20.0, 60.0})
+            for (const NoiseRegion region : {NoiseRegion::above_low, NoiseRegion::below_high, NoiseRegion::above_high, NoiseRegion::below_low})
+            {
+                SCOPED_TRACE(std::format("{} {} fF {}", net, coupling, regions[static_cast<int>(region)]));
+                f.wire(net, from, to, fast, coupling, 0);
+                const auto all = f.glitches();
+                const auto g = std::ranges::find_if(all->all(), [&](const Glitch &one) { return one.region == region && Noisy::receiver(*all, one) == to; });
+                ASSERT_NE(g, all->all().end());
+                const auto detail = all->detail(*g);
+                ASSERT_TRUE(detail);
+                ASSERT_EQ(detail->neighbours.size(), 1u);
+                ASSERT_EQ(detail->holding.source, HoldingSource::transition);
+                const auto &n = detail->neighbours[0];
+                const delaycalc::DelayCalc &delays = *all->arrivals().clocks().delays_ptr();
+                const int rf = region == NoiseRegion::below_high || region == NoiseRegion::above_high ? delaycalc::rise : delaycalc::fall;
+                const double farads = delays.load(all->arrivals().graph().edges()[g->edge].from, detail->mm, rf), ohms = detail->holding.at(0).ohms, supply = 0.9;
+                // At the rail its current grows by V / ohms, and is highest from half the supply on.
+                const bool beyond = region == NoiseRegion::above_high || region == NoiseRegion::below_low;
+                double highest = 0, volts = 0;
+                const double dt = n.ramp / 20000;
+                for (double t = 0; t < 1.2 * n.ramp; t += dt)
+                {
+                    const double x = std::min(volts / supply / 0.5, 1.0);
+                    const double amperes = beyond ? volts / ohms : supply * 0.5 / ohms * x * (1 - x / 2);
+                    volts += (t < n.ramp ? n.farads * n.swing / n.ramp : 0) * dt / farads - amperes * dt / farads;
+                    highest = std::max(highest, volts);
+                }
+                EXPECT_GT(g->height, 0.99 * highest);
+                EXPECT_LT(g->height, 1.25 * highest) << highest;
+                most = std::max(most, highest);
+            }
+        EXPECT_GT(most, 0.3) << net;
+    }
+}
+
 // Neighbours whose windows overlap add up, others don't: the higher one counts.
 TEST(Glitches, NeighboursTogether)
 {
@@ -290,7 +337,7 @@ TEST(Glitches, NeighboursTogether)
     f.sdc({"create_clock -name e -period 7", "set_input_delay 1 -clock e [get_ports d]", "set_clock_groups -logically_exclusive -group {c k} -group e"});
     EXPECT_NEAR(f.parts().height, together.height, together.height * 1e-9);
     f.sdc({"set_clock_groups -physically_exclusive -group {c k} -group e"});
-    EXPECT_NEAR(f.parts().height, together.alone[0], together.height * 1e-9);
+    EXPECT_NEAR(f.parts().height, apart.height, apart.height * 1e-9);
 
     // What a register stores, and what only passes an inverter.
     const auto report = [&](const std::vector<std::string> &args)

@@ -752,6 +752,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
 | 2026-12-27 | STA-122 | The same with drivers that saturate | without 0.25 s; one pass 2.35 s (6.1 s as first written), two passes 4.5 s, one thread. Followed in steps for each of up to 13 alignments; the time is spread over the steps, the crossings and the pulses |
+| 2026-12-27 | STA-123 | Glitches of the same design, 72,000 in four regions | 1.9 s, 1.0 s before a holding transistor's resistance followed the glitch's height: noise between the rails takes about three solutions instead of one |
 
 ### 4.9 Tcl conventions
 
@@ -2441,9 +2442,15 @@ derates"):
   grounded in the matrix.
 - **Holding resistance R_h** (`si/holding.hpp`): from the CCSN `dc_current` of the output's
   last stage (dV/dI over the tenth of the supply next to the held rail, on the side the noise
-  is), else Liberty `steady_state_resistance_*`, else `R_d` from NLDM (§5.7.3). What holds the
-  net depends on the cell's inputs, so it is the largest over the pin's stages or arcs. It is a
-  small-signal value: a transistor saturates on a large bump and holds it less.
+  is), else Liberty `steady_state_resistance_*`, else from `R_d` (§5.7.3) at the sharpest input of the
+  NLDM tables (a held net's inputs are still). What holds the net depends on the cell's inputs, so it
+  is the largest over the pin's stages or arcs. The first two are small-signal values: a transistor saturates on a
+  large bump and holds it less, which is not counted there.
+- **From `R_d`:** the driver of §5.10.3 whose transition takes as long as through `R_d` holds its
+  net at the rail through about half of `R_d` (0.54 for 20 to 80 % thresholds), and through `1/(1 − h)` times
+  that for noise up to `h` of the supply. The solver is linear, so a glitch is worked out with the
+  resistance for half the supply, then for the height that gave, until the two agree within 2 % of the
+  supply. Up to half the supply it is never less than the transistor's. Noise beyond the rail has the value at the rail.
 - **Solver** (`si/victim.hpp`): a transient on `G + C/h` by a two-stage, L-stable, second-order
   Runge-Kutta method (Alexander 1977), both stages with the same matrix. Steps start at 1/50 of
   the ramp or of the largest Elmore delay after each corner of the ramp, and grow with the time
@@ -3164,13 +3171,13 @@ inputs. A deck has no receiver model but the cells themselves.
   | later by crosstalk | 12 | 5 % | 48 % |
   | earlier by crosstalk (more negative) | 12 | 19 % | 60 % |
   | transition times with it | 24 | 0 % | 23 % |
-  | glitch heights | 19 | 70 % | 147 % |
-  | glitch widths | 19 | 30 % | 146 % |
+  | glitch heights | 19 | 21 % | 53 % |
+  | glitch widths | 19 | 6 % | 32 % |
 
   With at most 27 % coupling the delays' means are 21 % late and 24 % early. The largest errors are of small
   values: 38 ps against 25. The decks have STA's alignment; moving the neighbours in SPICE to the worst times
   makes a net with a weak pull-up and two thirds coupling 25 to 33 % later than STA has it, and no other
-  net notably later. The glitches are too high because a holding transistor's resistance is less than `R_d`.
+  net notably later. Glitches are at most 5 % too low, also with slow inputs.
 
 #### 5.16.7 Runner and report (STA-084)
 

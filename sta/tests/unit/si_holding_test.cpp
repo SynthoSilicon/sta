@@ -4,6 +4,7 @@
 
 #include "delaycalc/ceff.hpp"
 #include "si/holding.hpp"
+#include "si/saturating_driver.hpp"
 
 #include "design_fixture.hpp"
 
@@ -21,7 +22,7 @@ namespace
     using R = NoiseRegion;
 
     constexpr double ns = 1e-9, ff = 1e-15;
-    constexpr DrivePoint point{0.1 * ns, 20 * ff};
+    constexpr double load = 20 * ff;
 
     void near_rel(double actual, double expected, double rel = 1e-9) { EXPECT_NEAR(actual, expected, std::abs(expected) * rel); }
 
@@ -40,8 +41,8 @@ namespace
                            inverts, type, current);
     }
 
-    constexpr std::string_view tables = R"(rise_transition (d2) { values ("0.1, 0.2", "0.1, 0.2"); }
-        fall_transition (d2) { values ("0.1, 0.15", "0.1, 0.15"); })";
+    constexpr std::string_view tables = R"(rise_transition (d2) { values ("0.1, 0.2", "0.3, 0.33"); }
+        fall_transition (d2) { values ("0.1, 0.15", "0.3, 0.38"); })";
 
     // A cell whose output pin holds `pin` and its one timing group `timing`.
     std::string cell(std::string_view name, std::string_view pin, std::string_view timing, std::string_view more = {})
@@ -82,11 +83,11 @@ namespace
 
         explicit Holding(std::string_view cells) : f("chain", {}, {library(cells)}), lib(f.libraries->library("hold")) { EXPECT_TRUE(lib); }
 
-        std::optional<HoldingResistance> of(std::string_view name, NoiseRegion region, DrivePoint at = point) const
+        std::optional<HoldingResistance> of(std::string_view name, NoiseRegion region, double farads = load) const
         {
             const liberty::CompiledCell *c = lib->cell(name);
             EXPECT_TRUE(c) << name;
-            return c ? holding_resistance(*lib, *c, c->pin("Z"), region, Thresholds::of(lib), at) : std::nullopt;
+            return c ? holding_resistance(*lib, *c, c->pin("Z"), region, Thresholds::of(lib), farads) : std::nullopt;
         }
         void expect(std::string_view name, HoldingSource source, double below_high, double above_low, double above_high, double below_low) const
         {
@@ -130,7 +131,7 @@ TEST(HoldingResistance, FromNoiseCurrents)
 }
 
 // Without a usable stage: the library's own resistances, then its
-// transition tables, which are the switching driver's.
+// transition tables, which are the switching driver's, at the sharpest input.
 TEST(HoldingResistance, FallsBack)
 {
     const std::string steady = std::string("steady_state_resistance_high : 1.2; steady_state_resistance_low : 1.1;") +
@@ -143,14 +144,35 @@ TEST(HoldingResistance, FallsBack)
     using enum HoldingSource;
     for (const char *name : {"STEADY", "UNNEEDED", "FLAT"})
         h.expect(name, steady_state, 1200, 1100, 600, 500);
-    // 0.1 ns in 10 fF between 20 and 80 %: R·ln 4.
-    const double up = 1e4 / std::log(4.0), down = 5e3 / std::log(4.0);
+    // 0.1 ns more for 10 fF more between 20 and 80 %: 0.3 of the swing at the full current, V / 4R, and from
+    // half on less and less, which takes ln 4 / 4 instead of 0.3.
+    const double near_rail = 1 / (4 * (0.3 + std::log(4.0) / 4));
+    const double up = 1e4 * near_rail, down = 5e3 * near_rail;
     h.expect("TABLES", transition, up, down, up, down);
     const liberty::CompiledCell *c = h.lib->cell("TABLES");
     near_rel(h.of("TABLES", R::below_high)->ohms,
-             sta::delaycalc::driver_resistance(c->arcs.front(), Thresholds::of(h.lib), 1, 0, point.in_slew, point.load));
+             sta::delaycalc::driver_resistance(c->arcs.front(), Thresholds::of(h.lib), 1, 0, 0.1 * ns / 0.6, load) * SaturatingDriver::held(0.2, 0.8));
     EXPECT_FALSE(h.of("NOTHING", R::below_high));
-    EXPECT_FALSE(h.of("TABLES", R::below_high, {0.1 * ns, 0})); // no load: no slope
-    EXPECT_FALSE(holding_resistance(*h.lib, *c, c->pin("A"), R::below_high, Thresholds::of(h.lib), point));
-    EXPECT_FALSE(holding_resistance(*h.lib, *c, -1, R::below_high, Thresholds::of(h.lib), point));
+    EXPECT_FALSE(h.of("TABLES", R::below_high, 0)); // no load: no slope
+    EXPECT_FALSE(holding_resistance(*h.lib, *c, c->pin("A"), R::below_high, Thresholds::of(h.lib), load));
+    EXPECT_FALSE(holding_resistance(*h.lib, *c, -1, R::below_high, Thresholds::of(h.lib), load));
+}
+
+// A transistor gives as much through the resistance for some noise as the square law has it, and
+// what the library says of noise stays.
+TEST(HoldingResistance, WeakensWithTheNoise)
+{
+    const HoldingResistance r{.ohms = 1000, .source = HoldingSource::transition};
+    const SaturatingDriver driver = SaturatingDriver::of(10e-12, 0.2, 0.8);
+    const double near_rail = driver.speed(1e-12) / 1e-12;
+    for (const double height : {0.0, 0.01, 0.1, 0.3, 0.5, 0.7, 1.0, 1.4})
+    {
+        SCOPED_TRACE(height);
+        const HoldingResistance at = r.at(height);
+        EXPECT_EQ(at.height, height);
+        near_rel(at.ohms, height > 0 ? 1000 * near_rail * height / driver.speed(height) : 1000);
+        near_rel(at.at(0.2).ohms, r.at(0.2).ohms);
+        for (const HoldingSource given : {HoldingSource::noise_current, HoldingSource::steady_state})
+            EXPECT_EQ((HoldingResistance{1000, given}.at(height).ohms), 1000);
+    }
 }

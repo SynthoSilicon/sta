@@ -119,13 +119,12 @@ proc check {what filter least mean_limit limit} {
     puts [format "%-28s %4d values, mean %5.1f %% (limit %.0f), largest %5.1f %% (limit %.0f)" $what $count [expr {100 * $mean}] $mean_limit [expr {100 * $most}] $limit]
     if {abs($mean) > $mean_limit / 100. || $most > $limit / 100.} { lappend wrong "$what: off by more than the limit" }
 }
-# Two thirds of these wires' capacitance is to their neighbours, and the drivers are small. STA has
-# too high glitches, since a driver holds its net better than a switching one's resistance says.
+# Two thirds of these wires' capacitance is to their neighbours, and the drivers are small.
 check "later by crosstalk" {.quantity == CROSSTALK && .sta_value > 0} 12 15 60
 check "earlier by crosstalk" {.quantity == CROSSTALK && .sta_value < 0} 12 25 70
 check "transition times with it" {.quantity == SLEW} 24 10 35
-check "glitch heights" {.quantity == GLITCH_HEIGHT} 19 80 165
-check "glitch widths" {.quantity == GLITCH_WIDTH} 19 37 165
+check "glitch heights" {.quantity == GLITCH_HEIGHT} 19 27 65
+check "glitch widths" {.quantity == GLITCH_WIDTH} 19 12 45
 foreach result [get_sta_correlation_results -filter {.message != ""}] {
     lappend wrong "[get_properties $result .deck]: [get_properties $result .message]"
 }

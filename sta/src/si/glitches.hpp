@@ -120,6 +120,8 @@ namespace sta::si
             std::vector<std::uint8_t> apart;
         };
         struct Case;
+        // A net's supply: its driver's, else that of any of its pins (a port has none), or 0.
+        double rail(netlist::Index net, int mm) const;
         Neighbours neighbours(const parasitics::NetRc &rc, int mm, int rf, double farads) const;
         std::optional<HoldingResistance> holding(graph::VertexId driver, int mm, NoiseRegion region, double farads) const;
         Result<Case> solve(graph::VertexId driver, int mm, NoiseRegion region, std::span<const Load> loads) const;
