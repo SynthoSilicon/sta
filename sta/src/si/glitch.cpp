@@ -68,6 +68,7 @@ namespace sta::si
         {
             CombinedGlitch out;
             out.parts.assign(sources.size(), 0.0);
+            out.starts.assign(starts.begin(), starts.end());
             std::vector<std::pair<double, double>> samples;
             const auto part = [&](std::size_t i, double t) { return starts[i] == starts[i] ? sources[i].swing * sources[i].pulse->at(t - starts[i]) : 0.0; };
             for (std::size_t i = 0; i < sources.size(); ++i)

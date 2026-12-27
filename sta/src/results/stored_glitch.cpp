@@ -13,22 +13,6 @@ namespace sta::results
 
     namespace
     {
-        le::StaGlitchType type(si::NoiseRegion region)
-        {
-            switch (region)
-            {
-            case si::NoiseRegion::above_low:
-                return le::StaGlitchType::LOW_UP;
-            case si::NoiseRegion::below_high:
-                return le::StaGlitchType::HIGH_DOWN;
-            case si::NoiseRegion::above_high:
-                return le::StaGlitchType::HIGH_UP;
-            case si::NoiseRegion::below_low:
-                break;
-            }
-            return le::StaGlitchType::LOW_DOWN;
-        }
-
         le::StaGlitchLimit source(si::GlitchLimit from)
         {
             switch (from)
@@ -53,7 +37,7 @@ namespace sta::results
         {
             const netlist::FlatPin &pin = n.pins()[f.pin];
             const Glitch &g = *f.glitch;
-            GlitchObjects out{.glitch = {.type = type(g.region),
+            GlitchObjects out{.glitch = {.type = si::glitch_type(g.region),
                                          .net = n.net_occurrence(pin.net),
                                          .net_name = n.nets()[pin.net].name,
                                          .receiver = n.pin_name(f.pin),

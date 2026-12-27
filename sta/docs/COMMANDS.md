@@ -122,7 +122,7 @@ leave the results where the simulator writes them, beside the deck.
 
 ## SPICE correlation
 
-How far STA is from SPICE on paths of your design:
+How far STA is from SPICE on paths and glitches of your design:
 
 ```
 sta_run -count 20
@@ -135,26 +135,44 @@ get_sta_correlation_results -filter {.relative_error > 0.05}
 ### sta_write_spice_decks
 
 ```
-sta_write_spice_decks [-help] -setup setup -paths list -dir directory
+sta_write_spice_decks [-help] -setup setup -dir directory [-paths list] [-glitches list]
     [-type list] [-side_loads cells|capacitances] [-with_clocks]
 ```
 
-Writes decks for stored paths (`sta_run`) into a directory, which it makes if need be.
-Timing has to be as it was when the paths were stored (`STA-SPC-018`), so that the decks
+Writes decks for stored paths and glitches (`sta_run`) into a directory, which it makes if need be.
+Timing has to be as it was when they were stored (`STA-SPC-018`), so that the decks
 are of what STA calculates now.
 
 | Option | |
 |---|---|
-| `-type` | Any of `stage` (each cell with the net it drives, `p1_s1.sp`, `p1_s2.sp`...), `path` (the whole path, `p1_path.sp`), `clock` (the capturing clock's way, `p1_clock.sp`) and `constraint` (the setup, hold, recovery or removal time at the end, `p1_constraint.sp`), or `all`. Default: `stage path constraint` |
-| `-side_loads` | What stands for the other loads on the path's nets: their `cells` (the default), or the pins' `capacitances`, which simulate faster |
+| `-paths` | The paths (`get_sta_paths`). This or `-glitches` has to be there |
+| `-glitches` | The glitches (`get_sta_glitches`), each in a deck of its own, `g1.sp`, `g2.sp`... |
+| `-type` | The decks for each path: any of `stage` (each cell with the net it drives, `p1_s1.sp`, `p1_s2.sp`...), `path` (the whole path, `p1_path.sp`), `clock` (the capturing clock's way, `p1_clock.sp`), `constraint` (the setup, hold, recovery or removal time at the end, `p1_constraint.sp`) and `crosstalk` (what its net's neighbours do to each cell, `p1_x2.sp` for that of `p1_s2.sp`), or `all`. Default: `stage path constraint` |
+| `-side_loads` | What stands for the other loads on the nets: their `cells` (the default), or the pins' `capacitances`, which simulate faster |
 | `-with_clocks` | Simulates the clocks' cells too, instead of starting at the registers' clock pins |
 
 `p1` is the first path of `-paths`. Beside the decks are `manifest.tcl`, with what each one
 measures and STA's values, and `run_all.sh`, which simulates each deck once, for a look at
 the waveforms. STA's values in it are without derates and crosstalk, which the simulation
-doesn't have either. A deck that can't be made doesn't stop the others: `manifest.tcl` says
+doesn't have either, but for the decks below. A deck that can't be made doesn't stop the others: `manifest.tcl` says
 why (`STA-SPC-020`). `manifest.tcl` and `results.tcl` of an earlier call are deleted; its decks
 stay unless one has the same name.
+
+#### Crosstalk and glitches
+
+A `crosstalk` deck is of a cell and its net where a neighbour may switch while the net does, in a
+scenario with crosstalk (without it `-type crosstalk` is an error, and `all` has none). The cell is in it twice, once with its neighbours still and once with
+them switching. It measures the delay without them (`d_1`), what they add to it (`x_1`, negative on a hold path), and
+the transition time with them (`s_1`).
+
+A glitch's deck brings the net to its level through the cell that drives it, by the input that the library
+says is weakest, and then has the neighbours switch. It measures the glitch's height at the
+receiver (`v_1`, in volts) and how long it is above half of that (`w_1`).
+
+In both, the neighbours are the ones STA counts, at the times it found to be worst, each a ramp
+with the fastest transition its driver has. So the comparison is of how STA adds noise up, not of
+which neighbours can switch when. The net of an input port has no such deck, nor has a net that is held by
+a cell that never switches it, such as a tie cell.
 
 ### sta_run_spice_correlation
 
@@ -163,7 +181,8 @@ sta_run_spice_correlation [-help] -dir directory [-jobs n]
 ```
 
 Simulates the decks, at most `-jobs` at once (default: the setting `max_concurrency`), and
-searches for the setup and hold times, which takes several simulations each. It writes
+searches for the setup and hold times, which takes several simulations each. A glitch takes a second one,
+`g1_half.sp`, for its width at half of the height found. It writes
 `results.tcl` beside the decks, and stores the values as a `StaCorrelationRun`, which it
 returns, in place of an earlier one of the directory. A simulation that fails doesn't stop
 the others: its results have the reason (`.message`), and `STA-SPC-021` says how many failed.
@@ -216,7 +235,7 @@ sta_read_spice_correlation [-help] -dir directory
 
 Makes the `StaCorrelationRun` again from `manifest.tcl` and `results.tcl`, such as in another
 session, and returns it. Nothing is simulated. Its results refer to the newest stored paths with the same scenario, check, ends,
-edges and slack, or to none. The files are only read, not executed: anything in them that
+edges and slack, and glitches with the same scenario, receiver, type and height, or to none. The files are only read, not executed: anything in them that
 STA doesn't write is an error (`STA-SPC-017`).
 
 ### sta_show_spice_correlation
@@ -227,7 +246,7 @@ sta_show_spice_correlation [-help] -dir directory [-tolerance fraction] [-time_t
 ```
 
 Prints how STA's values compare with those in a directory's `results.tcl`: for delays,
-transition times, arrivals and constraint times each, how many were measured, failed and are
+transition times, arrivals, constraint times, crosstalk and glitches each, how many were measured, failed and are
 outside the limits, then the mean, the spread (standard deviation) and the largest of the errors, as times
 and as a percentage of SPICE's value. Then the `-count` (default 10) values furthest beyond
 their limits, and the decks that failed.
@@ -240,9 +259,10 @@ An error is STA's value less SPICE's. A value is outside when it is off by more 
 `-tolerance` of SPICE's value (default 0.05) and by more than `-time_tolerance` (in user
 units; default 5 ps): a large part of a very short delay matters little. For a setup, hold,
 recovery or removal time only the second counts, since it may be near 0; `Slack` is the
-path's slack with SPICE's value in place of the library's.
+path's slack with SPICE's value in place of the library's. For a glitch's height it is 10 mV in
+place of `-time_tolerance`.
 
-`-csv` also writes every value to a file, in seconds and farads.
+`-csv` also writes every value to a file, in seconds, volts and farads.
 
 ## Timing
 

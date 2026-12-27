@@ -1,5 +1,6 @@
 #include "spice/circuit.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <format>
 
@@ -38,6 +39,16 @@ namespace sta::spice
     }
 
     std::string number(double value) { return std::format("{:.9g}", value); }
+
+    std::optional<std::string> with_parameter(std::string_view text, std::string_view name, double value)
+    {
+        const std::string line = std::format(".param {}=", name);
+        const std::size_t at = text.find(line);
+        if (at == std::string_view::npos)
+            return std::nullopt;
+        const std::size_t end = std::min(text.find('\n', at), text.size());
+        return std::format("{}{}{}{}", text.substr(0, at), line, number(value), text.substr(end));
+    }
 
     std::string Circuit::name(std::string_view wanted)
     {
@@ -83,6 +94,17 @@ namespace sta::spice
             body_ += std::format("C{} {} 0 {}\n", ++elements_, node, number(farads));
     }
 
+    void Circuit::coupling(const std::string &a, const std::string &b, double farads)
+    {
+        if (farads > 0)
+            body_ += std::format("C{} {} {} {}\n", ++elements_, a, b, number(farads));
+    }
+
+    void Circuit::difference(const std::string &node, const std::string &plus, const std::string &minus)
+    {
+        body_ += std::format("E{} {} 0 {} {} 1\n", ++elements_, node, plus, minus);
+    }
+
     void Circuit::cell(std::string_view name, const Subckt &subckt, std::span<const std::string> nodes)
     {
         std::vector<std::string> words{"X" + this->name(name)};
@@ -111,7 +133,11 @@ namespace sta::spice
     {
         saved_.insert(from.node);
         saved_.insert(to.node);
-        const auto at = [&](const Crossing &c) { return std::format("v({}) VAL={} TD={} {}=1", c.node, number(c.volts), number(start), c.rise ? "RISE" : "FALL"); };
+        const auto at = [&](const Crossing &c)
+        {
+            return std::format("v({}) VAL={} TD={} {}={}", c.node, c.parameter.empty() ? number(c.volts) : "'" + c.parameter + "'", number(start), c.rise ? "RISE" : "FALL",
+                               c.last ? "LAST" : "1");
+        };
         measures_ += std::format(".meas tran {} TRIG {}\n+ TARG {}\n", name, at(from), at(to));
     }
 

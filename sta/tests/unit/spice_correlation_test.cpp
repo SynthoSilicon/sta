@@ -328,16 +328,16 @@ TEST(SpiceCorrelation, WriteRunAndReport)
             if (x.quantity == le::StaCorrelationQuantity::MARGIN)
             {
                 ++margins;
-                EXPECT_NEAR(*x.spice_value, 1.25 * x.sta_value, 1.1 * ps) << x.deck;
+                EXPECT_NEAR(*x.spice_value, 1.25 * *x.sta_value, 1.1 * ps) << x.deck;
                 EXPECT_FALSE(x.relative_error);
                 ASSERT_TRUE(x.slack);
                 // The path's own slack, less what the check got longer by.
-                EXPECT_NEAR(*x.slack, view.root().get_sta_path(x.path)->slack - (*x.spice_value - x.sta_value), 0.01 * ps) << x.deck;
+                EXPECT_NEAR(*x.slack, view.root().get_sta_path(x.path)->slack - (*x.spice_value - *x.sta_value), 0.01 * ps) << x.deck;
                 continue;
             }
-            EXPECT_NEAR(*x.spice_value, 1.25 * x.sta_value, 1e-5 * std::abs(x.sta_value)) << x.deck << " " << x.measure;
-            EXPECT_NEAR(*x.error, x.sta_value - *x.spice_value, 1e-20);
-            if (x.sta_value != 0)
+            EXPECT_NEAR(*x.spice_value, 1.25 * *x.sta_value, 1e-5 * std::abs(*x.sta_value)) << x.deck << " " << x.measure;
+            EXPECT_NEAR(*x.error, *x.sta_value - *x.spice_value, 1e-20);
+            if (*x.sta_value != 0)
                 EXPECT_NEAR(*x.relative_error, -0.2, 1e-5);
         }
         EXPECT_GE(margins, 3u);

@@ -62,12 +62,17 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   a library cell. The STA values are nominal and worked out along the deck, so nothing in
   them comes from another path. A deck has the net's RC as `parasitics::Topology` gives
   it, which joins nodes across zero resistance: use its node for a pin.
-- `deck_set.hpp`: `path_decks` for many paths, `manifest`, `write_decks`. Nothing here is
-  cached. The golden decks are rewritten by a disabled test (`WriteGoldenDecks`); read the
+  A `crosstalk` deck has a stage twice and a `glitch` deck a held net (STA-124, §5.16.6): `disturb()`
+  makes the neighbours' sources, and the next `wires()` takes their couplings off the ground. What they
+  are and when they start comes from `Engine::crosstalk_details` and `si::Glitches::detail`; a new
+  kind of noise needs its starts there, not worked out again.
+- `deck_set.hpp`: `path_decks` for many paths, `glitch_decks` for stored glitches, `manifest`, `write_decks`. Nothing here is
+  cached. The golden decks are rewritten by two disabled tests (`WriteGoldenDecks`, `WriteGoldenCrosstalkDecks`); read the
   difference before committing it.
 - `correlation.hpp`: a deck directory's `manifest.tcl` and `results.tcl`, read and written,
   and `simulate_decks`. The files are parsed, never evaluated: they may come from someone
-  else. A word added to the manifest needs `parse_manifest` too, which refuses what it
+  else. A glitch's height is in volts (`in_volts`), everything else in seconds. Its width takes a second
+  simulation, at half of the height the first found (`sta_half_height`). A word added to the manifest needs `parse_manifest` too, which refuses what it
   doesn't know.
 - `library_check.hpp`: `library_decks`, decks of a library's cells at points of its own
   tables (STA-086, §5.16.9), with `library_setup` in place of `setup_at` and `Supplies`

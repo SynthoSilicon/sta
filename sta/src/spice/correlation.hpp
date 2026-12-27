@@ -35,6 +35,8 @@ namespace sta::spice
         std::optional<ConstraintDeck> search;
         /// @brief Why it couldn't be made.
         std::string error;
+        /// @brief Of a glitch, which has none of the path's above but the scenario.
+        std::optional<GlitchPoint> glitch = std::nullopt;
     };
 
     /// @brief One value that was measured, or wasn't.
@@ -85,6 +87,7 @@ namespace sta::spice
 
     /// @brief Simulates the decks, at most `at_once` (1 or more) together, and gives every
     /// value of each in the manifest's order. A deck that fails has the reason with each
-    /// of its values; the others go on.
+    /// of its values; the others go on. A glitch's is simulated a second time, as
+    /// `<deck>_half.sp`, for its width at half of the height that the first found.
     std::vector<SpiceResult> simulate_decks(const std::string &directory, std::span<const ListedDeck> decks, const Simulator &simulator, std::size_t at_once);
 }

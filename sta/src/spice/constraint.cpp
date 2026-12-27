@@ -41,14 +41,9 @@ namespace sta::spice
         return delaycalc::lookup(*table, {.related_transition = thresholds.to_table(related_slew, related_rf), .constrained_transition = thresholds.to_table(constrained_slew, rf)}).value;
     }
 
-    bool ConstraintDeck::adjustable() const { return text.find(std::format(".param {}=", parameter)) != std::string::npos; }
+    bool ConstraintDeck::adjustable() const { return with_parameter(text, parameter, 0).has_value(); }
 
-    std::string ConstraintDeck::at(double margin) const
-    {
-        const std::string line = std::format(".param {}=", parameter);
-        const std::size_t from = text.find(line) + line.size();
-        return text.substr(0, from) + number(margin) + text.substr(text.find('\n', from));
-    }
+    std::string ConstraintDeck::at(double margin) const { return *with_parameter(text, parameter, margin); }
 
     Result<Capture> ConstraintDeck::read(const Measurements &results) const
     {

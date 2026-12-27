@@ -35,6 +35,22 @@ namespace sta::si
         }
     }
 
+    le::StaGlitchType glitch_type(NoiseRegion region)
+    {
+        switch (region)
+        {
+        case NoiseRegion::above_low:
+            return le::StaGlitchType::LOW_UP;
+        case NoiseRegion::below_high:
+            return le::StaGlitchType::HIGH_DOWN;
+        case NoiseRegion::above_high:
+            return le::StaGlitchType::HIGH_UP;
+        case NoiseRegion::below_low:
+            break;
+        }
+        return le::StaGlitchType::LOW_DOWN;
+    }
+
     CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::size_t nets, std::span<const std::optional<le::RcCornerId>> corners)
     {
         CoupledNets out{.nets = nets};
@@ -338,10 +354,13 @@ namespace sta::si
             // Which analysis it was: the same is worked out again.
             if (k >= solved->glitches.size() || solved->glitches[k].height != glitch.height || solved->glitches[k].width != glitch.width)
                 continue;
+            out.mm = mm;
             out.holding = *solved->holding;
             const Neighbours &n = solved->neighbours;
+            const CombinedGlitch &together = solved->glitches[k];
             for (std::size_t i = 0; i < n.aggressors.size(); ++i)
-                out.neighbours.push_back({n.aggressors[i].net, n.aggressors[i].farads, n.ramps[i], solved->pulses[i][k].peak * n.swings[i], solved->glitches[k].parts[i]});
+                out.neighbours.push_back({n.aggressors[i].net, n.aggressors[i].farads, n.ramps[i], solved->pulses[i][k].peak * n.swings[i], together.parts[i], n.swings[i],
+                                          together.starts[i], n.aggressors[i].couplings});
             break;
         }
         return out;

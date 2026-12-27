@@ -26,8 +26,6 @@ namespace sta::report
 
     namespace
     {
-        constexpr Quantity::Kind kinds[] = {Quantity::Kind::delay, Quantity::Kind::slew, Quantity::Kind::arrival, Quantity::Kind::margin};
-
         const char *title(Quantity::Kind kind)
         {
             switch (kind)
@@ -40,6 +38,12 @@ namespace sta::report
                 return "arrival from the deck's first pin";
             case Quantity::Kind::margin:
                 return "setup, hold, recovery or removal time";
+            case Quantity::Kind::crosstalk:
+                return "delay that neighbours add";
+            case Quantity::Kind::height:
+                return "glitch height";
+            case Quantity::Kind::width:
+                return "glitch width";
             }
             return "";
         }
@@ -48,7 +52,9 @@ namespace sta::report
         std::string pins(const Quantity &q)
         {
             const std::string to = std::format("{} {}", q.to, edge(q.to_rise));
-            return q.kind == Quantity::Kind::slew ? to : std::format("{} {} to {}", q.from, edge(q.from_rise), to);
+            if (q.kind == Quantity::Kind::height || q.kind == Quantity::Kind::width)
+                return std::format("{} {}", q.to, q.to_rise ? "up" : "down");
+            return q.kind == Quantity::Kind::slew || q.kind == Quantity::Kind::crosstalk ? to : std::format("{} {} to {}", q.from, edge(q.from_rise), to);
         }
 
         // The point of each deck of a library cell, by its file.
@@ -97,7 +103,8 @@ namespace sta::report
 
     double CorrelationLimits::of(const SpiceResult &r) const
     {
-        return r.relative_error() ? std::max(time, relative * std::abs(*r.value)) : time;
+        const double least = spice::in_volts(r.quantity.kind) ? volts : time;
+        return r.relative_error() ? std::max(least, relative * std::abs(*r.value)) : least;
     }
 
     namespace
@@ -177,24 +184,27 @@ namespace sta::report
     {
         const auto time = [&](double seconds) { return number(seconds / view.time, view.digits); };
         const auto percent = [](double fraction) { return number(100 * fraction, 1); };
-        std::string out = std::format("An error is STA's value less SPICE's. Outside: off by more than {} % of SPICE's value and more than {} {}.\n\n", percent(view.limits.relative),
-                                      time(view.limits.time), view.unit);
+        const auto shown = [&](Quantity::Kind kind, double value) { return spice::in_volts(kind) ? number(value / view.voltage, view.digits) : time(value); };
+        const bool heights = std::ranges::any_of(results, [](const SpiceResult &r) { return spice::in_volts(r.quantity.kind); });
+        std::string out = std::format("An error is STA's value less SPICE's. Outside: off by more than {} % of SPICE's value and more than {} {}{}.\n\n", percent(view.limits.relative),
+                                      time(view.limits.time), view.unit,
+                                      heights ? std::format(", or {} {} for a height", shown(Quantity::Kind::height, view.limits.volts), view.voltage_unit) : "");
 
         Table summary({{.title = "Measured", .number = true}, {.title = "Failed", .number = true}, {.title = "Outside", .number = true}, {.title = "Mean", .number = true},
                        {.title = "Spread", .number = true}, {.title = "Largest", .number = true}, {.title = "Mean %", .number = true}, {.title = "Spread %", .number = true},
                        {.title = "Largest %", .number = true}, {.title = "Error of"}});
         summary.section("Summary");
-        for (const Quantity::Kind kind : kinds)
+        for (const Quantity::Kind kind : spice::quantity_kinds)
         {
             const CorrelationSummary s = summarize(results, kind, view.limits);
             if (!s.measured && !s.failed)
                 continue;
             std::vector<std::string> cells{std::to_string(s.measured), std::to_string(s.failed), std::to_string(s.outside)};
             for (const double x : {s.mean, s.spread, s.largest})
-                cells.push_back(s.measured ? time(x) : "-");
+                cells.push_back(s.measured ? shown(kind, x) : "-");
             for (const double x : {s.mean_fraction, s.spread_fraction, s.largest_fraction})
                 cells.push_back(s.fractions ? percent(x) : "-");
-            cells.push_back(title(kind));
+            cells.push_back(spice::in_volts(kind) ? std::format("{}, {}", title(kind), view.voltage_unit) : title(kind));
             summary.row(std::move(cells));
         }
         out += summary.text();
@@ -231,7 +241,8 @@ namespace sta::report
             table.section("Largest differences");
             for (const SpiceResult *r : order)
             {
-                std::vector<std::string> cells{time(*r->error()), r->relative_error() ? percent(*r->relative_error()) : "-", time(r->quantity.value), time(*r->value)};
+                const Quantity::Kind kind = r->quantity.kind;
+                std::vector<std::string> cells{shown(kind, *r->error()), r->relative_error() ? percent(*r->relative_error()) : "-", shown(kind, r->quantity.value), shown(kind, *r->value)};
                 if (slacks)
                     cells.push_back(r->slack ? time(*r->slack) : "");
                 cells.insert(cells.end(), {beyond(*r) > 1 ? "outside" : "", r->quantity.name, r->deck, pins(r->quantity)});
@@ -308,13 +319,15 @@ namespace sta::report
         if (!parsed)
             return std::unexpected(parsed.error());
         util::UserUnits units;
-        for (const util::Quantity q : {util::Quantity::time, util::Quantity::capacitance})
+        for (const util::Quantity q : {util::Quantity::time, util::Quantity::capacitance, util::Quantity::voltage})
             units.set_scale(q, model::shown_unit(q, le::StaModeData{}, view.user_units()));
         CorrelationView how;
         how.time = units.scale(util::Quantity::time);
         how.unit = units.name(util::Quantity::time);
         how.capacitance = units.scale(util::Quantity::capacitance);
         how.capacitance_unit = units.name(util::Quantity::capacitance);
+        how.voltage = units.scale(util::Quantity::voltage);
+        how.voltage_unit = units.name(util::Quantity::voltage);
         how.limits.relative = parsed->number("-tolerance", how.limits.relative);
         how.limits.time = parsed->has("-time_tolerance") ? parsed->number("-time_tolerance") * how.time : how.limits.time;
         if (how.limits.relative < 0 || how.limits.time < 0)

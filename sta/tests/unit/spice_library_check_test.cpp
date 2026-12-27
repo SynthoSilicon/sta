@@ -260,7 +260,7 @@ TEST(SpiceLibraryCheck, RunAndReport)
         const bool margin = x.quantity == le::StaCorrelationQuantity::MARGIN;
         margins += margin;
         EXPECT_EQ(x.related_slew.has_value(), margin);
-        EXPECT_NEAR(*x.spice_value, 1.25 * x.sta_value, margin ? 1.1 * ps : 1e-5 * std::abs(x.sta_value)) << x.deck << " " << x.measure;
+        EXPECT_NEAR(*x.spice_value, 1.25 * *x.sta_value, margin ? 1.1 * ps : 1e-5 * std::abs(*x.sta_value)) << x.deck << " " << x.measure;
     }
     EXPECT_EQ(margins, 16u);
 

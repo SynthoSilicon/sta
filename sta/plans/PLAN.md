@@ -3132,22 +3132,46 @@ inputs. A deck has no receiver model but the cells themselves.
 
 #### 5.16.6 SI decks (STA-124)
 
-- **Delta delay:** the victim stage with its full coupled RC; each aggressor net's RC
-  and its driver cell (or a Thevenin PWL source through `R_d`) switching at STA's chosen
-  alignment (from `sta_explain_delay`). Measure the victim delay, then run
-  again with aggressors quiet: delta = difference.
-- **Glitch:** the victim's driver input tied (victim held), aggressors switching at their
-  worst alignment; measure the peak and the half-height width at each receiver.
+- **Delta delay** (`-type crosstalk`, `p<path>_x<stage>.sp`): the victim stage twice in one
+  deck, with its full RC. In one copy every coupling goes to ground; in the other those of the
+  aggressors STA counts go to a source each. Measured: the quiet delay, the time from the quiet to
+  the disturbed crossing at the load (the last crossing late, the first early, as in §5.10.3), and the
+  disturbed slew.
+- **Glitch** (`-glitches`, `g<n>.sp`): the victim's driver switched to the level by its weakest arc
+  (the largest `driver_resistance`), then, once that has settled, the aggressors. This holds
+  registers too, which have no input to tie. A deck is of one stored glitch: its receiver, region and
+  alignment. Measured: the peak from the rail, and the width at half of it, which takes a
+  second simulation, since simulators' `.meas` differ in whether a level may be a result.
+- An aggressor is an ideal ramp through its supply at STA's slew and alignment (`Delta::starts`,
+  `CombinedGlitch::starts`), not its driver and its RC. That is what STA assumes, so that a
+  difference is in the victim: its driver's resistance, its network and how pulses add up.
+  STA's alignment is from the start of the ramp that stands for the victim driver's output, so an error of
+  the cell's delay also moves the noise. Not aligned anew by simulation.
+- STA's glitch values are for the library's voltages; at a corner with others the deck has the corner's.
+- **Measured** on SKY130 (`sky130_crosstalk_test.tcl`, nightly): five wires of 300 µm beside each other
+  with drivers from `inv_1` to `inv_4`, two thirds of their capacitance coupling. STA less SPICE:
+
+  | | Values | Mean | Largest |
+  |---|---|---|---|
+  | later by crosstalk | 12 | −48 % | −59 % |
+  | earlier by crosstalk | 12 | 9 % | 56 % |
+  | transition times with it | 24 | 11 % | 84 % |
+  | glitch heights | 19 | 70 % | 147 % |
+  | glitch widths | 19 | 30 % | 146 % |
+
+  With at most 27 % coupling the means are −37 %, 16 %, 6 %, 72 % and 29 %. The delays are too short because
+  noise decays through `R_d` while a real driver, saturated during its transition, hardly takes it
+  back; the glitches are too high because a holding transistor's resistance is less than `R_d`.
 
 #### 5.16.7 Runner and report (STA-084)
 
-- `sta_write_spice_decks -setup s -paths $p -dir d ?-type stage|path|clock|constraint|all?
+- `sta_write_spice_decks -setup s ?-paths $p? ?-glitches $g? -dir d ?-type stage|path|clock|constraint|crosstalk|all?
   ?-side_loads cells|capacitances? ?-with_clocks?` writes decks for path objects (typically
   `[get_sta_paths -filter {.slack < 0}]` after `sta_run`), `manifest.tcl` (one
   `sta_spice_deck` command per deck: the deck, its path's scenario, startpoint, endpoint and
   edges, the quantities, the STA values and how to search for a margin) and `run_all.sh`.
   Stale paths are refused: decks must match current timing. A stored path is put back on the
-  graph by its pins and transitions (`results/live_path.hpp`). `-crosstalk` comes with STA-124.
+  graph by its pins and transitions (`results/live_path.hpp`). `-glitches` takes stored glitches (§5.16.6).
 - `sta_run_spice_correlation -dir d ?-jobs n?` runs the simulator (at most
   `max_concurrency` processes at once, with a timeout each), parses measurements, does
   bisections, and writes `results.tcl` (one `sta_spice_result` command per measured

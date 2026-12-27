@@ -1,5 +1,5 @@
 # STA's SPICE decks: what each one measures, and STA's nominal values.
-# Times are in seconds. A measure is a name, what it is, from which pin and edge,
+# Times are in seconds, heights in volts. A measure is a name, what it is, from which pin and edge,
 # to which pin and edge, and STA's value. A margin is found with many values of the
 # deck's sta_margin; -search says between which, and what passes.
 sta_spice_deck -deck p1_s1.sp -type stage -setup ours -simulator NGSPICE -scenario default -check setup -startpoint r1/CK -start_edge rise -endpoint r2/D -end_edge fall -slack 1.55571911e-09 -measures {{d_0 delay r1/CK rise r1/Q rise 1.09995732e-10} {s_0 slew r1/Q rise r1/Q rise 3.44498883e-11} {d_1 delay r1/CK rise u1/A rise 1.09995732e-10} {s_1 slew u1/A rise u1/A rise 3.44498883e-11} {d_2 delay r1/CK rise u2/A2 rise 1.09995732e-10} {s_2 slew u2/A2 rise u2/A2 rise 3.44498883e-11}}
