@@ -344,7 +344,7 @@ database:
 | Kind | Classes | Created by | Undo | Saved in `.led` | Users may |
 |---|---|---|---|---|---|
 | Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | yes | read; update; delete |
-| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`upf_read` file | yes | read; SDC's also update and delete (validated by STA's update checks, LE-6); of power intent only the whole `UpfPowerIntent` can be deleted |
+| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`read_upf` file | yes | read; SDC's also update and delete (validated by STA's update checks, LE-6); of power intent only the whole `UpfPowerIntent` can be deleted |
 | Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
 | Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
 | Imported data | libraries and everything in them | `liberty_read` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
@@ -2562,7 +2562,7 @@ commands take that extension's prefix. It looks names up in the hierarchy itself
 the flat netlist.
 
 - Same interpreter mechanism as SDC (§5.4.1), one interpreter for the design:
-  `upf_read file` and `upf_eval script`. Each command creates or updates
+  `read_upf file` and `upf_eval script`. Each command creates or updates
   power-intent objects (§3.5.2, children of the one `UpfPowerIntent`); a file is one undo
   step, all or nothing, as for SDC.
 - Commands (IEEE 1801-2018 subset that affects timing; UPF's others are accepted, recorded,
@@ -2982,7 +2982,7 @@ generated commands make simple inputs and read everything.
 | Area | Commands |
 |---|---|
 | Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
-| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `upf_read`, `upf_eval` (the upf extension's) |
+| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
