@@ -14,7 +14,8 @@ into `HierInstance`s (index 0 is the top), `FlatInstance`s (leaves; a black box
 has a null `shape`), `FlatPin`s (a leaf's Liberty signal pins, then the top
 ports) and `FlatNet`s (merged by union-find over (occurrence, Net); named after
 the highest segment, the rest are `aliases`). It is immutable after link: share
-the `shared_ptr`. Name indexes (`find_*`, `match_*`) are built on first use;
+the `shared_ptr`. Name indexes (`find_*`, `match_*`) are orders of what was linked,
+each built on first use, that hold no names;
 occurrences convert both ways in O(depth) (`instance`, `pin`, `net`,
 `occurrence`, `pin_occurrence`, `net_occurrence`). The engine keeps the netlist
 (`engine->netlist(view)`, relinked lazily when a netlist, Placement or library
