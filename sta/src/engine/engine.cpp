@@ -889,26 +889,46 @@ namespace sta
         bool followed = false;
         if (!same_derates(timing))
         {
-            auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_, sigmas, depth, network->get(), &executor_);
-            if (pass == 0)
-                for (const auto &note : derates->notes())
-                    if (!timing.derates || std::ranges::find(timing.derates->notes(), note) == timing.derates->notes().end())
-                        messages_.report(note.first, util::Severity::warning, note.second);
-            // Most constraint edits change no derate.
-            if (!timing.derates || timing.derates_graph != graph || !timing.derates->same_as(*derates, {}))
+            // The derates of a few cells: their edges.
+            const auto follow = [&](const std::vector<graph::EdgeId> &edges)
             {
-                // With depth derates most other edits change those of a few cells.
-                if (timing.derates && timing.clocks && depth.on && timing.delays == *delays && !timing.for_clocks.delays.full)
-                    if (const auto edges = derates->changed_edges(*timing.derates, timing.for_clocks.delays.graph))
-                    {
-                        followed = true;
-                        for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks})
-                        {
-                            add(unseen->delays.edges, *edges, graph->vertices().size(), unseen->delays.full);
-                            drop(unseen->delays.edges, unseen->delays.graph.edges);
-                        }
-                    }
+                followed = true;
+                for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks})
+                {
+                    add(unseen->delays.edges, edges, graph->vertices().size(), unseen->delays.full);
+                    drop(unseen->delays.edges, unseen->delays.graph.edges);
+                }
+            };
+            const bool may_follow = timing.derates && timing.clocks && depth.on && timing.delays == *delays && !timing.for_clocks.delays.full;
+            std::shared_ptr<const search::Derates> derates;
+            std::vector<graph::EdgeId> edges;
+            // A resize seldom changes the depth or distance of any path.
+            if (depth.on && timing.derates && timing.derates_sdc == sdc && timing.derates_graph == graph && timing.derates->sigmas() == sigmas && same_depths(timing) &&
+                timing.derates_binding[0] && timing.derates_binding[1])
+                derates = search::Derates::rebound(timing.derates, timing.derates_binding, binding, edges);
+            timing.worked.derates_full = !derates;
+            if (derates)
+            {
+                if (derates != timing.derates && may_follow)
+                    follow(edges);
                 timing.derates = std::move(derates);
+            }
+            else
+            {
+                derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_, sigmas, depth, network->get(), &executor_);
+                if (pass == 0)
+                    for (const auto &note : derates->notes())
+                        if (!timing.derates || std::ranges::find(timing.derates->notes(), note) == timing.derates->notes().end())
+                            messages_.report(note.first, util::Severity::warning, note.second);
+                // Most constraint edits change no derate.
+                if (!timing.derates || timing.derates_graph != graph || !timing.derates->same_as(*derates, {}))
+                {
+                    // With depth derates most other edits change those of a few cells.
+                    if (may_follow)
+                        if (const auto changed = derates->changed_edges(*timing.derates, timing.for_clocks.delays.graph))
+                            follow(*changed);
+                    timing.derates = std::move(derates);
+                }
             }
             timing.depth = std::move(depth);
             timing.depth_libraries = depth_libraries;

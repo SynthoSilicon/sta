@@ -151,6 +151,8 @@ namespace sta
         {
             /// @brief Whether it was a full run.
             bool delays_full = false, clocks_full = false, arrivals_full = false, slacks_full = false;
+            /// @brief Whether the derates were worked out for the whole design, when they last had to be.
+            bool derates_full = false;
             /// @brief Vertices, but for `refined`: endpoints gone back from for
             /// clock reconvergence pessimism.
             std::size_t delays = 0, arrivals = 0, required = 0, refined = 0;
