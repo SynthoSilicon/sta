@@ -60,10 +60,15 @@ def generate(data, work, wanted):
         return f"u{block}_{net}"
 
     ins, outs = sorted(shared) + list(inputs), list(outputs)
+    declared = {*ins, *outs}
     nets = {}  # name -> (the pins that drive it, those it drives)
     with open(work / "bench.v", "w") as out:
         out.write(f"module bench ({', '.join(ins + outs)});\n  input {', '.join(ins)};\n  output {', '.join(outs)};\n")
         for block in range(blocks):
+            # As tools write a netlist. Without the declarations Layout Engine needs twice the memory to read it.
+            used = dict.fromkeys(name(block, net) for _, _, pins in cells for _, net in pins)
+            out.writelines(f"  wire {net};\n" for net in used if net not in declared)
+            declared.update(used)
             for reference, instance, pins in cells:
                 own = [(pin, name(block, net)) for pin, net in pins]
                 out.write(f"  {reference} u{block}_{instance} ({', '.join(f'.{pin}({net})' for pin, net in own)});\n")

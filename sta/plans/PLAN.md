@@ -3551,18 +3551,21 @@ machine with 43 GB. Growth of the process, in GB:
 
 | | 1.0M cells | 2.5M cells | 5.0M cells |
 |---|---|---|---|
-| Layout Engine's netlist | 2.1 | 5.1 | 9.9 |
-| Parasitics as read (SPEF) | 1.9 | 3.8 | not measured |
-| STA's linked netlist | 0.7 | 2.1 | 3.9 |
-| Timing in full | 3.4 | 8.1 | not measured |
-| Together | 8.1 | 19.1 | about 38, by the others |
-| *Peak while the Verilog is read* | *8.8* | *21.8* | *over 40* |
+| Layout Engine's netlist | 2.1 | 4.6 | 9.1 |
+| Parasitics as read (SPEF) | 1.9 | 4.7 | not measured |
+| STA's linked netlist | 0.7 | 1.7 | 3.9 |
+| Timing in full | 3.4 | 8.5 | not measured |
+| Together | 8.1 | 19.5 | about 39, by the others |
+| *Peak while the Verilog is read* | *4.1* | *10.1* | *20.1* |
+| *Time to read the Verilog* | *13 s* | *34 s* | *71 s* |
 
-- **Memory grows with the cells and no faster.** A design costs about 7.6 GB for each million
-  cells, half of it STA's. Five million with RC didn't fit this machine and weren't timed.
-- **Reading the Verilog is the limit**, not timing: it needs more than everything after it.
-  At five million it ran out of memory, swapped, and took 501 s, against 19 s for one
-  million. This is Layout Engine's (layout_engine #565).
+- **Memory grows with the cells and no faster.** A design costs about 8 GB for each million
+  cells, half of it STA's. Five million with RC don't fit this machine beside its other
+  work, so they weren't timed; their netlist was linked, in 12 s.
+- **Reading the Verilog isn't the limit**: its peak is half of what the design takes later.
+  It is for a netlist that doesn't declare its wires, which Verilog allows: 8.8 GB for each
+  million cells (layout_engine #565). `tools/bench.py` wrote one so until this
+  measurement, so its earlier `read_verilog_s` and `peak_mb` don't compare with later ones.
 - **STA's own part** stays within its target for each million cells (§4.8), so nothing is
   changed here. What takes it is listed there.
 
@@ -3570,11 +3573,11 @@ machine with 43 GB. Growth of the process, in GB:
 
 | Query | Time | Memory it left |
 |---|---|---|
-| `get_cells *` | 4.2 s | 0.75 GB |
-| `get_nets *` | 5.7 s | 0.1 GB |
-| `get_pins */*` | 16.2 s | 2.2 GB |
-| `all_registers` | 0.75 s | none |
-| `set_false_path -to [get_pins */D]` | 8.7 s | 0.2 GB |
+| `get_cells *` | 4.1 s | 0.75 GB |
+| `get_nets *` | 5.3 s | 0.1 GB |
+| `get_pins */*` | 16.0 s | 2.2 GB |
+| `all_registers` | 0.7 s | none |
+| `set_false_path -to [get_pins */D]` | 8.1 s | 0.2 GB |
 
 (Part of the memory is what the query before had freed.) A handle to a collection would
 save most of it, but Tcl's list commands and Layout Engine's own commands, `get_properties`
