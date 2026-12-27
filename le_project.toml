@@ -24,6 +24,6 @@ sta = { path = "sta" }
 # against a sibling checkout: liberty = { path = "../liberty" }
 liberty = { github = "SynthoSilicon/liberty", rev = "72633b1ed28a1558e58692a4f266b678ae1d097f", allow_unsigned = true }
 # Pinned by commit until upf has a signed release.
-upf = { github = "SynthoSilicon/upf", rev = "5f0c26a8060b527ff7b2700bb0534af7ae793727", allow_unsigned = true }
+upf = { github = "SynthoSilicon/upf", rev = "acdc238fb1a59df1c59d9897c170d96ae54cd1b7", allow_unsigned = true }
 
 [trust]

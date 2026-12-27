@@ -2543,7 +2543,7 @@ the flat netlist.
   `upf_read file` and `upf_eval script`. Each command creates or updates
   power-intent objects (§3.5.2, children of the one `UpfPowerIntent`); a file is one undo
   step, all or nothing, as for SDC.
-- Commands (IEEE 1801-2018 subset that affects timing; the others are accepted, recorded,
+- Commands (IEEE 1801-2018 subset that affects timing; UPF's others are accepted, recorded,
   and warned about once): `upf_version`, `set_scope`, `set_design_top`, `load_upf`
   (`-scope`), `find_objects`, `create_power_domain` (`-elements`, `-include_scope`,
   `-supply`, `-exclude_elements`), `create_supply_port`, `create_supply_net`
@@ -2559,8 +2559,7 @@ the flat netlist.
   `-repeater_supply`), `set_design_attributes`, `create_logic_port`,
   `create_logic_net`, `connect_logic_net`, `name_format`, `set_variation`.
 - Names resolve against the design's hierarchy, from the current scope (`set_scope`); one
-  that isn't there is an error. A command that isn't UPF's is recorded with a warning, and
-  doesn't stop the file as it does in SDC.
+  that isn't there is an error. So is a command that isn't UPF's, as in SDC.
 - Objects say what the file says, with nothing worked out: supplies are STA's (§5.11.2).
 
 #### 5.11.2 Supply resolution (STA-131)
@@ -4199,8 +4198,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   power-intent classes of §3.5.2, written by UPF commands (one undo step per file),
   with its own interpreter. STA depends on it.
 - Acceptance: the `mv` fixture's UPF loads in the `upf` extension's own tests; scoping;
-  unknown commands are recorded and warned about once; STA reads the power intent
-  through the dependency.
+  UPF commands with no effect are recorded and warned about once, and unknown ones are
+  errors; STA reads the power intent through the dependency.
 
 **STA-131 · Supply resolution** · M13 · area:upf · depends STA-130, STA-016
 - Scope: §5.11.2.
