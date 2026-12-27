@@ -751,6 +751,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-25 | STA-092 | The same on ISPD22's AES_1 (16,509 cells) and CAST (12,682), their own SDC, no RC, by Tcl commands | resize 2.4 to 3 ms, reconnected pin 11 to 18 ms, inserted buffer 15 to 19 ms; linked and timed in full 64 to 87 ms; `incremental_bench_test.tcl` with `STA_BENCH_DATA` |
 | 2026-12-25 | STA-140 | The first design again, with the clock network kept over edits no clock gets to, and room for more in the delays' arrays | inserted buffer 0.31 s (0.81 s before), reconnected pin 0.21 s (0.32 s), resize 26 ms. What is left of a buffer is mostly in the graph, the slack, the derates, the corner's cells and the mode's arcs, 30 to 70 ms each |
 | 2026-12-25 | STA-122 | Timing in full with crosstalk, 21,000 cells whose 18,000 nets have three to five RC nodes and one or two neighbours | without 0.24 s; one pass 1.55 s (1.79 s before the noise solver and the alignment search were sped up), two passes 2.95 s (3.2 to 4.0 s); 8 threads: 0.06, 0.26 and 0.46 s. The solver's steps (72 a pulse) and the exponentials of the victim's response are what is left. `Incremental.BenchCrosstalk` with `STA_BENCH=1` and `STA_BENCH_THREADS` |
+| 2026-12-27 | STA-122 | The same with drivers that saturate | without 0.25 s; one pass 2.35 s (6.1 s as first written), two passes 4.5 s, one thread. Followed in steps for each of up to 13 alignments; the time is spread over the steps, the crossings and the pulses |
 
 ### 4.9 Tcl conventions
 
@@ -2461,14 +2462,21 @@ derates"):
 
 #### 5.10.3 Delta delay and delta slew (STA-122)
 
-- At each victim receiver: the noiseless victim waveform `v(t)` (the §5.7.4 response) and
-  each aggressor's noise pulse `n_a(t)` (§5.10.2, victim driver switching through
-  `R_d`). Late analysis uses opposite-direction aggressors; early uses same-direction.
-- The composite is `w(t) = v(t) ∓ Σ n_a(t − δ_a)`. Choose the alignments δ_a, within each
-  aggressor's window relative to the victim's, that maximize (late) or minimize (early) the threshold crossing
-  of w. At a given crossing time each aggressor's best alignment doesn't depend on the others', so
-  they are chosen one by one there (`si/delta.hpp`). Noise counts only while the victim's own transition is
-  between 5 % and 95 %; what comes later is a glitch (§5.10.4).
+- Late analysis uses opposite-direction aggressors; early uses same-direction.
+- **The driver** (`si/saturating_driver.hpp`): a transistor gives its full current until the net
+  is within half of the swing of its new level, then less, by the square law, down to 0. Its
+  current comes from the driver's own transition time, so there is nothing to characterize. A
+  resistance `R_d` instead takes noise away while the net still has far to go, when a real driver is
+  saturated and can't: delays were half of SPICE's, and up to 13 times too short for slow inputs.
+- **The composite** at each receiver, with `v(t)` the noiseless waveform (the §5.7.4 response):
+  `w(t) = v(t) + (u(t) − u₀(t)) ∓ Σ (n_a(t − δ_a) − n′_a(t − δ_a))`. `u` is the net as one capacitance
+  that this driver charges while the aggressors inject theirs, `u₀` the same without them, in steps
+  of 1/24 of the transition. `n_a` is the aggressor's pulse (§5.10.2, through `R_d`) and `n′_a` the same on one
+  capacitance: the difference is what the wire's resistance keeps at the receiver.
+- **Alignment:** every aggressor's peak as near to one common time as its window allows. Seven times are
+  tried between the threshold crossing and 95 % of the transition (late), or 5 % and the crossing (early), then
+  the worst one's surroundings, three times halved. Noise counts only while the victim's own
+  transition is between 5 % and 95 %; what peaks later is a glitch (§5.10.4).
 - Delta delay = crossing(w) − crossing(v). Delta slew = slew(w) − slew(v) (≥ 0 for
   late), applied to the receiver's slew and propagated.
 - Deltas are applied to net arcs (with `-dynamic` derates). A **crosstalk column** in
@@ -3153,15 +3161,16 @@ inputs. A deck has no receiver model but the cells themselves.
 
   | | Values | Mean | Largest |
   |---|---|---|---|
-  | later by crosstalk | 12 | −48 % | −59 % |
-  | earlier by crosstalk | 12 | 9 % | 56 % |
-  | transition times with it | 24 | 11 % | 84 % |
+  | later by crosstalk | 12 | 5 % | 48 % |
+  | earlier by crosstalk (more negative) | 12 | 19 % | 60 % |
+  | transition times with it | 24 | 0 % | 23 % |
   | glitch heights | 19 | 70 % | 147 % |
   | glitch widths | 19 | 30 % | 146 % |
 
-  With at most 27 % coupling the means are −37 %, 16 %, 6 %, 72 % and 29 %. The delays are too short because
-  noise decays through `R_d` while a real driver, saturated during its transition, hardly takes it
-  back; the glitches are too high because a holding transistor's resistance is less than `R_d`.
+  With at most 27 % coupling the delays' means are 21 % late and 24 % early. The largest errors are of small
+  values: 38 ps against 25. The decks have STA's alignment; moving the neighbours in SPICE to the worst times
+  makes a net with a weak pull-up and two thirds coupling 25 to 33 % later than STA has it, and no other
+  net notably later. The glitches are too high because a holding transistor's resistance is less than `R_d`.
 
 #### 5.16.7 Runner and report (STA-084)
 

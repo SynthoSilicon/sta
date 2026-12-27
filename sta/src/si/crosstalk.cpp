@@ -123,12 +123,21 @@ namespace sta::si
             out.pulses.push_back(std::move(*pulses));
         }
         std::vector<SwitchingAggressor> together(out.aggressors.size());
+        const Thresholds &from = delays_.thresholds(mm, n_.pins()[pin].instance);
+        const auto strength = SaturatingDriver::of(ramp, slew_start(from, rf), slew_end(from, rf));
         for (std::size_t k = 0; k < loads.size(); ++k)
         {
             for (std::size_t i = 0; i < together.size(); ++i)
-                together[i] = {.pulse = &out.pulses[i][k], .swing = out.aggressors[i].swing, .windows = out.aggressors[i].windows};
+            {
+                const CaseAggressor &a = out.aggressors[i];
+                together[i] = {.pulse = &out.pulses[i][k], .ramp = a.ramp, .share = a.from.farads / out.farads, .swing = a.swing, .windows = a.windows};
+            }
             const Index to = n_.pins()[graph_.vertices()[graph_.edges()[loads[k].edge].to].pin].instance;
-            const VictimTransition victim{.wire = delays_.wire_model(loads[k].edge, mm, rf), .ramp = ramp, .at = load_fractions(delays_.thresholds(mm, to), rf)};
+            const VictimTransition victim{.wire = delays_.wire_model(loads[k].edge, mm, rf),
+                                          .ramp = ramp,
+                                          .tau = out.ohms * out.farads,
+                                          .driver = strength,
+                                          .at = load_fractions(delays_.thresholds(mm, to), rf)};
             out.deltas.push_back(crosstalk_delta(victim, together, mm == late));
         }
         return out;
