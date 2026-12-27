@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <format>
+
 namespace
 {
     using sta::sdc::ExceptionShape;
@@ -130,6 +132,52 @@ TEST(SdcExceptions, PointsAndShapes)
     EXPECT_EQ(f.error("set_false_path -through nope"), "STA-SDC-025");
     EXPECT_EQ(f.error("set_multicycle_path 2 -start -end -to q1"), "STA-SDC-007");
     EXPECT_EQ(f.error("set_multicycle_path 1.5 -to q1"), "STA-SDC-005");
+}
+
+// An exception replaces an earlier one only on the same points: each set's place,
+// transition and objects count.
+TEST(SdcExceptions, ReplacesOnlyOnTheSamePoints)
+{
+    SdcFixture f;
+    const std::vector<std::string> different = {
+        "-from d",
+        "-to q1",
+        "-from d -to q1",
+        "-from d -to q2",
+        "-from d -to {q1 q2}",
+        "-from d -rise_to q1",
+        "-from d -fall_to q1",
+        "-through d -to q1",
+        "-from clk -to q1",
+        "-from [get_clocks clk] -to q1",
+        "-from d -through u_out/A -through u_mid1/u_leaf/u_ff -to q1",
+        "-from d -through u_mid1/u_leaf/u_ff -through u_out/A -to q1",
+        "-from d -through {u_out/A u_mid1/u_leaf/u_ff} -to q1",
+        "-from d -through u_out/A -to q1",
+    };
+    for (const int multiplier : {2, 3})
+        for (const std::string &points : different)
+            ASSERT_TRUE(f.run(std::format("set_multicycle_path {} {}", multiplier, points))) << points;
+    const auto all = STA_ALL(f, exception, exceptions);
+    ASSERT_EQ(all.size(), different.size());
+    for (const auto &e : all)
+        EXPECT_EQ(e.multiplier, 3);
+}
+
+// Edits can give an exception two equal sets, which no command does.
+TEST(SdcExceptions, TwoEqualPointsAreNotTwoDifferentOnes)
+{
+    SdcFixture f;
+    ASSERT_TRUE(f.run("set_false_path -from d"));
+    {
+        le::ext::WriteView view = f.session.write("point");
+        const auto exception = view.root().get_sta_mode_exceptions(f.mode)[0];
+        const auto point = *view.root().get_sta_exception_point(view.root().get_sta_exception_points(exception)[0]);
+        ASSERT_TRUE(view.create_sta_exception_point(point));
+    }
+    ASSERT_TRUE(f.run("set_false_path -from d -to q1"));
+    ASSERT_TRUE(f.run("set_false_path -from d"));
+    EXPECT_EQ(STA_ALL(f, exception, exceptions).size(), 3u);
 }
 
 TEST(SdcExceptions, GroupPath)
