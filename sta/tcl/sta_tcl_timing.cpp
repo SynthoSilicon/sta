@@ -12,6 +12,7 @@
 #include "report/crosstalk.hpp"
 #include "report/failures.hpp"
 #include "report/glitches.hpp"
+#include "report/depth_derates.hpp"
 #include "report/limits.hpp"
 #include "report/net.hpp"
 #include "report/paths.hpp"
@@ -92,6 +93,7 @@ int sta_paths_cmd(const char *args, const char *date) { return text_report("sta_
 int sta_crosstalk_nets_cmd(const char *args, const char *date) { return text_report("sta_crosstalk_nets", sta::report::crosstalk_nets, args, date); }
 int sta_glitches_cmd(const char *args, const char *date) { return text_report("sta_glitches", sta::report::glitches, args, date); }
 int sta_limits_cmd(const char *args, const char *date) { return text_report("sta_limits", sta::report::limits, args, date); }
+int sta_depth_derates_cmd(const char *args, const char *date) { return text_report("sta_depth_derates", sta::report::depth_derates, args, date); }
 int sta_clock_pulses_cmd(const char *args, const char *date) { return text_report("sta_clock_pulses", sta::report::pulses, args, date); }
 int sta_audit_cmd(const char *args, const char *date) { return text_report("sta_audit", sta::report::audit, args, date); }
 int sta_failures_cmd(const char *args, const char *date) { return text_report("sta_failures", sta::report::failures, args, date); }

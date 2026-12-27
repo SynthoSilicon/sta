@@ -1,0 +1,90 @@
+#pragma once
+// Derates that depend on how many cells a path goes through and how far apart
+// they are (plan §5.9.2, STA-111): the corner's own tables (StaDepthDerate), and its
+// libraries' ocv_derate groups for the cells those say nothing of.
+// Plain values in and out: no database, no graph.
+
+#include "search/path_extents.hpp"
+
+#include <liberty/compiled.hpp>
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace sta::search
+{
+    /// @brief One StaDepthDerate of a corner.
+    struct DepthTable
+    {
+        /// @brief Tcl globs on LIB/CELL for those with a '/', else on the
+        /// cell's name; empty: every cell.
+        std::vector<std::string> cells;
+        bool net = false;
+        bool applies[2][2][2] = {}; // [early/late][transition][PathUse]
+        /// @brief Ascending; an empty one has no part in it. Distances in metres.
+        std::vector<double> depths, distances;
+        /// @brief For each depth, one for each distance.
+        std::vector<double> values;
+
+        /// @brief Linear between the points, and the nearest one's outside them.
+        double at(const Extent &extent) const;
+        bool operator==(const DepthTable &) const = default;
+    };
+
+    /// @brief What depth derates are worked out from, but for what every derate is.
+    struct DepthOptions
+    {
+        bool on = false;
+        /// @brief In metres (aocv_default_distance).
+        double default_distance = 0;
+        std::vector<DepthTable> tables;
+        /// @brief The corner's libraries, for names that match nothing in them.
+        std::vector<const liberty::CompiledLibrary *> libraries;
+        bool operator==(const DepthOptions &) const = default;
+    };
+
+    /// @brief Where a cell's derate is from, before guardbands and increments.
+    enum class DerateSource : std::uint8_t
+    {
+        plain,   ///< set_timing_derate, or 1
+        library, ///< its library's ocv_derate group
+        corner,  ///< a StaDepthDerate
+    };
+
+    class DepthTables
+    {
+    public:
+        explicit DepthTables(const std::vector<DepthTable> &tables) : tables_(tables) {}
+
+        /// @brief The tables of a leaf with these cells early and late, or of a net.
+        struct Choice
+        {
+            const DepthTable *own[2][2][2] = {}; // [early/late][transition][PathUse]
+            const liberty::CompiledOcvDerate *library[2] = {};
+            bool distance = false; // one of them depends on it
+
+            bool any() const;
+            /// @brief A DerateSource for each case in turn, two bits each, the last case highest.
+            std::uint16_t sources() const;
+            std::optional<double> factor(int mm, int rf, int use, const Extent &extent) const;
+        };
+        struct Bound
+        {
+            const liberty::CompiledCell *cell = nullptr;
+            const liberty::CompiledLibrary *library = nullptr;
+        };
+        /// @brief With the choice's sources().
+        const std::pair<Choice, std::uint16_t> &cell(const Bound &early, const Bound &late);
+        Choice net() const;
+        /// @brief Names no cell of the libraries matches.
+        std::vector<std::string> unmatched(const std::vector<const liberty::CompiledLibrary *> &libraries) const;
+
+    private:
+        const std::vector<DepthTable> &tables_;
+        std::map<std::pair<const liberty::CompiledCell *, const liberty::CompiledCell *>, std::pair<Choice, std::uint16_t>> known_;
+    };
+}

@@ -838,12 +838,50 @@ they mean together, so these are STA's choices:
 - `sta_explain_delay` shows delays before derates; `sta_paths -columns derate` shows the factors.
 
 STA gives an error instead of slack (`STA-SRC-019`), not a slack without them, for:
-- `-min_period`, `-min_pulse_width`, `-aocvm_guardband` and `-pocvm_subtract_sigma_factor_from_nominal`;
+- `-min_period`, `-min_pulse_width` and `-pocvm_subtract_sigma_factor_from_nominal`;
+- `-aocvm_guardband` with `aocv_enabled` off, or with `-cell_check`, `-increment`, `-static` or `-dynamic`;
 - `-pocvm_guardband` and `-pocvm_coefficient_scale_factor` without statistical timing, both together, on
   nets, or with `-increment`, `-static` or `-dynamic`;
 - derates on pins, `-net_delay` alone on leaf or library cells, and `-cell_delay` or `-cell_check` on nets;
 - `-cell_check` with only one of `-clock` and `-data`;
 - increments that bring a derate to 0 or less.
+
+#### Derates by depth and distance
+
+One derate for every path is too much for a long one: some of its cells are slower than expected and some are faster.
+And cells far apart differ more than neighbours. With `sta_set_option aocv_enabled true` (advanced on-chip
+variation) a delay's derate comes from a table by the path's depth, the number of cells it goes through, and its
+distance, how far apart they are. SDC says nothing of this but for `-aocvm_guardband`, so these are STA's choices:
+
+- **Which table.** The corner's own that name the cell (`create_sta_depth_derate -cells {INV_* LIB/BUF_X1}`), else the corner's for
+  every cell, else the library's `ocv_derate` group for the cell. Of several of the corner's, the last made
+  counts. Each case (early or late, transition, clock or data) is settled on its own. Nets have only the corner's (`-kind NET`).
+- **What it does.** The table's value counts instead of the plain `set_timing_derate`, which still counts for what
+  has no table, with a warning when cells have none (`STA-VAR-009`). `-aocvm_guardband` multiplies either, by the same rules as
+  plain derates, and `-increment` is added after that. Checks and crosstalk have plain derates only.
+- **Depth.** Each cell counts 1, or its Liberty `ocv_arc_depth`. Data counts from the register that launches it, which counts too, and a clock
+  from its source; a generated clock counts from its own. A path that goes on from an open latch counts from the latch.
+- **Distance** is the diagonal of the box around the lower left corners of the path's cells, in
+  microns, with the register at its end. Cells without a location are left out; for a path with none placed it is
+  `aocv_default_distance`. When a table goes by distance, a warning says how many have none (`STA-VAR-011`).
+- **Of all paths through a cell**, the smallest depth counts, and a box around everything any of
+  them may go through. So no path gets less derate than its own cells ask for, and most get more, as long as derates fall with
+  depth and grow with distance. False paths count like others. Each cell has one derate for clocks and one for data, which is also what
+  clock reconvergence pessimism is taken back by.
+- **Between a table's points** values are in proportion, and outside them the nearest one's.
+- **Statistical timing** allows for the same variation, so it doesn't turn itself on with `aocv_enabled`, and `statistical_timing on`
+  is an error then (`STA-VAR-008`).
+  With no table for any cell of the design it is an error too (`STA-VAR-007`).
+- The estimate of a resize in the C++ API keeps the cell's derates as they are.
+- **To look at it:** `sta_depth_derates`, and `sta_paths -columns derate`.
+
+```tcl
+create_sta_depth_derate -corner sta_corner:default -early_late LATE -depths {1 2 4 8} -distances {0 500} \
+    -values {1.12 1.14  1.09 1.11  1.06 1.08  1.04 1.06}
+create_sta_depth_derate -corner sta_corner:default -early_late EARLY -part CLOCK -depths {1 4} -values {0.92 0.96}
+sta_set_option aocv_enabled true
+sta_depth_derates -count 20
+```
 
 #### Cells as current sources
 
@@ -954,7 +992,7 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
 - **Pulse widths** lose the deviation of both their edges, and skews between clock pins grow by it. With crosstalk, nets may switch as early and as late as their
   drivers may.
 - **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`), transitions'
-  deviations, and LVF mean shift and skewness. Turning on `statistical_transitions`, `lvf_moments` or `aocv_enabled`
+  deviations, and LVF mean shift and skewness. Turning on `statistical_transitions` or `lvf_moments`
   is an error (`STA-VAR-005`), not a slack without them.
 - **To look at it:** `sta_paths -columns sigma`.
 
@@ -1471,6 +1509,30 @@ sta_limits
 sta_limits -kinds {max_transition max_capacitance} -count 50 -file limits.rpt
 ```
 
+### sta_depth_derates
+
+```
+sta_depth_derates [-help] [-cells patterns] [-scenarios list] [-count n] [-digits n] [-file name [-append]]
+```
+
+With `aocv_enabled` on ("Derates by depth and distance"), brings timing up to date and prints each cell's derates and
+what gives them, those whose early and late derates are furthest apart first. A cell in both a clock's way and data has a row for each.
+
+| Column | Meaning |
+|---|---|
+| `Depth` | The fewest cells of any path through the cell |
+| `Distance` | How far apart those paths' cells can be, in microns |
+| `Early rise` to `Late fall` | The derates of its delays, by the transition at its output, with guardbands and increments |
+| `Part` | `clock` or `data` |
+| `Derates from` | `corner` (a `StaDepthDerate`), `library` (its `ocv_derate` group) or `plain` (`set_timing_derate`, or none), before guardbands and increments |
+
+`-cells` picks cells by name, as Tcl globs. At most `-count` rows (default 10) are shown for each scenario. Cells that no
+path goes through aren't listed. With the option off it is an error (`STA-RPT-010`). `-scenarios`, `-digits`, `-file` and `-append` are as in `sta_paths`.
+
+```tcl
+sta_depth_derates -cells {u_core/*} -count 50 -file depth.rpt
+```
+
 ### sta_clock_pulses
 
 ```
@@ -1806,9 +1868,9 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `shared_clock_credit` | `true` | switch | Give back what timing a shared clock path both late and early costs ("Clock reconvergence pessimism") |
 | `shared_clock_credit_edges` | `same` | `same`, `either` | Which transitions at the last shared pin get the credit |
 | `shared_clock_credit_below` | `0` | time | Work the credit out exactly for endpoints with slack below this |
-| `aocv_enabled` | `false` | switch | Apply AOCV derates; not applied yet (`STA-VAR-005`) |
-| `aocv_default_distance` | `0` | ≥ 0 (microns) | AOCV distance when there is no placement (0: the table's first distance) |
-| `statistical_timing` | `auto` | `auto`, `off`, `on` | Statistical timing: cells' delays vary ("Statistical timing"). `auto`: in corners whose libraries have LVF tables of cells' delays, or that have a `StaCellVariation`. `true` and `false` mean `on` and `off` |
+| `aocv_enabled` | `false` | switch | Derate by the depth and distance of paths ("Derates by depth and distance"); not together with `statistical_timing on` |
+| `aocv_default_distance` | `0` | ≥ 0 (microns) | The distance of a path none of whose cells is placed |
+| `statistical_timing` | `auto` | `auto`, `off`, `on` | Statistical timing: cells' delays vary ("Statistical timing"). `auto`: in corners whose libraries have LVF tables of cells' delays, or that have a `StaCellVariation`, unless `aocv_enabled` is on. `true` and `false` mean `on` and `off` |
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
 | `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
 | `lvf_moments` | `false` | switch | Use LVF mean shift and skewness; not applied yet (`STA-VAR-005`) |

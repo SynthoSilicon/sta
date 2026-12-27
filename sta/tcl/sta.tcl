@@ -822,6 +822,26 @@ register_command_help sta_limits \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_depth_derates {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_depth_derates \[-help\] \[options\] - Prints how deep and wide the paths through cells are, and the derates that gives them"
+    }
+    sta::_text_report sta_depth_derates sta_depth_derates_cmd $args
+    return
+}
+register_command_help sta_depth_derates \
+    "sta_depth_derates \[-help\] \[-cells patterns\] \[-scenarios list\] \[-count n\] \[-digits n\] \[-file value\] \[-append\]" \
+    "With the option aocv_enabled on, prints for each cell the fewest cells of any path through it, how far apart those paths' cells can be, its early and late derates, and where they are from. The cells whose early and late derates are furthest apart come first. Docs: COMMANDS.md." \
+    {
+        {-cells {type str required 0 description {Only the cells with these names: a list of Tcl globs}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most rows for each scenario (default 10)}}}
+        {-digits {type int required 0 description {Digits after the decimal point of derates (default: the option report_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_clock_pulses {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_clock_pulses \[-help\] \[options\] - Prints the pins where a clock's pulse or period is shorter than its minimum, or its skew too large"

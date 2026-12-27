@@ -129,6 +129,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
 | `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `liberty_read`. |
 | `STA-SCN-014` | error | A cell variation's ratio isn't a fraction from 0 to 1, or its `-cells` has an empty name. Nothing is changed. | Give the standard deviation as a fraction of the delay, such as 0.05. For every cell, leave `-cells` out. |
+| `STA-SCN-015` | error | A depth derate (`create_sta_depth_derate`) isn't for `EARLY` or `LATE`, has neither depths nor distances, has some that don't go up from 0, not one value for each pair of them, a value of 0 or less, an empty name in `-cells`, or `-cells` with `-kind NET`. Nothing is changed. | Correct what the message names. |
 
 ## PAR: Parasitics
 
@@ -214,8 +215,13 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-VAR-002` | warning | Some of the design's cell arcs have no LVF table and no ratio: statistical timing takes their delays as exact. | Give the corner a ratio for those cells; 0 when they really are exact. |
 | `STA-VAR-003` | warning | Names in the corner's cell variations match none of its library cells. | Correct them with `update_sta_cell_variation -cells`. |
 | `STA-VAR-004` | warning | The library has a table that makes some cells' variation grow with the path's distance (`ocv_derate_distance_group`), which STA doesn't use yet: their variation may be too small. | Scale it up with `set_timing_derate -pocvm_coefficient_scale_factor`. |
-| `STA-VAR-005` | error | An option that STA doesn't apply yet is on: `aocv_enabled`, `lvf_moments` or `statistical_transitions`. There is no slack, as it would be one without what the option asks for. | Turn it off. |
+| `STA-VAR-005` | error | An option that STA doesn't apply yet is on: `lvf_moments` or `statistical_transitions`. There is no slack, as it would be one without what the option asks for. | Turn it off. |
 | `STA-VAR-006` | warning | At some endpoints too many paths have different variations to follow them all, so their slack is a bound: it may be better than it says, never worse. | `sta_paths -to` such an endpoint shows the worst path it finds, with its exact slack. |
+| `STA-VAR-007` | error | `aocv_enabled` is on, but neither the libraries nor the corner have a depth derate for any cell of the design. | Load libraries with `ocv_derate` groups, or give the corner tables with `create_sta_depth_derate`. Or turn the option off. |
+| `STA-VAR-008` | error | `aocv_enabled` is on, and `statistical_timing` is `on`. Each allows for the same variation, so there is no slack with both. | Turn one off, or set `statistical_timing` to `auto`. |
+| `STA-VAR-009` | warning | Some of the design's cells have no table by depth or distance: `set_timing_derate` counts for them, or nothing. | Give the corner a table for them. |
+| `STA-VAR-010` | warning | Names in the corner's depth derates match none of its library cells. | Correct them with `update_sta_depth_derate -cells`. |
+| `STA-VAR-011` | warning | A table goes by distance, and some cells on paths have no location. A path's distance is that of the cells that have one, which may be too small; where none has, it is `aocv_default_distance`. | Place the cells, or read the DEF. Before placement, set `aocv_default_distance`. |
 | `STA-VAR-012` | info | Timing is statistical though nobody asked for it, as the corner's libraries have LVF tables or it has a `StaCellVariation`: slack is `statistical_sigmas` standard deviations worse than its mean. | None needed. `sta_set_option statistical_timing off` makes every delay exact. |
 | `STA-VAR-013` | warning | In statistical timing, some setup, hold, recovery or removal times have no LVF table: they count as exact, so slack at those endpoints leaves their variation out. Says how many and the first. | List the cells with `sta_audit -only cell_without_variation`; load libraries with LVF tables for them, or allow for it with `set_timing_derate -cell_check`. |
 
@@ -231,6 +237,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-RPT-007` | error | `sta_limits` when `drv` is off in every scenario it is for. | Turn it on with `update_sta_scenario -drv true`, or name other scenarios. |
 | `STA-RPT-008` | error | `sta_write_report_tables` when no snapshot is stored. | Run `sta_run` first, with `result_retention` above 0 or `-keep`. |
 | `STA-RPT-009` | error | Layout Engine refused one of the tables of `sta_write_report_tables`, such as when another table has its name. No table is changed. | Delete or rename the other table. |
+| `STA-RPT-010` | error | `sta_depth_derates` with the option `aocv_enabled` off. | Turn it on with `sta_set_option aocv_enabled true`. |
 
 ## SPC: SPICE correlation
 

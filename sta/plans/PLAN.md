@@ -430,7 +430,7 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | `LibertyWireLoad` | LibertyLibrary | `name`, `resistance`, `capacitance`, `area`, `slope` (library units), `fanouts`, `lengths` |
 | `LibertyWireLoadSelection` | LibertyLibrary | `name`, `min_areas`, `max_areas`, `wire_loads` (one entry per `wire_load_from_area` row) |
 | `LibertyOperatingConditions` | LibertyLibrary | `name`, `process`, `voltage`, `temperature`, `tree_type` |
-| `StaAocvTable` | root | made by `sta_add_depth_derates` (§5.9.2): `corner` (StaCorner, null = all), `lib_cell_names` (patterns, empty = every cell), `rf` (rise, fall, both), `early_late`, `delay_type` (cell, net), `path_type` (clock, data, clock_and_data), `depth`, `distance`, `values` (float arrays, LE-7) |
+| `StaDepthDerate` | StaCorner | (§5.9.2) `cells` (patterns, empty = every cell), `kind` (cell, net), `early_late`, `rf`, `part` (clock, data, both), `depths`, `distances`, `values`; made by the generated `create_sta_depth_derate` |
 | `StaCellVariation` | StaCorner | (§5.9.3) `cells` (patterns, empty = every cell), `rf`, `early_late`, `ratio`; made by the generated `create_sta_cell_variation` |
 
 **Constraints (inputs, children of StaMode, STA-030…036)**
@@ -2318,25 +2318,27 @@ derates"):
   `LibertyOcvDerate` objects), are the main source. The separate AOCV table files some
   tools read are defined only in licence-gated tool documentation, so STA doesn't read
   them (§0 "Sources for formats"; RES-01).
-- **Tcl:** `sta_add_depth_derates ?-corner c? ?-cells lib_cells? ?-rise|-fall? -early|-late
-  ?-cell_delay|-net_delay? ?-clock|-data? ?-depth list? ?-distance list? -values list`
-  makes a `StaAocvTable`. It's our own command, documented in `COMMANDS.md`; one undo
-  step; checked by STA's create check (LE-6): axes ascending, `values` sized
-  `|depth| × |distance|`, at least one axis. Users with tables in another tool's file
+- **The corner's own tables** are `StaDepthDerate` objects, children of the corner made by the generated
+  `create_sta_depth_derate`; STA's create and update checks (`STA-SCN-015`) want ascending axes, `values`
+  sized `|depths| × |distances|` and at least one axis. Users with tables in another tool's file
   convert them with a short script.
-- **Precedence:** a Tcl table for the cell overrides the cell's Liberty `ocv_derate`;
-  among Tcl tables, one naming the cell beats one for every cell, then the later wins.
-- **GBA depth:** for data cells, `depth(c) = fwd_min(c) + bwd_min(c) − d(c)`, where
-  `fwd_min` is the minimum depth from any startpoint and `bwd_min` to any endpoint
-  (two linear passes), each stage counting its arc's Liberty `ocv_arc_depth` `d`
+- **Precedence:** a corner's table for the cell overrides the cell's Liberty `ocv_derate`;
+  among the corner's, one naming the cell beats one for every cell, then the later wins. Each case (early or late,
+  transition, clock or data) is settled on its own.
+- **GBA depth** (`search/path_extents.hpp`): for data cells the least over the cell's arcs of `fwd_min(from) + d(arc) + bwd_min(to)`,
+  the minimum depth from any startpoint and to any endpoint
+  (two linear passes), each arc counting its Liberty `ocv_arc_depth` `d`
   (default 1, so plain stage counts when libraries don't set it). The minimum gives the most pessimistic derate. Clock cells use the
-  stage count along the clock network from the clock root to the sink.
-- **GBA distance:** the diagonal of the union of (forward bounding box of startpoint
-  locations reaching c) and (backward bounding box of endpoint locations), via linear
-  bbox propagation. With no placement, distance = `aocv_default_distance` (0 = the first
-  table column).
+  stage count along the clock network from the clock's source to the sink or to where a branch leaves as data. A generated
+  clock's network starts at its own source.
+- **GBA distance:** the diagonal of the box around every cell that any path through c may go through, via linear
+  bbox propagation from both sides. (Start and end locations alone wouldn't do: a path that wanders outside
+  them would have a larger distance than its cells were given, and path-based slack could be worse than graph-based.) With no
+  placement, distance = `aocv_default_distance`.
+- **Kept factors:** each leaf and net has its own, for clocks and for data, so an arc's delay is the same whichever path is
+  looked at, and CRPR and retraced ways need nothing new. After an edit the edges whose factor changed are timed again.
 - **PBA:** depth = the sum of the path's arcs' `ocv_arc_depth`; distance = the diagonal of the path's
-  cells' bounding box.
+  cells' bounding box. A clock's way counts in the parts the GBA does: each generated clock's from its own source.
 - Final derate = (AOCV derate if a table covers the object, else flat derate) ×
   `set_timing_derate -aocvm_guardband` + increments. 2-D lookup with linear
   interpolation; clamped (not extrapolated) beyond the table.
@@ -2924,7 +2926,7 @@ generated commands make simple inputs and read everything.
 | Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
-| Variation | `sta_add_depth_derates`, `create_sta_cell_variation` |
+| Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
 | Options | `sta_set_option` (updates `StaAnalysis`; read options with `report_properties sta_analysis:sta`) |
 | Reports | §5.13.3, `sta_write_report_tables` |
@@ -4068,8 +4070,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   setup/hold.
 
 **STA-111 · AOCV** · M11 · area:variation · depends STA-110, STA-014
-- Scope: §5.9.2; Liberty `ocv_derate` applied; `StaAocvTable` and
-  `sta_add_depth_derates`; `sta_depth_derates`. No side-file reader.
+- Scope: §5.9.2; Liberty `ocv_derate` applied; `StaDepthDerate` and
+  `create_sta_depth_derate`; `sta_depth_derates`. No side-file reader.
 - Acceptance: GBA depths and distances by hand on fixtures; table lookup and guardband;
   a Tcl table and a Liberty `ocv_derate` with equal data give the same results;
   precedence; the create check rejects bad axes.

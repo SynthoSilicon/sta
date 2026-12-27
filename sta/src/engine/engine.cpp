@@ -120,6 +120,8 @@ namespace sta
         {
             std::lock_guard lock(delay_mutex_);
             ++changes_seen_;
+            if (event.everything || std::ranges::any_of(event.changes, [](const le::ChangeLogEntry &change) { return incremental::is_place_class(change.klass); }))
+                ++places_seen_;
         }
         {
             std::lock_guard lock(netlist_mutex_);
@@ -208,10 +210,11 @@ namespace sta
         // An option that isn't applied would leave the slacks wrong without a word.
         Result<void> check_applied(const le::StaAnalysisData &options)
         {
-            for (const auto &[on, name] : {std::pair(options.aocv_enabled, "aocv_enabled"), std::pair(options.lvf_moments, "lvf_moments"),
-                                           std::pair(options.statistical_transitions, "statistical_transitions")})
+            for (const auto &[on, name] : {std::pair(options.lvf_moments, "lvf_moments"), std::pair(options.statistical_transitions, "statistical_transitions")})
                 if (on)
                     return fail("STA-VAR-005", std::format("slack isn't worked out: STA doesn't apply the option {} yet; turn it off", name));
+            if (options.aocv_enabled && options.statistical_timing == le::StaStatisticalTiming::ON)
+                return fail("STA-VAR-008", "slack isn't worked out: aocv_enabled and statistical_timing are both on, and each allows for the same variation; turn one off");
             return {};
         }
 
@@ -228,6 +231,27 @@ namespace sta
                     for (const int rf : {delaycalc::rise, delaycalc::fall})
                         v.applies[mm][rf] = d->early_late != (mm == delaycalc::early ? le::StaEarlyLate::LATE : le::StaEarlyLate::EARLY) &&
                                             d->rf != (rf == delaycalc::rise ? le::StaRiseFall::FALL : le::StaRiseFall::RISE);
+            }
+            return out;
+        }
+
+        std::vector<search::DepthTable> depth_tables(const le::Root &root, le::StaCornerId corner)
+        {
+            std::vector<search::DepthTable> out;
+            for (const le::StaDepthDerateId id : root.get_sta_corner_depth_derates(corner))
+            {
+                const le::StaDepthDerateData *d = root.get_sta_depth_derate(id);
+                if (!d)
+                    continue;
+                search::DepthTable &t = out.emplace_back(search::DepthTable{.cells = d->cells, .net = d->kind == le::StaArcKind::NET, .depths = d->depths, .distances = {}, .values = d->values});
+                for (const double um : d->distances)
+                    t.distances.push_back(um * 1e-6);
+                for (const int mm : {delaycalc::early, delaycalc::late})
+                    for (const int rf : {delaycalc::rise, delaycalc::fall})
+                        for (const search::PathUse use : {search::PathUse::clock, search::PathUse::data})
+                            t.applies[mm][rf][static_cast<int>(use)] = d->early_late != (mm == delaycalc::early ? le::StaEarlyLate::LATE : le::StaEarlyLate::EARLY) &&
+                                                                       d->rf != (rf == delaycalc::rise ? le::StaRiseFall::FALL : le::StaRiseFall::RISE) &&
+                                                                       d->part != (use == search::PathUse::clock ? le::StaPathPart::DATA : le::StaPathPart::CLOCK);
             }
             return out;
         }
@@ -834,9 +858,25 @@ namespace sta
         const auto &graph = (*network)->graph_ptr();
         const le::StaAnalysisData analysis = model::options(view.root());
         const double sigmas = (*delays)->varies() ? analysis.statistical_sigmas : 0;
+        search::DepthOptions depth{.on = analysis.aocv_enabled, .default_distance = 0, .tables = {}, .libraries = {}};
+        std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
+        std::uint64_t places = 0;
+        if (depth.on)
+        {
+            depth.default_distance = analysis.aocv_default_distance * 1e-6;
+            depth.tables = depth_tables(view.root(), corner);
+            depth_libraries = libraries(view.root());
+            for (const bool late : {false, true})
+                if (const auto chosen = model::corner_libraries(*view.root().get_sta_corner(corner), *depth_libraries, late))
+                    depth.libraries.insert(depth.libraries.end(), chosen->begin(), chosen->end());
+            std::lock_guard lock(delay_mutex_);
+            places = places_seen_;
+        }
+        const auto same_depths = [&](const Timing &t)
+        { return t.depth_libraries == depth_libraries && t.depth == depth && (!depth.on || (t.depth_network == *network && t.depth_places == places)); };
         const auto same_derates = [&](const Timing &t)
         {
-            return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates->sigmas() == sigmas &&
+            return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates->sigmas() == sigmas && same_depths(t) &&
                    (!t.derates->by_library_cell() || (t.derates_binding[0] == binding[0] && t.derates_binding[1] == binding[1]));
         };
         {
@@ -846,12 +886,34 @@ namespace sta
                     return t.clocks;
         }
         Timing timing = take_timing(scenario, pass);
+        bool followed = false;
         if (!same_derates(timing))
         {
-            auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_, sigmas);
+            auto derates = search::Derates::build(view.root(), *sdc, graph, binding, &messages_, sigmas, depth, network->get(), &executor_);
+            if (pass == 0)
+                for (const auto &note : derates->notes())
+                    if (!timing.derates || std::ranges::find(timing.derates->notes(), note) == timing.derates->notes().end())
+                        messages_.report(note.first, util::Severity::warning, note.second);
             // Most constraint edits change no derate.
             if (!timing.derates || timing.derates_graph != graph || !timing.derates->same_as(*derates, {}))
+            {
+                // With depth derates most other edits change those of a few cells.
+                if (timing.derates && timing.clocks && depth.on && timing.delays == *delays && !timing.for_clocks.delays.full)
+                    if (const auto edges = derates->changed_edges(*timing.derates, timing.for_clocks.delays.graph))
+                    {
+                        followed = true;
+                        for (Timing::Unseen *unseen : {&timing.for_clocks, &timing.for_arrivals, &timing.for_slacks})
+                        {
+                            add(unseen->delays.edges, *edges, graph->vertices().size(), unseen->delays.full);
+                            drop(unseen->delays.edges, unseen->delays.graph.edges);
+                        }
+                    }
                 timing.derates = std::move(derates);
+            }
+            timing.depth = std::move(depth);
+            timing.depth_libraries = depth_libraries;
+            timing.depth_network = timing.depth.on ? *network : nullptr;
+            timing.depth_places = places;
             timing.derates_sdc = sdc;
             timing.derates_graph = graph;
             for (int mm : {0, 1})
@@ -860,7 +922,7 @@ namespace sta
         // Another thread's timing says nothing about these delays.
         timing.for_clocks.delays.full |= timing.delays != *delays;
         search::ClockChanges changes;
-        auto built = search::ClockArrivals::update(std::move(timing.clocks), *network, *delays, timing.derates, timing.for_clocks.delays, &executor_, changes);
+        auto built = search::ClockArrivals::update(std::move(timing.clocks), *network, *delays, timing.derates, timing.for_clocks.delays, &executor_, changes, followed);
         if (timing.delays != *delays)
             return built;
         timing.for_clocks = {};
@@ -929,6 +991,9 @@ namespace sta
         auto data = arrivals(view, scenario, pass);
         if (!data)
             return std::unexpected(data.error());
+        if ((*data)->clocks().derates().no_depth_tables())
+            return fail("STA-VAR-007", "slack isn't worked out: aocv_enabled is on, but neither the libraries nor the corner have a depth derate for any cell of the design; "
+                                       "give the corner some with create_sta_depth_derate, or turn the option off");
         const le::Root &root = view.root();
         const le::StaScenarioData &s = *root.get_sta_scenario(scenario);
         const le::StaAnalysisData options = model::options(root);

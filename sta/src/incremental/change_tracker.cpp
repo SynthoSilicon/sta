@@ -80,8 +80,14 @@ namespace sta::incremental
     bool is_scenario_class(le::ChangeKlass klass)
     {
         using K = le::ChangeKlass;
-        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaCellVariation || klass == K::StaScenario || klass == K::StaCrosstalkIgnore ||
+        return klass == K::StaCorner || klass == K::StaSupplyVoltage || klass == K::StaCellVariation || klass == K::StaDepthDerate || klass == K::StaScenario || klass == K::StaCrosstalkIgnore ||
                klass == K::StaDelayOverride || klass == K::StaTransitionOverride || klass == K::StaCheckOverride;
+    }
+
+    bool is_place_class(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        return klass == K::Placement || klass == K::Layout || klass == K::Technology;
     }
 
     bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }
@@ -92,7 +98,7 @@ namespace sta::incremental
 
     bool is_input_class(le::ChangeKlass klass)
     {
-        return klass == le::ChangeKlass::StaAnalysis || is_netlist_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
+        return klass == le::ChangeKlass::StaAnalysis || is_netlist_class(klass) || is_place_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
                is_parasitics_class(klass);
     }
 
