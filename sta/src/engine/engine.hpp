@@ -18,6 +18,7 @@
 #include "search/clock_network.hpp"
 #include "search/mode_arcs.hpp"
 #include "search/slacks.hpp"
+#include "upf/library_choice.hpp"
 #include "upf/supplies.hpp"
 #include "upf/voltages.hpp"
 #include "util/messages.hpp"
@@ -115,6 +116,10 @@ namespace sta
         /// when the graph, the libraries or the corner's library names change; where a
         /// leaf got another cell alike, that leaf only.
         Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
+        /// @brief The corner's binding, with each cell from the library of its supplies' voltages
+        /// in the scenario's mode (plan §5.11.4). corner_binding() itself when nothing gives a
+        /// supply a voltage. STA-UPF-021 for a cell that no library of the corner has at its voltages.
+        Result<std::shared_ptr<const graph::CornerBinding>> scenario_binding(const le::ReadView &view, le::StaScenarioId scenario, bool late);
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with the
         /// netlist, NetParasitics and RcCorner changes seen since the last call.
@@ -243,8 +248,19 @@ namespace sta
             std::unordered_map<const liberty::CompiledCell *, delaycalc::MixedModels> mixed;
         };
         std::map<std::pair<std::uint32_t, bool>, BindingCache> bindings_;
-        // An error when a cell of the design is in two of a bound corner's libraries that model it differently.
-        Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index);
+        // Each (scenario, late) binding of cells by their voltages, with what it is from.
+        struct VoltageBinding
+        {
+            std::uint32_t generation = 0;
+            std::uint64_t changes = 0; // changes_seen_ when it was last found to be so
+            std::shared_ptr<const graph::CornerBinding> corner;
+            std::vector<const liberty::CompiledLibrary *> libraries; // by leaf; null: the corner's
+            std::shared_ptr<const graph::CornerBinding> binding;
+            std::vector<std::string> warnings; // of voltages(), reported
+        };
+        std::map<std::pair<std::uint32_t, bool>, VoltageBinding> voltage_bindings_;
+        // An error when a cell of a corner's early or late binding is in two of its libraries that model it differently.
+        Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index, const std::shared_ptr<const graph::CornerBinding> (&binding)[2]);
         // The RC networks, and the parasitics changes since they were last
         // brought up to date (`parasitics_everything_`: read them all again).
         std::mutex parasitics_mutex_;

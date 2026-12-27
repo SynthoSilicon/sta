@@ -7,6 +7,7 @@
 #include "search/mode_arcs.hpp"
 #include "upf/voltages.hpp"
 #include "upf_lines.hpp"
+#include "voltage_library.hpp"
 
 #include <gtest/gtest.h>
 
@@ -28,35 +29,13 @@ namespace
     using Status = sta::power::SupplyState::Status;
     using Origin = sta::power::SupplyVoltage::Origin;
 
-    // mv's core can be switched off; what leaves it goes through an isolation cell.
-    const std::vector<std::string_view> intent{
-        "create_power_domain PD_AON -include_scope",
-        "create_power_domain PD_CORE -elements {u_core}",
-        "create_supply_port VDD_AON", "create_supply_net VDD_AON", "connect_supply_net VDD_AON -ports VDD_AON",
-        "create_supply_port VDD_CORE", "create_supply_net VDD_CORE", "connect_supply_net VDD_CORE -ports VDD_CORE",
-        "create_supply_port VSS", "create_supply_net VSS", "connect_supply_net VSS -ports VSS",
-        "create_supply_net VDD_SW -domain PD_CORE",
-        "create_supply_set SS_AON -function {power VDD_AON} -function {ground VSS}",
-        "create_supply_set SS_CORE -function {power VDD_SW} -function {ground VSS}",
-        "associate_supply_set SS_AON -handle PD_AON.primary",
-        "associate_supply_set SS_CORE -handle PD_CORE.primary",
-        "create_power_switch SW -domain PD_CORE -input_supply_port {vin VDD_CORE} -output_supply_port {vout VDD_SW} -control_port {sleep iso_en} -on_state {on vin {!sleep}}",
-        "set_isolation iso -domain PD_CORE -applies_to outputs -clamp_value 0 -isolation_supply SS_AON -isolation_signal iso_en -isolation_sense high",
-        "add_power_state -supply SS_AON -state {ON -supply_expr {power == {FULL_ON 0.9} && ground == {FULL_ON 0}}}",
-        "add_power_state -supply SS_CORE -state {ON -supply_expr {power == {FULL_ON 0.72}}} -state {OFF -supply_expr {power == OFF}}",
-        "add_power_state -domain PD_CORE -state {RUN -logic_expr {SS_CORE == ON && SS_AON == ON}} -state {SLEEP -logic_expr {SS_CORE == OFF && SS_AON == ON}}",
-        "add_port_state VDD_AON -state {high 0.95} -state {low 0.85} -state {range 0.8 1.1}",
-        "add_port_state VDD_CORE -state {nominal 0.7} -state {off off}",
-        "create_pst modes -supplies {VDD_AON VDD_CORE}",
-        "add_pst_state fast -pst modes -state {high nominal}",
-        "add_pst_state sleep -pst modes -state {low off}",
-        "add_pst_state range -pst modes -state {range nominal}",
-        "add_pst_state any -pst modes -state {* nominal}",
-    };
+    const auto &intent = sta::test::mv_intent;
 
     struct Powered : sta::test::TextReports
     {
-        explicit Powered(const std::vector<std::string_view> &more = {}) : TextReports("mv")
+        // With a library for each voltage of the power states, all equally fast.
+        explicit Powered(const std::vector<std::string_view> &more = {})
+            : TextReports("mv", {}, {sta::test::library_at("v70", 0.7, 1), sta::test::library_at("v72", 0.72, 1), sta::test::library_at("v95", 0.95, 1)})
         {
             sdc({"create_clock -name CLK -period 10 [get_ports clk]", "set_input_delay 0 -clock CLK [get_ports d]", "set_output_delay 0 -clock CLK [get_ports out]"});
             sta::test::upf_lines(*this, intent);
@@ -239,7 +218,7 @@ TEST(PowerState, NothingIsTimedWhereSuppliesAreOff)
     for (const char *pin : {"u_core/r1/D", "r_out/D", "out"})
         ASSERT_TRUE(all.contains(pin)) << pin;
     f.state("PD_CORE.RUN");
-    EXPECT_EQ(f.setups(), all) << "voltages don't change delays yet";
+    EXPECT_EQ(f.setups(), all) << "the libraries are alike";
     f.state("PD_CORE.SLEEP");
     const auto left = f.setups();
     EXPECT_FALSE(left.contains("u_core/r1/D")); // no endpoint

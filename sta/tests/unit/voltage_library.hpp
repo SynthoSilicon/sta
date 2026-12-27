@@ -2,9 +2,13 @@
 // A small library at one voltage, for tests that interpolate between several: an inverter
 // and a register, with every value given.
 
+#include "design_fixture.hpp"
+
 #include <cctype>
 #include <cstdlib>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -105,5 +109,12 @@ namespace sta::test
             }
             from = end;
         }
+    }
+
+    /// @brief at_voltage() of the test library itself.
+    inline std::string library_at(const std::string &name, double volts, double factor)
+    {
+        std::ifstream in(liberty_data_dir / "sta_tt_0p9v_nldm.lib");
+        return at_voltage(std::string(std::istreambuf_iterator<char>(in), {}), name, volts, factor);
     }
 }

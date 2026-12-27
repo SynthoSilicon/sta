@@ -309,6 +309,10 @@ namespace sta::graph
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
                          const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr,
                          const GraphChanges &changes = {});
+    /// @brief `corner` with the cells of other libraries: `libraries` has each leaf's, null for
+    /// the corner's own. Reports what those lack, as bind_corners() does.
+    CornerBinding with_libraries(const CornerBinding &corner, const TimingGraph &graph, std::span<const liberty::CompiledLibrary *const> libraries,
+                                 util::MessageLog *messages = nullptr);
     /// @brief The leaves whose cell or library differs between two bindings, in order,
     /// of those the same in both graphs; empty (nullopt) when an arc of theirs is
     /// disabled in only one of them.

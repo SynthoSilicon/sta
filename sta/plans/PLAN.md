@@ -2641,6 +2641,9 @@ How it is built:
 - **Library selection per instance and corner:** a library containing the cell whose
   `voltage_map` value for each of the cell's rails equals the instance's rail voltage
   (±1 mV). For multi-rail cells (level shifters), every rail must match.
+  `power::LibraryChooser` (`src/upf/library_choice.*`) chooses; `Engine::scenario_binding`
+  gives each scenario the corner's binding with the chosen cells (`graph::with_libraries`),
+  or the corner's own object when no supply has a voltage or none changes a library.
 - **Between library voltages only after analysis.** An instance whose rail voltage has
   no exact library is timed by interpolating between two bracketing libraries (same
   cell, all other rails equal) only when `voltage_scaling interpolate` is set **and**

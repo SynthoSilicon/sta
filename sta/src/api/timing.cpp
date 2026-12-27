@@ -5,6 +5,7 @@
 #include "model/scenario.hpp"
 #include "results/snapshot.hpp"
 #include "search/what_if.hpp"
+#include "upf/library_choice.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -400,16 +401,30 @@ namespace sta
             const auto of_corner = model::corner_libraries(*root.get_sta_corner(root.get_sta_scenario(scenario)->corner), *libraries, mm == delaycalc::late);
             if (!of_corner)
                 return std::unexpected(of_corner.error());
-            for (const liberty::CompiledLibrary *library : *of_corner)
-                if (const liberty::CompiledCell *cell = library->cell(lib_cell))
-                {
-                    other.cell[mm] = cell;
-                    other.library[mm] = library;
-                    break;
-                }
-            if (!other.cell[mm])
+            const auto first = std::ranges::find_if(*of_corner, [&](const liberty::CompiledLibrary *library) { return library->cell(lib_cell); });
+            if (first == of_corner->end())
                 return fail("STA-API-008", std::format("the scenario's libraries have no cell {}", lib_cell));
-            const liberty::CompiledCell *own = slacks->inputs().binding[mm]->cells[instance];
+            other.library[mm] = *first;
+            other.cell[mm] = (*first)->cell(lib_cell);
+            const graph::CornerBinding &binding = *slacks->inputs().binding[mm];
+            const liberty::CompiledCell *own = binding.cells[instance];
+            const auto of_corner_alone = engine->corner_binding(view, root.get_sta_scenario(scenario)->corner, mm == delaycalc::late);
+            if (own && of_corner_alone && of_corner_alone->get() != &binding)
+            {
+                // Cells are timed at their voltages: it has those of the one whose place it takes.
+                power::PinVolts volts;
+                for (const liberty::CompiledPgPin &pin : other.cell[mm]->pg_pins)
+                {
+                    const auto same = std::ranges::find(own->pg_pins, pin.name, &liberty::CompiledPgPin::name);
+                    volts.push_back(same == own->pg_pins.end() ? std::nullopt : same->voltage);
+                }
+                power::LibraryChooser chooser(*of_corner);
+                const auto &chosen = chooser.choose(*other.cell[mm], volts);
+                if (!chosen)
+                    return std::unexpected(chosen.error());
+                other.library[mm] = *chosen;
+                other.cell[mm] = (*chosen)->cell(lib_cell);
+            }
             if (!own || !netlist::alike(*own, *other.cell[mm]))
                 return fail("STA-API-008", std::format("{} can't take the place of {} ({}): it has other pins, functions or arcs", lib_cell, name, own ? own->name : "no library cell"));
         }

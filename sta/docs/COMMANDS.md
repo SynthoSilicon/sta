@@ -598,7 +598,24 @@ for late analysis, and what said so. It is the first of these that there is:
 
 A switched supply that neither the corner nor a `set_voltage -object_list` names has the voltage of
 its switch's input where they name that one, or where it has none itself. A supply that is off has no voltage. A name in 1 or 2 that no supply has is a warning
-(`STA-UPF-012`). Timing doesn't use these voltages yet: a cell is timed at its library's.
+(`STA-UPF-012`).
+
+**Each cell is timed with the library of its voltages:** the first of the corner's libraries whose
+`voltage_map` has the voltage of each of the cell's power pins, to within 1 mV. So a corner for a
+design with supplies of 0.9 V and 0.72 V needs the libraries of both:
+
+```tcl
+create_sta_corner -name slow -library_names {slow_0p9 slow_0p72}
+create_sta_supply_voltage -corner sta_corner:slow -name VDD_AON -voltage 0.9
+create_sta_supply_voltage -corner sta_corner:slow -name VDD_CORE -voltage 0.72
+```
+
+- A power pin whose voltage isn't known, or that the library gives none, fits any library. A cell
+  with none known has the corner's first library with it, as without voltages.
+- A cell that no library has at its voltages is an error (`STA-UPF-021`): the scenario isn't timed.
+- A power state's voltages are nominal. Where the corner's libraries are for others, such as 0.81 V
+  for a slow corner of a 0.9 V supply, give the corner its own with `create_sta_supply_voltage`.
+- `set_driving_cell` has the first library with the cell, or its `-library`, whatever the voltages.
 
 ## SDC
 
