@@ -1,6 +1,7 @@
 #include "model/overrides.hpp"
 
 #include "graph/timing_graph.hpp"
+#include "netlist/port_nets.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -65,7 +66,7 @@ namespace sta::model
             if (top)
             {
                 out.name = top->name;
-                out.net = {top->net, {}};
+                out.net = {netlist::port_net(root, port), {}};
                 out.drives = top->direction == le::SignalDirection::INPUT || top->direction == le::SignalDirection::INOUT;
                 out.loads = top->direction == le::SignalDirection::OUTPUT || top->direction == le::SignalDirection::INOUT;
                 return out;
@@ -114,7 +115,7 @@ namespace sta::model
                     visit({root_.get_net(at.id)->joined_to, at.occurrence});
                     for (const le::NetId joined : root_.get_net_joined_nets(at.id))
                         visit({joined, at.occurrence});
-                    for (const le::PortId port : root_.get_net_ports(at.id))
+                    for (const le::PortId port : netlist::net_ports(root_, at.id))
                         visit(above(at, port));
                     for (const le::PinId pin : root_.get_net_pins(at.id))
                         visit(below(at, pin));
@@ -130,7 +131,7 @@ namespace sta::model
                 for (bool up = true; up;)
                 {
                     up = false;
-                    for (const le::PortId port : root_.get_net_ports(at.id))
+                    for (const le::PortId port : netlist::net_ports(root_, at.id))
                         if (Segment next = above(at, port); next.id.valid())
                         {
                             at = std::move(next);
@@ -160,10 +161,10 @@ namespace sta::model
                 if (!root_.get_design(instance.reference_design))
                     return {};
                 const le::SchematicId inside = root_.get_design_schematic(instance.reference_design);
-                const le::PortData *port = inside.valid() ? root_.get_port(root_.get_port_by_name(inside, pin.name)) : nullptr;
-                if (!port || !cells(root_, instance).empty())
+                const le::PortId port = inside.valid() ? root_.get_port_by_name(inside, pin.name) : le::PortId{};
+                if (!root_.get_port(port) || !cells(root_, instance).empty())
                     return {};
-                Segment out{port->net, at.occurrence};
+                Segment out{netlist::port_net(root_, port), at.occurrence};
                 out.occurrence.path.push_back(pin.instance);
                 return out;
             }
