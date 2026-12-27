@@ -2,8 +2,8 @@
 * Scenario default, neighbours that make it earlier; s_1 is with them
 * Measured, with STA's nominal value in seconds:
 *   d_1 = 7.11164742e-11 delay u1/A fall to u2/A rise
-*   x_1 = -2.3137653e-11 crosstalk u2/A rise to u2/A rise
-*   s_1 = 6.37204641e-11 slew u2/A rise
+*   x_1 = -3.28621432e-11 crosstalk u2/A rise to u2/A rise
+*   s_1 = 4.75338788e-11 slew u2/A rise
 .lib 'DATA/models.lib' tt
 .include 'DATA/cells.sp'
 .temp 25
