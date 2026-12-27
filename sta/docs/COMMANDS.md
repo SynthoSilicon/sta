@@ -193,8 +193,8 @@ named when they were written.
 ### sta_run_spice_library_check
 
 ```
-sta_run_spice_library_check [-help] -setup setup -libraries list -dir directory [-cells patterns]
-    [-points corners|diagonal|all] [-type list] [-corner corner] [-jobs n]
+sta_run_spice_library_check [-help] -setup setup -libraries list -dir directory [-voltages list]
+    [-cells patterns] [-points corners|diagonal|all] [-type list] [-corner corner] [-jobs n]
 ```
 
 Compares libraries themselves with SPICE: whether the tables are what the transistors in the
@@ -215,6 +215,7 @@ the directory's decks again, and the directory's earlier decks and run are treat
 | Option | |
 |---|---|
 | `-libraries` | The Liberty libraries, by token or name |
+| `-voltages` | Voltages, in volts, between those of the libraries, to simulate the cells at instead; see below. Default: each library at its own voltage |
 | `-cells` | The cells, by name or glob pattern. Default: every cell, which for a whole library is tens of thousands of simulations |
 | `-points` | The points of each table: `corners` (the default) for the first and last of each index, `diagonal` for those and from the first of both to the last of both, or `all` |
 | `-type` | Any of `arc` (delays and transition times, `<cell>_1_arc.sp`...) and `constraint` (setup, hold, recovery, removal and non-sequential times, `<cell>_2_constraint.sp`..., which take several simulations each). Default: both |
@@ -226,6 +227,106 @@ transition that can't switch the output, though the library has it, where the ot
 simulated, `manifest.tcl` says why once, not at each point. In a check the cell's outputs have the smallest load
 of its delay tables. The delay of a slow input into a small load can be near 0 or negative: a large
 percentage there may be a small time.
+
+With `-voltages` it compares what two libraries interpolate to with SPICE at voltages between theirs,
+and stores a `StaVoltageModel` (see "Voltage models" below):
+
+```
+sta_run_spice_library_check -setup slow -libraries {sky130_fd_sc_hd__ss_n40C_1v40 sky130_fd_sc_hd__ss_n40C_1v60} \
+    -voltages 1.5 -cells {*__inv_1 *__nand2_1 *__dfxtp_1} -points diagonal -dir between
+```
+
+- The libraries have to differ only in voltage; the points are those of the lower one's tables. A
+  voltage that a library has, or outside theirs, is an error (`STA-UPF-024`).
+- STA's value in the results and in `sta_show_spice_correlation` is by the logarithm, and for a check
+  along a line. The model has whichever of the two is nearer to SPICE for delays.
+- The errors, and so the margins, include how far the libraries themselves are from SPICE: check
+  them at their own voltages first, without `-voltages`.
+- The run is stored even when no model comes of it; `STA-UPF-027` says why. `sta_run_spice_correlation`
+  on the directory simulates again but makes no model.
+
+## Voltage models
+
+A design may have supplies at voltages that no library has. The commands here measure how far off
+timing would be if it were interpolated between two libraries, and keep the answer as a
+`StaVoltageModel`: which way to interpolate, and by how much to move the values so that they are safe.
+STA has no margins of its own to fall back on, as they differ from process to process.
+
+`sta_run` doesn't interpolate yet: each corner is timed with its libraries as they are.
+
+### sta_analyze_voltage_scaling
+
+```
+sta_analyze_voltage_scaling [-help] -libraries list [-cells patterns]
+```
+
+Leaves out each library but the lowest and the highest, interpolates it from the two next to it at the
+points of its own tables, and compares. Prints the errors at each voltage by both methods, stores the
+model in place of an earlier one of the same libraries, and returns it. It needs no design and no
+simulator, only three libraries or more that differ in nothing but voltage: with other cells
+(among those of `-cells`), temperature, process or thresholds it is an error (`STA-UPF-024`).
+
+```
+sta_analyze_voltage_scaling -libraries {ss_n40C_1v35 ss_n40C_1v40 ss_n40C_1v44} -cells {*__inv_* *__nand2_*}
+```
+
+Two libraries that are next to each other are only half as far apart as those it compares, so its
+margins are larger than timing needs. With two libraries, or for margins that aren't, use
+`sta_run_spice_library_check -voltages`.
+
+How the values are worked out:
+
+- Interpolation is of values looked up in the two libraries, linear or linear in the logarithm (linear
+  too where a value isn't above 0). The model has the method whose 95 % delay error is smaller.
+  Constraint times and capacitances are always linear.
+- Errors of delays and transition times are fractions of the real value, or of 10 ps if it is
+  shorter; those of capacitances are fractions too. Those of setup, hold and other constraint times
+  are times, as such a time may be near 0.
+- `early_margin` and `late_margin` are fractions of the interpolated value. At every voltage, 95 % of
+  the delays, and of the transition times, are safe once it is moved by that much.
+- Constraint times have errors in the model but no margin.
+- A cell's supplies that have the same voltage in all of the libraries stay out of it. Others have to
+  change together. Libraries without supplies (`pg_pin`) go by `nom_voltage`.
+- A table that a library next to its own doesn't have is left out, with a warning (`STA-UPF-025`).
+
+### sta_show_voltage_models
+
+```
+sta_show_voltage_models [-help] [-libraries list]
+```
+
+Prints the voltage models, or those that have all of the libraries named: the voltages each is for, its
+method, margins and errors, the command that made it, and whether it can be used. It can't be when one
+of its libraries isn't loaded, or has other contents than when the model was made (`STA-UPF-022`).
+
+### sta_write_voltage_models
+
+```
+sta_write_voltage_models [-help] file [-libraries list]
+```
+
+Writes them to a Tcl file, as `sta_set_voltage_model` commands, and returns its name. A model is about
+libraries, not a design: keep the file beside them, and `source` it in any session that uses them.
+
+### sta_set_voltage_model
+
+```
+sta_set_voltage_model [-help] -libraries list -library_hashes list -rails list -range {min max}
+    -max_gap volts -method log|linear -statistics list -early_margin fraction -late_margin fraction
+    -cells n -points n -source leave_one_out|spice -made_by command [-library_files list]
+    [-run_directory directory]
+```
+
+Makes a voltage model from values, in place of an earlier one of the same libraries and supplies, and
+returns it. Those files consist of it; there is rarely a reason to type it. Its voltages are in volts and its
+times in seconds, whatever the user units. `-statistics` has four values for each of `delay`, `slew`,
+`constraint` and `capacitance`, of which the last two can be left out: the median error, the one that
+95 % stay below, the largest, and the share of values that is too high. Values that don't fit together
+are an error (`STA-UPF-023`), as is a library that is loaded with another SHA-256 (`STA-UPF-022`).
+
+To allow for more than was measured, raise the margins:
+`update_sta_voltage_model <model> -early_margin 0.06`. They can't be lowered, and nothing else of a model
+can be changed. `delete_sta_voltage_model` deletes one.
 
 ### sta_read_spice_correlation
 

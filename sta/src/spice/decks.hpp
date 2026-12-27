@@ -87,6 +87,11 @@ namespace sta::spice
         double slew = 0;
         std::optional<double> related_slew; ///< a check's
         double load = 0;                    ///< in farads
+        /// @brief For a cell between the voltages of two libraries: the one of the higher
+        /// voltage (`library` has the lower one, and the tables that slews and load are from),
+        /// and the voltage.
+        std::string library_above;
+        std::optional<double> volts;
         bool operator==(const LibraryPoint &) const = default;
     };
 

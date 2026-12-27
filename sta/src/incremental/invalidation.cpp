@@ -64,6 +64,7 @@ namespace sta::incremental
         case K::StaSpiceCorner:
         case K::StaSpiceSupply:
         case K::StaSpicePinMap:
+        case K::StaVoltageModel:
         case K::StaSnapshot:
         case K::StaSummary:
         case K::StaPath:

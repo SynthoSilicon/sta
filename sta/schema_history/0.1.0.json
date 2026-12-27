@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "b015ccbcc3b7dc50",
+  "fingerprint": "3849b08150b7c2fa",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -4015,6 +4015,215 @@
             "name": "spice_pin",
             "kind": "scalar",
             "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "StaVoltageMethod",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "LINEAR",
+            "value": 0
+          },
+          {
+            "name": "LOG",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaVoltageModelSource",
+        "kind": "enum",
+        "values": [
+          {
+            "name": "LEAVE_ONE_OUT",
+            "value": 0
+          },
+          {
+            "name": "SPICE",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "name": "StaVoltageModel",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "library_names",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "library_files",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "library_hashes",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "rails",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "voltage_min",
+            "kind": "scalar",
+            "type": "voltage"
+          },
+          {
+            "name": "voltage_max",
+            "kind": "scalar",
+            "type": "voltage"
+          },
+          {
+            "name": "max_gap",
+            "kind": "scalar",
+            "type": "voltage"
+          },
+          {
+            "name": "method",
+            "kind": "enum",
+            "type": "StaVoltageMethod"
+          },
+          {
+            "name": "source",
+            "kind": "enum",
+            "type": "StaVoltageModelSource"
+          },
+          {
+            "name": "run_directory",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "made_by",
+            "kind": "scalar",
+            "type": "str"
+          },
+          {
+            "name": "delay_median",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "delay_p95",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "delay_max",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "delay_too_high",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "slew_median",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "slew_p95",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "slew_max",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "slew_too_high",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "constraint_median",
+            "kind": "scalar",
+            "type": "time",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "constraint_p95",
+            "kind": "scalar",
+            "type": "time",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "constraint_max",
+            "kind": "scalar",
+            "type": "time",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "constraint_too_high",
+            "kind": "scalar",
+            "type": "double",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "capacitance_median",
+            "kind": "scalar",
+            "type": "double",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "capacitance_p95",
+            "kind": "scalar",
+            "type": "double",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "capacitance_max",
+            "kind": "scalar",
+            "type": "double",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "capacitance_too_high",
+            "kind": "scalar",
+            "type": "double",
+            "optional": true,
+            "presence": true
+          },
+          {
+            "name": "early_margin",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "late_margin",
+            "kind": "scalar",
+            "type": "double"
+          },
+          {
+            "name": "cells",
+            "kind": "scalar",
+            "type": "int"
+          },
+          {
+            "name": "points",
+            "kind": "scalar",
+            "type": "int"
           }
         ]
       }

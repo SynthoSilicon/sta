@@ -46,6 +46,10 @@ int sta_run_spice_correlation_cmd(const char *args);
 int sta_run_spice_library_check_cmd(const char *args);
 int sta_read_spice_correlation_cmd(const char *args);
 int sta_show_spice_correlation_cmd(const char *args, const char *date);
+int sta_analyze_voltage_scaling_cmd(const char *args);
+int sta_set_voltage_model_cmd(const char *args);
+int sta_write_voltage_models_cmd(const char *args, const char *date);
+int sta_show_voltage_models_cmd(const char *args);
 const char *sta_last_result_cmd();
 %}
 
@@ -92,4 +96,8 @@ int sta_run_spice_correlation_cmd(const char *args);
 int sta_run_spice_library_check_cmd(const char *args);
 int sta_read_spice_correlation_cmd(const char *args);
 int sta_show_spice_correlation_cmd(const char *args, const char *date);
+int sta_analyze_voltage_scaling_cmd(const char *args);
+int sta_set_voltage_model_cmd(const char *args);
+int sta_write_voltage_models_cmd(const char *args, const char *date);
+int sta_show_voltage_models_cmd(const char *args);
 const char *sta_last_result_cmd();

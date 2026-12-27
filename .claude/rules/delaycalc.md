@@ -6,6 +6,8 @@ paths:
   - "sta/tests/unit/rc_delay_test.cpp"
   - "sta/tests/unit/current_source_test.cpp"
   - "sta/tests/unit/incremental_test.cpp"
+  - "sta/src/*/voltage_model*"
+  - "sta/tests/unit/voltage_models_test.cpp"
 ---
 
 # Delay calculation
@@ -59,3 +61,10 @@ to them, resolved to the graph's edges, checks and vertices. `edge()` has an abs
 place of the calculated one; increments are apart in `added()`, as they aren't derated:
 `Derates::delay()` adds them, so take a path's delays from there. `Slacks` applies those of
 checks. What may be overridden is checked in `model/overrides.cpp` without a linked netlist.
+
+Voltage models (STA-134, plan §5.11.6): `voltage_scaling.hpp` interpolates looked-up values
+between libraries and measures the errors, without a database; `model/voltage_model.hpp` has
+the object's checks, its command's text and the hash check, `results/voltage_models.hpp` the
+commands. Nothing in timing reads a `StaVoltageModel` yet: whatever does calls
+`check_model_libraries` first, applies a margin as `value ∓ margin * |value|`, and changes the
+class's scope in `invalidation.cpp`. SKY130's figures are checked in `sky130_voltage_test.tcl`.

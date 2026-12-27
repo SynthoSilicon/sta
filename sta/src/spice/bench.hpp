@@ -36,12 +36,12 @@ namespace sta::spice
     };
 
     /// @brief The supplies of a corner's cells, or with no corner (an invalid id) as the library
-    /// has them. STA-SPC-013 for one that nothing gives a
+    /// has them, but for the setup's own voltages. STA-SPC-013 for one that nothing gives a
     /// voltage.
     class Supplies
     {
     public:
-        Supplies(const le::Root &root, le::StaCornerId corner);
+        Supplies(const le::Root &root, const Setup &setup, le::StaCornerId corner);
 
         /// @brief A pg_pin's: the corner's voltage for the supply or for the pin, by name;
         /// then the corner's own, for what has the library's nominal voltage; then the
@@ -54,6 +54,7 @@ namespace sta::spice
     private:
         const le::StaCornerData *corner_; // null for none
         std::map<std::string, double, std::less<>> given_;
+        std::optional<double> nominal_; // for what has the library's nominal voltage
 
         std::optional<double> scaled(std::optional<double> volts, const liberty::CompiledLibrary &library) const;
         std::unexpected<Error> unknown(const liberty::CompiledCell &cell, const std::string &net) const;
@@ -73,7 +74,7 @@ namespace sta::spice
     {
     public:
         Bench(const le::Root &root, const Setup &setup, const CellNetlists &netlists, le::StaCornerId corner)
-            : circuit(setup), setup_(setup), netlists_(netlists), supplies_(root, corner)
+            : circuit(setup), setup_(setup), netlists_(netlists), supplies_(root, setup, corner)
         {
         }
 

@@ -4,13 +4,19 @@
 
 #include "spice_correlation_fixture.hpp"
 
+#include "delaycalc/voltage_scaling.hpp"
+#include "model/voltage_model.hpp"
+#include "results/voltage_models.hpp"
 #include "spice/library_check.hpp"
+#include "voltage_library.hpp"
 
 namespace
 {
     using sta::spice::TablePoints;
     using Places = std::vector<std::pair<std::size_t, std::size_t>>;
     constexpr const char *library = "sta_tt_0p9v";
+
+    std::string nominal_text() { return file_text(std::filesystem::path(LIBERTY_TEST_DATA_DIR) / "sta_tt_0p9v_nldm.lib"); }
 
     struct Checked : Correlated
     {
@@ -274,7 +280,7 @@ TEST(SpiceLibraryCheck, RunAndReport)
     EXPECT_FALSE(text->contains("scenario"));
     const std::string csv = file_text(f.dir / "all.csv");
     EXPECT_EQ(std::ranges::count(csv, '\n'), static_cast<std::ptrdiff_t>(results.size()) + 1);
-    EXPECT_TRUE(csv.contains(",sta_tt_0p9v,INV_X1,,1e-11,,1e-15\n")) << csv.substr(0, 1000);
+    EXPECT_TRUE(csv.contains(",sta_tt_0p9v,INV_X1,,1e-11,,1e-15,,\n")) << csv.substr(0, 1000);
     const auto one = f.show({"-count", "1"});
     ASSERT_TRUE(one);
     EXPECT_TRUE(one->contains("1 more; -count shows more of them"));
@@ -374,6 +380,233 @@ TEST(SpiceLibraryCheck, Tokens)
         decks.insert(x.deck);
     EXPECT_EQ(decks.size(), 16u) << "INV_X1 and INV_X2, not twice";
     EXPECT_TRUE(decks.contains("INV_X1_1_arc.sp") && decks.contains("INV_X2_16_arc.sp"));
+}
+
+// --- Between the voltages of two libraries (STA-134, plan §5.11.6).
+
+namespace
+{
+    // Libraries whose values halve from 0.8 to 1.0 V, and again to 1.2 V.
+    struct BetweenVoltages : Checked
+    {
+        BetweenVoltages()
+        {
+            read_library(sta::test::at_voltage(nominal_text(), "v08", 0.8, 2));
+            read_library(sta::test::at_voltage(nominal_text(), "v10", 1.0, 1));
+            read_library(sta::test::at_voltage(nominal_text(), "v12", 1.2, 0.5));
+        }
+        sta::Result<le::StaCorrelationRunId> between(const std::string &libraries, const std::string &voltages, const Args &more = {})
+        {
+            Args args{"-setup", "ours", "-libraries", libraries, "-voltages", voltages, "-dir", (dir / "decks").string(), "-jobs", "4"};
+            args.insert(args.end(), more.begin(), more.end());
+            if (!std::ranges::contains(more, "-cells"))
+                args.insert(args.end(), {"-cells", "INV_X1 DFF_X1"});
+            return sta::results::run_spice_library_check(ctx, *engine, args);
+        }
+        std::vector<le::StaVoltageModelData> models()
+        {
+            le::ext::ReadView view = session.read();
+            std::vector<le::StaVoltageModelData> out;
+            for (const auto id : sta::model::voltage_models(view.root()))
+                out.push_back(*view.root().get_sta_voltage_model(id));
+            return out;
+        }
+        std::string deck(const std::string &name) { return file_text(dir / "decks" / name); }
+    };
+}
+
+TEST(SpiceVoltages, ValuesBetweenTwoLibraries)
+{
+    BetweenVoltages f;
+    f.pretend({"FACTOR=1"});
+    const auto run = f.between("v10 v08", "0.9", {"-points", "all"});
+    ASSERT_TRUE(run) << text_of(run);
+    EXPECT_TRUE(f.last_message().contains("STA-UPF-027"));
+    std::size_t delays = 0, margins = 0;
+    for (const auto &x : f.results(*run))
+    {
+        EXPECT_EQ(x.library_name, "v08");
+        EXPECT_EQ(x.library_above, "v10");
+        EXPECT_EQ(x.voltage, 0.9);
+        ASSERT_TRUE(x.input_slew && x.load);
+        if (x.cell_name == "INV_X1" && x.quantity == le::StaCorrelationQuantity::DELAY)
+        {
+            ++delays;
+            const double at_one = (x.to_rf == le::StaRiseFall::RISE ? inv_rise : inv_fall)(*x.input_slew, *x.load);
+            EXPECT_NEAR(*x.sta_value, std::numbers::sqrt2 * at_one, 1e-5 * ns) << "by the logarithm";
+        }
+        if (x.quantity == le::StaCorrelationQuantity::MARGIN && x.from_name == "D" && x.from_rf == le::StaRiseFall::RISE)
+        {
+            ++margins;
+            const double at_one = (0.04 + 0.1 * *x.related_slew / ns + 0.2 * *x.input_slew / ns) * ns;
+            EXPECT_NEAR(*x.sta_value, 1.5 * at_one, 1e-5 * ns) << "along a line";
+        }
+    }
+    EXPECT_EQ(delays, 50u);
+    EXPECT_EQ(margins, 9u);
+    // The decks have the voltage between, whatever library their points are from.
+    EXPECT_TRUE(f.deck("INV_X1_1_arc.sp").contains("v_VDD=0.9\n")) << f.deck("INV_X1_1_arc.sp");
+
+    const auto models = f.models();
+    ASSERT_EQ(models.size(), 1u);
+    const le::StaVoltageModelData &m = models.front();
+    EXPECT_EQ(m.library_names, (std::vector<std::string>{"v08", "v10"}));
+    EXPECT_EQ(m.rails, std::vector<std::string>{"VDD"});
+    EXPECT_EQ(m.source, le::StaVoltageModelSource::SPICE);
+    EXPECT_EQ(m.run_directory, (f.dir / "decks").string());
+    EXPECT_EQ(m.method, le::StaVoltageMethod::LOG);
+    EXPECT_NEAR(m.delay_max, 0, 1e-5);
+    EXPECT_NEAR(m.late_margin, 0, 1e-5);
+    EXPECT_TRUE(m.constraint_p95);
+    EXPECT_FALSE(m.capacitance_p95) << "none is measured";
+    EXPECT_EQ(m.cells, 2);
+    EXPECT_EQ(m.voltage_min, 0.8);
+    EXPECT_EQ(m.voltage_max, 1.0);
+    EXPECT_NEAR(m.max_gap, 0.2, 1e-12);
+
+    // The files keep the voltage and the second library.
+    const auto listed = parse_manifest(f.deck("manifest.tcl"));
+    ASSERT_TRUE(listed) << text_of(listed);
+    EXPECT_EQ(listed->front().point->library_above, "v10");
+    EXPECT_EQ(listed->front().point->volts, 0.9);
+    const auto again = f.read_again();
+    ASSERT_TRUE(again) << text_of(again);
+    EXPECT_EQ(f.results(*again).front().library_above, "v10");
+    EXPECT_EQ(f.results(*again).front().voltage, 0.9);
+    const auto text = f.show({"-csv", (f.dir / "all.csv").string()});
+    ASSERT_TRUE(text) << text_of(text);
+    EXPECT_TRUE(text->contains("libraries v08, v10")) << *text;
+    EXPECT_TRUE(text->contains("at 0.9 V")) << *text;
+    EXPECT_TRUE(file_text(f.dir / "all.csv").contains(",v10,0.9\n"));
+}
+
+// The method that is nearer to the simulator's is the model's, with that one's margins.
+TEST(SpiceVoltages, ALineWhereItIsNearer)
+{
+    BetweenVoltages f;
+    f.pretend(); // 1.25 * sqrt(2) = 1.77 times the values of 1.0 V; a line has 1.5
+    ASSERT_TRUE(f.between("v08 v10", "0.9"));
+    ASSERT_EQ(f.models().size(), 1u);
+    const le::StaVoltageModelData m = f.models().front();
+    EXPECT_EQ(m.method, le::StaVoltageMethod::LINEAR);
+    EXPECT_NEAR(m.delay_p95, 1 - 1.5 / (1.25 * std::numbers::sqrt2), 1e-4);
+    EXPECT_NEAR(m.late_margin, 1.25 * std::numbers::sqrt2 / 1.5 - 1, 1e-4);
+    EXPECT_EQ(m.early_margin, 0);
+    // The same command again gives the same model, in place of it.
+    ASSERT_TRUE(f.between("v10 v08", "0.9"));
+    ASSERT_EQ(f.models().size(), 1u);
+    EXPECT_EQ(f.models().front().made_by, m.made_by);
+    EXPECT_EQ(f.models().front().late_margin, m.late_margin);
+}
+
+TEST(SpiceVoltages, SeveralPairs)
+{
+    BetweenVoltages f;
+    f.pretend({"FACTOR=1"});
+    (void)f.last_message();
+    ASSERT_TRUE(f.between("v12 v08 v10", "1.15 0.9 0.9", {"-type", "arc", "-cells", "INV_X1"}));
+    EXPECT_TRUE(f.last_message().contains("16 deck(s) of 1 cell(s) at 2 voltage(s)"));
+    const auto text = f.show();
+    ASSERT_TRUE(text) << text_of(text);
+    EXPECT_TRUE(text->contains("Cells: 1\n")) << *text;
+    EXPECT_TRUE(text->contains(" INV_X1 at 0.9 V\n") && text->contains(" INV_X1 at 1.15 V\n")) << *text;
+    ASSERT_EQ(f.models().size(), 1u);
+    EXPECT_EQ(f.models().front().voltage_max, 1.2);
+    EXPECT_EQ(f.models().front().constraint_p95, std::nullopt);
+    EXPECT_EQ(f.models().front().made_by,
+              "sta_run_spice_library_check -setup ours -libraries {v08 v10 v12} -voltages {0.9 1.15} -cells INV_X1 -type arc -points corners");
+    EXPECT_TRUE(f.deck("INV_X1_1_arc.sp").contains("v_VDD=0.9\n"));
+    EXPECT_TRUE(f.deck("INV_X1_9_arc.sp").contains("v_VDD=1.15\n"));
+    // One pair of the three: the model is for no more than that.
+    ASSERT_TRUE(f.between("v08 v10 v12", "1.1", {"-type", "arc", "-cells", "INV_X1"}));
+    ASSERT_EQ(f.models().size(), 1u);
+    EXPECT_EQ(f.models().front().voltage_min, 1.0);
+    EXPECT_EQ(f.models().front().voltage_max, 1.2);
+}
+
+// Libraries that have only a nominal voltage, as IHP's.
+TEST(SpiceVoltages, WithoutSupplyVoltages)
+{
+    Checked f;
+    for (const auto &[name, volts, factor] : {std::tuple{"n08", 0.8, 2.0}, {"n10", 1.0, 1.0}})
+    {
+        std::string text = sta::test::at_voltage(nominal_text(), name, volts, factor);
+        for (std::size_t at; (at = text.find("pg_pin (")) != std::string::npos;)
+            text.erase(at, text.find('}', at) + 1 - at);
+        for (const char *related : {"related_power_pin", "related_ground_pin"})
+            for (std::size_t at; (at = text.find(related)) != std::string::npos;)
+                text.erase(at, text.find(';', at) + 1 - at);
+        f.read_library(text);
+    }
+    for (const char *supply : {"VDD", "VSS"})
+        ASSERT_TRUE(f.session.write("supply").create_sta_spice_supply({.setup = f.setup, .supply = supply, .node = supply}));
+    f.pretend({"FACTOR=1"});
+    const auto run = sta::results::run_spice_library_check(
+        f.ctx, *f.engine, Args{"-setup", "ours", "-libraries", "n08 n10", "-voltages", "0.87", "-cells", "INV_X1", "-dir", (f.dir / "decks").string()});
+    ASSERT_TRUE(run) << text_of(run);
+    const std::string text = file_text(f.dir / "decks" / "INV_X1_1_arc.sp");
+    EXPECT_TRUE(text.contains("=0.87\n")) << text;
+    const auto models = sta::model::voltage_models(f.session.read().root());
+    ASSERT_EQ(models.size(), 1u);
+    EXPECT_TRUE(f.session.read().root().get_sta_voltage_model(models.front())->rails.empty());
+}
+
+TEST(SpiceVoltages, Refusals)
+{
+    BetweenVoltages f;
+    f.pretend();
+    EXPECT_TRUE(is(f.between("v08 v10", "0.8"), "STA-UPF-024", "library v08 has that voltage"));
+    EXPECT_TRUE(is(f.between("v08 v10", "1.1"), "STA-UPF-024", "the libraries have 0.8 to 1 V"));
+    EXPECT_TRUE(is(f.between("v08 v10", "0.9x"), "STA-UPF-024", "expected volts"));
+    EXPECT_TRUE(is(f.between("v08 v10", "nan"), "STA-UPF-024", ""));
+    EXPECT_TRUE(is(f.between("v08 v10", ""), "STA-UPF-024", "is empty"));
+    EXPECT_TRUE(is(f.between("v08", "0.9"), "STA-UPF-024", ""));
+    EXPECT_TRUE(is(f.between("v08 v10", "0.9", {"-type", "constraint"}), "STA-UPF-024", "needs the arcs"));
+    EXPECT_TRUE(is(f.between("v08 none", "0.9"), "STA-SPC-018", "no Liberty library is named none"));
+    f.read_library(sta::test::at_voltage(nominal_text(), "v14", 1.4, 0.25));
+    EXPECT_TRUE(is(f.between("v08 v10 v12 v14", "0.9 1.3"), "STA-UPF-024", "none between 1 and 1.2 V"));
+    EXPECT_FALSE(std::filesystem::exists(f.dir / "decks")) << "nothing was written";
+    EXPECT_TRUE(f.models().empty());
+    EXPECT_EQ(f.runs(), 0u);
+}
+
+// Too few values, or values too far off, for a model: the run is there all the same, and an
+// earlier model stays.
+TEST(SpiceVoltages, NoModel)
+{
+    BetweenVoltages f;
+    f.pretend({"FACTOR=1"});
+    ASSERT_TRUE(f.between("v08 v10", "0.9"));
+    ASSERT_EQ(f.models().size(), 1u);
+    f.pretend({"FACTOR=3"});
+    (void)f.last_message();
+    const auto run = f.between("v08 v10", "0.9");
+    ASSERT_TRUE(run) << text_of(run);
+    const std::string said = f.last_message();
+    EXPECT_TRUE(said.contains("STA-UPF-027") && said.contains("no voltage model was made") && said.contains("too far apart")) << said;
+    EXPECT_FALSE(f.results(*run).empty());
+    ASSERT_EQ(f.models().size(), 1u);
+    EXPECT_NEAR(f.models().front().late_margin, 0, 1e-5) << "the first one's";
+    f.pretend({"SKIP=^s_"});
+    ASSERT_TRUE(f.between("v08 v10", "0.9"));
+    EXPECT_TRUE(f.last_message().contains("no transition time was compared"));
+}
+
+// An arc that only one of the two libraries has.
+TEST(SpiceVoltages, ArcsOfOneLibrary)
+{
+    Checked f;
+    f.read_library(sta::test::at_voltage(nominal_text(), "v08", 0.8, 2));
+    std::string text = sta::test::at_voltage(nominal_text(), "v10", 1.0, 1);
+    const std::size_t flop = text.find("cell (DFF_X1)"), hold = text.find("hold_rising", flop);
+    text.replace(hold, 11, "removal_rising");
+    f.read_library(text);
+    f.pretend({"FACTOR=1"});
+    const auto run = sta::results::run_spice_library_check(
+        f.ctx, *f.engine, Args{"-setup", "ours", "-libraries", "v08 v10", "-voltages", "0.9", "-cells", "DFF_X1", "-dir", (f.dir / "decks").string()});
+    ASSERT_TRUE(run) << text_of(run);
+    EXPECT_GT(f.session.read().root().get_sta_correlation_run(*run)->missing, 0);
+    EXPECT_TRUE(file_text(f.dir / "decks" / "manifest.tcl").contains("library v10 doesn't have the arc"));
 }
 
 TEST(SpiceLibraryCheck, Ngspice)

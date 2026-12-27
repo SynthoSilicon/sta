@@ -24,7 +24,9 @@ namespace sta::results
     Result<le::StaCorrelationRunId> run_spice_correlation(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args);
 
     /// @brief Writes decks of library cells on their own into a directory, then does as
-    /// run_spice_correlation(). Needs no design.
+    /// run_spice_correlation(). Needs no design. With voltages between those of the libraries
+    /// it also stores the voltage model that the errors of interpolation make (plan §5.11.6;
+    /// STA-UPF-027 says which, or why there is none).
     Result<le::StaCorrelationRunId> run_spice_library_check(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args);
 
     /// @brief Makes the objects again from a directory's files, such as in another session.

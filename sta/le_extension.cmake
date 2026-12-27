@@ -14,6 +14,7 @@ le_add_extension(sta
         src/model/constraints.cpp
         src/model/mode.cpp
         src/model/scenario.cpp
+        src/model/voltage_model.cpp
         src/graph/timing_graph.cpp
         src/netlist/flat_netlist.cpp
         src/delaycalc/overrides.cpp
@@ -24,6 +25,7 @@ le_add_extension(sta
         src/delaycalc/nldm.cpp
         src/delaycalc/library_models.cpp
         src/delaycalc/variation.cpp
+        src/delaycalc/voltage_scaling.cpp
         src/delaycalc/what_if.cpp
         src/delaycalc/wave.cpp
         src/delaycalc/wire.cpp
@@ -82,6 +84,7 @@ le_add_extension(sta
         src/report/spice_correlation.cpp
         src/report/summary.cpp
         src/report/table.cpp
+        src/report/voltage_models.cpp
         src/results/live_path.cpp
         src/results/report_tables.cpp
         src/results/stored_calculation.cpp
@@ -92,6 +95,7 @@ le_add_extension(sta
         src/results/spice_correlation.cpp
         src/results/stored_glitch.cpp
         src/results/stored_path.cpp
+        src/results/voltage_models.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
         src/sdc/command_table.cpp
@@ -198,6 +202,7 @@ le_add_extension(sta
         tests/unit/message_objects_test.cpp
         tests/unit/stored_calculation_test.cpp
         tests/unit/violations_test.cpp
+        tests/unit/voltage_models_test.cpp
         tests/unit/timing_api_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/tcl_list_test.cpp
@@ -212,6 +217,7 @@ le_add_extension(sta
         tcl/sta_tcl_scenario.cpp
         tcl/sta_tcl_timing.cpp
         tcl/sta_tcl_spice.cpp
+        tcl/sta_tcl_voltage.cpp
         tcl/sta_tcl_messages.cpp
         tcl/sta_tcl_model.cpp
 )

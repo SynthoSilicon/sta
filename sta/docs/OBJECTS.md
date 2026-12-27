@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaDepthDerate`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaDepthDerate`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children, `StaVoltageModel` |
 | Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaDelayCalculation`, `StaDelayNeighbour`, `StaGlitch`, `StaNeighbour`, `StaViolation` |
 | Messages | no: counted anew in each session | no | `StaMessage` |
 | SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
@@ -207,6 +207,34 @@ directory `le_shell` runs in when the setup is used.
 | `StaSpiceCorner` | `corner` (a StaCorner), `section`, `temperature`: at that corner, `section` replaces the section of every model that has one, and `temperature` (Celsius) the corner's own. One for each corner. The corner can't be deleted while a setup names it (`STA-SPC-002`) |
 | `StaSpiceSupply` | `supply`, `node`: the node that the netlists have for a supply net |
 | `StaSpicePinMap` | `cell`, `pin`, `spice_pin`: the `.subckt` port of a Liberty pin or pg_pin that the netlists name otherwise |
+
+## Voltage models
+
+### StaVoltageModel
+
+How well libraries that differ only in voltage interpolate between their voltages, measured on them
+(`COMMANDS.md`, "Voltage models"). Made by `sta_analyze_voltage_scaling`,
+`sta_run_spice_library_check -voltages` and `sta_set_voltage_model`; there is no
+`create_sta_voltage_model`. There is one for each set of libraries and supplies. `update_sta_voltage_model` can
+raise its margins, and nothing else. Saved, undoable. It names its libraries, which aren't
+saved: it counts only while they are loaded with the contents they had (`STA-UPF-022`).
+
+| Field | Type | |
+|---|---|---|
+| `library_names`, `library_files`, `library_hashes` | string lists | The libraries, the one with the lowest voltage first; the file each was read from, and the SHA-256 of what it held, when the model was made |
+| `rails` | string list | The supplies, as in the libraries' `voltage_map`, that have the voltage; empty when it is their `nom_voltage` |
+| `voltage_min`, `voltage_max` | voltage | What it is for |
+| `max_gap` | voltage | The furthest that two libraries may be apart to interpolate between them |
+| `method` | `StaVoltageMethod` (LINEAR, LOG) | How to interpolate delays and transition times |
+| `source` | `StaVoltageModelSource` (LEAVE_ONE_OUT, SPICE) | What the errors were measured against |
+| `run_directory` | string | With SPICE, the directory of its decks and results |
+| `made_by` | string | The command that measured them |
+| `delay_median`, `delay_p95`, `delay_max` | double | The errors of delays, as a fraction of the real value: the median, the one that 95 % stay below, and the largest |
+| `delay_too_high` | double | The share of interpolated delays that is above the real value |
+| `slew_...`, `capacitance_...` | double | The same of transition times and of pin capacitances; the latter unset when none was measured |
+| `constraint_median`, `constraint_p95`, `constraint_max` | time | Of setup, hold and other constraint times, as times; unset when none was measured. `constraint_too_high` as above |
+| `early_margin`, `late_margin` | double | How much earlier and later interpolated delays and transition times are taken, as a fraction of them |
+| `cells`, `points` | int | How many cells were measured, and how many values compared |
 
 ## Modes and constraints
 
@@ -564,6 +592,7 @@ the most it has of each kind in each scenario.
 | `relative_error` | double | That as a fraction of the simulator's value; unset for a MARGIN, which may be near 0 |
 | `slack` | time | For a MARGIN, the path's slack with the simulator's value in place of the library's; unset for a library cell |
 | `library_name`, `cell_name` | string | The library and cell that `sta_run_spice_library_check` simulated on its own; empty for a path |
+| `library_above`, `voltage` | string, voltage | With its `-voltages`: the second library, of the higher voltage, and the voltage between them. `sta_value` is interpolated |
 | `condition` | string | The arc's `when` there |
 | `input_slew`, `related_slew`, `load` | time, time, capacitance | Where in the library's tables: the input's transition time (for a MARGIN the constrained pin's, and the related pin's), and the output's load. Unset for a path |
 | `message` | string | Why there is no value from the simulator |

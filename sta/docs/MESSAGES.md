@@ -208,6 +208,17 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SRC-033` | info | A scenario's checks of the clocks' pulse widths, periods and skews, after `sta_run`: for each kind the worst slack and how many pins are violated, and how many clock pins couldn't be checked. | None needed; `sta_paths` and `sta_clock_pulses` show them. |
 | `STA-SRC-034` | warning | With `path_recalc worst`, so many paths of some endpoints come close to their worst that `path_recalc_limit` of them were timed again without being sure which is the worst. The paths listed are right, but another may be worse; the message says how low its slack may be. | Raise `path_recalc_limit`, or ask for fewer paths with `-from`, `-through` or `-to`. |
 
+## UPF: Supplies and voltages
+
+| Id | Severity | When | What to do |
+|---|---|---|---|
+| `STA-UPF-022` | error | A library of a voltage model isn't loaded, or isn't the one that was measured: its SHA-256 differs. `sta_show_voltage_models` says so of a model; `sta_set_voltage_model` refuses to make it. | Load the library that was measured, or measure this one with the command in the message. |
+| `STA-UPF-023` | error | A voltage model with values that it can't have, or that don't fit together, such as margins too small for its errors; or an update of something other than its margins, or one that lowers them. Nothing is changed. | The message says which. |
+| `STA-UPF-024` | error | Interpolation between libraries can't be measured: they differ in more than voltage, two have the same voltage, supplies change apart from each other, there are too few of them, a voltage of `-voltages` isn't between two of them, or interpolated values are off by as much as themselves. | Choose libraries of one process and temperature, next to each other in voltage. If only some cells differ, name the others with `-cells`. |
+| `STA-UPF-025` | warning | Some tables of a library have no equal in one next to it in voltage, and weren't compared. The message has the first. | Nothing, if there are few. Such arcs can't be interpolated. |
+| `STA-UPF-026` | error | There is no voltage model to write, or none with the libraries named. | Make one: `sta_analyze_voltage_scaling`. |
+| `STA-UPF-027` | info, warning | The voltage model that `sta_run_spice_library_check -voltages` made; a warning when none could be, with the reason. The run is stored either way. | For the warning, see the message it has, or that the simulations gave values: `sta_show_spice_correlation`. |
+
 ## VAR: Variation
 
 | Id | Severity | Meaning | What to do |
@@ -235,7 +246,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-RPT-001` | error | A report option has a value it can't have, or an empty list. | The message gives the values it takes. |
 | `STA-RPT-003` | error | A report's option or argument names something that isn't in the timed design, that isn't of the kind it takes (paths don't start, end or pass there; no clock starts or checks data there), or a clock of a mode that isn't reported. | Check the name. For a hierarchical cell's pin, name the leaf pins or the net it connects. |
 | `STA-RPT-004` | error | `-in_group` names a path group no reported scenario has. | Use a clock's name, a `group_path`'s, `auto_default`, `auto_async` or `auto_clock_gating`. |
-| `STA-RPT-005` | error | A report's `-file` couldn't be written. | Check the path and permissions. |
+| `STA-RPT-005` | error | A report's `-file`, or the file of `sta_write_voltage_models`, couldn't be written. | Check the path and permissions. |
 | `STA-RPT-006` | error | `sta_crosstalk_nets` with no crosstalk in any scenario it is for. | Turn it on with `sta_set_option crosstalk true`, or in one scenario with `update_sta_scenario -crosstalk true`. |
 | `STA-RPT-007` | error | `sta_limits` when `drv` is off in every scenario it is for. | Turn it on with `update_sta_scenario -drv true`, or name other scenarios. |
 | `STA-RPT-008` | error | `sta_write_report_tables` when no snapshot is stored. | Run `sta_run` first, with `result_retention` above 0 or `-keep`. |
@@ -263,7 +274,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SPC-015` | error | A setup, hold, recovery or removal time wasn't found: the cell fails even with the data far from the clock, or still passes with it far on the wrong side. | Simulate the last deck and look at the output. A cell netlist that isn't the library's cell, or a supply without its voltage, makes it fail always. |
 | `STA-SPC-016` | error | A simulation in the search for a setup, hold, recovery or removal time didn't end well, so the search stopped. The message says why. | Look at the simulator's log beside the deck. |
 | `STA-SPC-017` | error | A directory's `manifest.tcl` or `results.tcl` can't be read, has something STA doesn't write, or the two don't belong together; or a deck is gone or was changed so that its margin, or the level of a glitch's width, can't be set. | Write the decks again with `sta_write_spice_decks`, then `sta_run_spice_correlation`; or run `sta_run_spice_library_check` again. |
-| `STA-SPC-018` | error | `sta_write_spice_decks` can't use a path or glitch: it isn't one of a snapshot, timing changed since it was stored, or it isn't on the timing graph as stored; it was given none; or `-type crosstalk` is for a scenario without crosstalk. Or there is no SPICE setup of that name, or it is for another simulator than the decks. Or `sta_run_spice_library_check` has no such library, corner or cell, or the library's corners have different sections of the device models. | Run `sta_run` and take its paths and glitches. For a setup that changed, write the decks again. Choose the section with `-corner`. |
+| `STA-SPC-018` | error | `sta_write_spice_decks` can't use a path or glitch: it isn't one of a snapshot, timing changed since it was stored, or it isn't on the timing graph as stored; it was given none; or `-type crosstalk` is for a scenario without crosstalk. Or there is no SPICE setup of that name, or it is for another simulator than the decks. Or `sta_run_spice_library_check` has no such library, corner or cell, or the library's corners, or those of two libraries it simulates between, have different sections of the device models. | Run `sta_run` and take its paths and glitches. For a setup that changed, write the decks again. Choose the section with `-corner`. |
 | `STA-SPC-019` | info | How many decks `sta_write_spice_decks` or `sta_run_spice_library_check` wrote, for how many paths, glitches or cells, and where. | |
 | `STA-SPC-020` | warning | Some decks couldn't be made; the message has the first reason. | `manifest.tcl` has a reason (`-error`) for each. |
 | `STA-SPC-021` | info, warning | How many values `sta_run_spice_correlation` or `sta_run_spice_library_check` measured; a warning when some failed, with the first reason. | Look at `.message` of the results, and at the simulator's log beside the deck. |

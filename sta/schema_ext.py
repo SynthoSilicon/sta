@@ -6,7 +6,8 @@ Every class is made through one of the kind helpers below (plan §3.5.1),
 which decide whether it is saved in .led files and recorded for undo:
 
 - input_class:    what the user sets up (options, corners, modes, scenarios,
-                  constraints, power intent, overrides, SPICE setups).
+                  constraints, power intent, overrides, SPICE setups,
+                  voltage models).
                   Saved, undoable.
 - imported_class: data read from files that are read again in each session.
                   Session-only, never in undo history. (Liberty libraries are
@@ -911,6 +912,69 @@ def _spice_classes():
     ]
 
 
+# ---------------------------------------------------------------------------
+# Voltage models (STA-134, plan §5.11.6): how well libraries interpolate
+# between their voltages, as measured on them.
+# ---------------------------------------------------------------------------
+
+def _voltage_enums():
+    return [
+        enum("StaVoltageMethod", "How values are interpolated between libraries of two voltages", [
+            ("LINEAR", "Along a straight line"),
+            ("LOG", "Their logarithm along a straight line; as LINEAR where one of them isn't above 0"),
+        ]),
+        enum("StaVoltageModelSource", "What a voltage model's errors were measured against", [
+            ("LEAVE_ONE_OUT", "Each library in turn, against those next to it in voltage"),
+            ("SPICE", "Simulations at voltages between the libraries'"),
+        ]),
+    ]
+
+
+def _voltage_classes():
+    # What was measured stays as it was. Only the margins can be updated: raised, as the
+    # update check has it.
+    def measured(name, description, type, example, **extra):
+        return Field(name=name, description=description, type=type, example=example, read_only=True, **extra)
+
+    def errors(quantity, what, type="double", example=0.04, unit="as a fraction of the real value", **extra):
+        def field(name, description):
+            return measured(f"{quantity}_{name}", description, type, example, **extra)
+
+        return [
+            field("median", f"The median error of interpolated {what}, {unit}"),
+            field("p95", "The error that 95 % of them stay below"),
+            field("max", "The largest error"),
+            measured(f"{quantity}_too_high", "The share of them that is above the real value", "double", 0.9, **extra),
+        ]
+
+    return [
+        input_class("StaVoltageModel", "How well libraries that differ only in voltage interpolate between their voltages, as measured on them", [
+            measured("library_names", "The libraries, the one with the lowest voltage first", type="str", example="slow_0p72", is_list=True),
+            measured("library_files", "The file each was read from when the model was made", type="str", example="slow_0p72.lib", is_list=True),
+            measured("library_hashes", "The SHA-256 of what each held then", type="str", example="9f86d081884c7d65", is_list=True),
+            measured("rails", "The supplies in the libraries' voltage_map that have the voltage; none where the libraries have only a nom_voltage",
+                  type="str", example="VDD", is_list=True),
+            measured("voltage_min", "The lowest voltage it is for", type="voltage", example=0.72),
+            measured("voltage_max", "The highest one", type="voltage", example=0.9),
+            measured("max_gap", "The furthest that two libraries may be apart to interpolate between them", type="voltage", example=0.18),
+            measured("method", "How to interpolate delays and transition times", type="StaVoltageMethod", example="LOG"),
+            measured("source", "What the errors were measured against", type="StaVoltageModelSource", example="SPICE"),
+            measured("run_directory", "With SPICE, the directory of its decks and results", type="str", example="/work/voltages"),
+            measured("made_by", "The command that measured them", type="str", example="sta_analyze_voltage_scaling -libraries {a b c}"),
+            *errors("delay", "delays"),
+            *errors("slew", "transition times"),
+            *errors("constraint", "setup, hold and other constraint times", type="time", example=5e-12, unit="as a time (unset: none was measured)",
+                    is_optional=True),
+            *errors("capacitance", "pin capacitances", unit="as a fraction of the real value (unset: none was measured)", is_optional=True),
+            Field(name="early_margin", description="How much earlier interpolated delays and transition times are taken for early analysis, as a fraction",
+                  type="double", example=0.04),
+            Field(name="late_margin", description="How much later they are for late analysis", type="double", example=0.01),
+            measured("cells", "How many cells were measured", type="int", example=34),
+            measured("points", "How many values were compared", type="int", example=38612),
+        ], tcl_create=False),
+    ]
+
+
 def _result_enums():
     clock_checks = [
         ("HIGH_PULSE_WIDTH", "How long the clock stays high"),
@@ -1338,6 +1402,8 @@ def _result_classes():
               type="double", example=0.04, is_optional=True),
         time("slack", "For a margin, the path's slack with the simulator's value in place of the library's", is_optional=True),
         text("library_name", "sta_tt", "Of a library cell on its own (sta_run_spice_library_check), its library; empty for a path's, as the next two"),
+        text("library_above", "sta_tt_1v0", "Of one simulated between the voltages of two libraries, the one of the higher; library_name is the other"),
+        volts("voltage", "That voltage", is_optional=True),
         text("cell_name", "NAND2_X1", "The cell"),
         text("condition", "!B", "The arc's when, empty for none"),
         time("input_slew", "The input's transition time as the table has it; for a margin the checked pin's", is_optional=True),
@@ -1369,7 +1435,8 @@ def extend(schema):
     _exception_classes()
     _condition_classes()
     classes = (_analysis_enums() + [_analysis()] + _constraint_enums() + [_mode()] + [klass for klass, _ in CONSTRAINTS] + EXTRA_INPUTS
-               + _override_enums() + _scenario_classes() + _override_classes() + _spice_enums() + _spice_classes() + _result_enums() + _result_classes())
+               + _override_enums() + _scenario_classes() + _override_classes() + _spice_enums() + _spice_classes() + _voltage_enums() + _voltage_classes()
+               + _result_enums() + _result_classes())
     errors = check_kinds(classes)
     if errors:
         raise ValueError("sta schema: " + "; ".join(errors))
