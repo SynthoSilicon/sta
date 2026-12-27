@@ -674,13 +674,15 @@ STA-130 starts the `upf` extension when M13 begins.
   From the first release on, a change to a saved class bumps `VERSION`, adds a migration
   (`le makemigration sta`) and a golden file, as `AGENTS.md` says.
 - `NetParasitics` and `RcCorner` (LE-9) are extraction data owned by LE; whether they
-  persist is LE's and the extraction extension's decision. Report tables (STA-072) are session-only by LE's design.
+  persist is LE's and the extraction extension's decision. They don't: read the SPEF again. Report tables (STA-072) are session-only by LE's design.
 - User preferences (report precision and the like) may go in LE's `settings.json` via
   `Registry::add_settings`. That is not the database.
-- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file; STA-142
-  extends it to a full timing run with every class populated: after `write_db`, a new
-  session's `read_db` has every input and no library or result object, `le check`
-  passes, and `liberty_read` plus `sta_run` give the same report as before.
+- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file.
+  `tests/tcl/saving_test.tcl` (STA-142) does a full timing run with an object of every
+  saved class: after `write_db`, `db_info` (what `le check` reads) names no other class, a
+  new session's `read_db` has every input and no library or result object, and with
+  `liberty_read` and `read_spef` again `sta_run` gives the same reports as before. A new
+  saved class fails it until the test sets one up.
 
 ### 4.5 Messages
 
@@ -4250,6 +4252,10 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   class and computed property in `OBJECTS.md` (tests compare `help` and the schema
   descriptor with the documents); the command-name test of §4.9 passes over every
   registered command.
+- State: the guide is written but for power intent, which waits for STA-130 to STA-133.
+  Its examples run as they are written (`tests/tcl/user_guide_test.tcl`), and
+  `tests/unit/docs_test.cpp` and `tests/tcl/docs_test.tcl` compare the references with the
+  schema, the messages and `help`.
 
 #### Research (milestone Research, label `research`)
 
