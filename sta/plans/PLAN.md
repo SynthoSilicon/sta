@@ -2993,13 +2993,8 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
-<<<<<<< HEAD
 | Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
-=======
-| Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
-| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
->>>>>>> 68-upf
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
