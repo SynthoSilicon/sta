@@ -20,4 +20,8 @@ namespace sta::report
 
     /// @brief The command's text. Links the design when it has to; STA-RPT-001 for a pattern that no cell matches.
     Result<std::string> supplies_command(le::ext::ExtensionContext &ctx, Engine &engine, std::span<const std::string> args);
+
+    /// @brief sta_voltages: each scenario's supplies, whether its power state has them on, and
+    /// the voltage each has with what said so.
+    Result<std::string> voltages(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date);
 }

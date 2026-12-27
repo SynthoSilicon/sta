@@ -111,6 +111,12 @@ namespace sta::incremental
         case K::UpfSupplyConnection:
         case K::UpfPowerSwitch:
         case K::UpfPortAttribute:
+        case K::UpfControlSignal:
+        case K::UpfSupplyState:
+        case K::UpfPowerState:
+        case K::UpfStateTerm:
+        case K::UpfPst:
+        case K::UpfPstState:
             return true;
         default:
             return false;
@@ -122,7 +128,7 @@ namespace sta::incremental
     bool is_input_class(le::ChangeKlass klass)
     {
         return klass == le::ChangeKlass::StaAnalysis || is_netlist_class(klass) || is_place_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
-               is_parasitics_class(klass);
+               is_parasitics_class(klass) || is_power_intent_class(klass);
     }
 
     void ChangeTracker::note(const le::ext::MutationEvent &event)

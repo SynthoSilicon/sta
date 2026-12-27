@@ -126,6 +126,7 @@ le_add_extension(sta
         src/spice/sensitize.cpp
         src/spice/setup.cpp
         src/upf/supplies.cpp
+        src/upf/voltages.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -214,6 +215,7 @@ le_add_extension(sta
         tests/unit/packed_timing_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/supplies_test.cpp
+        tests/unit/power_state_test.cpp
         tests/unit/tcl_list_test.cpp
         tests/unit/units_test.cpp
     # Tcl commands: SWIG declarations and their C functions (le_tcl only).

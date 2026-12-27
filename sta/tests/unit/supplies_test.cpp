@@ -1,6 +1,7 @@
 // Which supply each pin has (plan §5.11.2), from power intent and the netlist.
 
 #include "design_fixture.hpp"
+#include "upf_lines.hpp"
 #include "engine/engine.hpp"
 #include "report/supplies.hpp"
 #include "upf/supplies.hpp"
@@ -29,16 +30,7 @@ namespace
     using sta::power::Origin;
     using sta::power::Supplies;
 
-    void upf_lines(sta::test::DesignFixture &f, const std::vector<std::string_view> &lines)
-    {
-        upf::Messages messages;
-        le::ext::WriteView view = f.session.write("upf");
-        for (const std::string_view line : lines)
-        {
-            const auto done = upf::exec(view, line, "t.upf:1", messages);
-            ASSERT_TRUE(done) << line << ": " << upf::describe(done.error());
-        }
-    }
+    using sta::test::upf_lines;
 
     // The supplies of a design linked anew.
     struct Read

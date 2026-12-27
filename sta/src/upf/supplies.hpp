@@ -62,6 +62,15 @@ namespace sta::power
         Rails primary;
     };
 
+    /// @brief An isolation cell with a strategy.
+    struct Isolation
+    {
+        Index instance = none;
+        le::UpfIsolationId strategy;
+        /// @brief The pin its data comes from, seen through level shifters and other isolation cells; none for no such.
+        Index source = none;
+    };
+
     /// @brief What said which supply a power pin has.
     enum class Origin : std::uint8_t
     {
@@ -89,6 +98,7 @@ namespace sta::power
         const std::vector<Supply> &supplies() const { return supplies_; }
         const std::vector<Domain> &domains() const { return domains_; }
         const std::vector<Switch> &switches() const { return switches_; }
+        const std::vector<Isolation> &isolations() const { return isolations_; }
         /// @brief The supply with this full name; none for no such.
         Index find(const std::string &full_name) const;
         /// @brief A supply's name; empty for none.
@@ -117,6 +127,7 @@ namespace sta::power
         std::unordered_map<std::string, Index> by_name_;
         std::vector<Domain> domains_;
         std::vector<Switch> switches_;
+        std::vector<Isolation> isolations_;
         // By leaf and by hierarchical instance; empty without domains.
         std::vector<Index> instance_domains_, hier_domains_;
         // A leaf's power pins are pg_[first_pg_[leaf]...]; all empty when no pin has a supply.

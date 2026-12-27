@@ -1,6 +1,7 @@
 #include "report/supplies.hpp"
 
 #include "report/common.hpp"
+#include "report/request.hpp"
 #include "report/table.hpp"
 #include "util/match.hpp"
 
@@ -123,5 +124,48 @@ namespace sta::report
                 }
         }
         return cell_supplies(**found, leaves);
+    }
+
+    Result<std::string> voltages(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)
+    {
+        static const sdc::ArgSpec spec = request_spec();
+        const auto r = request(engine, view, spec, "sta_voltages", args);
+        if (!r)
+            return std::unexpected(r.error());
+        const le::Root &root = view.root();
+        const auto supplies = engine.supplies(view);
+        if (!supplies)
+            return std::unexpected(supplies.error());
+        std::string out;
+        for (std::size_t i = 0; i < r->scenarios.size(); ++i)
+        {
+            const le::StaScenarioData &scenario = *root.get_sta_scenario(r->scenarios[i]);
+            const auto state = engine.power_state(view, scenario.mode);
+            if (!state)
+                return std::unexpected(state.error());
+            const auto volts = power::voltages(root, **supplies, state->get(), scenario.mode, scenario.corner, &engine.messages());
+            Table table({{"Supply"}, {"State"}, {"Early", true}, {"Late", true}, {"Said by"}});
+            table.section("Supplies" + Request::in("scenario " + r->names[i], r->scenarios.size()) + (*state ? ", in power state " + (*state)->name() : ""));
+            for (Index s = 0; s < volts.size(); ++s)
+            {
+                using Status = power::SupplyState::Status;
+                using Origin = power::SupplyVoltage::Origin;
+                const Status status = *state ? (*state)->of(s).status : Status::unknown;
+                std::string by;
+                switch (volts[s].origin)
+                {
+                case Origin::corner: by = "corner " + root.get_sta_corner(scenario.corner)->name; break;
+                case Origin::sdc: by = "set_voltage"; break;
+                case Origin::power_state: by = "power state"; break;
+                case Origin::unknown: by = "-"; break;
+                }
+                if (volts[s].from != none)
+                    by += std::format(", of {}", (*supplies)->name(volts[s].from));
+                const auto shown_volts = [&](bool late) { return volts[s].volts[late] ? r->value(*volts[s].volts[late], util::Quantity::voltage) : std::string("-"); };
+                table.row({std::string((*supplies)->name(s)), status == Status::on ? "on" : status == Status::off ? "off" : "-", shown_volts(false), shown_volts(true), std::move(by)});
+            }
+            out += volts.empty() ? "No supplies: there is no power intent (read_upf), and the netlist connects no power pins.\n" : table.text();
+        }
+        return r->header("sta_voltages", args, date, "voltages in " + r->units.name(util::Quantity::voltage)) + out;
     }
 }

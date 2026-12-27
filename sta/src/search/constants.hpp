@@ -20,6 +20,7 @@ namespace sta::search
             given, ///< set_case_analysis or set_logic_* (`by`)
             tie,   ///< an output that depends on nothing
             logic, ///< from others, `from`
+            power, ///< the enable of an isolation cell whose signal comes from a supply that is off
         };
         graph::VertexId vertex = graph::none;
         /// @brief None for a pin whose case is rising or falling: it makes one transition only.
