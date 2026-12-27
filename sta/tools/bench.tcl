@@ -129,6 +129,15 @@ set both [seconds { sta_run -no_paths -full }]
 report other_scenario_s [expr {$both - $one}]
 delete_sta_scenario sta_scenario:other
 
+# A file with a line for each object, as other tools write them.
+set f [open [file join $work many.sdc] w]
+foreach flop [sta_sdc_eval {get_pins */D}] {
+    if {[incr lines] > 16000} { break }
+    puts $f "set_false_path -to \[get_pins {[get_properties $flop .full_name]}\]"
+}
+close $f
+measure read_16000_exceptions { sta_read_sdc -mode many [file join $work many.sdc] }
+
 # With the library's output currents (CCS) in place of its delay tables.
 sta_set_option delay_calc_model ccs
 measure full_timing_ccs { sta_run -no_paths -full }
