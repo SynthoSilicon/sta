@@ -118,17 +118,24 @@ namespace sta::delaycalc
         }
         out[rise] = out[rise] && arc.table(le::LibertyTableKind::CELL_RISE);
         out[fall] = out[fall] && arc.table(le::LibertyTableKind::CELL_FALL);
+        // An enable's (or disable's) sense says which of its transitions does it; the
+        // output then goes either way, as the data says.
+        const bool three_state = is_three_state(arc.timing_type);
+        if (three_state && arc.timing_sense == S::POSITIVE_UNATE)
+            in[fall] = false;
+        else if (three_state && arc.timing_sense == S::NEGATIVE_UNATE)
+            in[rise] = false;
         // An edge-triggered arc's output follows the clock edge whatever its
         // sense; otherwise the sense pairs the transitions.
-        const bool edge = arc.timing_type == T::RISING_EDGE || arc.timing_type == T::FALLING_EDGE;
+        const bool either = three_state || arc.timing_type == T::RISING_EDGE || arc.timing_type == T::FALLING_EDGE;
         Transitions t;
         for (int i : {rise, fall})
             for (int o : {rise, fall})
             {
                 bool paired = true;
-                if (!edge && arc.timing_sense == S::POSITIVE_UNATE)
+                if (!either && arc.timing_sense == S::POSITIVE_UNATE)
                     paired = i == o;
-                else if (!edge && arc.timing_sense == S::NEGATIVE_UNATE)
+                else if (!either && arc.timing_sense == S::NEGATIVE_UNATE)
                     paired = i != o;
                 t.has[i][o] = in[i] && out[o] && paired;
             }

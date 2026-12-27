@@ -25,6 +25,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -67,13 +68,23 @@ module spiced (clk, en, rst_n, d, oe, q);
 endmodule
 )";
 
+    // The synthetic library, but for TBUF_X1: its EN is high to drive, as its three_state
+    // function says, while the library's timing_sense says the opposite.
+    inline std::string library_with_enables()
+    {
+        std::string text = file_text(liberty_data_dir / "sta_tt_0p9v_nldm.lib");
+        for (const auto &[type, sense] : {std::pair("three_state_enable", "positive_unate"), std::pair("three_state_disable", "negative_unate")})
+            text = std::regex_replace(text, std::regex(std::format("timing_sense : \\w+;(\\s+timing_type : {};)", type)), std::format("timing_sense : {};$1", sense));
+        return text;
+    }
+
     struct Spiced : Clocks
     {
         le::StaSpiceSetupId setup;
         le::StaCornerId corner;
         le::RcCornerId rc_corner;
 
-        explicit Spiced(const std::string &design = "spiced", const std::string &text = gated) : Clocks(design, text)
+        explicit Spiced(const std::string &design = "spiced", const std::string &text = gated) : Clocks(design, text, {library_with_enables()})
         {
             le::ext::WriteView view = session.write("setup");
             corner = view.root().get_sta_scenario(scenario)->corner;

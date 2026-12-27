@@ -72,7 +72,8 @@ namespace sta::delaycalc
 
     /// @brief Which (input transition, output transition) pairs an arc
     /// has: by its timing_sense, restricted by its timing_type (rising_edge:
-    /// rising input; combinational_rise, preset: rising output; and so on),
+    /// rising input; combinational_rise, preset: rising output; and so on; the
+    /// sense of a three-state enable or disable is that of the input alone),
     /// and only where its delay table for that output exists.
     struct Transitions
     {
