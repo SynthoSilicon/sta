@@ -8,7 +8,9 @@
 // With statistical timing a path's slack isn't a sum along it. The search then
 // goes by one that is: the variance V costs V / (2 * sqrt(V0)) for each standard
 // deviation asked for, a tangent to its square root, which is never less. V0 is
-// the variance of the worst path, where the two are the same. Paths wait until
+// the variance of the worst path, where the two are the same. A third moment K takes K / V off
+// the slack (spread.hpp). With K / V between the least and the most of any part of any path,
+// that is no more than K / V0 and another line in V (PathFinder::Price). Paths wait until
 // none that comes later can be worse.
 //
 // Recalc::worst looks for the worst paths timed again on their own (path_recalc.hpp) in the
@@ -104,9 +106,9 @@ namespace sta::search
         double derate = 1;
         /// @brief The part of `incr` that is crosstalk, with its own derate.
         double crosstalk = 0;
-        /// @brief With statistical timing: the variances of `arrival` and of `incr`.
-        double variance = 0;
-        double incr_variance = 0;
+        /// @brief With statistical timing: how `arrival` and `incr` vary.
+        Spread spread;
+        Spread incr_spread;
         /// @brief Canonical, the worst at the pin; the path's own when it is timed again.
         double slew = 0;
         /// @brief A pin that drives a net: what it drives.

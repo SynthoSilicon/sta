@@ -11,10 +11,10 @@
 // leave checks out, move the edges, or put a delay in the relation's place.
 //
 // With statistical timing a path's slack is taken ClockArrivals::sigmas()
-// standard deviations below its mean. Its variance is the sum of its own, the
+// standard deviations below its mean. Its Spread is the sum of its own, the
 // capturing clock's and the check's, less what both clocks share. Deviations don't
 // add up along a path, so what is kept at a pin is a bound (the worst time and
-// the largest variance), and an endpoint's slack comes from single paths.
+// the worst() spread), and an endpoint's slack comes from single paths.
 //
 // Immutable once run: share it.
 
@@ -114,31 +114,32 @@ namespace sta::search
         double most_credit = std::numeric_limits<double>::infinity();
 
         /// @brief How many standard deviations the slack is taken below its mean; 0:
-        /// timing isn't statistical. The variances of `arrival`, `clock_arrival` and
+        /// timing isn't statistical. The spreads of `arrival`, `clock_arrival` and
         /// `value`, and the part of them both clocks share, which is taken out again
         /// (like `credit`, only for one path's check).
         double sigmas = 0;
-        double arrival_variance = 0;
-        double clock_variance = 0;
-        double value_variance = 0;
-        double shared_variance = 0;
+        Spread arrival_spread;
+        Spread clock_spread;
+        Spread value_spread;
+        Spread shared_spread;
 
-        /// @brief The slack's variance, and what it takes off the mean slack.
-        double variance() const { return std::max(0.0, arrival_variance + clock_variance + value_variance - shared_variance); }
-        double margin() const { return sigmas == 0 ? 0 : sigmas * std::sqrt(variance()); }
+        /// @brief How the slack varies, its variance, and what that takes off the mean slack.
+        Spread spread() const { return arrival_spread + clock_spread + value_spread - shared_spread; }
+        double variance() const { return std::max(0.0, spread().variance); }
+        double margin() const { return search::margin(sigmas, spread()); }
 
         bool at_latch() const { return opens == opens; }
         /// @brief How long after the latch opened the data came; 0 when it waited.
         /// With statistical timing, as late as it may come.
-        double borrowed() const { return at_latch() ? std::max(0.0, arrival + (sigmas == 0 ? 0 : sigmas * std::sqrt(arrival_variance)) - opens) : 0.0; }
+        double borrowed() const { return at_latch() ? std::max(0.0, arrival + search::margin(sigmas, arrival_spread) - opens) : 0.0; }
 
         double mean_slack() const { return mm == delaycalc::late ? required - arrival : arrival - required; }
         double slack() const { return sigmas == 0 ? mean_slack() : mean_slack() - margin(); }
-        void add_credit(double more, double shared)
+        void add_credit(double more, const Spread &shared)
         {
             credit += more;
             required += mm == delaycalc::late ? more : -more;
-            shared_variance += shared;
+            shared_spread += shared;
         }
     };
 
@@ -277,11 +278,11 @@ namespace sta::search
         /// setup, hold, recovery, removal or other data checks varies: it counts as exact.
         bool lacks_variation(std::uint32_t check) const;
         /// @brief The library's time for one of the graph's checks, with its derate or as overridden,
-        /// for data that switches with `slew` (canonical): Check::value and value_variance. NaN: it has none.
+        /// for data that switches with `slew` (canonical): Check::value and value_spread. NaN: it has none.
         struct LibraryCheck
         {
             double value = std::numeric_limits<double>::quiet_NaN();
-            double variance = 0;
+            Spread spread;
         };
         LibraryCheck library_check(std::uint32_t check, int mm, int rf, int clock_rf, double slew) const;
 
@@ -296,7 +297,7 @@ namespace sta::search
         struct Credit
         {
             double time = 0;
-            double variance = 0;
+            Spread spread;
         };
         /// @brief What clock reconvergence pessimism removal gives back to the
         /// paths of one check, by where they start.
@@ -343,7 +344,7 @@ namespace sta::search
             int clock;
             int edge;
             double reference[2];
-            double variance[2]; // of `reference`
+            Spread spread[2]; // of `reference`
             Value value;
         };
 
@@ -378,7 +379,7 @@ namespace sta::search
             return (2 * static_cast<std::size_t>(clock + 1) + static_cast<std::size_t>(edge)) * n + 2 * static_cast<std::size_t>(to_clock + 1) +
                    static_cast<std::size_t>(to_edge);
         }
-        // Calls fn(clock, edge, arrival, its variance) for what a clock launches that gets to `from`,
+        // Calls fn(clock, edge, arrival, its spread) for what a clock launches that gets to `from`,
         // as data or as the clock itself.
         template <typename Fn>
         void each_reference(graph::VertexId from, int only_clock, int mm, int rf, Fn fn) const;
@@ -414,9 +415,13 @@ namespace sta::search
         std::vector<double> clock_borrow_;
         double borrow_limit(graph::VertexId data, graph::VertexId enable, int clock) const;
         std::vector<Value> required_;
-        // The largest variance from there on, with the check's and its clock's; empty
-        // when timing isn't statistical.
-        std::vector<Value> required_variance_;
+        // The worst() spread from there on, with the check's and its clock's, and its third
+        // moments; empty when timing isn't statistical, and the second unless ClockArrivals::skewed().
+        std::vector<Value> required_variance_, required_third_;
+        Spread required_spread(std::size_t place, int mm, int rf) const
+        {
+            return {required_variance_[place].v[mm][rf], required_third_.empty() ? 0 : required_third_[place].v[mm][rf]};
+        }
         std::vector<EndpointSlack> endpoints_;
         // Beside endpoints_: the slack with all pessimism in it, and with none
         // (NaN: not worked out).

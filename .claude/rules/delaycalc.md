@@ -46,7 +46,8 @@ on what those receivers drive (`for_each_feeder` in `update`). `current_library.
 gives the synthetic library currents and receivers.
 
 Statistical timing (STA-112, plan §5.9.3): `sigma(edge, mm, in, out)` is each cell delay's standard deviation, from
-`variation.hpp`: LVF tables, else the corner's ratios. It is kept only with `Options::statistical`.
+`variation.hpp`: LVF tables, else the corner's ratios. It is kept only with `Options::statistical`. With `Options::moments` the libraries'
+moments count too: the mean shift is in the delay itself (`what_if.hpp` has to add it as well), and `third()` is the third moment.
 
 `DelayCalc::update` makes the next result from the last one, bit for bit what `run` gives
 (plan §5.12.2). It compares every input with what the last result read: a new input is kept in

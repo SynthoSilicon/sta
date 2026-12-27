@@ -182,6 +182,8 @@ namespace sta::report
                     from_currents(c);
                 else
                     from_tables(arc, th, c, in_rf, out_rf);
+                if (const double shift = d_.case_variation(e, mm_, in_rf, out_rf, c.in_slew, r).shift; shift != 0)
+                    line("    Mean shift of its variation, by the library: {}", time(shift));
                 line("    Delay: {}", time(d_.edge(e).delay[mm_][in_rf][out_rf]));
                 overridden(e, out_rf);
                 line("    Output transition: {}", transition(d_.edge(e).slew[mm_][in_rf][out_rf], out_rf));

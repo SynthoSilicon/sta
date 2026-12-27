@@ -2,6 +2,7 @@
 // sta_paths, summaries, which snapshots are kept, when one is stale, and that
 // storing is no change of the timing.
 
+#include "moment_library.hpp"
 #include "check_fixture.hpp"
 #include "every_check.hpp"
 
@@ -173,6 +174,7 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
         std::function<void(Snapshots &)> constrain;
         // What the report has to have, for the case to test what it is for.
         std::vector<const char *> shows;
+        std::vector<std::string> libraries = {};
     };
     const auto clocks = [](Snapshots &f)
     {
@@ -225,6 +227,14 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
          },
          {"Start:    clk"}},
         {"reg2reg", "", [](Snapshots &f) { constrain(f); f.vary_all(); }, {"3 standard deviations of ", ", without the shared clock path's"}},
+        {"reg2reg", "",
+         [](Snapshots &f)
+         {
+             constrain(f);
+             f.vary_all();
+         },
+         {"3 standard deviations of ", "skewness of the variation"},
+         {with_moments(standard_library())}},
         {"latchy", "",
          [](Snapshots &f)
          {
@@ -237,7 +247,7 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
     {
         const Case &c = cases[i];
         SCOPED_TRACE(std::format("{} {}", c.design, i));
-        Snapshots f(c.design, c.text);
+        Snapshots f(c.design, c.text, c.libraries);
         c.constrain(f);
         const Args which{"-check", "both", "-count", "40", "-per_endpoint", "4"};
         const std::string stored = f.tokens(f.update(which));
@@ -263,13 +273,13 @@ TEST(Snapshot, PrintsLikeTheTimingItIsOf)
 // A stored path's deviations make up its slack.
 TEST(Snapshot, HoldsDeviations)
 {
-    Snapshots f("reg2reg");
+    Snapshots f("reg2reg", "", {with_moments(standard_library())});
     constrain(f);
     f.vary_all();
     f.option("statistical_sigmas", "2.5");
     const le::StaSnapshotId id = f.update({"-check", "both", "-count", "20"});
     const le::ext::ReadView view = f.session.read();
-    std::size_t shared = 0, varied = 0;
+    std::size_t shared = 0, varied = 0, skewed = 0;
     for (const le::StaPathId path : view.root().get_sta_snapshot_paths(id))
     {
         const le::StaPathData &p = *view.root().get_sta_path(path);
@@ -277,7 +287,11 @@ TEST(Snapshot, HoldsDeviations)
         EXPECT_EQ(p.sigmas, 2.5);
         expect_near(square(p.slack_sigma), square(p.arrival_sigma) + square(p.end_clock_sigma) + square(p.check_sigma) - square(p.shared_clock_sigma));
         const double mean = p.check == le::StaPathCheck::SETUP ? p.required - p.arrival : p.arrival - p.required;
-        EXPECT_NEAR(p.slack, mean - 2.5 * p.slack_sigma, 1e-18);
+        // Its skewness is the cube root of the third moment, negative towards less slack.
+        const double third = -p.slack_skewness * p.slack_skewness * p.slack_skewness;
+        EXPECT_NEAR(p.slack, mean - deviation(2.5, {square(p.slack_sigma), third}), 1e-18);
+        skewed += p.slack_skewness != 0;
+        EXPECT_LE(std::abs(p.arrival_skewness), p.arrival_sigma * (1 + 1e-9));
         const le::StaPathStepData &last = *view.root().get_sta_path_step(view.root().get_sta_path_steps(path).back());
         expect_near(last.arrival_sigma, p.arrival_sigma);
         for (const le::StaPathStepId step : view.root().get_sta_path_steps(path))
@@ -286,6 +300,7 @@ TEST(Snapshot, HoldsDeviations)
     }
     EXPECT_GT(shared, 0u);
     EXPECT_GT(varied, 0u);
+    EXPECT_GT(skewed, 0u);
 }
 
 TEST(Snapshot, HoldsWhatWasAsked)

@@ -377,6 +377,7 @@ Times are after the launching edge unless the table says otherwise.
 | `graph_slack` | time, optional | The slack it had before it was timed again on its own (`COMMANDS.md`, "Paths timed on their own"), which summaries and violations go by; no value when it wasn't |
 | `sigmas`, `slack_sigma` | number, time | With statistical timing, how many standard deviations worse than its mean the slack is, and its standard deviation; else 0 |
 | `arrival_sigma`, `end_clock_sigma`, `check_sigma`, `shared_clock_sigma` | time | The standard deviations of `arrival`, `end_clock_arrival` and `check_value`, and the part both clocks share, which `slack_sigma` leaves out |
+| `slack_skewness`, `arrival_skewness` | time | The skewness of the slack and of `arrival` where the library has moments, as Liberty gives it: the cube root of the third central moment. A negative one of the slack has its longer tail towards less slack |
 | `borrowed`, `borrowed_before` | time | How long after the latch at the end, and at the start, opened its data came |
 | `latch_opens`, `borrow_limit` | time, optional | When the latch at the end opens; its `set_max_time_borrow` |
 | `borrow_limit_cost` | time | By how much that limit makes the data required earlier |
@@ -461,6 +462,7 @@ How the delay from one step to the next was worked out, with the numbers `sta_ex
 | `delay_passes`, `slew_passes`, `settled` | int, bool | How many passes these took (0 without wire resistance), and whether they settled |
 | `extrapolated` | bool | Whether a table was read outside its range |
 | `driver_resistance` | resistance | The resistance the cell drives like |
+| `mean_shift` | time | How much later than the delay in its tables the library says the mean is (`lvf_moments`); `delay` has it |
 | `elmore`, `wire_response` | time (optional), string | Of a net's delay, its Elmore delay and how the wire was modelled; unset and empty without wire resistance |
 | `crosstalk_delay`, `crosstalk_slew` | time | The parts of `delay` and `slew` that are crosstalk |
 | `neighbours` | child list | The nets whose switching disturbs it, the one with the most noise first |

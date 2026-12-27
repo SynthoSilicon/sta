@@ -16,7 +16,7 @@ namespace sta::delaycalc
         {
             using K = le::LibertyTableKind;
             return {std::ranges::any_of(cell.arcs, [](const liberty::CompiledArc &arc) { return arc.table(K::OUTPUT_CURRENT_RISE) || arc.table(K::OUTPUT_CURRENT_FALL); }),
-                    std::ranges::any_of(cell.arcs, varies)};
+                    std::ranges::any_of(cell.arcs, [](const liberty::CompiledArc &arc) { return varies(arc, true); })};
         }
 
         auto conditions(const liberty::CompiledLibrary &library) { return std::tie(library.data().nom_process, library.data().nom_voltage, library.data().nom_temperature); }

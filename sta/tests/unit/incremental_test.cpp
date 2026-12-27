@@ -2,6 +2,7 @@
 // and redo, every number an engine that has been kept gives is, bit for bit,
 // what a new engine gives; and a local edit works out its cone only.
 
+#include "moment_library.hpp"
 #include "current_library.hpp"
 #include "path_listing.hpp"
 
@@ -221,7 +222,7 @@ namespace
                 for (int mm : {early, late})
                     for (int i : {rise, fall})
                         for (int o : {rise, fall})
-                            ASSERT_TRUE(same_bits(a.sigma(e, mm, i, o), b.sigma(e, mm, i, o))) << e;
+                            ASSERT_TRUE(same_bits(a.sigma(e, mm, i, o), b.sigma(e, mm, i, o)) && same_bits(a.third(e, mm, i, o), b.third(e, mm, i, o))) << e;
             }
             for (int mm : {early, late})
                 for (int rf : {rise, fall})
@@ -250,7 +251,8 @@ namespace
                     for (const Index port : graph.netlist().ports())
                         for (const bool clock_fall : {false, true})
                             ASSERT_TRUE(same_bits(a.drive_delay(port, "clk", clock_fall, mm, rf), b.drive_delay(port, "clk", clock_fall, mm, rf)) &&
-                                        same_bits(a.drive_sigma(port, "clk", clock_fall, mm, rf), b.drive_sigma(port, "clk", clock_fall, mm, rf)));
+                                        same_bits(a.drive_variation(port, "clk", clock_fall, mm, rf).sigma, b.drive_variation(port, "clk", clock_fall, mm, rf).sigma) &&
+                                            same_bits(a.drive_variation(port, "clk", clock_fall, mm, rf).third, b.drive_variation(port, "clk", clock_fall, mm, rf).third));
                 }
             ASSERT_EQ(a.stats().edges, b.stats().edges);
             ASSERT_EQ(a.stats().nets_without_rc, b.stats().nets_without_rc);
@@ -299,7 +301,7 @@ namespace
                         for (int edge : {rise, fall})
                             for (int rf : {rise, fall})
                                 ASSERT_TRUE(same_bits(x.clocks().arrival(c, p, mm, edge, rf), y.clocks().arrival(c, p, mm, edge, rf)) &&
-                                            same_bits(x.clocks().variance(c, p, mm, edge, rf), y.clocks().variance(c, p, mm, edge, rf)));
+                                            same_bits(x.clocks().spread(c, p, mm, edge, rf), y.clocks().spread(c, p, mm, edge, rf)));
             }
             ASSERT_EQ(x.reached(), y.reached());
             for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
@@ -315,7 +317,7 @@ namespace
                     ASSERT_TRUE(same_bits(here[i].v, there[i].v)) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
-                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(v, i, mm, rf)) && same_bits(x.variance(here[i], mm, rf), y.variance(there[i], mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
+                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(v, i, mm, rf)) && same_bits(x.spread(here[i], mm, rf), y.spread(there[i], mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                 }
             }
             for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
@@ -338,7 +340,7 @@ namespace
             {
                 std::vector<double> checks[2];
                 for (int k : {0, 1})
-                    (k ? b : a).for_each_check(e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed(), c.variance()}); });
+                    (k ? b : a).for_each_check(e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed(), c.variance(), c.spread().third}); });
                 ASSERT_TRUE(std::ranges::equal(checks[0], checks[1], [](double m, double n) { return same_bits(m, n); }));
             }
             const auto p = find_paths(a, {.max_paths = 20, .nworst = 3}), q = find_paths(b, {.max_paths = 20, .nworst = 3});
@@ -361,6 +363,13 @@ namespace
         CurrentLibrary changed = has;
         changed.before = 1.3;
         return {with_currents(standard_library(), has), with_currents(strong, has), other, with_currents(sized_library("same", "X7", 1), changed)};
+    }
+
+    // The usual sizes with moments, but for the one measured another way.
+    std::vector<std::string> varied_sizes()
+    {
+        const std::vector<std::string> plain = sizes();
+        return {with_moments(standard_library()), with_moments(plain[0]), plain[1]};
     }
 
     // Random logic between flops (and latches), with a buffered clock tree, a
@@ -894,6 +903,11 @@ INSTANTIATE_TEST_SUITE_P(Currents, IncrementalEdits, testing::Combine(testing::V
                          [](const auto &info)
                          { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
 
+// With the libraries' moments.
+INSTANTIATE_TEST_SUITE_P(Moments, IncrementalEdits, testing::Combine(testing::Values("RegistersMoments", "LatchesMoments", "BlocksMoments"), testing::Bool(), testing::Values(true)),
+                         [](const auto &info)
+                         { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
+
 // With depth derates, and every cell somewhere.
 INSTANTIATE_TEST_SUITE_P(Depths, IncrementalEdits, testing::Combine(testing::Values("RegistersDepths", "LatchesDepths", "BlocksDepths"), testing::Bool(), testing::Values(false)),
                          [](const auto &info)
@@ -902,8 +916,8 @@ INSTANTIATE_TEST_SUITE_P(Depths, IncrementalEdits, testing::Combine(testing::Val
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
     const auto &[design, crosstalk, statistical] = GetParam();
-    const bool currents = design.ends_with("Currents"), depths = design.ends_with("Depths");
-    const std::string kind = design.substr(0, design.size() - (currents ? 8 : depths ? 6 : 0));
+    const bool currents = design.ends_with("Currents"), depths = design.ends_with("Depths"), moments = design.ends_with("Moments");
+    const std::string kind = design.substr(0, design.size() - (currents ? 8 : depths ? 6 : moments ? 7 : 0));
     std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
@@ -913,7 +927,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         std::mt19937 random(seed);
         constexpr int gates = 60, flops = 12;
         const std::string name = std::format("edits{}", seed);
-        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), sizes(currents));
+        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), moments ? varied_sizes() : sizes(currents));
         const le::StaScenarioId first = f.scenario;
         le::StaScenarioId second;
         {
@@ -974,7 +988,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 out.push_back(e.slack);
             for (VertexId v = 0; v < s.arrivals().graph().vertices().size(); ++v)
                 for (const Arrival &a : s.arrivals().at(v))
-                    out.insert(out.end(), {a.v[0][0], a.v[0][1], a.v[1][0], a.v[1][1], s.arrivals().variance(a, 1, 0), s.arrivals().clocks().delays_ptr()->slew(v, 1, 0)});
+                    out.insert(out.end(), {a.v[0][0], a.v[0][1], a.v[1][0], a.v[1][1], s.arrivals().spread(a, 1, 0).variance, s.arrivals().clocks().delays_ptr()->slew(v, 1, 0)});
             return out;
         };
         int undone = 0;
@@ -990,6 +1004,8 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             {
                 if (currents && random() % 30 == 0)
                     f.option("delay_calc_model", random() % 3 ? "ccs" : "nldm");
+                else if (moments && random() % 30 == 0)
+                    f.option("lvf_moments", random() % 3 ? "true" : "false");
                 else
                     edit(f, random, gates, flops);
                 undone = 0;
@@ -2215,20 +2231,20 @@ TEST(ResizeEstimate, CloseToTheResize)
     double off = 0, change = 0;
     int estimates = 0, wrong_way = 0;
     for (const unsigned seed : {1u, 2u, 3u})
-        for (const char *option : {"", "crosstalk", "statistical_timing", "currents"})
+        for (const char *option : {"", "crosstalk", "statistical_timing", "lvf_moments", "currents"})
         {
             std::mt19937 random(seed);
             const int gates = 60, flops = 10;
-            const bool currents = std::string_view(option) == "currents";
-            Edited f("guess", random_design("guess", random, gates, flops, seed == 3), sizes(currents));
+            const bool currents = std::string_view(option) == "currents", moments = std::string_view(option) == "lvf_moments";
+            Edited f("guess", random_design("guess", random, gates, flops, seed == 3), moments ? varied_sizes() : sizes(currents));
             constrain(f);
             for (int i = 0; i < gates; i += 2)
                 f.wire(std::format("n{}", i), 200, 3 * ff, i % 6 ? 0 : 2 * ff, std::format("n{}", i + 2));
             if (currents)
                 f.option("delay_calc_model", "ccs");
             else if (*option)
-                f.option(option, "1");
-            if (std::string_view(option) == "statistical_timing")
+                f.option(moments ? "statistical_timing" : option, "1");
+            if (moments || std::string_view(option) == "statistical_timing")
                 f.vary(0.08);
             const auto cell_of = [&](const std::string &name)
             {
@@ -2422,6 +2438,7 @@ TEST(Incremental, KeepsClockNetwork)
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
 // STA_BENCH_STATISTICAL=1: with statistical timing. STA_BENCH_DEPTHS=1: with depth derates.
+// STA_BENCH_MOMENTS=1: with statistical timing and LVF moments.
 static void bench_edits(bool local)
 {
     if (!std::getenv("STA_BENCH"))
@@ -2429,9 +2446,9 @@ static void bench_edits(bool local)
     const char *size = std::getenv("STA_BENCH_ROWS");
     const int n = size ? std::atoi(size) : 10000;
     const std::string name = local ? "bench_rows" : "bench_huge_net";
-    Edited f(name, rows(name, n, "DFF_X1", "CK", local), sizes());
+    Edited f(name, rows(name, n, "DFF_X1", "CK", local), std::getenv("STA_BENCH_MOMENTS") ? varied_sizes() : sizes());
     constrain_rows(f, 2);
-    if (std::getenv("STA_BENCH_STATISTICAL"))
+    if (std::getenv("STA_BENCH_STATISTICAL") || std::getenv("STA_BENCH_MOMENTS"))
         f.vary_all();
     if (std::getenv("STA_BENCH_DEPTHS"))
     {

@@ -495,7 +495,7 @@ namespace sta::report
 
                 void pin(const PathPoint &p, std::optional<std::uint32_t> fanout, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
-                    printer.add(table, {.cell = cell, .wire = wire, .sigma = cell ? std::optional(std::sqrt(p.variance)) : std::nullopt, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
+                    printer.add(table, {.cell = cell, .wire = wire, .sigma = cell ? std::optional(std::sqrt(p.spread.variance)) : std::nullopt, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
                                         .load = load(p), .fanout = fanout, .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
@@ -524,7 +524,7 @@ namespace sta::report
                         }
                         else if (t.through_cell(p))
                         {
-                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .sigma = std::sqrt(p.incr_variance), .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
+                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .sigma = std::sqrt(p.incr_spread.variance), .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
                                                 .fanout = fanout(points, i), .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + overridden(p.overridden || wire_overridden), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
@@ -668,8 +668,13 @@ namespace sta::report
                 if (some(c.limited))
                     lines.emplace_back(-c.limited, "borrowing limit of " + value(c.borrow_limit));
                 if (c.sigmas != 0)
-                    lines.emplace_back(-c.margin(), std::format("{:g} standard deviation{} of {}{}", c.sigmas, c.sigmas == 1 ? "" : "s", value(std::sqrt(c.variance())),
-                                                                c.shared_variance > 0 ? ", without the shared clock path's" : ""));
+                {
+                    const double even = c.sigmas * std::sqrt(c.variance());
+                    lines.emplace_back(-even, std::format("{:g} standard deviation{} of {}{}", c.sigmas, c.sigmas == 1 ? "" : "s", value(std::sqrt(c.variance())),
+                                                          c.shared_spread.variance > 0 ? ", without the shared clock path's" : ""));
+                    if (some(c.margin() - even))
+                        lines.emplace_back(even - c.margin(), "skewness of the variation");
+                }
                 lines.emplace_back(p.slack(), "slack");
                 return amounts(lines);
             }

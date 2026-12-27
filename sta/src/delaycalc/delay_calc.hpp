@@ -68,6 +68,11 @@ namespace sta::delaycalc
     {
         double sigma[2][2][2]; // [min_max][in_rf][out_rf]
     };
+    /// @brief Their third central moments (Options::moments): 0 where nothing says it.
+    struct EdgeSkew
+    {
+        double third[2][2][2];
+    };
 
     /// @brief What a top input port is driven by, and what it gives.
     enum class DriveKind : std::uint8_t
@@ -86,6 +91,8 @@ namespace sta::delaycalc
         /// @brief The delay's standard deviation: the largest of the driving
         /// cell's arcs. 0 without statistical timing, or where nothing says it.
         double sigma[2][2] = {};
+        /// @brief Its third central moment, the worst of them: the largest late, the smallest early.
+        double third[2][2] = {};
         /// @brief The port's slew, canonical.
         double slew[2][2] = {};
         /// @brief The set_driving_cell it is of (driving_cell).
@@ -125,6 +132,9 @@ namespace sta::delaycalc
         /// @brief Whether it is an error when nothing says how any cell varies (on, rather than auto).
         bool variation_expected = false;
         std::vector<CellVariation> variations;
+        /// @brief Whether the libraries' moments count (lvf_moments): a delay is then the mean, with their
+        /// mean shift, and has a third moment too.
+        bool moments = false;
 
         bool operator==(const Options &) const = default;
     };
@@ -195,6 +205,10 @@ namespace sta::delaycalc
         std::size_t varied_edges = 0;
         std::size_t unvaried_edges = 0;
         std::size_t distance_edges = 0;
+        /// @brief With Options::moments: cell edges whose library gives moments, and those with a skewness
+        /// of 1 or more either way, which counts as less.
+        std::size_t moment_edges = 0;
+        std::size_t skewed_edges = 0;
         /// @brief With Options::currents: cell edges timed from output currents alone, and those with
         /// a delay from a table, for want of them.
         std::size_t current_edges = 0;
@@ -274,6 +288,8 @@ namespace sta::delaycalc
             const double s = variation_[e].sigma[mm][in_rf][out_rf];
             return s == s ? s : 0;
         }
+        /// @brief A delay's third central moment, as sigma().
+        double third(graph::EdgeId e, int mm, int in_rf, int out_rf) const { return skew_.empty() ? 0 : skew_[e].third[mm][in_rf][out_rf]; }
         /// @brief The part of a net edge's delay and slew that is crosstalk, or null.
         const CrosstalkDelta *crosstalk(graph::EdgeId e) const;
         const std::shared_ptr<const std::vector<CrosstalkDelta>> &crosstalk_ptr() const { return crosstalk_; }
@@ -300,13 +316,13 @@ namespace sta::delaycalc
         /// @brief With statistical timing, whether nothing says how a cell edge's delay varies.
         bool lacks_variation(graph::EdgeId e) const { return (poor_[e] & 1 << 3) != 0; }
         /// @brief One case of a cell edge, which has an arc, as it is worked out, at any input slew:
-        /// overrides aren't in it. Empty when it has no such transition. `wave`: gets its waveform, if any.
+        /// overrides and the mean shift of its variation aren't in it. Empty when it has no such transition. `wave`: gets its waveform, if any.
         std::optional<LoadedArcDelay> cell_case(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, Wave *wave = nullptr) const;
         /// @brief A net edge's delay and slew without crosstalk and overrides, on a net that isn't
         /// ideal, for a driver that gives `slew`, with a waveform unless `wave` is null.
         WireTiming net_case(graph::EdgeId e, int mm, int rf, double slew, const Wave *wave) const;
-        /// @brief The standard deviation of a cell_case(), as sigma(): 0 where nothing says it.
-        double case_sigma(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &delay) const;
+        /// @brief How a cell_case() varies: a sigma of 0 where nothing says it.
+        Variation case_variation(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &delay) const;
         /// @brief Whether a vertex's slew() is given rather than worked out: an override's, an ideal
         /// net's, or an ideal clock network's.
         bool slew_given(graph::VertexId v, int mm, int rf) const;
@@ -353,8 +369,8 @@ namespace sta::delaycalc
         /// (an empty name: from no clock): the drive set for that edge, else the
         /// one set for any. 0 for none, and for a pin.
         double drive_delay(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
-        /// @brief The standard deviation of drive_delay().
-        double drive_sigma(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
+        /// @brief How drive_delay() varies, which has the shift in it.
+        Variation drive_variation(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
         const Stats &stats() const { return stats_; }
 
     private:
@@ -451,6 +467,7 @@ namespace sta::delaycalc
         std::vector<EdgeTiming> edges_;
         // By edge; empty without statistical timing.
         std::vector<EdgeVariation> variation_;
+        std::vector<EdgeSkew> skew_; // empty without Options::moments too
         CellRatios ratios_; // by options_.variations, over library_owner_'s cells
         std::vector<NetLoad> nets_;
         // A driver's own pin capacitance, subtracted from its net's total.
@@ -472,7 +489,7 @@ namespace sta::delaycalc
         // analysis can leave only one, and the other's slew isn't merged.
         std::vector<std::uint8_t> happens_;
         // Edges for the warnings, and for Stats: Calculator's bits.
-        std::vector<std::uint8_t> poor_;
+        std::vector<std::uint16_t> poor_;
         friend class Calculator;
         friend class WhatIf;
     };

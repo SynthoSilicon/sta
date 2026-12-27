@@ -160,7 +160,8 @@ namespace sta::delaycalc
 
     /// @brief `passing`: the transitions
     /// the edge passes, as DelayCalc::passes() gives them. `vary(arc, thresholds, mm, in_rf, out_rf, input
-    /// slew, LoadedArcDelay)` is called for each delay of a cell, unless it is null. `waves`: gets
+    /// slew, LoadedArcDelay)` is called for each delay of a cell, unless it is null, and gives how much
+    /// later its mean is (Variation::shift), which one that is given has in it. `waves`: gets
     /// the cell's waveforms, unless it is null.
     template <typename Source, typename Vary>
     EdgeTiming edge_timing(const Source &s, graph::EdgeId e, std::uint8_t passing, const Vary *vary, EdgeWaves *waves)
@@ -220,7 +221,8 @@ namespace sta::delaycalc
                         t.unsettled = t.unsettled || !r->converged;
                         r->delay = t.delay[mm][in_rf][out_rf]; // a ratio is of the delay given
                         if (vary)
-                            (*vary)(*arc, th, mm, in_rf, out_rf, slew, *r);
+                            if (const double shift = (*vary)(*arc, th, mm, in_rf, out_rf, slew, *r); !given || given->value[mm][out_rf] != given->value[mm][out_rf])
+                                t.delay[mm][in_rf][out_rf] += shift;
                     }
                 }
         }
@@ -271,7 +273,8 @@ namespace sta::delaycalc
         std::size_t unsettled = 0; ///< effective capacitances that didn't settle
     };
     /// @brief The worst of them at the load of `port`.
-    /// `vary(arc, thresholds, in_rf, input slew, LoadedArcDelay)` is called for each.
+    /// `vary(arc, thresholds, in_rf, input slew, LoadedArcDelay)` is called for each, and gives how much
+    /// later its mean is.
     template <typename Source, typename Vary>
     DrivingCellTiming driving_cell_timing(const Source &s, const le::StaDrivingCellData &d, const DrivingPin &driver, graph::VertexId port, int mm, int rf, Vary vary)
     {
@@ -290,10 +293,9 @@ namespace sta::delaycalc
                 const double input = s.transition_measure().to_canonical(in_rf == rise ? d.input_transition_rise : d.input_transition_fall, in_rf);
                 if (const auto r = cell_timing(s, arc, t, port, mm, in_rf, rf, input, nullptr))
                 {
-                    merge(out.delay, r->delay, mm);
+                    merge(out.delay, r->delay + vary(arc, t, in_rf, input, *r), mm);
                     merge(out.slew, r->slew, mm);
                     out.unsettled += !r->converged;
-                    vary(arc, t, in_rf, input, *r);
                 }
             }
         }

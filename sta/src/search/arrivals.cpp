@@ -47,14 +47,14 @@ namespace sta::search
                 fn(driver);
         }
 
-        // An arrival with its variances (Arrivals::Variances). A full run without
+        // An arrival with its spreads. A full run without
         // statistical timing gathers plain ones.
         struct Worked : Arrival
         {
-            double variance[2][2];
+            Spread spread[2][2];
         };
         template <typename Kind>
-        constexpr bool has_variance = std::is_same_v<Kind, Worked>;
+        constexpr bool has_spread = std::is_same_v<Kind, Worked>;
 
         // A vertex's arrivals while they are gathered: a tag is added with
         // its first value.
@@ -64,7 +64,7 @@ namespace sta::search
         public:
             explicit Gather(std::vector<Kind> &out) : out_(out) {}
 
-            void operator()(TagId tag, int mm, int rf, double value, double variance)
+            void operator()(TagId tag, int mm, int rf, double value, const Spread &spread)
             {
                 if (!is_set(value))
                     return;
@@ -75,11 +75,14 @@ namespace sta::search
                     static_cast<Arrival &>(a) = {tag, {{unset, unset}, {unset, unset}}};
                     it = out_.insert(it, a);
                 }
-                merge(it->v[mm][rf], value, mm);
                 // (What hasn't come yet, at a latch, says nothing.)
-                if constexpr (has_variance<Kind>)
-                    if (variance > it->variance[mm][rf] && !std::isinf(value))
-                        it->variance[mm][rf] = variance;
+                if constexpr (has_spread<Kind>)
+                    if (!std::isinf(value))
+                    {
+                        const double old = it->v[mm][rf];
+                        it->spread[mm][rf] = is_set(old) && !std::isinf(old) ? worst(it->spread[mm][rf], spread) : spread;
+                    }
+                merge(it->v[mm][rf], value, mm);
             }
 
         private:
@@ -121,7 +124,7 @@ namespace sta::search
         {
             // Unset when the pin was deleted: the name is still there.
             const Index pin = d.reference_pin.id.valid() ? graph.netlist().pin(d.reference_pin) : netlist::none;
-            IoReference out{unset, 0};
+            IoReference out{unset, {}};
             if (pin != netlist::none)
                 each_vertex(graph, pin,
                             [&](VertexId v)
@@ -130,9 +133,12 @@ namespace sta::search
                                     for (int rf : {rise, fall})
                                     {
                                         const double at = clocks.arrival(clock, p, mm, edge, rf);
-                                        merge(out.time, at, mm);
                                         if (is_set(at))
-                                            out.variance = std::max(out.variance, clocks.variance(clock, p, mm, edge, rf));
+                                        {
+                                            const Spread here = clocks.spread(clock, p, mm, edge, rf);
+                                            out.spread = is_set(out.time) ? worst(out.spread, here) : here;
+                                        }
+                                        merge(out.time, at, mm);
                                     }
                             });
             if (!is_set(out.time))
@@ -147,7 +153,8 @@ namespace sta::search
             for (std::size_t k = 0; k < c.source_latency.size(); ++k)
             {
                 merge(worst, clocks.source_latency(clock, k, mm, edge), mm);
-                out.variance = std::max(out.variance, clocks.source_variance(clock, k, mm, edge));
+                const Spread here = clocks.source_spread(clock, k, mm, edge);
+                out.spread = k == 0 ? here : search::worst(out.spread, here);
             }
             out.time += is_set(worst) ? worst : 0.0;
         }
@@ -169,7 +176,6 @@ namespace sta::search
         // Data goes on as late as it comes at the deviations asked for, and exactly
         // then: what comes round a loop of latches doesn't add up without end.
         const double sigmas = clocks_->sigmas();
-        const auto margin = [&](double variance) { return sigmas == 0 ? 0 : sigmas * std::sqrt(variance); };
         for (const LatchArc &arc : arcs->second)
         {
             const VertexId data = graph().edges()[arc.edge].from;
@@ -188,7 +194,7 @@ namespace sta::search
                     // After the edge that opens the latch.
                     const double opened = clocks_->arrival(c.clock, c.point, early, opens, opening);
                     const double closed = clocks_->arrival(c.clock, c.point, late, closes, 1 - opening) +
-                                          margin(clocks_->variance(c.clock, c.point, late, closes, 1 - opening));
+                                          margin(sigmas, clocks_->spread(c.clock, c.point, late, closes, 1 - opening));
                     for (int i : {rise, fall})
                     {
                         double worst = never;
@@ -213,7 +219,7 @@ namespace sta::search
                                     // A multicycle gives the data another opening.
                                     opening_after += moved({}, effect.multicycle, network.clocks()[static_cast<std::size_t>(tag.clock)].period, clock.period).setup;
                                 }
-                                double comes = a.v[late][i] + margin(variance(a, late, i)) - opening_after;
+                                double comes = a.v[late][i] + margin(sigmas, spread(a, late, i)) - opening_after;
                                 if (!(comes > opened))
                                     continue;
                                 // The latch keeps nothing that comes after it closes.
@@ -239,7 +245,7 @@ namespace sta::search
                                   .point = c.point,
                                   .before = worst,
                                   .delay = clocks_->data_delay(arc.edge, late, i, o),
-                                  .variance = clocks_->data_variance(arc.edge, late, i, o),
+                                  .spread = clocks_->data_spread(arc.edge, late, i, o),
                                   .data_rf = i,
                                   .reference = opened,
                                   .external = worst - opened},
@@ -292,7 +298,7 @@ namespace sta::search
         };
         // A start: at `v`, or at the pin before it. `bare`: `before` without the
         // clock's latency; NaN where that isn't told apart.
-        auto give = [&](Fanin f, double bare = unset, double bare_external = 0, double bare_variance = 0)
+        auto give = [&](Fanin f, double bare = unset, double bare_external = 0, const Spread &bare_spread = {})
         {
             if (!is_set(f.before) || !is_set(f.delay))
                 return;
@@ -326,7 +332,7 @@ namespace sta::search
                 f.before = bare;
                 f.reference = 0;
                 f.external = bare_external;
-                f.before_variance = bare_variance;
+                f.before_spread = bare_spread;
                 tagged(f, without, state);
             }
         };
@@ -346,7 +352,7 @@ namespace sta::search
                     for (int ce : {rise, fall})
                         for (int rf : rfs)
                         {
-                            const double sigma = driven && clocks_->sigmas() != 0 ? delays.drive_sigma(pin, clock.name, ce == fall, mm, rf) : 0.0;
+                            const Spread drive = driven && clocks_->sigmas() != 0 ? clocks_->derates().spread_of(delays.drive_variation(pin, clock.name, ce == fall, mm, rf), mm) : Spread{};
                             give({.kind = Fanin::Kind::source,
                                   .tag = id({at.clock, ce, true}),
                                   .mm = mm,
@@ -355,8 +361,8 @@ namespace sta::search
                                   .point = at.point,
                                   .before = clocks_->raw(at.clock, at.point, mm, ce, rf),
                                   .delay = driven ? delays.drive_delay(pin, clock.name, ce == fall, mm, rf) : 0.0,
-                                  .before_variance = clocks_->variance(at.clock, at.point, mm, ce, rf),
-                                  .variance = sigma * sigma});
+                                  .before_spread = clocks_->spread(at.clock, at.point, mm, ce, rf),
+                                  .spread = drive});
                         }
             }
             return;
@@ -386,8 +392,8 @@ namespace sta::search
                                           .from = from,
                                           .before = a.v[mm][i],
                                           .delay = clocks_->data_delay(e, mm, i, o),
-                                          .before_variance = varied ? variance(a, mm, i) : 0.0,
-                                          .variance = varied ? clocks_->data_variance(e, mm, i, o) : 0.0});
+                                          .before_spread = varied ? spread(a, mm, i) : Spread{},
+                                          .spread = varied ? clocks_->data_spread(e, mm, i, o) : Spread{}});
                     // A clock leaving its network at this edge: from here on it is
                     // data, with computed delays even when the clock is ideal.
                     for (const ClockNetwork::At &c : network.at(from))
@@ -414,8 +420,8 @@ namespace sta::search
                                                   .point = c.point,
                                                   .before = clocks_->raw(c.clock, c.point, mm, ce, i),
                                                   .delay = clocks_->data_delay(e, mm, i, o),
-                                                  .before_variance = clocks_->variance(c.clock, c.point, mm, ce, i),
-                                                  .variance = clocks_->data_variance(e, mm, i, o)});
+                                                  .before_spread = clocks_->spread(c.clock, c.point, mm, ce, i),
+                                                  .spread = clocks_->data_spread(e, mm, i, o)});
                     }
                     break;
                 case ClockEdge::sequential:
@@ -436,8 +442,8 @@ namespace sta::search
                                                   .point = c.point,
                                                   .before = clocks_->arrival(c.clock, c.point, mm, ce, i),
                                                   .delay = clocks_->data_delay(e, mm, i, o),
-                                                  .before_variance = clocks_->variance(c.clock, c.point, mm, ce, i),
-                                                  .variance = clocks_->data_variance(e, mm, i, o)},
+                                                  .before_spread = clocks_->spread(c.clock, c.point, mm, ce, i),
+                                                  .spread = clocks_->data_spread(e, mm, i, o)},
                                                  0.0);
                     break;
                 }
@@ -454,10 +460,10 @@ namespace sta::search
                               .rf = rf,
                               .from_rf = rf,
                               .before = a.v[mm][rf],
-                              .before_variance = a.variance[mm][rf],
+                              .before_spread = a.spread[mm][rf],
                               .reference = a.reference[mm][rf],
                               .external = a.external[mm][rf]},
-                             a.bare[mm][rf], a.bare_external[mm][rf], a.bare_variance[mm][rf]);
+                             a.bare[mm][rf], a.bare_external[mm][rf], a.bare_spread[mm][rf]);
     }
 
     std::uint32_t Arrivals::find_state(const PathState &state) const
@@ -502,7 +508,7 @@ namespace sta::search
     public:
         DataBuilder(const le::Root &root, const ArrivalOptions &options, util::HeldMessages *messages, Arrivals &out)
             : root_(root), options_(options), messages_(messages), out_(out), clocks_(*out.clocks_), network_(clocks_.network()), delays_(*clocks_.delays_ptr()),
-              graph_(network_.graph()), n_(graph_.netlist()), sdc_(*network_.sdc_ptr()), varied_(clocks_.sigmas() != 0)
+              graph_(network_.graph()), n_(graph_.netlist()), sdc_(*network_.sdc_ptr()), varied_(clocks_.sigmas() != 0), skewed_(clocks_.skewed())
         {
         }
 
@@ -568,7 +574,7 @@ namespace sta::search
                     out_.reached_ += out_.count_[v] != 0;
                 }
                 for (const std::vector<Kind> &part : parts)
-                    if constexpr (has_variance<Kind>)
+                    if constexpr (has_spread<Kind>)
                         append(part);
                     else
                         out_.arrivals_.insert(out_.arrivals_.end(), part.begin(), part.end());
@@ -637,7 +643,7 @@ namespace sta::search
                                         {
                                             return util::same_bits(a.v, b.v) && util::same_bits(a.reference, b.reference) && util::same_bits(a.external, b.external) &&
                                                    util::same_bits(a.bare, b.bare) && util::same_bits(a.bare_external, b.bare_external) &&
-                                                   util::same_bits(a.variance, b.variance) && util::same_bits(a.bare_variance, b.bare_variance);
+                                                   util::same_bits(a.spread, b.spread) && util::same_bits(a.bare_spread, b.bare_spread);
                                         }))
                     queue(v);
             }
@@ -709,7 +715,7 @@ namespace sta::search
                             continue;
                         }
                         if (std::ranges::equal(old, here, [&](const Arrival &a, const Worked &b)
-                                               { return util::same_bits(a.v, b.v) && (varied_ ? util::same_bits(variances(a).v, b.variance) : true); }))
+                                               { return util::same_bits(a.v, b.v) && (!varied_ || same_spreads(a, b)); }))
                             continue;
                         put(here, out_.first_[vs[i]]);
                         part.changed.push_back(vs[i]);
@@ -774,14 +780,28 @@ namespace sta::search
             return true;
         }
 
-        Arrivals::Variances &variances(const Arrival &a) { return out_.variances_[static_cast<std::size_t>(&a - out_.arrivals_.data())]; }
+        bool same_spreads(const Arrival &a, const Worked &b) const
+        {
+            for (int mm : {early, late})
+                for (int rf : {rise, fall})
+                    if (!same_bits(out_.spread(a, mm, rf), b.spread[mm][rf]))
+                        return false;
+            return true;
+        }
         void put(std::span<const Worked> now, std::size_t at)
         {
             for (std::size_t i = 0; i < now.size(); ++i)
             {
                 out_.arrivals_[at + i] = now[i];
                 if (varied_)
-                    std::ranges::copy(std::span(&now[i].variance[0][0], 4), &out_.variances_[at + i].v[0][0]);
+                    for (int mm : {early, late})
+                        for (int rf : {rise, fall})
+                        {
+                            const Spread &s = now[i].spread[mm][rf];
+                            out_.variances_[at + i].v[mm][rf] = s.variance;
+                            if (skewed_)
+                                out_.thirds_[at + i].v[mm][rf] = s.third;
+                        }
             }
         }
         void append(std::span<const Worked> now)
@@ -791,6 +811,8 @@ namespace sta::search
             if (varied_)
             {
                 out_.variances_.resize(at + now.size());
+                if (skewed_)
+                    out_.thirds_.resize(at + now.size());
                 put(now, at);
             }
         }
@@ -802,8 +824,9 @@ namespace sta::search
             for (const Arrival &a : out_.at(v))
             {
                 here.push_back({a, {}});
-                if (varied_)
-                    std::ranges::copy(std::span(&variances(a).v[0][0], 4), &here.back().variance[0][0]);
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        here.back().spread[mm][rf] = out_.spread(a, mm, rf);
             }
             fn(here);
             put(here, out_.first_[v]);
@@ -867,6 +890,7 @@ namespace sta::search
         const netlist::FlatNetlist &n_;
         const sdc::CompiledSdc &sdc_;
         bool varied_; // whether timing is statistical
+        bool skewed_; // ClockArrivals::skewed()
 
         using Stop = Arrivals::Stop;
         std::unordered_map<VertexId, std::vector<std::size_t>> stops_at_;
@@ -892,15 +916,16 @@ namespace sta::search
         }
 
         // The worst of the starts with one tag, with its parts.
-        void start(VertexId v, TagId tag, int mm, int rf, const IoReference &from, double external, double drive, double drive_sigma)
+        void start(VertexId v, TagId tag, int mm, int rf, const IoReference &from, double external, double drive, const Spread &drive_spread)
         {
             std::vector<Arrivals::Start> &starts = out_.starts_[v];
             auto it = std::ranges::find(starts, tag, &Arrivals::Start::tag);
             if (it == starts.end())
                 it = starts.insert(it, {tag, {{unset, unset}, {unset, unset}}, {}, {}, {{unset, unset}, {unset, unset}}, {}});
-            const double reference = from.time, drive_variance = drive_sigma * drive_sigma;
-            it->variance[mm][rf] = std::max(it->variance[mm][rf], from.variance + drive_variance);
-            it->bare_variance[mm][rf] = std::max(it->bare_variance[mm][rf], drive_variance);
+            const double reference = from.time;
+            const bool first = !is_set(it->v[mm][rf]);
+            it->spread[mm][rf] = first ? from.spread + drive_spread : worst(it->spread[mm][rf], from.spread + drive_spread);
+            it->bare_spread[mm][rf] = first ? drive_spread : worst(it->bare_spread[mm][rf], drive_spread);
             const double value = external + reference + drive, bare = external + drive;
             if (const double old = it->bare[mm][rf]; !is_set(old) || (mm == late ? bare > old : bare < old))
             {
@@ -955,7 +980,7 @@ namespace sta::search
                         for (int rf : {rise, fall})
                             if (applies(d->min_max, mm) && applies(d->rf, rf))
                                 start(v, Arrivals::id(tag), mm, rf, relative[mm], d->value, delays_.drive_delay(pin, d->clock, d->clock_fall, mm, rf),
-                                      varied_ ? delays_.drive_sigma(pin, d->clock, d->clock_fall, mm, rf) : 0.0);
+                                      varied_ ? clocks_.derates().spread_of(delays_.drive_variation(pin, d->clock, d->clock_fall, mm, rf), mm) : Spread{});
                 }
             }
             if (!on_clocks.empty())
@@ -995,7 +1020,7 @@ namespace sta::search
                     for (int rf : {rise, fall})
                         if (!given[mm][rf])
                             start(v, 0, mm, rf, {}, 0, delays_.drive_delay(vertex.pin, {}, false, mm, rf),
-                                  varied_ ? delays_.drive_sigma(vertex.pin, {}, false, mm, rf) : 0.0);
+                                  varied_ ? clocks_.derates().spread_of(delays_.drive_variation(vertex.pin, {}, false, mm, rf), mm) : Spread{});
             }
         }
 
@@ -1070,7 +1095,7 @@ namespace sta::search
                         states.list.push_back(&it->first);
                     return it->second;
                 },
-                [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay, f.before_variance + f.variance); });
+                [&](const Fanin &f) { gather(f.tag, f.mm, f.rf, f.before + f.delay, f.before_spread + f.spread); });
             finish(v, out);
         }
 
@@ -1309,17 +1334,18 @@ namespace sta::search
         }
 
         // Whether some arrival at `v` is later than before, by more than rounding, or
-        // has a larger variance (which doesn't grow round a loop: a latch ends it).
+        // varies more (which doesn't grow round a loop: a latch ends it).
         bool later(VertexId v, const std::vector<Worked> &values) const
         {
             constexpr double tolerance = 1e-18;
             for (const Worked &a : values)
                 if (const Arrival *old = out_.find(v, a.tag))
                     for (int rf : {rise, fall})
-                        if (is_set(a.v[late][rf]) && (a.v[late][rf] > old->v[late][rf] + tolerance || a.variance[late][rf] > out_.variance(*old, late, rf)))
+                        if (is_set(a.v[late][rf]) && (a.v[late][rf] > old->v[late][rf] + tolerance || varies_more(a.spread[late][rf], out_.spread(*old, late, rf))))
                             return true;
             return false;
         }
+        static bool varies_more(const Spread &a, const Spread &b) { return a.variance > b.variance || a.third > b.third; }
         void store(VertexId v, const std::vector<Worked> &values)
         {
             for (std::size_t i = out_.first_[v]; i < out_.first_[v] + out_.count_[v]; ++i)
@@ -1405,8 +1431,8 @@ namespace sta::search
                     for (Kind &a : out)
                     {
                         a.v[early][rf] = a.v[late][rf] = unset;
-                        if constexpr (has_variance<Kind>)
-                            a.variance[early][rf] = a.variance[late][rf] = 0;
+                        if constexpr (has_spread<Kind>)
+                            a.spread[early][rf] = a.spread[late][rf] = {};
                     }
             if (const auto it = stops_at_.find(v); it != stops_at_.end())
                 for (std::size_t s : it->second)

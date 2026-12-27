@@ -187,8 +187,12 @@ namespace sta
         std::shared_ptr<const delaycalc::CurrentTables> current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries);
         // Which of some libraries have LVF tables of cells' delays, once a scenario has asked.
         std::mutex varied_mutex_;
-        std::shared_ptr<const liberty::CompiledLibraries> varied_of_;
+        std::pair<std::shared_ptr<const liberty::CompiledLibraries>, bool> varied_of_; // the libraries, and whether moments count (lvf_moments)
         std::unordered_set<const liberty::CompiledLibrary *> varied_;
+        // Whether any of some libraries has moments of its delays or checks, which cost time and memory to follow.
+        std::shared_ptr<const liberty::CompiledLibraries> moments_of_;
+        bool moments_ = false;
+        bool has_moments(const std::shared_ptr<const liberty::CompiledLibraries> &libraries);
         // Whether to look for how a corner's cells vary: statistical timing is asked for, or its libraries or variations may say.
         bool may_vary(const le::Root &root, const le::StaAnalysisData &options, le::StaCornerId corner);
         // The linked netlist, its leaves' cells, and the changes of its inputs

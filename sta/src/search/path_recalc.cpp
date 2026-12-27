@@ -15,6 +15,8 @@ namespace sta::search
         bool is_set(double v) { return v == v; }
         // The one that gives more slack: the smaller for late data, the larger for early data.
         double better(double a, double b, int mm) { return mm == late ? std::min(a, b) : std::max(a, b); }
+        // No worse than either.
+        Spread least(const Spread &a, const Spread &b) { return {std::min(a.variance, b.variance), std::min(a.third, b.third)}; }
     }
 
     PathRecalc::PathRecalc(const Slacks &slacks)
@@ -52,7 +54,8 @@ namespace sta::search
     {
         const Extent whole = derates_.by_depth() ? extent(points) : Extent{};
         const bool currents = delays_.options().currents;
-        double saved = 0, saved_variance = 0;
+        double saved = 0;
+        Spread saved_spread;
         // Of the point before, where its slew isn't the graph's: the driver's waveform, if it has one.
         delaycalc::Wave wave;
         for (std::size_t i = 1; i < points.size(); ++i)
@@ -70,7 +73,8 @@ namespace sta::search
             const bool ideal = net && delays_.ideal(graph_.netlist().pins()[graph_.vertices()[p.vertex].pin].net);
             const bool same_slew = from.slew == delays_.slew(from.vertex, mm, from.rf);
             double delay = graph_delay, slew = graph_timing.slew[mm][from.rf][p.rf];
-            double variance = derates_.variance(delays_, p.edge, mm, from.rf, p.rf, PathUse::data);
+            const Spread graph_spread = derates_.spread(delays_, p.edge, mm, from.rf, p.rf, PathUse::data);
+            Spread spread = graph_spread;
             delaycalc::Wave next;
             // (With the graph's slew at its input an edge has the graph's delay; only its
             // waveform isn't kept unless it is the pin's.)
@@ -87,10 +91,11 @@ namespace sta::search
                 }
                 else if (const auto cell = delays_.cell_case(p.edge, mm, from.rf, p.rf, from.slew, currents ? &next : nullptr))
                 {
-                    own = cell->delay;
+                    const delaycalc::Variation varies = delays_.case_variation(p.edge, mm, from.rf, p.rf, from.slew, *cell);
+                    own = cell->delay + varies.shift;
                     slew = cell->slew;
                     if (!same_slew)
-                        variance = std::min(variance, derates_.variance_of(delays_.case_sigma(p.edge, mm, from.rf, p.rf, from.slew, *cell), p.edge, mm, p.rf, PathUse::data));
+                        spread = least(spread, derates_.spread_of(varies, p.edge, mm, p.rf, PathUse::data));
                 }
                 const delaycalc::Overrides::Given *given = delays_.overrides() ? delays_.overrides()->delay(p.edge) : nullptr;
                 if (own && !same_slew && !(given && is_set(given->value[mm][p.rf])))
@@ -119,10 +124,10 @@ namespace sta::search
             saved += gain;
             p.incr += mm == late ? -gain : gain;
             p.arrival += mm == late ? -saved : saved;
-            const double less = std::min(p.incr_variance, std::max(0.0, derates_.variance(delays_, p.edge, mm, from.rf, p.rf, PathUse::data) - variance));
-            saved_variance += less;
-            p.incr_variance -= less;
-            p.variance = std::max(0.0, p.variance - saved_variance);
+            const Spread less{std::min(p.incr_spread.variance, std::max(0.0, graph_spread.variance - spread.variance)), std::max(0.0, graph_spread.third - spread.third)};
+            saved_spread += less;
+            p.incr_spread = p.incr_spread - less;
+            p.spread = {std::max(0.0, p.spread.variance - saved_spread.variance), p.spread.third - saved_spread.third};
         }
     }
 
@@ -133,7 +138,7 @@ namespace sta::search
         const Slacks::LibraryCheck own = slacks_.library_check(check.check, check.mm, check.rf, check.clock_rf, end.slew);
         if (!is_set(own.value))
             return;
-        check.value_variance = std::min(check.value_variance, own.variance);
+        check.value_spread = least(check.value_spread, own.spread);
         const double gain = std::max(0.0, check.value - own.value);
         check.value -= gain;
         if (check.mm == early)

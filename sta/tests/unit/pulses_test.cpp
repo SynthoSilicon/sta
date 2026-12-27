@@ -524,7 +524,7 @@ TEST(Pulses, Skew)
     const PulseCheck varied = f.at("t/C2", PulseKind::skew);
     const auto clocks = f.arrivals();
     const auto variance = [&](const char *pin, int mm)
-    { return clocks->variance(0, clocks->network().point(0, vertex(clocks->network(), pin)), mm, rise, rise); };
+    { return clocks->spread(0, clocks->network().point(0, vertex(clocks->network(), pin)), mm, rise, rise).variance; };
     const double common = variance("c0/Z", late) + variance("c0/Z", early);
     EXPECT_GT(common, 0);
     expect_near(varied.variation, 3 * std::sqrt(variance("t/C2", late) + variance("t/C1", early) - common));

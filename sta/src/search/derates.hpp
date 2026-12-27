@@ -24,6 +24,7 @@
 #include "search/depth_derates.hpp"
 #include "search/path_extents.hpp"
 #include "search/path_use.hpp"
+#include "search/spread.hpp"
 #include "util/messages.hpp"
 
 #include <le/extension.hpp>
@@ -88,13 +89,13 @@ namespace sta::search
             return delays.overrides() ? with_derate + delays.added(e, mm, out) : with_derate;
         }
         double factor(graph::EdgeId e, int mm, int rf, PathUse use) const { return plain_ ? 1.0 : arc_factor(e, mm, rf, use); }
-        /// @brief The square of delay()'s standard deviation; 0 when timing isn't statistical.
-        double variance(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int in, int out, PathUse use) const
+        /// @brief How delay() varies; nothing when timing isn't statistical.
+        Spread spread(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int in, int out, PathUse use) const
         {
             if (sigmas_ == 0)
-                return 0;
+                return {};
             const double sigma = delays.sigma(e, mm, in, out);
-            return sigma == 0 ? 0 : varied(sigma, e, mm, out, use);
+            return sigma == 0 ? Spread{} : varied({.sigma = sigma, .third = delays.third(e, mm, in, out)}, e, mm, out, use);
         }
         /// @brief delay() of another delay than the graph's (one of a single path, with
         /// the same crosstalk in it), by another factor().
@@ -103,8 +104,10 @@ namespace sta::search
             const double with_derate = plain_ ? delay : derated(delays, delay, e, mm, rf, use, factor);
             return with_derate + delays.added(e, mm, rf);
         }
-        /// @brief The variance() of a delay with this standard deviation.
-        double variance_of(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const { return sigmas_ == 0 || sigma == 0 ? 0 : varied(sigma, e, mm, rf, use); }
+        /// @brief The spread() of a delay that varies like this.
+        Spread spread_of(const delaycalc::Variation &v, graph::EdgeId e, int mm, int rf, PathUse use) const { return sigmas_ == 0 || v.sigma == 0 ? Spread{} : varied(v, e, mm, rf, use); }
+        /// @brief That of an early or late time no derate is for, such as a port's drive.
+        Spread spread_of(const delaycalc::Variation &v, int mm) const { return sigmas_ == 0 ? Spread{} : limited({v.sigma * v.sigma, mm == delaycalc::late ? v.third : -v.third}, sigmas_); }
         /// @brief With depth derates: factor() for one path that has this depth and
         /// distance. `choice`: of the edge's cell or net, from depth_tables().
         double factor_at(graph::EdgeId e, int mm, int rf, PathUse use, const DepthTables::Choice &choice, const Extent &extent) const;
@@ -151,7 +154,7 @@ namespace sta::search
         double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const { return derated(delays, delay, e, mm, rf, use, arc_factor(e, mm, rf, use)); }
         // Not inline, so that every caller's product is rounded alike.
         double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const;
-        double varied(double sigma, graph::EdgeId e, int mm, int rf, PathUse use) const;
+        Spread varied(const delaycalc::Variation &v, graph::EdgeId e, int mm, int rf, PathUse use) const;
 
         std::shared_ptr<const graph::TimingGraph> graph_;
         double sigmas_ = 0;
