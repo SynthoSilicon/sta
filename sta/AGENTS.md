@@ -305,12 +305,14 @@ Conventions (plan §4), in short:
 - **Persistence** (§4.4): the user's inputs (options, corners, modes,
   scenarios, constraints, power intent) are saved by `write_db`; libraries and
   everything STA computes are not. Each class's kind decides it (see
-  `model.md` below).
+  `model.md` below). `tests/tcl/saving_test.tcl` sets up one object of every saved
+  class: add a new class to it.
 - **Messages** (§4.5): ids `STA-<AREA>-<nnn>`, each listed in
   `docs/MESSAGES.md`.
 - **Tcl** (§4.9): STA's commands never start with `sta_get_` or
   `sta_create_`, and never reuse a generated command's words in another order.
-  Every new or changed command gets an entry in `docs/COMMANDS.md`.
+  Every new or changed command gets an entry in `docs/COMMANDS.md`, and what a user
+  does first goes in `docs/USER_GUIDE.md`, whose Tcl blocks run as a test.
 - **Files** (§4.9): a file STA writes for itself (voltage models, SPICE
   manifests and results, SDC) is a Tcl script of STA commands, read back with
   `source`; never JSON or a private format. Industry formats (Liberty, SDF, SPEF,

@@ -1,0 +1,269 @@
+# sta user guide
+
+How to time a design with sta, from the first report to several corners, crosstalk and a comparison
+with SPICE. [`COMMANDS.md`](COMMANDS.md) has every option of each command, [`OBJECTS.md`](OBJECTS.md)
+every object and field, [`MESSAGES.md`](MESSAGES.md) every message, and [`API.md`](API.md) timing from C++.
+
+The examples run in one `le_shell` session, in order, on a small design:
+
+| File | |
+|---|---|
+| `slow.lib`, `fast.lib` | The cells' Liberty libraries, named `slow` and `fast` inside |
+| `cells.v` | The same cells as empty Verilog modules. LEF does as well (`read_lef`) |
+| `top.v` | The netlist, module `top` |
+| `top.sdc` | Its constraints |
+| `top.spef` | Its extracted wires |
+
+## One corner
+
+```tcl
+create_technology -database_units_microns 1000   ;# without LEF, which has it; editing needs it
+liberty_read slow.lib
+create_library -name work
+read_verilog -netlist -library work cells.v top.v
+current_schematic [get_schematics -of design:top]
+sta_bind -top design:top
+sta_read_sdc top.sdc
+sta_run
+```
+
+`sta_bind` finds the library cell of each instance and says what doesn't fit. `sta_run` works timing out
+and prints the worst slack for setup and hold. Nothing here says a corner, so sta uses one called
+`default` with every library that is loaded.
+
+Wires have no delay until there is RC for them:
+
+```tcl
+create_rc_corner -name typical
+read_spef -rc_corner typical top.spef
+sta_run
+```
+
+### Before you believe the slack
+
+```tcl
+sta_audit
+```
+
+`sta_audit` looks for what is not timed, or not exactly: registers without a clock, inputs without a delay,
+endpoints that nothing checks, nets without RC. A slack that looks good because half of the design has no
+clock is the most common mistake, so do this first with every new design.
+
+### Reports
+
+```tcl
+sta_summary
+sta_failures
+sta_paths
+sta_paths -check setup -count 5 -with_clocks -columns {slew load}
+sta_paths -to r3/D -list
+```
+
+- `sta_summary` has one line for each scenario, and one for each path group.
+- `sta_failures` has everything that fails, of every kind: slack, clock pulses, and limits on transition times,
+  capacitance and fanout.
+- `sta_paths` shows the worst path of each kind of check. `-list` gives one line for each path.
+
+Every report takes `-file name` to write a file instead.
+
+To see where one delay comes from, down to the library table and the wire:
+
+```tcl
+sta_explain_delay -from g1/A -to g1/Z
+sta_net n1
+```
+
+## Results as objects
+
+`sta_run` stores its worst paths, and everything that fails, as database objects. They are read as any
+other object is, so a script never has to take a report apart:
+
+```tcl
+sta_run -count 100
+foreach path [get_sta_paths -filter {.slack < 0}] {
+    puts "[get_properties $path .start] to [get_properties $path .end]: [get_properties $path .slack]"
+}
+set worst [lindex [get_sta_paths] 0]
+get_properties $worst .steps.name
+report_properties $worst
+```
+
+Timing at a pin, a net or a cell is a property of it. It is worked out when it is read:
+
+```tcl
+get_properties pin:g1/Z .sta_setup_slack
+get_pins -of [get_instances] -filter {.sta_setup_slack < 0.1}
+```
+
+The stored paths are of the last `sta_run`, and `.stale` says that something changed since. The properties of
+pins, nets and cells are always as the design is now.
+
+## After an edit
+
+Edit the design or the constraints and ask again. Only what the edit affects is worked out again:
+
+```tcl
+set before [get_properties pin:r3/D .sta_setup_slack]
+sta_sdc_eval { set_clock_uncertainty 0.02 [get_clocks clk] }
+set after [get_properties pin:r3/D .sta_setup_slack]
+undo
+
+update_instance instance:ckb -reference_design design:BUF_X2
+sta_run -no_paths
+undo
+```
+
+`undo` takes back a constraint as it does any other edit, and the timing follows. `sta_run -no_paths` prints the worst
+slack and stores no paths, which is the quickest in a loop.
+
+## Several corners and modes
+
+A **mode** is a set of constraints, a **corner** says which libraries, wires, voltage and temperature, and a
+**scenario** is a mode timed at a corner. Scenarios are timed together, on one graph.
+
+```tcl
+liberty_read fast.lib
+create_sta_corner -name slow -library_names slow -temperature 125 -rc_corner typical
+create_sta_corner -name fast -library_names fast -temperature -40 -rc_corner typical
+
+sta_read_sdc -mode func top.sdc
+sta_read_sdc -mode test top.sdc
+sta_sdc_eval -mode test { set_case_analysis 0 [get_ports b] }
+
+create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow -hold false
+create_sta_scenario -name func_fast -mode sta_mode:func -corner sta_corner:fast -setup false
+create_sta_scenario -name test_fast -mode sta_mode:test -corner sta_corner:fast -setup false
+sta_use_scenarios {func_slow func_fast test_fast}
+sta_show_scenarios
+sta_run
+sta_summary
+```
+
+Reports cover every active scenario and say which one each line is of. `-scenarios` keeps to some of them, and
+`sta_use_scenarios` changes which are active. A property such as `.sta_setup_slack` is the worst of the active
+scenarios, and from the first `current_sta_scenario` on, that of the current one:
+
+```tcl
+sta_paths -scenarios func_fast
+get_properties pin:r3/D .sta_setup_slack         ;# the worst of them
+current_sta_scenario sta_scenario:func_slow
+get_properties pin:r3/D .sta_setup_slack         ;# func_slow's
+```
+
+## Variation
+
+There are three ways to allow for cells that aren't as the library says, from coarse to fine:
+
+```tcl
+sta_sdc_eval -mode func { set_timing_derate -early 0.95 }        ;# every delay by a factor
+create_sta_cell_variation -corner sta_corner:slow -ratio 0.05    ;# each cell by its own standard deviation
+sta_paths -check setup -columns {derate sigma}
+```
+
+- **Derates** (`set_timing_derate`) make every path worse by the same share.
+- **Derates by depth** (`create_sta_depth_derate`, `sta_depth_derates`) are smaller for longer paths.
+- **Statistical timing** adds deviations up along each path. A library with LVF tables turns it on by itself, and so does
+  `create_sta_cell_variation`. The slack is then the mean less three standard deviations (`statistical_sigmas`).
+
+The cells that a launching and a capturing clock share can't be early and late at once. sta gives that part back by
+itself (`shared_clock_credit`), and `sta_shared_clock` shows how much between two registers.
+
+## Crosstalk and glitches
+
+Both need wires with coupling capacitances, as most extracted SPEF files have.
+
+```tcl
+sta_set_option crosstalk true
+sta_set_option glitches true
+sta_run
+sta_crosstalk_nets -count 5
+sta_glitches
+sta_paths -check setup -columns crosstalk
+```
+
+Crosstalk makes late paths later and early ones earlier, by what the neighbours do that can switch at the same
+time. A glitch is a bump on a net that should be still. It fails where a register, latch or clock pin could take it for a
+change. To turn either on in some scenarios only, use the scenario's own switches:
+
+```tcl
+sta_set_option crosstalk false
+sta_set_option glitches false
+update_sta_scenario sta_scenario:func_slow -crosstalk true -noise true
+sta_run
+```
+
+## Voltages
+
+A library is made for one voltage, and `sta_run` times each corner with its libraries as they are: it doesn't work out
+delays for a voltage in between yet. What can be measured already is how far off that would be with the libraries you
+have. `sta_analyze_voltage_scaling` does so, and stores the answer as an object:
+
+```
+liberty_read cells_0v72.lib cells_0v80.lib cells_0v88.lib
+sta_analyze_voltage_scaling -libraries {cells_0v72 cells_0v80 cells_0v88}
+sta_show_voltage_models
+```
+
+It needs at least three libraries that differ only in voltage. With transistor netlists,
+`sta_run_spice_library_check -voltages` measures the same against SPICE (`COMMANDS.md`, "Voltage models").
+
+## Comparing with SPICE
+
+With the cells' transistor netlists and the foundry's device models, your own simulator can check the paths that
+matter. Say once what to simulate with:
+
+```tcl
+create_sta_spice_setup -name nominal -simulator NGSPICE -cell_netlists cells.sp
+create_sta_spice_model -setup sta_spice_setup:nominal -file models.lib -section tt
+```
+
+Then write decks for some paths, simulate them, and look at the differences:
+
+```tcl
+sta_use_scenarios func_slow
+sta_run -count 5
+sta_write_spice_decks -setup sta_spice_setup:nominal -paths [lrange [get_sta_paths] 0 1] -dir decks
+sta_run_spice_correlation -dir decks
+sta_show_spice_correlation -dir decks
+get_sta_correlation_results -filter {.relative_error > 0.05}
+```
+
+When a cell is off, check the library itself first: `sta_run_spice_library_check` compares its tables with the
+transistors, and needs no design.
+
+## Saving
+
+```tcl
+write_db top.led
+```
+
+The file has the design and what you set up: constraints, corners, modes, scenarios, options, derates and SPICE setups.
+It has no libraries, no RC and no results. So in a new session, read the libraries and the wires again and run:
+
+```
+read_db top.led
+liberty_read slow.lib fast.lib
+create_rc_corner -name typical
+read_spef -rc_corner typical top.spef
+sta_run
+```
+
+To give the constraints to another tool, write them as SDC:
+
+```tcl
+sta_write_sdc -mode func func.sdc
+```
+
+## When something looks wrong
+
+| You see | Look at |
+|---|---|
+| No slack at an endpoint | `sta_audit -only endpoint_unchecked` says why for each |
+| A path that can't happen | `sta_constants` and `sta_cut_arcs` show what is switched off. `set_false_path` and `set_case_analysis` switch off more |
+| An exception that does nothing | `sta_exceptions` shows what each one applies to |
+| A clock that isn't where it should be | `sta_clocks`, then `sta_clock_skew` |
+| A delay that is too long | `sta_explain_delay` shows its table look-up and its wire |
+| A message such as `STA-DLY-002` | `MESSAGES.md` says what it means and what to do |
+| Too many messages | `sta_mute STA-DLY-002`, or `sta_set_message_limit`; `sta_message_counts` still counts them |
+
+For the options of a command, use `help sta_paths` or `sta_paths -help`.

@@ -132,6 +132,7 @@ le_add_extension(sta
     TESTS
         tests/unit/analysis_test.cpp
         tests/unit/command_names_test.cpp
+        tests/unit/docs_test.cpp
         tests/unit/engine_test.cpp
         tests/unit/intern_test.cpp
         tests/unit/interpolate_test.cpp

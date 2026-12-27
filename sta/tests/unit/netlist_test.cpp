@@ -15,7 +15,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <numeric>
 #include <random>
+#include <set>
 #include <string>
 #include <unistd.h>
 #include <vector>
@@ -557,6 +559,51 @@ namespace
         ASSERT_TRUE(s.instances == t.instances && s.placed == t.placed && s.pins == t.pins && s.nets == t.nets && s.black_boxes == t.black_boxes);
     }
 
+    // That Layout Engine's connectivity has the same nets: their names, their segments,
+    // and which leaf pins and ports are on them.
+    void same_connectivity(const le::ext::ReadView &view, const FlatNetlist &n, le::DesignId top)
+    {
+        // Leaves with a netlist below them, which Layout Engine doesn't know are cells.
+        const le::Root &root = view.root();
+        le::ConnectivityOptions options;
+        for (const auto &instance : n.instances())
+            if (instance.shape)
+                options.leaf_designs.push_back(root.get_instance(instance.instance)->reference_design);
+        std::ranges::sort(options.leaf_designs);
+        options.leaf_designs.erase(std::ranges::unique(options.leaf_designs).begin(), options.leaf_designs.end());
+        const auto built = view.connectivity(top, options);
+        ASSERT_TRUE(built) << built.error();
+        const le::FlatConnectivity &flat = **built;
+        const auto live = [](const auto &of) { return static_cast<std::size_t>(std::ranges::count_if(of, [](const auto &x) { return !x.removed; })); };
+        ASSERT_EQ(live(flat.leaves()), n.instances().size());
+        ASSERT_EQ(live(flat.nets()), n.nets().size());
+        for (Index i = 0; i < n.nets().size(); ++i)
+        {
+            const auto &net = n.nets()[i];
+            const auto same = flat.net(n.net_occurrence(i));
+            ASSERT_NE(same, le::FlatConnectivity::none) << net.name;
+            EXPECT_EQ(flat.net_occurrence(same), n.net_occurrence(i)) << net.name << ", not " << root.get_net(flat.net_occurrence(same).id)->name;
+            std::set<le::OccurrenceOf<le::NetId>> segments, theirs;
+            for (const auto &[hier, id] : net.segments)
+                segments.insert({id, n.path(hier)});
+            for (const auto &segment : flat.segments(same))
+                theirs.insert(flat.segment_occurrence(segment));
+            EXPECT_EQ(segments, theirs) << net.name;
+        }
+        for (Index p = 0; p < n.pins().size(); ++p)
+        {
+            const auto &pin = n.pins()[p];
+            if (!pin.is_port() && !pin.pin.valid())
+                continue;
+            const auto at = pin.is_port() ? flat.port(pin.port) : flat.pin(n.pin_occurrence(p));
+            ASSERT_NE(at, le::FlatConnectivity::none) << n.pin_name(p);
+            const auto net = pin.is_port() ? flat.ports()[at].net : flat.pins()[at].net;
+            ASSERT_EQ(net == le::FlatConnectivity::none, pin.net == none) << n.pin_name(p);
+            if (pin.net != none)
+                EXPECT_EQ(flat.net_occurrence(net), n.net_occurrence(pin.net)) << n.pin_name(p);
+        }
+    }
+
     const char *const edited_text = "module inner (input i, output o);\n  wire m;\n  INV_X1 u (.A(i), .Z(m));\n  INV_X1 v (.A(m), .Z(o));\nendmodule\n"
                                     "module edited (input clk, input a, input b, output x);\n  wire n, p, q, r, s;\n  inner u1 (.i(a), .o(n));\n  inner u2 (.i(n), .o(p));\n"
                                     "  NAND2_X1 g1 (.A(n), .B(p), .Z(q));\n  NAND2_X1 g2 (.A(q), .B(b), .Z(r));\n  DFF_X1 f1 (.D(r), .CK(clk), .Q(s));\n"
@@ -716,6 +763,7 @@ namespace
             }
             const auto cells = engine->leaf_cells(view), others = fresh.leaf_cells(view);
             same_netlist(**now, **linked);
+            same_connectivity(view, **now, top);
             EXPECT_EQ((*cells)->leaves.size(), (*others)->leaves.size());
             for (std::size_t i = 0; i < (*cells)->leaves.size(); ++i)
                 EXPECT_TRUE((*cells)->leaves[i].cell == (*others)->leaves[i].cell && (*cells)->leaves[i].design == (*others)->leaves[i].design);
@@ -939,4 +987,84 @@ TEST(Netlist, LinkSettingsAreSaved)
     const auto options = sta::model::options(view.root());
     EXPECT_EQ(options.top, f.top);
     EXPECT_TRUE(options.link_allow_black_boxes);
+}
+
+// Its nets are those of Layout Engine's connectivity, whatever assigns join, blocks pass
+// through and ports leave to their names.
+TEST(Netlist, NetsAreLayoutEngines)
+{
+    const char *const more = std::getenv("STA_SEEDS");
+    std::size_t merged = 0, by_name = 0;
+    for (int seed = 0, seeds = more ? std::atoi(more) : 20; seed < seeds; ++seed)
+    {
+        SCOPED_TRACE(seed);
+        std::mt19937 random(static_cast<unsigned>(seed));
+        const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
+        // Blocks b0 to b3, each of cells and blocks before it, then the top.
+        std::string text;
+        const std::string top = std::format("nets{}", seed);
+        for (int block = 0; block < 5; ++block)
+        {
+            // In no order of their names.
+            std::vector<std::string> nets{"z", "b", "y", "a", "x", "m", "c", "k"};
+            std::ranges::shuffle(nets, random);
+            const auto any = [&] { return nets[pick(nets.size())]; };
+            text += std::format("module {} (p, q, r, s);\n  input p, q;\n  output r, s;\n  wire {};\n", block == 4 ? top : std::format("b{}", block),
+                                std::accumulate(nets.begin() + 1, nets.end(), nets.front(), [](const auto &a, const auto &b) { return a + ", " + b; }));
+            nets.insert(nets.end(), {"p", "q", "r", "s"});
+            for (std::size_t i = 0, n = 2 + pick(4); i < n; ++i)
+                text += std::format("  NAND2_X1 g{} (.A({}), .B({}), .Z({}));\n", i, any(), any(), any());
+            for (std::size_t i = 0, n = block ? 1 + pick(3) : 0; i < n; ++i)
+                text += std::format("  b{} u{} (.p({}), .q({}), .r({}), .s({}));\n", pick(static_cast<std::size_t>(block)), i, any(), any(), any(), any());
+            for (std::size_t i = 0, n = pick(5); i < n; ++i)
+                text += std::format("  assign {} = {};\n", any(), any());
+            text += "endmodule\n";
+        }
+        Fixture f(top, text);
+        {
+            // Some ports are on the net of their name without saying so.
+            le::ext::WriteView view = f.session.write("ports");
+            const le::Root &root = view.root();
+            std::vector<le::PortId> ports;
+            for (const char *design : {"b0", "b1", "b2", "b3", top.c_str()})
+                for (const le::PortId port : root.get_schematic_ports(root.get_design_schematic(root.get_design_by_name(root.get_design(f.top)->library, design))))
+                    if (pick(3) == 0)
+                        ports.push_back(port);
+            for (const le::PortId port : ports)
+                ASSERT_TRUE(view.update_port(port, {.net = le::NetId{}}));
+            by_name += ports.size();
+        }
+        SCOPED_TRACE(text);
+        const auto linked = f.link();
+        ASSERT_TRUE(linked) << linked.error().text;
+        for (const auto &net : (*linked)->nets())
+            merged += net.segments.size() > 1;
+        same_connectivity(f.session.read(), **linked, f.top);
+        if (HasFailure())
+            return;
+    }
+    EXPECT_GT(merged, 0u);
+    EXPECT_GT(by_name, 0u);
+}
+
+// A port with no net of its own is on the one of its name, through edits of that net.
+TEST(Netlist, FollowsPortsOnTheNetOfTheirName)
+{
+    Followed f;
+    const auto port = [&](const char *name) { return f.session.read().root().get_port_by_name(f.schematic, name); };
+    const auto connected = [&](const char *name) { return f.last->pins()[f.last->find_port(name)].net != none; };
+    const le::PortId x = port("x");
+    f.edit([&](auto &view) { ASSERT_TRUE(view.update_port(x, {.net = le::NetId{}})); });
+    EXPECT_TRUE(connected("x"));
+    f.edit([&](auto &view) { ASSERT_TRUE(view.update_net(view.root().get_net_by_name(f.schematic, "x"), {.name = "other"})); });
+    EXPECT_FALSE(connected("x"));
+    f.edit([&](auto &view) { ASSERT_TRUE(view.create_net({.schematic = f.schematic, .name = "x"})); });
+    EXPECT_TRUE(connected("x"));
+    f.edit([&](auto &view) { f.connect(view, "g1", "A", "x"); });
+    f.edit([&](auto &view) { ASSERT_TRUE(view.delete_net(view.root().get_net_by_name(f.schematic, "x"))); });
+    EXPECT_FALSE(connected("x"));
+    f.undo();
+    EXPECT_TRUE(connected("x"));
+    f.redo();
+    EXPECT_FALSE(connected("x"));
 }

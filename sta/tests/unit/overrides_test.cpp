@@ -306,7 +306,11 @@ TEST(Overrides, OfNothingRefused)
     refused(f.session.write("update").update_sta_transition_override(*made, {.pin = Pin{}}), "needs one place");
 }
 
-TEST(Overrides, AcrossTheHierarchy)
+// Also where a port says no net and is on the one of its name.
+class OverridesAcross : public testing::TestWithParam<bool>
+{
+};
+TEST_P(OverridesAcross, TheHierarchy)
 {
     // Two of one block: n is a net through both, and w one that a block passes on.
     Overriding f("across", "module across_block (i, o, p, q);\n  input i, p;\n  output o, q;\n  wire m;\n  INV_X1 g0 (.A(i), .Z(m));\n  INV_X1 g1 (.A(m), .Z(o));\n"
@@ -314,6 +318,18 @@ TEST(Overrides, AcrossTheHierarchy)
                           "module across (a, b, y, z);\n  input a, b;\n  output y, z;\n  wire n, w, x;\n"
                           "  across_block u0 (.i(a), .o(n), .p(w), .q(x));\n  across_block u1 (.i(n), .o(y), .p(b), .q());\n"
                           "  INV_X1 d (.A(b), .Z(w));\n  INV_X1 e (.A(x), .Z(z));\nendmodule\n");
+    if (GetParam())
+    {
+        le::ext::WriteView view = f.session.write("ports");
+        const le::Root &root = view.root();
+        std::vector<le::PortId> ports;
+        for (const le::DesignId design : {f.top, root.get_design_by_name(root.get_design(f.top)->library, "across_block")})
+            for (const le::PortId port : root.get_schematic_ports(root.get_design_schematic(design)))
+                ports.push_back(port);
+        ASSERT_EQ(ports.size(), 8u);
+        for (const le::PortId port : ports)
+            ASSERT_TRUE(view.update_port(port, {.net = le::NetId{}}));
+    }
     ASSERT_TRUE(f.delay(Kind::NET, "u0/g1/Z", "u1/g0/A", 0.02 * ns));
     ASSERT_TRUE(f.delay(Kind::NET, "a", "u0/g0/A", 0.03 * ns));
     ASSERT_TRUE(f.delay(Kind::NET, "u1/g1/Z", "y", 0.04 * ns));
@@ -331,6 +347,7 @@ TEST(Overrides, AcrossTheHierarchy)
     EXPECT_NE(refusal(f.delay(Kind::NET, "u0/g1/Z", "u0/g0/A", ns)).find("no net"), std::string::npos);
     EXPECT_NE(refusal(f.delay(Kind::CELL, "u0/g0/A", "u1/g0/Z", ns)).find("no cell arc"), std::string::npos);
 }
+INSTANTIATE_TEST_SUITE_P(PortsWithANetAndWithout, OverridesAcross, testing::Bool());
 
 TEST(Overrides, OnlyTheirScenario)
 {

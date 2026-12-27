@@ -550,7 +550,7 @@ every tool can reach it, and STA becomes one of its users:
   immutable snapshot of a top Design's connectivity across hierarchy: leaf occurrences,
   merged nets (a canonical name and occurrence, the other segments as aliases, the leaf
   pins and top ports on each) and the Placement of each leaf, with dense indices. The
-  caller says which Designs are leaves. STA-023 rebuilds §5.2's `link()` on it.
+  caller says which Designs are leaves. STA's own flattening agrees with it (§5.2).
 - **Liberty → the `liberty` extension** (its own repository,
   `SynthoSilicon/liberty`; prefix `liberty`; done in STA-018). It takes §5.1 whole:
   - the parser, builder and compiled model;
@@ -677,13 +677,15 @@ STA-130 starts the `upf` extension when M13 begins.
   From the first release on, a change to a saved class bumps `VERSION`, adds a migration
   (`le makemigration sta`) and a golden file, as `AGENTS.md` says.
 - `NetParasitics` and `RcCorner` (LE-9) are extraction data owned by LE; whether they
-  persist is LE's and the extraction extension's decision. Report tables (STA-072) are session-only by LE's design.
+  persist is LE's and the extraction extension's decision. They don't: read the SPEF again. Report tables (STA-072) are session-only by LE's design.
 - User preferences (report precision and the like) may go in LE's `settings.json` via
   `Registry::add_settings`. That is not the database.
-- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file; STA-142
-  extends it to a full timing run with every class populated: after `write_db`, a new
-  session's `read_db` has every input and no library or result object, `le check`
-  passes, and `liberty_read` plus `sta_run` give the same report as before.
+- Tests: STA-006 saves and reopens `StaAnalysis` and loads every golden file.
+  `tests/tcl/saving_test.tcl` (STA-142) does a full timing run with an object of every
+  saved class: after `write_db`, `db_info` (what `le check` reads) names no other class, a
+  new session's `read_db` has every input and no library or result object, and with
+  `liberty_read` and `read_spef` again `sta_run` gives the same reports as before. A new
+  saved class fails it until the test sets one up.
 
 ### 4.5 Messages
 
@@ -1141,12 +1143,14 @@ How STA-017 builds it:
 
 ### 5.2 Netlist adaptor (STA-020)
 
-STA-020 flattens the design itself. STA-023 rebuilds `FlatNetlist::link()` on Layout
-Engine's connectivity snapshot (LE-13, §3.6): the hierarchy walk, net merging, occurrence
-mappings and Placement matching come from LE, and `link()` keeps only the Liberty
-binding (the leaf rule, cells and pins, pg_pins, black boxes). `FlatNetlist`'s
-interface stays, so the graph and SDC code don't change. A merged net's canonical
-occurrence is the one `NetParasitics` uses.
+`FlatNetlist::link()` flattens the design itself, and gives the nets that Layout Engine's
+connectivity snapshot (LE-13, §3.6) gives: the same segments, pins and ports on each, and
+the same canonical occurrence and name, the one `NetParasitics` uses. A test compares the
+two on random hierarchies and after random edits (`Netlist.NetsAreLayoutEngines`,
+`Netlist.FollowsRandomEdits`). It isn't built on the snapshot, because that is slower: for
+1M cells the snapshot takes 1.0 s and 0.5 GB, and what it would replace in a link of 1.8 s,
+the merging of nets and the maps from occurrences, takes about 0.4 s. The rest looks up
+each cell's pins and names, which the snapshot doesn't have.
 
 - **Top design.** `sta_bind ?-top design_token?`. The default is the current Layout's
   Design, else the current Schematic's. It needs a Schematic: a DEF-only design has no
@@ -1172,8 +1176,9 @@ occurrence is the one `NetParasitics` uses.
     supply connectivity.
 - **Nets.** Union-find over (hierarchical occurrence, `le::NetId`), merged through each
   hierarchical Pin ↔ child Port pair (by name; bus bits use LE's bracketed bit names
-  `A[3]`). A flat net is named after its highest-level segment (as other STA tools do)
-  and keeps its other names as aliases.
+  `A[3]`). A Port that says no Net is on the one of its name (`port_nets.hpp`). A flat net
+  is named after its highest-level segment, of those a port's before another, then the
+  first by name, as LE does, and keeps its other names as aliases.
 - **Name indexes.** Full hierarchical name → flat instance, pin or net, built lazily (on
   the first SDC query or API lookup). Wildcard patterns scan, narrowed by any literal
   hierarchical prefix. Names are unescaped, as LE stores them. A pattern's backslash
@@ -3301,7 +3306,7 @@ small, local interims, listed below.
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
-| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, until STA-023 |
+| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, which agrees with it (STA-023) |
 | LE-14 | **SPEF reader and writer** (layout_engine #490): `read_spef`/`write_spef` for `RcCorner`/`NetParasitics`, as §5.6.3 describes. Parsed in parallel, all-or-nothing with `file:line` errors, objects replaced in place and couplings set after, one undo step, write → read identity | SPEF is the file form of core classes; timing, IR drop, EM, the GUI and extractors all need it (§5.6.3) | None: STA reads `NetParasitics`, made by an extractor or tests, until then |
 | LE-15 | **Computed properties reach extension data** (layout_engine #493): a computed property's getter gets its extension's `ExtensionContext` (or a way to make one from the view), so it can read `data<T>()` | Every STA computed property (§3.5: `.sta_rc_source`, slacks, slews, capacitances) reads the engine's cached results | None for timing; the properties are registered when it lands |
 
@@ -3831,12 +3836,12 @@ class that needs each (STA-011, STA-032, STA-067), not before.
   reported; `set_disable_timing` breaking the loop is respected (after STA-033; until then
   a unit-level edge disable).
 
-**STA-023 · Build the flat netlist on Layout Engine's connectivity** · M2 · area:netlist · depends STA-022, LE-13
-- Scope: §5.2's note on LE-13: `FlatNetlist::link()` binds Liberty cells over LE's
-  snapshot, with the same interface.
+**STA-023 · The flat netlist agrees with Layout Engine's connectivity** · M2 · area:netlist · depends STA-022, LE-13
+- Scope: `FlatNetlist::link()` gives the nets of LE's snapshot (§5.2). Binding Liberty
+  cells over the snapshot itself was measured and left: it makes linking slower.
 - Acceptance: every STA-020 and later netlist, graph and SDC test passes unchanged; a
-  merged net's name and canonical occurrence match LE's; linking the Nangate45 benchmark
-  design is no slower than before (§4.8).
+  merged net's segments, name and canonical occurrence match LE's on random designs and
+  after edits; linking the Nangate45 benchmark design is no slower than before (§4.8).
 
 #### M3 SDC
 
@@ -4253,6 +4258,10 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   class and computed property in `OBJECTS.md` (tests compare `help` and the schema
   descriptor with the documents); the command-name test of §4.9 passes over every
   registered command.
+- State: the guide is written but for power intent, which waits for STA-130 to STA-133.
+  Its examples run as they are written (`tests/tcl/user_guide_test.tcl`), and
+  `tests/unit/docs_test.cpp` and `tests/tcl/docs_test.tcl` compare the references with the
+  schema, the messages and `help`.
 
 #### Research (milestone Research, label `research`)
 
