@@ -1,5 +1,6 @@
 #include "netlist/flat_netlist.hpp"
 
+#include "netlist/port_nets.hpp"
 #include "util/held_messages.hpp"
 
 #include <algorithm>
@@ -385,14 +386,13 @@ namespace sta::netlist
                 linked_.hier_pins.push_back(
                     HierPin{.hier_instance = child, .pin = p, .name = join_name(linked_.hier[child].name, pin->name), .net = outer});
                 const le::PortId port = root_.get_port_by_name(child_schematic, pin->name);
-                const le::PortData *port_data = root_.get_port(port);
-                if (!port_data)
+                if (!root_.get_port(port))
                 {
                     warn("STA-LNK-008", std::format("{}: design {} has no port {}", linked_.hier_pins.back().name,
                                                     root_.get_design(linked_.hier[child].design)->name, pin->name));
                     continue;
                 }
-                const Index inner = slot(child, port_data->net);
+                const Index inner = slot(child, port_net(root_, port));
                 if (outer != none && inner != none)
                     uf_.unite(outer, inner);
             }
@@ -465,7 +465,7 @@ namespace sta::netlist
                     continue;
                 const Index index = static_cast<Index>(pins_.size());
                 pins_.push_back(FlatPin{.port = id, .direction = from_signal(port->direction), .name = port->name});
-                pin_slots_.push_back(slot(0, port->net));
+                pin_slots_.push_back(slot(0, port_net(root_, id)));
                 linked_.ports.push_back(index);
                 linked_.port_pins.emplace(id.index, index);
             }
@@ -495,13 +495,16 @@ namespace sta::netlist
             }
             for (FlatNet &net : nets_)
             {
-                // The highest-level segment names it, a port's net before
-                // another (then the first such in slot order).
+                // As Layout Engine names it: the highest-level segment (those are all in
+                // one Schematic), a port's net before another, then the first by name.
                 const auto rank = [&](const std::pair<Index, le::NetId> &segment)
-                { return std::pair(linked_.hier[segment.first].depth, root_.get_net_ports(segment.second).empty()); };
+                {
+                    const le::NetData *data = root_.get_net(segment.second);
+                    return std::tuple(linked_.hier[segment.first].depth, net_ports(root_, segment.second).empty(), data ? std::string_view(data->name) : std::string_view());
+                };
                 std::size_t named = 0;
                 for (std::size_t i = 1; i < net.segments.size(); ++i)
-                    if (rank(net.segments[i]) < rank(net.segments[named]))
+                    if (linked_.hier[net.segments[i].first].depth <= linked_.hier[net.segments[named].first].depth && rank(net.segments[i]) < rank(net.segments[named]))
                         named = i;
                 net.hier = net.segments[named].first;
                 net.net = net.segments[named].second;
@@ -808,14 +811,19 @@ namespace sta::netlist
                 if (flat.segments.size() != 1 || (net && (net->name != flat.name || net->schematic != top())))
                     return false;
                 if (!net)
+                {
+                    // A port may have been on it by its name only.
+                    if (std::ranges::any_of(flat.pins, [&](Index p) { return last_.pins()[p].is_port(); }))
+                        return false;
                     gone_nets_.push_back(linked);
+                }
             }
             return last_of(gone_nets_, last_.nets().size()) &&
                    added_last(root_.get_schematic_nets(top()), last_.top_nets_, gone_nets_.size(), added,
                               [&](le::NetId id)
                               {
                                   new_nets_.push_back(id);
-                                  return root_.get_net_ports(id).empty();
+                                  return net_ports(root_, id).empty();
                               });
         }
 
