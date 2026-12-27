@@ -406,7 +406,7 @@ TEST(Snapshot, DefaultsAreTheOptions)
     EXPECT_EQ(f.refused({"-check", "unconstrained"}), "STA-RPT-001"); // for reports only
     EXPECT_EQ(f.refused({"-in_group", "nope"}), "STA-RPT-004");
     EXPECT_EQ(f.refused({"-to", "nope"}), "STA-RPT-003");
-    EXPECT_EQ(f.refused({"-path_recalc", "listed"}), "STA-SDC-002");
+    EXPECT_EQ(f.refused({"-no_such_flag", "path"}), "STA-SDC-002");
     // What was there stays when an update fails.
     EXPECT_EQ(f.names(), std::vector<std::string>{"update_5"});
 }

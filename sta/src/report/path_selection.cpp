@@ -189,6 +189,7 @@ namespace sta::report
         // In the report's units, which depend on -scenarios.
         spec.flags.push_back({.name = "-slack_below", .type = T::real});
         spec.flags.push_back({.name = "-distinct_routes", .type = T::flag});
+        spec.flags.push_back({.name = "-path_recalc", .type = T::string});
         spec.exclusive.push_back({"-from", "-rise_from", "-fall_from"});
         spec.exclusive.push_back({"-to", "-rise_to", "-fall_to"});
     }
@@ -220,6 +221,26 @@ namespace sta::report
             break;
         }
         return read(std::array{"setup", "hold", "both", "pulse_width", "period", "skew", "unconstrained"});
+    }
+
+    Result<le::StaPathRecalc> path_recalc(const sdc::ParsedArgs &args, const le::StaAnalysisData &options)
+    {
+        if (!args.has("-path_recalc"))
+            return options.path_recalc;
+        const std::string word = args.text("-path_recalc");
+        if (word == "off")
+            return le::StaPathRecalc::OFF;
+        if (word == "listed")
+            return le::StaPathRecalc::LISTED;
+        if (word == "worst")
+            return le::StaPathRecalc::WORST;
+        return fail("STA-RPT-001", std::format("-path_recalc {}: expected one of off, listed, worst", word));
+    }
+
+    void set_recalc(search::PathQuery &query, le::StaPathRecalc recalc, const le::StaAnalysisData &options)
+    {
+        query.recalc = recalc == le::StaPathRecalc::OFF ? search::Recalc::off : recalc == le::StaPathRecalc::LISTED ? search::Recalc::listed : search::Recalc::worst;
+        query.recalc_limit = static_cast<std::size_t>(options.path_recalc_limit);
     }
 
     Result<Named> name_objects(const le::ext::ReadView &view, const FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios, std::string_view flag,

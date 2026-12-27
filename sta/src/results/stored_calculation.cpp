@@ -25,10 +25,10 @@ namespace sta::results
             return out;
         }
 
-        void add_cell(const DelayCalc &d, EdgeId e, int mm, int in_rf, int out_rf, le::StaDelayCalculationData &out)
+        void add_cell(const DelayCalc &d, EdgeId e, int mm, int in_rf, int out_rf, std::optional<double> in_slew, le::StaDelayCalculationData &out)
         {
             const liberty::CompiledArc &arc = *d.arc(e, mm);
-            const delaycalc::CellCase c = delaycalc::cell_case(d, e, mm, in_rf, out_rf);
+            const delaycalc::CellCase c = delaycalc::cell_case(d, e, mm, in_rf, out_rf, in_slew);
             out.arc = lower(le::to_string(arc.timing_type));
             out.when = arc.when;
             out.load = c.load.total();
@@ -83,7 +83,7 @@ namespace sta::results
     {
         if (i == 0 || points[i].edge == graph::none || points[i].ideal)
             return false;
-        out = {points[i].edge, points[i].mm, points[i - 1].rf, points[i].rf};
+        out = {points[i].edge, points[i].mm, points[i - 1].rf, points[i].rf, points[i].own};
         return true;
     }
 
@@ -106,16 +106,16 @@ namespace sta::results
                               {
                                   for (std::size_t k = begin; k < end; ++k)
                                   {
-                                      const auto [e, mm, in_rf, out_rf] = out.cases_[k];
+                                      const auto &[e, mm, in_rf, out_rf, own] = out.cases_[k];
                                       CalculationObjects &o = out.objects_[k];
                                       o.calculation.from_rf = in_rf == delaycalc::rise ? le::StaRiseFall::RISE : le::StaRiseFall::FALL;
-                                      o.calculation.input_slew = delays.transition_measure().to_table(delays.slew(delays.graph().edges()[e].from, mm, in_rf), in_rf);
-                                      o.calculation.delay = delays.edge(e).delay[mm][in_rf][out_rf];
-                                      o.calculation.slew = delays.transition_measure().to_table(delays.edge(e).slew[mm][in_rf][out_rf], out_rf);
+                                      o.calculation.input_slew = delays.transition_measure().to_table(own.given() ? own.in_slew : delays.slew(delays.graph().edges()[e].from, mm, in_rf), in_rf);
+                                      o.calculation.delay = own.given() ? own.delay : delays.edge(e).delay[mm][in_rf][out_rf];
+                                      o.calculation.slew = delays.transition_measure().to_table(own.given() ? own.slew : delays.edge(e).slew[mm][in_rf][out_rf], out_rf);
                                       o.calculation.settled = true; // a net's needs no passes
                                       if (delays.graph().edges()[e].kind != graph::EdgeKind::net)
                                       {
-                                          add_cell(delays, e, mm, in_rf, out_rf, o.calculation);
+                                          add_cell(delays, e, mm, in_rf, out_rf, own.given() ? std::optional(own.in_slew) : std::nullopt, o.calculation);
                                           continue;
                                       }
                                       add_wire(delays, e, mm, out_rf, o.calculation);

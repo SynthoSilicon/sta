@@ -111,9 +111,9 @@ namespace sta::search
         return arcs(net, net ? pin.net : pin.instance)[static_cast<std::size_t>(4 * mm + 2 * rf + static_cast<int>(use))];
     }
 
-    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
+    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double still) const
     {
-        const double still = arc_factor(e, mm, rf, use), moving = factors(e).crosstalk[mm][rf][static_cast<int>(use)];
+        const double moving = factors(e).crosstalk[mm][rf][static_cast<int>(use)];
         if (still != moving && graph_->edges()[e].kind == graph::EdgeKind::net)
             if (const delaycalc::CrosstalkDelta *noise = delays.crosstalk(e))
                 return (delay - noise->delay[mm][rf]) * still + noise->delay[mm][rf] * moving;
@@ -127,6 +127,34 @@ namespace sta::search
         return sigma * sigma;
     }
 
+    double Derates::factor_at(graph::EdgeId e, int mm, int rf, PathUse use, const DepthTables::Choice &choice, const Extent &extent) const
+    {
+        const graph::Edge &edge = graph_->edges()[e];
+        const netlist::FlatPin &pin = graph_->netlist().pins()[graph_->vertices()[edge.to].pin];
+        const Parts &parts = parts_[edge.kind == graph::EdgeKind::cell ? cells_[pin.instance] : nets_[pin.net]];
+        const int u = static_cast<int>(use);
+        return parts.factor(4 * mm + 2 * rf + u, choice.factor(mm, rf, u, extent));
+    }
+
+    bool Derates::same_parts(const Derates &other, const graph::GraphChanges &changes) const
+    {
+        std::pair<std::uint32_t, std::uint32_t> last{graph::none, graph::none};
+        const auto same = [&](const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, std::size_t kept)
+        {
+            for (std::size_t i = 0; i < std::min({a.size(), b.size(), kept}); ++i)
+                if (const std::pair sets{a[i], b[i]}; sets != last)
+                {
+                    if (!(parts_[sets.first] == other.parts_[sets.second]))
+                        return false;
+                    last = sets;
+                }
+            return true;
+        };
+        return !by_depth_ || (tables_ == other.tables_ && extents_.unit == other.extents_.unit && extents_.default_distance == other.extents_.default_distance &&
+                              graph::GraphChanges::same(extents_.places, other.extents_.places, changes.instances) && same(cells_, other.cells_, changes.instances) &&
+                              same(nets_, other.nets_, changes.nets));
+    }
+
     bool Derates::same_as(const Derates &other, const graph::GraphChanges &changes) const
     {
         const auto edges = changed_edges(other, changes);
@@ -136,7 +164,8 @@ namespace sta::search
         for (int use : {0, 1})
             if (!graph::GraphChanges::same(extents_.cells[use], other.extents_.cells[use], changes.instances))
                 return false;
-        return notes_ == other.notes_ && graph::GraphChanges::same(sources_, other.sources_, changes.instances) &&
+        // (What single paths' own factors come from can be other where these are the same.)
+        return same_parts(other, changes) && notes_ == other.notes_ && graph::GraphChanges::same(sources_, other.sources_, changes.instances) &&
                graph::GraphChanges::same(extents_.used, other.extents_.used, changes.instances);
     }
 
@@ -242,7 +271,8 @@ namespace sta::search
         {
             if (!out_.unsupported_.empty())
                 return;
-            DepthTables tables(options.tables);
+            out_.tables_ = options.tables;
+            DepthTables tables(out_.tables_);
             const DepthTables::Choice of_nets = tables.net();
             const bool nets = of_nets.any();
             out_.extents_ = path_extents(root, {network, {binding_[early].get(), binding_[late].get()}, options.default_distance, nets}, executor);
@@ -271,10 +301,10 @@ namespace sta::search
                 {
                     for (std::size_t i = begin; i < end; ++i)
                     {
-                        const Parts &parts = parts_[sets[i]];
+                        const Derates::Parts &parts = out_.parts_[sets[i]];
                         for (int k = 0; k < 8; ++k)
                             own[i][static_cast<std::size_t>(k)] =
-                                choice(i).factor(k / 4, k / 2 % 2, k % 2, extents[k % 2][i]).value_or(parts.base[k]) * parts.guardband[k] + parts.increment[k];
+                                parts.factor(k, choice(i).factor(k / 4, k / 2 % 2, k % 2, extents[k % 2][i]));
                     }
                 };
                 if (executor)
@@ -332,12 +362,6 @@ namespace sta::search
         std::map<Key, std::uint32_t> known_[2]; // cells', nets'
         std::size_t non_positive_ = 0;
         std::string first_non_positive_;
-        // What makes Factors::arc, beside sets_: for depth derates only.
-        struct Parts
-        {
-            double base[8], guardband[8], increment[8];
-        };
-        std::vector<Parts> parts_;
 
         void refuse(const std::string &what) { out_.unsupported_ += (out_.unsupported_.empty() ? "" : ", ") + what; }
 
@@ -486,7 +510,7 @@ namespace sta::search
                 put(layer, *own);
             Derates::Factors &out = out_.sets_.emplace_back();
             bool positive = true;
-            Parts parts{};
+            Derates::Parts parts{};
             for (int mm : {early, late})
                 for (int rf : {rise, fall})
                 {
@@ -515,7 +539,7 @@ namespace sta::search
                     positive &= out.check[mm][rf] > 0;
                 }
             if (out_.by_depth_)
-                parts_.push_back(parts);
+                out_.parts_.push_back(parts);
             if (!positive && non_positive_++ == 0)
                 first_non_positive_ = name();
             return it->second;

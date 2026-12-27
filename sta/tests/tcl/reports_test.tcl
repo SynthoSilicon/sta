@@ -78,6 +78,16 @@ sta_set_option time_unconstrained_data true
 sta_paths -check unconstrained
 sta_set_option time_unconstrained_data false
 
+# Paths timed on their own: by the flag, by the option, and not at all.
+expect_match "timed on its own" [report sta_paths -path_recalc worst] {with its own transitions}
+expect_match "listed" [report sta_paths -path_recalc listed -list] {Before}
+sta_set_option path_recalc worst
+expect_match "by the option" [report sta_paths] {with its own transitions}
+if {[string match "*with its own transitions*" [report sta_paths -path_recalc off]]} { error "-path_recalc off has no effect" }
+undo
+if {[string match "*with its own transitions*" [report sta_paths]]} { error "undo leaves path_recalc on" }
+expect_error "path_recalc" {*STA-*path_recalc*} { sta_paths -path_recalc nope }
+
 set file [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_reports_[pid].rpt"]
 sta_clocks -file $file
 foreach command {sta_clock_skew sta_failures sta_summary sta_exceptions sta_constants sta_cut_arcs sta_units} {

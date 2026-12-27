@@ -5,6 +5,8 @@
 #include "delaycalc/ceff.hpp"
 #include "delaycalc/delay_calc.hpp"
 
+#include <optional>
+
 namespace sta::delaycalc
 {
     struct CellCase
@@ -21,6 +23,7 @@ namespace sta::delaycalc
         bool resistive() const { return load.r > 0 && load.c_far > 0; }
     };
     /// @brief The case `delays` has at edge(e).delay[mm][in_rf][out_rf], which
-    /// must exist, by the same functions. Overrides aren't in it.
-    CellCase cell_case(const DelayCalc &delays, graph::EdgeId e, int mm, int in_rf, int out_rf);
+    /// must exist, by the same functions. Overrides aren't in it. `in_slew`: with this one
+    /// (canonical) at the input instead of the worst there.
+    CellCase cell_case(const DelayCalc &delays, graph::EdgeId e, int mm, int in_rf, int out_rf, std::optional<double> in_slew = {});
 }

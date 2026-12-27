@@ -66,6 +66,7 @@ le_add_extension(sta
         src/search/slacks.cpp
         src/search/what_if.cpp
         src/search/path_extents.cpp
+        src/search/path_recalc.cpp
         src/search/paths.cpp
         src/report/audit.cpp
         src/report/clocks.cpp
@@ -160,6 +161,7 @@ le_add_extension(sta
         tests/unit/constraint_reports_test.cpp
         tests/unit/limits_test.cpp
         tests/unit/incremental_test.cpp
+        tests/unit/path_recalc_test.cpp
         tests/unit/paths_test.cpp
         tests/unit/properties_test.cpp
         tests/unit/pulses_test.cpp

@@ -25,7 +25,7 @@
 namespace sta::report
 {
     /// @brief -from, -through, -to and their -rise_ and -fall_ forms, -in_group,
-    /// -scenarios, -check, -count, -per_endpoint, -slack_below and -distinct_routes.
+    /// -scenarios, -check, -count, -per_endpoint, -slack_below, -distinct_routes and -path_recalc.
     void add_selection_flags(sdc::ArgSpec &spec);
 
     struct Checks
@@ -44,6 +44,11 @@ namespace sta::report
     };
     /// @brief -check, or `fallback` without it.
     Result<Checks> checks(const sdc::ParsedArgs &args, Checks fallback, CheckChoice choice);
+
+    /// @brief -path_recalc, or the option path_recalc without it.
+    Result<le::StaPathRecalc> path_recalc(const sdc::ParsedArgs &args, const le::StaAnalysisData &options);
+    /// @brief Which paths a query is to time again.
+    void set_recalc(search::PathQuery &query, le::StaPathRecalc recalc, const le::StaAnalysisData &options);
 
     /// @brief What a -from, -through or -to names, in any mode.
     struct Named

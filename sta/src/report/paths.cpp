@@ -76,6 +76,7 @@ namespace sta::report
             bool unconstrained = false;
             std::size_t count = 1, per_endpoint = 1;
             bool distinct_routes = false;
+            le::StaPathRecalc recalc = le::StaPathRecalc::OFF;
             // The lists the paths are in, besides one per check.
             bool by_group = false, by_scenario = false;
             int digits = 3;
@@ -126,6 +127,10 @@ namespace sta::report
                 return std::unexpected(digits.error());
             out.digits = *digits;
             out.distinct_routes = args.has("-distinct_routes");
+            const auto recalc = path_recalc(args, options);
+            if (!recalc)
+                return std::unexpected(recalc.error());
+            out.recalc = *recalc;
             out.list = args.has("-list");
             out.master_clocks = args.has("-with_master_clocks");
             out.clocks = args.has("-with_clocks") || out.master_clocks;
@@ -231,7 +236,7 @@ namespace sta::report
                     lines.emplace_back(c.arrival - launch - outside, "data path");
                     lines.emplace_back(c.arrival, "arrival");
                     return block(index, table,
-                                 {.start = t.name(p.points.front().vertex), .end = t.name(c.endpoint), .clocks = t.clock_edge(tag.clock, tag.edge) + " to none", .check = "none", .slack = p.slack(), .scenario = r.scenario, .group = "", .arrival = c.arrival},
+                                 {.start = t.name(p.points.front().vertex), .end = t.name(c.endpoint), .clocks = t.clock_edge(tag.clock, tag.edge) + " to none", .check = "none", .slack = p.slack(), .graph_slack = p.slack_before ? std::optional(-*p.slack_before) : std::nullopt, .scenario = r.scenario, .group = "", .arrival = c.arrival},
                                  amounts(lines));
                 }
                 return block(index, table,
@@ -241,6 +246,7 @@ namespace sta::report
                               .check = t.check_name(c) + (c.against == graph::none ? "" : " against " + t.name(c.against) + " " + edge_name(c.against_rf)),
                               .borrows = some(c.borrowed()) ? std::format("{} of at most {} {} from the next path", value(c.borrowed()), value(c.required - c.opens), unit_) : "",
                               .slack = p.slack(),
+                              .graph_slack = p.slack_before,
                               .scenario = r.scenario,
                               .group = t.group(c.group)},
                              slack_lines(p, t, launch, outside));
@@ -275,6 +281,10 @@ namespace sta::report
             std::string list(const Section &section, std::size_t index) const
             {
                 std::vector<Column> columns{{.title = "Path", .number = true}, {.title = section.kind == unconstrained_kind ? "Arrival" : "Slack", .number = true}, {.title = "Check"}, {.title = "Group"}};
+                // Timed again on their own; clock checks aren't.
+                const bool again = std::ranges::any_of(section.paths, [](const Reported &r) { return r.path.slack_before.has_value(); });
+                if (again)
+                    columns.insert(columns.begin() + 2, {.title = "Before", .number = true});
                 if (many_)
                     columns.push_back({.title = "Scenario"});
                 columns.push_back({.title = "Start"});
@@ -287,9 +297,11 @@ namespace sta::report
                 if (section.scenario)
                     title += " in scenario " + section.scenario->name;
                 table.section(title);
-                const auto row = [&](const std::string &scenario, double slack, std::string group, std::string start, std::string end)
+                const auto row = [&](const std::string &scenario, double slack, std::string group, std::string start, std::string end, std::optional<double> before = {})
                 {
                     std::vector<std::string> cells{std::to_string(index++), value(slack), kind_title(section.kind), std::move(group)};
+                    if (again)
+                        cells.insert(cells.begin() + 2, before ? value(*before) : "");
                     if (many_)
                         cells.push_back(scenario);
                     cells.push_back(std::move(start));
@@ -302,7 +314,7 @@ namespace sta::report
                     const PathNames &t = *r.names;
                     const bool checked = section.kind != unconstrained_kind;
                     row(r.scenario, checked ? p.slack() : p.check.arrival, checked ? t.group(p.check.group) : "none", t.name(p.points.front().vertex) + " " + edge_name(p.points.front().rf),
-                        t.name(p.check.endpoint) + " " + edge_name(p.check.rf));
+                        t.name(p.check.endpoint) + " " + edge_name(p.check.rf), p.slack_before && !checked ? -*p.slack_before : p.slack_before);
                 }
                 for (const ReportedPulse &r : section.pulses)
                 {
@@ -377,6 +389,8 @@ namespace sta::report
             {
                 std::string start, end, clocks, check, borrows = {};
                 double slack;
+                // Of a path timed again on its own.
+                std::optional<double> graph_slack = {};
                 std::string scenario, group;
                 // Instead of the slack, where nothing is checked.
                 std::optional<double> arrival = {};
@@ -392,7 +406,8 @@ namespace sta::report
                 field("Check:", head.check);
                 if (!head.borrows.empty())
                     field("Borrows:", head.borrows);
-                field(head.arrival ? "Arrival:" : "Slack:", value(head.arrival.value_or(head.slack)) + " " + unit_);
+                field(head.arrival ? "Arrival:" : "Slack:", value(head.arrival.value_or(head.slack)) + " " + unit_ +
+                                                              (head.graph_slack ? std::format(", with its own transitions; {} with the worst at each pin", value(*head.graph_slack)) : ""));
                 field("Scenario:", head.scenario);
                 if (head.arrival)
                 {
@@ -896,6 +911,7 @@ namespace sta::report
                                 .unique_pins = s->distinct_routes,
                                 .slack_lesser_than = s->below,
                                 .slack_greater_than = s->above};
+            set_recalc(q, s->recalc, options);
             if (!selection->narrow(q, slacks, scenario.mode))
                 continue;
             const auto names_here = std::make_shared<const LiveNames>(slacks);

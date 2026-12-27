@@ -237,30 +237,14 @@ namespace sta::search
                 if (!type || type->mm() != mm)
                     continue;
                 Capture out{.kind = type->kind, .mm = mm, .check = c, .vertex = arc.related, .rf = type->clock_rf};
-                // The capturing clock's edge is early for setup, late for hold; so is its slew.
+                // The capturing clock's edge is early for setup, late for hold.
                 const int clock_mm = 1 - mm;
-                const delaycalc::Thresholds thresholds = delaycalc::Thresholds::of(binding.libraries[arc.instance]);
-                const delaycalc::Overrides::Given *given = delays.overrides() ? delays.overrides()->check(c) : nullptr;
                 for (int rf : {rise, fall})
                 {
-                    const auto kind = rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT;
-                    const liberty::CompiledTable *table = timing.table(kind);
-                    const liberty::TableArgs args{.related_transition = thresholds.to_table(delays.slew(arc.related, clock_mm, out.rf), out.rf),
-                                                  .constrained_transition = thresholds.to_table(delays.slew(v, mm, rf), rf)};
-                    out.value[rf] = table && (type->data_rf < 0 || type->data_rf == rf) ? delaycalc::lookup(*table, args).value : unset;
-                    if (given && is_set(out.value[rf]) && is_set(given->value[mm][rf]))
-                        out.value[rf] = given->value[mm][rf];
+                    const LibraryCheck of = type->data_rf < 0 || type->data_rf == rf ? library_check(c, mm, rf, out.rf, delays.slew(v, mm, rf)) : LibraryCheck{};
+                    out.value[rf] = of.value;
+                    out.value_variance[rf] = of.variance;
                     out.derate[rf] = clocks.derates().check_factor(arc.instance, mm, rf);
-                    out.value[rf] *= out.derate[rf];
-                    if (given)
-                        out.value[rf] += given->added[mm][rf];
-                    if (clocks.sigmas() == 0)
-                        continue;
-                    if (const liberty::CompiledTable *varies = timing.variation(kind, le::LibertyTableStatistic::SIGMA, mm == late))
-                    {
-                        const double sigma = std::max(0.0, delaycalc::lookup(*varies, args).value) * clocks.derates().check_sigma_factor(arc.instance, mm, rf);
-                        out.value_variance[rf] = sigma * sigma;
-                    }
                 }
                 if (type->data())
                 {
@@ -374,6 +358,37 @@ namespace sta::search
         for (int mm : {early, late})
             if (port && (mm == late ? in_.setup : in_.hold) && delayed(mm))
                 fn(Capture{.kind = CheckKind::output, .mm = mm, .clock = -1, .edge = 0, .group = default_group(), .arrival = 0, .value = {bare[mm][rise], bare[mm][fall]}});
+    }
+
+    Slacks::LibraryCheck Slacks::library_check(std::uint32_t c, int mm, int rf, int clock_rf, double slew) const
+    {
+        const ClockArrivals &clocks = in_.arrivals->clocks();
+        const delaycalc::DelayCalc &delays = *clocks.delays_ptr();
+        const graph::CheckArc &arc = clocks.network().graph().checks()[c];
+        const graph::CornerBinding &binding = *in_.binding[mm];
+        const liberty::CompiledArc &timing = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+        const auto kind = rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT;
+        const liberty::CompiledTable *table = timing.table(kind);
+        if (!table)
+            return {};
+        const delaycalc::Thresholds &thresholds = delays.thresholds(mm, arc.instance);
+        // The other pin's edge is early for setup, late for hold; so is its slew.
+        const liberty::TableArgs args{.related_transition = thresholds.to_table(delays.slew(arc.related, 1 - mm, clock_rf), clock_rf),
+                                      .constrained_transition = thresholds.to_table(slew, rf)};
+        LibraryCheck out{.value = delaycalc::lookup(*table, args).value};
+        const delaycalc::Overrides::Given *given = delays.overrides() ? delays.overrides()->check(c) : nullptr;
+        if (given && is_set(given->value[mm][rf]))
+            out.value = given->value[mm][rf];
+        out.value *= clocks.derates().check_factor(arc.instance, mm, rf);
+        if (given)
+            out.value += given->added[mm][rf];
+        if (clocks.sigmas() != 0)
+            if (const liberty::CompiledTable *varies = timing.variation(kind, le::LibertyTableStatistic::SIGMA, mm == late))
+            {
+                const double sigma = std::max(0.0, delaycalc::lookup(*varies, args).value) * clocks.derates().check_sigma_factor(arc.instance, mm, rf);
+                out.variance = sigma * sigma;
+            }
+        return out;
     }
 
     template <typename Fn>

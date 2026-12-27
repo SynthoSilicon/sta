@@ -10,6 +10,9 @@
 // deviation asked for, a tangent to its square root, which is never less. V0 is
 // the variance of the worst path, where the two are the same. Paths wait until
 // none that comes later can be worse.
+//
+// Recalc::worst looks for the worst paths timed again on their own (path_recalc.hpp) in the
+// same way: none of them gets worse by it, so the graph's slack is their bound.
 
 #include "search/point_set.hpp"
 #include "search/pulses.hpp"
@@ -36,6 +39,14 @@ namespace sta::search
     };
     inline constexpr std::size_t check_classes = 5;
     CheckClass check_class(const graph::TimingGraph &graph, const Check &check);
+
+    /// @brief Which paths are timed again on their own (path_recalc.hpp).
+    enum class Recalc : std::uint8_t
+    {
+        off,
+        listed, ///< those the graph's slacks choose
+        worst,  ///< as many as it takes to be sure of the worst with their own slack
+    };
 
     struct PathQuery
     {
@@ -71,6 +82,11 @@ namespace sta::search
         /// slack_greater_than) before giving up on it (STA-SRC-026); with statistical
         /// timing also the most to find beyond nworst before any is sure to be the worst.
         std::size_t skip_limit = 10000;
+        /// @brief Slacks, and the limits on them, are then the paths' own.
+        Recalc recalc = Recalc::off;
+        /// @brief The most paths Recalc::worst times again at one endpoint before giving up on
+        /// surer ones (STA-SRC-034).
+        std::size_t recalc_limit = 10000;
     };
 
     struct PathPoint
@@ -91,7 +107,7 @@ namespace sta::search
         /// @brief With statistical timing: the variances of `arrival` and of `incr`.
         double variance = 0;
         double incr_variance = 0;
-        /// @brief Canonical, the worst at the pin.
+        /// @brief Canonical, the worst at the pin; the path's own when it is timed again.
         double slew = 0;
         /// @brief A pin that drives a net: what it drives.
         double capacitance = 0;
@@ -104,6 +120,17 @@ namespace sta::search
         bool ideal = false;
         /// @brief Which of the edge's delays and the pin's slews it has: early or late.
         int mm = 0;
+        /// @brief Timed again: what the path's own slew at the edge's input makes of the edge, before
+        /// derates. Not set where it has the graph's.
+        struct Own
+        {
+            double in_slew = -1;
+            double delay = 0;
+            double slew = 0;
+            bool given() const { return in_slew >= 0; }
+            auto operator<=>(const Own &) const = default;
+        };
+        Own own;
     };
 
     /// @brief What a clock's way to a pin starts from.
@@ -148,7 +175,10 @@ namespace sta::search
         /// came there (borrow). The launching clock's way is the early one to the
         /// latch's enable, which that counts from.
         double borrowed = 0;
+        /// @brief Timed again: the slack it has in the graph, never the better one.
+        std::optional<double> slack_before;
 
+        double graph_slack() const { return slack_before.value_or(slack()); }
         double slack() const { return check.slack(); }
     };
 

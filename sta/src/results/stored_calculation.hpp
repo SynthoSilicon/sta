@@ -42,6 +42,8 @@ namespace sta::results
         {
             graph::EdgeId edge;
             int mm, in_rf, out_rf;
+            // Of a path timed again on its own, where its slew isn't the pin's.
+            search::PathPoint::Own own;
             auto operator<=>(const Case &) const = default;
         };
         static bool case_of(std::span<const search::PathPoint> points, std::size_t i, Case &out);
