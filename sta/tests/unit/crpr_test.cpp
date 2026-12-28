@@ -670,7 +670,7 @@ TEST(Crpr, RandomDesigns)
         const std::string name = std::format("crpr{}", seed);
         const bool statistical = seed > 40, moments = seed > 80;
         Crprs f(name, "module " + name + " (clk, s, d, y);\n  input clk, s, d;\n  output y;\n" + wires + body + "  BUF_X1 o (.A(n7), .Z(y));\nendmodule\n",
-                moments ? std::vector{with_moments(standard_library())} : std::vector<std::string>{});
+                moments ? std::vector{with_moments(standard_library(), 0.15)} : std::vector<std::string>{});
         const std::string late_cell = std::format("set_timing_derate -late 1.6 [get_cells c{}]", pick(9)),
                           early_cell = std::format("set_timing_derate -early 0.4 [get_cells c{}]", pick(9));
         f.sdc({"create_clock -name clk -period 0.3 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d]", "set_output_delay 0.1 -clock clk [get_ports y]",

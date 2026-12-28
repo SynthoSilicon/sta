@@ -63,7 +63,41 @@ namespace sta::delaycalc
         double third = 0;
         /// @brief How much later than the nominal time the mean is, whatever says the deviation.
         double shift = 0;
+        /// @brief The standard deviation of the output's canonical slew, which deviates in step
+        /// with the delay (arc_variation() with `transitions`).
+        double slew_sigma = 0;
     };
+
+    /// @brief How a slew varies, together with the arrival there: its variance, its covariance
+    /// with the arrival, and the third central moments of the slew three times, the slew twice
+    /// with the arrival, and the slew with the arrival twice. The arrival's own aren't here: what a
+    /// stage adds to them depends on these alone, so arrivals still add up edge by edge.
+    struct SlewVariation
+    {
+        double variance = 0, common = 0;
+        double third = 0, slews = 0, arrivals = 0;
+
+        bool any() const { return variance > 0; }
+        bool operator==(const SlewVariation &) const = default;
+    };
+    /// @brief The worst of each where ways meet (early or late): for delays that grow with the
+    /// input slew no way with one of the two adds more, whatever comes after.
+    SlewVariation worst(const SlewVariation &a, const SlewVariation &b, int mm);
+
+    /// @brief How much a stage's delay and output slew grow with its input slew.
+    struct SlewSlopes
+    {
+        double delay = 0, slew = 0;
+    };
+    /// @brief A stage's variation with what its input slew brings, and that of its output slew.
+    struct CarriedVariation
+    {
+        Variation delay;
+        SlewVariation slew;
+    };
+    /// @brief `own`: the stage's at a slew that doesn't vary, whose sigma may be NaN: it counts as
+    /// exact. A delay that falls with the input slew doesn't vary less for it.
+    CarriedVariation carried(const Variation &own, const SlewVariation &in, const SlewSlopes &slopes);
 
     /// @brief Whether a library says how an arc's delay varies; `moments`: they count too.
     bool varies(const liberty::CompiledArc &arc, bool moments = false);
@@ -79,7 +113,8 @@ namespace sta::delaycalc
 
     /// @brief How the delay of one arc case whose timing is `delay` varies,
     /// looked up at the same input slew and effective capacitance; a sigma of NaN when
-    /// neither the library nor `ratios` (may be null) says.
+    /// neither the library nor `ratios` (may be null) says. `transitions`: the output slew's
+    /// too, from the library's table, or by the ratio where the delay's is; 0 where neither says it.
     Variation arc_variation(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
-                            const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments);
+                            const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments, bool transitions = false);
 }

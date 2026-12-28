@@ -369,7 +369,7 @@ namespace
     std::vector<std::string> varied_sizes()
     {
         const std::vector<std::string> plain = sizes();
-        return {with_moments(standard_library()), with_moments(plain[0]), plain[1]};
+        return {with_moments(standard_library(), 0.15), with_moments(plain[0], 0.1), plain[1]};
     }
 
     // Random logic between flops (and latches), with a buffered clock tree, a
@@ -612,8 +612,11 @@ namespace
             const auto &made = view.root().get_sta_corner_cell_variations(corner);
             const std::vector ids(made.begin(), made.end());
             const auto id = ids.empty() ? le::StaCellVariationId{} : ids[pick(ids.size())];
-            switch (pick(6))
+            switch (pick(7))
             {
+            case 4:
+                ASSERT_TRUE(sta::model::set_option(view, "statistical_transitions", pick(3) ? "true" : "false"));
+                break;
             case 0:
                 ASSERT_TRUE(sta::model::set_option(view, "statistical_timing", pick(4) ? pick(2) ? "on" : "auto" : "off"));
                 break;
@@ -2438,7 +2441,7 @@ TEST(Incremental, KeepsClockNetwork)
 
 // Time from an edit to the slack, against a full run: STA_BENCH=1 to run it.
 // STA_BENCH_STATISTICAL=1: with statistical timing. STA_BENCH_DEPTHS=1: with depth derates.
-// STA_BENCH_MOMENTS=1: with statistical timing and LVF moments.
+// STA_BENCH_MOMENTS=1: with statistical timing and LVF moments. STA_BENCH_EXACT_TRANSITIONS=1: without transitions that vary.
 static void bench_edits(bool local)
 {
     if (!std::getenv("STA_BENCH"))
@@ -2450,6 +2453,8 @@ static void bench_edits(bool local)
     constrain_rows(f, 2);
     if (std::getenv("STA_BENCH_STATISTICAL") || std::getenv("STA_BENCH_MOMENTS"))
         f.vary_all();
+    if (std::getenv("STA_BENCH_EXACT_TRANSITIONS"))
+        f.option("statistical_transitions", "false");
     if (std::getenv("STA_BENCH_DEPTHS"))
     {
         f.option("aocv_enabled", "1");

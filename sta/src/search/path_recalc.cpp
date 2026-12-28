@@ -58,6 +58,11 @@ namespace sta::search
         Spread saved_spread;
         // Of the point before, where its slew isn't the graph's: the driver's waveform, if it has one.
         delaycalc::Wave wave;
+        // How the slew of the point before varies on this path.
+        const bool transitions = delays_.options().transitions;
+        delaycalc::SlewVariation varies;
+        if (transitions && !points.empty())
+            varies = delays_.slew_variation(points[0].vertex, mm, points[0].rf);
         for (std::size_t i = 1; i < points.size(); ++i)
         {
             const PathPoint &from = points[i - 1];
@@ -65,6 +70,7 @@ namespace sta::search
             if (p.edge == graph::none)
             {
                 wave.given = false;
+                varies = delays_.slew_variation(p.vertex, mm, p.rf);
                 continue;
             }
             const delaycalc::EdgeTiming &graph_timing = delays_.edge(p.edge);
@@ -91,11 +97,11 @@ namespace sta::search
                 }
                 else if (const auto cell = delays_.cell_case(p.edge, mm, from.rf, p.rf, from.slew, currents ? &next : nullptr))
                 {
-                    const delaycalc::Variation varies = delays_.case_variation(p.edge, mm, from.rf, p.rf, from.slew, *cell);
-                    own = cell->delay + varies.shift;
+                    const delaycalc::Variation variation = delays_.case_variation(p.edge, mm, from.rf, p.rf, from.slew, *cell);
+                    own = cell->delay + variation.shift;
                     slew = cell->slew;
-                    if (!same_slew)
-                        spread = least(spread, derates_.spread_of(varies, p.edge, mm, p.rf, PathUse::data));
+                    if (!same_slew && !transitions)
+                        spread = least(spread, derates_.spread_of(variation, p.edge, mm, p.rf, PathUse::data));
                 }
                 const delaycalc::Overrides::Given *given = delays_.overrides() ? delays_.overrides()->delay(p.edge) : nullptr;
                 if (own && !same_slew && !(given && is_set(given->value[mm][p.rf])))
@@ -103,6 +109,13 @@ namespace sta::search
                     delay = better(*own, graph_delay, mm);
                     p.own = {.in_slew = from.slew, .delay = delay, .slew = slew};
                 }
+            }
+            if (transitions)
+            {
+                const auto cell = net ? std::nullopt : delays_.cell_case(p.edge, mm, from.rf, p.rf, from.slew);
+                const delaycalc::CarriedVariation own = net || cell ? delays_.carried_case(p.edge, mm, from.rf, p.rf, from.slew, cell ? &*cell : nullptr, varies) : delaycalc::CarriedVariation{};
+                spread = least(spread, derates_.spread_of(own.delay, p.edge, mm, p.rf, PathUse::data));
+                varies = delays_.slew_given(p.vertex, mm, p.rf) ? delaycalc::SlewVariation{} : own.slew;
             }
             // A slew that is given stays, and no other gets worse.
             p.slew = delays_.slew_given(p.vertex, mm, p.rf) ? graph_slew : better(slew, graph_slew, mm);
