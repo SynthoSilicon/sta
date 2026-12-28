@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "d66ac0a7c77511fd",
+  "fingerprint": "0c77bd121409d4f9",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -322,6 +322,12 @@
             "kind": "scalar",
             "type": "double",
             "default": 0.3
+          },
+          {
+            "name": "follow_glitches",
+            "kind": "scalar",
+            "type": "bool",
+            "default": true
           },
           {
             "name": "voltage_scaling",
