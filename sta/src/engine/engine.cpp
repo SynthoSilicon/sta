@@ -262,7 +262,7 @@ namespace sta
 
         si::CrosstalkOptions crosstalk_options(const le::StaAnalysisData &options)
         {
-            return {.limits = {.min_ratio = options.crosstalk_min_share, .most = static_cast<int>(options.crosstalk_max_neighbours)},
+            return {.limits = {.min_ratio = options.crosstalk_min_share, .small_chance = options.crosstalk_small_chance},
                     .windows = {.infinite = options.crosstalk_any_time, .edge_limit = static_cast<int>(options.clock_lcm_limit)}};
         }
 

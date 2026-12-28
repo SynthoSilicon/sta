@@ -27,7 +27,20 @@ namespace sta::si
         double period = std::numeric_limits<double>::infinity();
     };
 
-    /// @brief One aggressor of a victim.
+    /// @brief One of the small neighbours that count together.
+    struct SmallNeighbour
+    {
+        /// @brief Its part of their coupling, each counted by how far it swings; they add up to 1.
+        double part = 0;
+        std::vector<SwitchingWindow> windows;
+    };
+
+    /// @brief How much of what they would all do some neighbours count for: as much as a random number of
+    /// them at three standard deviations, each switching with the chance `chance`. `sum` and `squares` are
+    /// of their parts.
+    double chance_part(double sum, double squares, double chance);
+
+    /// @brief One aggressor of a victim, or its small neighbours together.
     struct SwitchingAggressor
     {
         /// @brief Its noise at the receiver, per volt it swings, with the victim's driver
@@ -40,6 +53,12 @@ namespace sta::si
         double swing = 1;
         /// @brief None: it never switches at a time that matters.
         std::span<const SwitchingWindow> windows;
+        /// @brief Of the small ones together, instead of `windows`: the pulse is that of all of them at once, and at
+        /// each time those that may switch then count, by chance_part().
+        std::span<const SmallNeighbour> small = {};
+        double chance = 1;
+
+        bool switches() const { return !windows.empty() || !small.empty(); }
     };
 
     /// @brief The victim's transition without its neighbours.
@@ -65,6 +84,8 @@ namespace sta::si
         /// @brief When each aggressor's ramp starts for that; NaN for one that
         /// can't reach the victim's transition.
         std::vector<double> starts;
+        /// @brief How much of each one's noise that has: 1 but for small ones together.
+        std::vector<double> parts;
     };
 
     /// @brief The noise that peaks while the victim's transition is between

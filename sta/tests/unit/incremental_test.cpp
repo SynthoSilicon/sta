@@ -584,7 +584,7 @@ namespace
                 f.option("crosstalk_min_share", pick(2) ? "0.2" : "0.03");
                 break;
             case 2:
-                f.option("crosstalk_max_neighbours", pick(2) ? "1" : "10");
+                f.option("crosstalk_small_chance", std::vector{"0", "0.02", "0.1", "1"}[pick(4)]);
                 break;
             case 3:
                 f.option("crosstalk_any_time", pick(2) ? "1" : "0");
@@ -2082,10 +2082,10 @@ TEST(Incremental, FollowsCrosstalkOptions)
     };
     const std::vector<double> base = see();
     EXPECT_EQ(f.worked().passes, 2);
-    for (const char *name : {"crosstalk_passes", "crosstalk_max_neighbours"})
+    for (const auto &[name, value] : {std::pair("crosstalk_passes", "1"), std::pair("crosstalk_min_share", "0.4")})
     {
         SCOPED_TRACE(name);
-        f.option(name, "1");
+        f.option(name, value);
         const std::vector<double> changed = see();
         EXPECT_NE(changed, base);
         ASSERT_TRUE(*f.session.write().undo());

@@ -1016,8 +1016,11 @@ coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate befo
 - **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
   ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
   there. Setup slack and hold slack both get worse.
-- **Which neighbours.** Those with at least `crosstalk_min_share` of the net's whole capacitance, at most
-  `crosstalk_max_neighbours`, the largest first. The others' coupling is capacitance to ground.
+- **Which neighbours.** Each with at least `crosstalk_min_share` of the net's whole capacitance counts on its own, however many there are.
+- **Small neighbours** have less than that. A long net has many of them, which add up, but they seldom all switch together. So they count
+  as one, with as much of their coupling as a random number of them would have at three standard deviations, if each switched
+  against the net (with it, for early delays) with the chance `crosstalk_small_chance`. That is all of it for a single one, and with a chance of 0.1 about 28 %
+  of it for 24 alike. Only those that may switch at that time count. With a chance of 0 they are quiet, and with 1 all of them switch.
 - **When.** Only neighbours that may switch while the net does, from their earliest and latest
   arrivals and clocks. Clocks that are asynchronous (`set_clock_groups -asynchronous`), have no common period within
   `clock_lcm_limit`, or are ideal may switch at any time. `crosstalk_any_time` says so of all neighbours.
@@ -1741,9 +1744,9 @@ transition and scenario where it changes most:
 | `Delay`, `Slew` | What crosstalk adds to the net's delay, and to the transition time at the load; negative for hold. Without derates. |
 | `Slack` | The load's worst slack, with crosstalk in it; `-` where nothing constrains it. It may keep some clock reconvergence pessimism. |
 | `Edge` | The net's transition. |
-| `Neighbours` | How many neighbours were counted. |
+| `Neighbours` | How many neighbours were counted, the small ones too. |
 | `Net`, `Load` | |
-| `Strongest neighbour` | The one with the highest noise; `(unknown)` for an estimate's. |
+| `Strongest neighbour` | The one with the highest noise; `(unknown)` for an estimate's, `(small ones)` where there are no others. |
 
 Without crosstalk in any of the scenarios it is an error (`STA-RPT-006`). `-scenarios`, `-digits`, `-file`
 and `-append` are as in `sta_paths`, and so are the units.
@@ -1774,7 +1777,7 @@ receiver bears; the report says how many fail for each type and lists them, wors
 **The glitch.** The net's driver holds it through a resistance, from its CCS noise current, else its
 steady-state resistance, else its transition tables. From those it is what a transistor has near its rail, and
 more for a higher glitch, since the transistor saturates. The neighbours are chosen as for crosstalk
-(`crosstalk_min_share`, `crosstalk_max_neighbours`, `sta_crosstalk_ignore` objects), and each swings by its own supply, with
+(`crosstalk_min_share`, `sta_crosstalk_ignore` objects), but smaller ones are quiet, and each swings by its own supply, with
 its fastest transition. Their noise is added up as far as they may switch at the same time: their
 switching windows count (unless `crosstalk_any_time` is on), and clocks that are never both there are not added
 up.
@@ -2272,8 +2275,8 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `path_recalc_limit` | `10000` | ≥ 1 | The most paths timed again at one endpoint with `path_recalc worst` |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
 | `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
-| `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
-| `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
+| `crosstalk_min_share` | `0.03` | 0 to 1 | A neighbour whose coupling is less than this fraction of the net's total capacitance is a small one ("Crosstalk") |
+| `crosstalk_small_chance` | `0.1` | 0 to 1 | How likely each small neighbour is taken to switch with the net, for how many of them count together; 0: they are quiet |
 | `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
 | `glitches` | `false` | switch | Glitch analysis in `sta_run`, in every scenario; a scenario's `noise` turns it on for that one. `sta_glitches` doesn't need it |
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |

@@ -148,7 +148,8 @@ namespace sta::si
             switching.emplace_back(other, std::move(s));
             return false;
         };
-        out.aggressors = select_aggressors(rc, parasitics_, farads, options_.limits, left_out);
+        // The small ones are quiet here.
+        out.aggressors = select_aggressors(rc, parasitics_, farads, {.min_ratio = options_.limits.min_ratio, .small_chance = 0}, left_out).large;
         std::erase_if(out.aggressors, [](const Aggressor &a) { return a.net == netlist::none; });
         const std::size_t n = out.aggressors.size();
         const double volts = rail(rc.net, mm);

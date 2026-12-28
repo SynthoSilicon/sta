@@ -165,6 +165,75 @@ TEST(CrosstalkDelta, FreeAggressors)
     }
 }
 
+// How many small neighbours count: all of one, three deviations of many, and never more than there are.
+TEST(CrosstalkDelta, ChancePart)
+{
+    EXPECT_NEAR(chance_part(1, 1, 0.1), 1, 1e-15);
+    EXPECT_NEAR(chance_part(1, 0.01, 0.1), 0.1 + 3 * 0.3 * 0.1, 1e-15); // a hundred alike
+    EXPECT_NEAR(chance_part(0.5, 0.005, 0.1), 0.05 + 3 * 0.3 * std::sqrt(0.005), 1e-15);
+    EXPECT_EQ(chance_part(1, 0.01, 1), 1);
+    EXPECT_EQ(chance_part(1, 1, 0.5), 1);
+    EXPECT_EQ(chance_part(1, 1, 0), 0);
+    EXPECT_EQ(chance_part(0, 0, 0.1), 0);
+}
+
+// Small neighbours together do what one with as much of their coupling as counts would, and only those
+// that may switch then count.
+TEST(CrosstalkDelta, SmallNeighboursTogether)
+{
+    const Neighbour a{2 * ff, 20 * ps}, b{1 * ff, 30 * ps};
+    const VictimTransition v = victim(40 * ps, 10 * ps);
+    const std::vector<SwitchingWindow> far{{900 * ps, 1200 * ps}};
+    for (const bool late : {true, false})
+    {
+        SCOPED_TRACE(late);
+        const auto together = [&](std::span<const SmallNeighbour> small, double chance)
+        {
+            SwitchingAggressor x = b.with({});
+            x.small = small;
+            x.chance = chance;
+            const SwitchingAggressor both[] = {a.with(always), x};
+            return crosstalk_delta(v, both, late);
+        };
+        const auto as_one = [&](double part)
+        {
+            const SwitchingAggressor both[] = {a.with(always), b.with(always, part)};
+            return crosstalk_delta(v, both, late);
+        };
+        std::vector<SmallNeighbour> small(20, {0.05, always});
+        const double all = 0.1 + 3 * 0.3 * 0.05 * std::sqrt(20), half = 0.05 + 3 * 0.3 * 0.05 * std::sqrt(10);
+        const Delta d = together(small, 0.1);
+        EXPECT_NEAR(d.parts[1], all, 1e-12);
+        EXPECT_EQ(d.parts[0], 1);
+        EXPECT_NEAR(d.delay, as_one(all).delay, 1e-6 * ps);
+        EXPECT_NEAR(d.slew, as_one(all).slew, 1e-6 * ps);
+        EXPECT_NEAR(together(small, 1).delay, as_one(1).delay, 1e-6 * ps);
+        for (std::size_t i = 0; i < 10; ++i)
+            small[i].windows = far;
+        EXPECT_NEAR(together(small, 0.1).delay, as_one(half).delay, 1e-6 * ps);
+        EXPECT_NEAR(together(small, 0.1).parts[1], half, 1e-12);
+        for (SmallNeighbour &one : small)
+            one.windows = far;
+        const Delta alone = together(small, 0.1);
+        const SwitchingAggressor only = a.with(always);
+        EXPECT_NEAR(alone.delay, crosstalk_delta(v, std::span(&only, 1), late).delay, 1e-6 * ps);
+        EXPECT_TRUE(std::isnan(alone.starts[1]));
+        // One that may only switch a little off the worst time counts for a little less.
+        double last = together(std::vector<SmallNeighbour>{{1.0, always}}, 0.1).delay;
+        for (const double away : {200, 400, 1000})
+        {
+            const std::vector<SwitchingWindow> soon{late ? SwitchingWindow{-1000 * ps, (150 - away) * ps} : SwitchingWindow{(away - 150) * ps, 1000 * ps}};
+            const double now = together(std::vector<SmallNeighbour>{{1.0, soon}}, 0.1).delay;
+            EXPECT_LE(late ? now : -now, (late ? last : -last) + 0.01 * ps) << away;
+            // Alone it is what it would be on its own.
+            const SwitchingAggressor own[] = {a.with(always), b.with(soon)};
+            EXPECT_EQ(now, crosstalk_delta(v, own, late).delay) << away;
+            last = now;
+        }
+        EXPECT_NEAR(last, alone.delay, 1e-3 * ps);
+    }
+}
+
 // Nothing couples, nothing switches in time, or only much too early or late.
 TEST(CrosstalkDelta, NoEffect)
 {

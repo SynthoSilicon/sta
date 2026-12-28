@@ -391,6 +391,8 @@ TEST(PathRecalc, CrosstalkAtItsOwnTime)
 TEST(PathRecalc, OwnCrosstalkFollowsEachDependency)
 {
     Beside f("times", two_times, {sized_library("strong", "X4", 0.6)});
+    // A small neighbour counts for a third of its coupling.
+    f.option("crosstalk_small_chance", "0.01");
     f.constrain();
     const auto see = [&]
     {

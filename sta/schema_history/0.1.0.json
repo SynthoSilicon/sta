@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "0c77bd121409d4f9",
+  "fingerprint": "b8c65f05ce637cfe",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -300,10 +300,10 @@
             "default": 0.03
           },
           {
-            "name": "crosstalk_max_neighbours",
+            "name": "crosstalk_small_chance",
             "kind": "scalar",
-            "type": "int",
-            "default": 10
+            "type": "double",
+            "default": 0.1
           },
           {
             "name": "crosstalk_any_time",

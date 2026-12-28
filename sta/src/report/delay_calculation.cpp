@@ -243,8 +243,11 @@ namespace sta::report
                 {
                     const si::CaseAggressor &a = detail->aggressors[i];
                     const double start = detail->delta.starts[i];
-                    line("      {} {}: coupling {}, noise up to {:.1f}% of the swing, {}", a.from.net == netlist::none ? "Unknown neighbours" : n_.nets()[a.from.net].name,
-                         rf_name(other_rf), cap(a.from.farads), detail->pulses[i].peak * a.swing * 100,
+                    std::string name = a.from.net == netlist::none ? "Unknown neighbours" : n_.nets()[a.from.net].name;
+                    if (!a.small.empty())
+                        name = std::format("{} small neighbour{}", a.small.size(), a.small.size() == 1 ? "" : "s") +
+                               (std::isnan(start) ? "" : std::format(", by chance {:.0f}% of their coupling,", detail->delta.parts[i] * 100));
+                    line("      {} {}: coupling {}, noise up to {:.1f}% of the swing, {}", name, rf_name(other_rf), cap(a.from.farads), detail->pulses[i].peak * a.swing * detail->delta.parts[i] * 100,
                          std::isnan(start) ? "never during this transition"
                                            : std::format("worst when it starts {} {} the driver", time(std::abs(start)), start < 0 ? "before" : "after"));
                 }

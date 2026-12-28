@@ -72,8 +72,9 @@ namespace sta::results
                 const bool known = a.from.net != netlist::none;
                 out.neighbours.push_back({.net = known ? n.net_occurrence(a.from.net) : le::OccurrenceOf<le::NetId>{},
                                           .net_name = known ? n.nets()[a.from.net].name : "",
+                                          .net_count = known ? 1 : static_cast<int>(a.small.size()),
                                           .coupling = a.from.farads,
-                                          .noise = detail.pulses[i].peak * a.swing,
+                                          .noise = detail.pulses[i].peak * a.swing * detail.delta.parts[i],
                                           .start = std::isnan(start) ? std::nullopt : std::optional(start)});
             }
             std::ranges::stable_sort(out.neighbours, std::ranges::greater(), &le::StaDelayNeighbourData::noise);

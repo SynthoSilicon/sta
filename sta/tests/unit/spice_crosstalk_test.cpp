@@ -288,6 +288,18 @@ TEST(SpiceCrosstalk, UnknownNeighbours)
     EXPECT_NEAR(farads(deck->text, "neighbour_g"), 6 * ff, 1e-20);
 }
 
+// Small ones are one source, which only as much of their coupling as counts goes to.
+TEST(SpiceCrosstalk, SmallNeighbours)
+{
+    Coupled f;
+    f.option("crosstalk_min_share", "0.9");
+    f.option("crosstalk_small_chance", "0.01");
+    const auto deck = f.crosstalk_deck();
+    ASSERT_TRUE(deck) << why(deck);
+    EXPECT_NEAR(farads(deck->text, "neighbour_small_neighbours"), (0.01 + 3 * std::sqrt(0.01 * 0.99)) * 6 * ff, 1e-20);
+    EXPECT_FALSE(deck->text.contains("neighbour_g"));
+}
+
 // The net of an input port has no driver to simulate.
 TEST(SpiceCrosstalk, AnInputPortsNet)
 {

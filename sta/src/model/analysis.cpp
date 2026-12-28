@@ -124,7 +124,7 @@ namespace sta::model
                 boolean(field<STA_FIELD(crosstalk)>("crosstalk", K::boolean, "False")),
                 range(field<STA_FIELD(crosstalk_passes)>("crosstalk_passes", K::integer, "2"), 1),
                 range(field<STA_FIELD(crosstalk_min_share)>("crosstalk_min_share", K::number, "0.03"), 0, 1),
-                range(field<STA_FIELD(crosstalk_max_neighbours)>("crosstalk_max_neighbours", K::integer, "10"), 1),
+                range(field<STA_FIELD(crosstalk_small_chance)>("crosstalk_small_chance", K::number, "0.1"), 0, 1),
                 boolean(field<STA_FIELD(crosstalk_any_time)>("crosstalk_any_time", K::boolean, "False")),
                 boolean(field<STA_FIELD(glitches)>("glitches", K::boolean, "False")),
                 range(field<STA_FIELD(glitch_min_height)>("glitch_min_height", K::number, "0.3"), 0, 1, true),
