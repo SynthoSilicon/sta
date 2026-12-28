@@ -374,6 +374,11 @@ recovery or removal time only the second counts, since it may be near 0; `Slack`
 path's slack with SPICE's value in place of the library's. For a glitch's height it is 10 mV in
 place of `-time_tolerance`.
 
+The defaults are what a good comparison reaches. The open PDKs' own libraries are further from SPICE: a fifth to
+two thirds of their delays are outside. To find what is wrong with a library or a setup, start with
+`-tolerance 0.2 -time_tolerance 0.02` (20 ps), which leaves some 1 to 6 % of theirs. If the median error is over 10 %, see first
+whether the cells' netlists have their wires' capacitance.
+
 `-csv` also writes every value to a file, in seconds, volts and farads.
 
 ## Timing

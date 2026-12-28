@@ -3454,7 +3454,7 @@ allocator gives freed memory back at once.
 ### 7.3a Open PDKs (fetched, not committed)
 
 Three open PDKs, all Apache-2.0, provide real libraries and SPICE models.
-`tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|ihp-sg13g2 ...` downloads them
+`tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|gf180mcu-extracted|ihp-sg13g2 ...` downloads them
 into a cache directory, `STA_PDK_DIR`, one directory each with its source in `SOURCE`.
 Tests that need one skip when it's absent.
 
@@ -3520,7 +3520,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-06 (done; findings in §9.10) | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of the delay and its σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 (Xyce done; findings in §9.11) | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site) |
 | RES-08 (done; findings in §9.8) | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
+| RES-09 (done; findings in §9.12) | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. |
 | RES-10 (done; findings in §9.9) | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 (done; findings in §9.5) | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
@@ -3758,12 +3758,10 @@ The two tables multiplied, not simulated:
 - **Hold** paths are short, so one gate counts: 30 % of one cell's delay in a path of three is
   some 10 % of the path.
 
-**What to do.** Nothing by default: it isn't in the libraries, so STA would have to be told
-how much. For now an early derate on the gates concerned covers it
-(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`), on all of them, whether their inputs come
-together or not. The better way is a factor the user gives a corner for each cell and transition, as
-`create_sta_cell_variation` does, which counts only where the early arrivals' windows of
-two inputs overlap. STA has those windows for crosstalk already. Issue 246 has it, for hold first.
+**What to do.** Nothing. John decided on 28 December 2026 that STA takes a library's characterization as
+it is and adds no pessimism of its own, so there will be no factor for inputs that switch together
+(issue 246, closed). Who wants to cover it can give the gates concerned an early derate
+(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`).
 
 ### 9.5 RES-11 findings: glitch limits without noise data (December 2026)
 
@@ -4053,6 +4051,78 @@ glitch), and the library check's (§5.16.2) on SKY130 and GF180MCU with extracte
 
 Not checked: HSPICE and Spectre, which need a licence. Their results are parsed from files written by hand after their
 formats (`spice_results_test.cpp`), and their decks have never been simulated.
+
+### 9.12 RES-09 findings: how near a library is to SPICE (December 2026)
+
+STA's library check (§5.16.9) with `tools/research/res09_limits.tcl` and ngspice 42, on SKY130 and GF180MCU: 21 cells at the diagonal of their tables,
+4 registers, latches and clock gates at the ends of theirs. Cells are extracted from their layouts; `fetch_pdk.sh gf180mcu-extracted` now
+does that for GF180MCU too. These are errors of the libraries' own tables, with no design and no wires, so no comparison of paths can be nearer.
+
+**Delays and transition times**, the library less SPICE. A delay's error is taken as a part of SPICE's delay, or of a fifth of the input's
+transition time if that is more:
+
+| Library | Delay: mean, median, 95 %, 99 % | Slew: mean, median, 95 % |
+|---|---|---|
+| SKY130 tt 1.80 V | 2.7, 5.6, 15.6, 22.7 % | 5.1, 6.6, 22.1 % |
+| SKY130 ss 1.60 V, 100 °C | 0.0, 6.5, 16.9, 24.0 % | 2.9, 7.8, 21.0 % |
+| SKY130 ff 1.95 V, -40 °C | 2.2, 5.8, 19.1, 28.0 % | 4.7, 6.9, 20.9 % |
+| GF180MCU tt 5.0 V | 4.3, 3.6, 11.2, 17.9 % | 3.7, 2.0, 11.2 % |
+| GF180MCU ss 4.5 V, 125 °C | 6.2, 5.2, 15.3, 20.5 % | 4.7, 2.7, 14.1 % |
+| GF180MCU ff 5.5 V, -40 °C | 3.1, 2.6, 8.9, 14.3 % | 3.0, 1.6, 9.4 % |
+| GF180MCU tt 3.3 V | 4.0, 3.2, 10.7, 16.5 % | 3.1, 1.2, 10.1 % |
+| SKY130 tt, cells without their wires | 29.4, 24.8, 74.8, 92.5 % | 31.8, 24.6, 81.8 % |
+| GF180MCU tt 5.0 V, cells without their wires | 36.4, 27.0, 107, 129 % | 27.2, 9.9, 98 % |
+
+- **The cells' netlist matters more than anything else.** The PDKs' own netlists have no wire capacitance and are useless for this. A library
+  whose median error is over 10 % has most likely been given such a netlist.
+- All 145 of SKY130's `_1` cells are as the 21: mean 3.5 %, median 4.8 %, 95 % 15.6 %.
+- GF180MCU's largest errors (`addf_1` from CI, 89 %) are at arcs without a `when`: the library doesn't say what the other inputs were.
+
+**Limits.** The share of delays that a pair of `-tolerance` and `-time_tolerance` reports:
+
+| Library | 5 %, 5 ps (default) | 10 %, 10 ps | 20 %, 20 ps |
+|---|---|---|---|
+| SKY130 tt, ss, ff | 46, 62, 49 % | 21, 22, 26 % | 3.0, 3.9, 5.7 % |
+| GF180MCU tt, ss, ff at 5 V, tt at 3.3 V | 35, 53, 22, 32 % | 10, 20, 5, 10 % | 1.7, 3.7, 1.1, 3.2 % |
+
+The default stays at 5 %: it is what a good comparison should reach, and these libraries don't. For finding what is wrong with a library or a setup,
+20 % and 20 ps leaves few enough to look at one by one; `COMMANDS.md` says so.
+
+**Constraint times**, the library less SPICE, in ps, at pushouts (how much later the output may switch):
+
+| Library | Pushout | Mean | Median | 95 % | Most | Most that the library asks less by |
+|---|---|---|---|---|---|---|
+| SKY130 tt | 5 % | -14 | 38 | 144 | 324 | 324 |
+| | 10 % | 6 | 28 | 119 | 157 | 157 |
+| | 20 % | 9 | 28 | 113 | 157 | 157 |
+| | 50 % | 22 | 30 | 139 | 279 | 157 |
+| | 500 % | 37 | 36 | 139 | 855 | 157 |
+| SKY130 ss | 10 % | -3 | 108 | 362 | 525 | 525 |
+| | 50 % | 65 | 107 | 501 | 1004 | 525 |
+| SKY130 ff | 10 % | -7 | 30 | 108 | 204 | 204 |
+| | 50 % | 14 | 31 | 106 | 220 | 115 |
+| GF180MCU tt 5.0 V | 5 % | 38 | 53 | 292 | 628 | 403 |
+| | 10 % | 63 | 79 | 376 | 628 | 403 |
+| | 20 % | 85 | 93 | 406 | 1037 | 403 |
+| | 50 % | 107 | 98 | 437 | 1591 | 403 |
+| | 500 % | 117 | 98 | 469 | 1764 | 403 |
+| GF180MCU ss 4.5 V | 10 % | 126 | 144 | 661 | 1067 | 668 |
+| | 50 % | 204 | 174 | 839 | 2785 | 668 |
+| GF180MCU ff 5.5 V | 10 % | 39 | 51 | 253 | 442 | 270 |
+| | 50 % | 68 | 65 | 270 | 1042 | 270 |
+
+- **The default pushout of 10 % stays.** SKY130's libraries have no error on average there, at all three corners. GF180MCU's ask for more than SPICE at every
+  pushout, least at 5 %; none explains it, so it may be a margin, or another way of measuring.
+- **The glitch limit hardly matters**, so 10 % stays too. Between 5 and 30 % of the supply, 12 of SKY130's 90 values change by over 1 ps, by 29 ps at most.
+  GF180MCU's median goes from 84 to 73 ps; about a fifth of its values change at each step (5, 10, 30 %), by up to 191 ps.
+- **A single time limit fits no library.** The median error goes from 28 to 144 ps between these corners, and grows with the transition times: at SKY130 tt
+  it is 12 ps where both are under a third of the table's largest, else 33 ps. A user has to give `-time_tolerance`; 150 ps covers 99 % of SKY130's
+  values at tt, and 77 % of GF180MCU's.
+
+Not checked: IHP SG13G2, whose models need another compiler; the mixed corners (sf, fs); a commercial library, whose
+netlists and limits only its owner has. 8 to 10 of GF180MCU's 264 values fail at tt and ff, those of
+`dffq_1` and `dffrnq_1` with equal transitions and the smallest load: ngspice gives up with "timestep too small" at a corner of an input's ramp.
+The one deck looked at runs with a step of 2 ps in place of 1.
 
 ## 10. Milestones and issue catalogue
 

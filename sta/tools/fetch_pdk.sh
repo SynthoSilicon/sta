@@ -2,7 +2,7 @@
 # Fetches an open PDK's standard cells (Liberty and SPICE netlists) and ngspice
 # device models, for the tests and studies that need real ones (plan §7.3a).
 #
-#   STA_PDK_DIR=<directory> tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|ihp-sg13g2 ...
+#   STA_PDK_DIR=<directory> tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|gf180mcu-extracted|ihp-sg13g2 ...
 #
 # Each goes into $STA_PDK_DIR/<pdk>/, with SOURCE saying what it is; one that is
 # there already, from the same source, is left as it is. All are Apache-2.0
@@ -15,6 +15,8 @@
 # layouts, and models.spice has only the device models that they need, by corner (tt, ff,
 # ss, sf, fs): ngspice reads it in a fraction of a second instead of ten. It needs what
 # sky130 needs, git, a C compiler, m4 and the headers of Tcl, Tk and X11.
+#
+# gf180mcu-extracted (after gf180mcu) has GF180MCU's cells likewise, for the models in gf180mcu.
 set -euo pipefail
 
 usage() { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
@@ -23,7 +25,7 @@ need() { local p; for p; do command -v "$p" > /dev/null || die "$p isn't install
 
 [ $# -gt 0 ] || usage
 for pdk; do
-    case $pdk in sky130 | sky130-extracted | gf180mcu | ihp-sg13g2) ;; *) usage ;; esac
+    case $pdk in sky130 | sky130-extracted | gf180mcu | gf180mcu-extracted | ihp-sg13g2) ;; *) usage ;; esac
 done
 [ -n "${STA_PDK_DIR:-}" ] || die "set STA_PDK_DIR to the directory for the PDKs"
 mkdir -p "$STA_PDK_DIR"
@@ -63,12 +65,10 @@ sky130() {
 
 magic_commit=d77f505d1c34b54948a9eb507b32aa5bb7d5914a # 8.3.720
 sky130_extracted_source="$sky130_source, extracted with magic $magic_commit (1)"
-sky130_extracted() {
-    need git cc make m4 zstd
-    local here=$PWD device corner file
-    [ -d ../sky130/sky130A ] || die "sky130-extracted needs sky130: fetch that first"
-    archive $sky130_source common.tar.zst $sky130_common 'sky130A/libs.tech/magic/*'
-    archive $sky130_source sky130_fd_sc_hd.tar.zst $sky130_cells 'sky130A/libs.ref/sky130_fd_sc_hd/mag/*'
+# extract_cells <PDK's directory> <cell library> <least number of cells>: builds Magic and
+# makes cells.spice of the library's layouts, which are here with Magic's setup.
+extract_cells() {
+    local here=$PWD pdk=$1 library=$2 least=$3
     echo "fetch_pdk: building magic $magic_commit"
     git init -q magic
     # Joined with &&: set -e doesn't count in a command that || follows.
@@ -83,7 +83,7 @@ sky130_extracted() {
             make install
     ) > magic.log 2>&1 || { tail -n 30 magic.log >&2; die "magic doesn't build"; }
     mkdir cells
-    cat > extract.tcl <<'EOT'
+    cat > extract.tcl <<EOT
 drc off
 crashbackups stop
 extract path .
@@ -92,20 +92,30 @@ ext2spice scale off
 ext2spice cthresh 0
 ext2spice rthresh 0
 ext2spice subcircuit top on
-foreach file [lsort [glob $env(PDK_ROOT)/sky130A/libs.ref/sky130_fd_sc_hd/mag/sky130_fd_sc_hd__*.mag]] {
-    set cell [file rootname [file tail $file]]
-    load $cell -quiet
+foreach file [lsort [glob $here/$pdk/libs.ref/$library/mag/${library}__*.mag]] {
+    set cell [file rootname [file tail \$file]]
+    load \$cell -quiet
     select top cell
     extract all
-    ext2spice -o $cell.spice $cell
+    ext2spice -o \$cell.spice \$cell
 }
 quit -noprompt
 EOT
-    (cd cells && PDK_ROOT=$here ../tool/bin/magic -dnull -noconsole -rcfile ../sky130A/libs.tech/magic/sky130A.magicrc ../extract.tcl) < /dev/null > extract.log 2>&1 ||
+    (cd cells && PDK_ROOT=$here ../tool/bin/magic -dnull -noconsole -rcfile "../$pdk/libs.tech/magic/$pdk.magicrc" ../extract.tcl) < /dev/null > extract.log 2>&1 ||
         { tail -n 30 extract.log >&2; die "magic can't extract the cells"; }
     # Magic ends with 0 even when it couldn't do any of it.
     cat cells/*.spice > cells.spice || { tail -n 30 extract.log >&2; die "magic made no netlists"; }
-    [ "$(grep -c '^\.subckt' cells.spice)" -gt 400 ] || die "magic extracted too few cells"
+    [ "$(grep -c '^\.subckt' cells.spice)" -ge "$least" ] || die "magic extracted too few cells"
+    rm -rf "$pdk" magic tool cells magic.log extract.tcl extract.log
+}
+
+sky130_extracted() {
+    need git cc make m4 zstd
+    local device corner file
+    [ -d ../sky130/sky130A ] || die "sky130-extracted needs sky130: fetch that first"
+    archive $sky130_source common.tar.zst $sky130_common 'sky130A/libs.tech/magic/*'
+    archive $sky130_source sky130_fd_sc_hd.tar.zst $sky130_cells 'sky130A/libs.ref/sky130_fd_sc_hd/mag/*'
+    extract_cells sky130A sky130_fd_sc_hd 401
     for corner in tt ff ss sf fs; do
         echo ".lib $corner"
         echo ".param mc_mm_switch=0 mc_pr_switch=0"
@@ -118,17 +128,28 @@ EOT
         echo ".include \"../sky130/sky130A/libs.tech/ngspice/all.spice\""
         echo ".endl $corner"
     done > models.spice
-    rm -rf sky130A magic tool cells magic.log extract.tcl extract.log
 }
 
 gf180mcu_source=gf180mcu-354ca965b3ea7bc881dc849e27f00d1e1d7a2376
+gf180mcu_common=814a0760d314fca5306e4bfc697a8193e2ffbbc0d0db4a516188933b005f17b7
+gf180mcu_cells=91c928b9b9775494aaaeca652bc9b31b400665a834f24d9e29cdd3e7cb04dd49
 gf180mcu() {
     need curl tar zstd sha256sum
-    archive $gf180mcu_source common.tar.zst 814a0760d314fca5306e4bfc697a8193e2ffbbc0d0db4a516188933b005f17b7 \
+    archive $gf180mcu_source common.tar.zst $gf180mcu_common \
         'gf180mcuD/.config/*' 'gf180mcuD/libs.tech/ngspice/*'
-    archive $gf180mcu_source gf180mcu_fd_sc_mcu7t5v0.tar.zst 91c928b9b9775494aaaeca652bc9b31b400665a834f24d9e29cdd3e7cb04dd49 \
+    archive $gf180mcu_source gf180mcu_fd_sc_mcu7t5v0.tar.zst $gf180mcu_cells \
         'gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/*' 'gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice/*' \
         'gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/cdl/*'
+}
+
+gf180mcu_extracted_source="$gf180mcu_source, extracted with magic $magic_commit (1)"
+gf180mcu_extracted() {
+    need git cc make m4 zstd
+    [ -d ../gf180mcu/gf180mcuD ] || die "gf180mcu-extracted needs gf180mcu: fetch that first"
+    archive $gf180mcu_source common.tar.zst $gf180mcu_common 'gf180mcuD/libs.tech/magic/*'
+    archive $gf180mcu_source gf180mcu_fd_sc_mcu7t5v0.tar.zst $gf180mcu_cells \
+        'gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/mag/*'
+    extract_cells gf180mcuD gf180mcu_fd_sc_mcu7t5v0 229
 }
 
 ihp_commit=e73adb4045731ddec21634146d536380057f6a26
@@ -174,6 +195,7 @@ for pdk; do
         sky130) fetch sky130 "$sky130_source" sky130 ;;
         sky130-extracted) fetch sky130-extracted "$sky130_extracted_source" sky130_extracted ;;
         gf180mcu) fetch gf180mcu "$gf180mcu_source" gf180mcu ;;
+        gf180mcu-extracted) fetch gf180mcu-extracted "$gf180mcu_extracted_source" gf180mcu_extracted ;;
         ihp-sg13g2) fetch ihp-sg13g2 "$ihp_source" ihp ;;
     esac
 done
