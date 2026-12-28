@@ -44,6 +44,11 @@ namespace sta::incremental
     /// the logical netlist or Placements. (Its options are compared instead.)
     bool is_netlist_class(le::ChangeKlass klass);
 
+    /// @brief Whether a change of this class can change which supply a pin has
+    /// (plan §5.11.2) or a supply's state (§5.11.3): the upf extension's domains, supplies,
+    /// connections, strategies, switches, port attributes and power states.
+    bool is_power_intent_class(le::ChangeKlass klass);
+
     /// @brief What sta_run and SPICE correlation store: no input of timing.
     inline constexpr le::ChangeKlass result_classes[] = {le::ChangeKlass::StaSnapshot, le::ChangeKlass::StaSummary, le::ChangeKlass::StaPath, le::ChangeKlass::StaClockCheck,
                                                           le::ChangeKlass::StaPathStep, le::ChangeKlass::StaGlitch, le::ChangeKlass::StaNeighbour,

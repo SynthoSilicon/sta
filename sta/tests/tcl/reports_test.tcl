@@ -101,7 +101,7 @@ close $f
 file delete $file
 expect_match "all in the file" $text {sta_clocks.*sta_clock_skew.*sta_failures.*sta_summary.*sta_exceptions.*sta_constants.*sta_cut_arcs.*sta_units.*sta_net.*sta_shared_clock}
 
-foreach command {sta_clocks sta_clock_skew sta_shared_clock sta_net sta_failures sta_summary sta_exceptions sta_constants sta_cut_arcs sta_units} {
+foreach command {sta_clocks sta_clock_skew sta_shared_clock sta_net sta_failures sta_summary sta_exceptions sta_constants sta_cut_arcs sta_units sta_voltages} {
     expect_match "help" [$command -help] "^$command .* - Prints "
     expect_error "$command: unknown option" {*STA-*} [list $command -nope]
 }
