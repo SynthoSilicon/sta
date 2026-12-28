@@ -2534,7 +2534,7 @@ derates"):
   only: before routing it would fail many nets for noise nobody can place.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
-  receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
+  receiver's rail, `glitch_min_height` (default 0.3·V; §9.5).
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
@@ -3501,7 +3501,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
-| RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
+| RES-11 (done; findings in §9.5) | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
 ### 9.1 RES-01 findings (December 2026)
@@ -3703,6 +3703,39 @@ how much. For now an early derate on the gates concerned covers it
 together or not. The better way is a factor the user gives a corner for each cell and transition, as
 `create_sta_cell_variation` does, which counts only where the early arrivals' windows of
 two inputs overlap. STA has those windows for crosstalk already. Issue 246 has it, for hold first.
+
+### 9.5 RES-11 findings: glitch limits without noise data (December 2026)
+
+How high a glitch must be to do harm at SKY130 cells, with ngspice
+(`tools/research/res11_glitch_limits.py`): ten gates, two flops and a latch, triangular bumps on a low and on a
+high input, six widths, at a typical, a fast (100 °C, 1.95 V) and a slow (-40 °C, 1.28 V)
+corner. "Passed on" is when a gate's output moves by 0.3 of the supply, so that the next net has a
+glitch of the limit's size; "changed" is when a flop or latch stores another value because of a bump on its clock
+or reset. The least height for any of the cells, in parts of the supply, by the width at half the height:
+
+| | 0.02 ns | 0.05 ns | 0.1 ns | 0.2 ns | 0.5 ns | 2 ns |
+|---|---|---|---|---|---|---|
+| Passed on, typical | 0.72 | 0.59 | 0.53 | 0.50 | 0.47 | 0.44 |
+| Passed on, fast | 0.59 | 0.50 | 0.46 | 0.44 | 0.42 | 0.40 |
+| Passed on, slow (widths × 12) | 0.79 | 0.73 | 0.70 | 0.67 | 0.63 | 0.58 |
+| Changed, typical | none | none | 0.99 | 0.76 | 0.61 | 0.51 |
+| Changed, fast | none | none | 0.81 | 0.64 | 0.54 | 0.49 |
+
+- **The default of 0.3 stays.** At every corner and width it is below what any of the cells passes on, by at
+  least a quarter, and a gate's output has then moved by less than a tenth. A technology with lower
+  thresholds has less to spare, so it isn't raised for what SKY130 bears.
+- **A low input is the weaker one**: 0.40 to 0.44 against 0.55 or more for a high one with wide glitches. One
+  limit for both is therefore strict for `high_down`. That is this technology's p-channel
+  transistors having the higher threshold, not a rule.
+- **Narrow glitches do much less.** At 0.05 ns and the fast corner the strongest inverter needs 0.5 and the usual gates 0.64 to
+  over 1. One limit for all widths reports many that do no harm, which only a library's
+  `noise_immunity_*` tables, by width, can tell. Where those are missing and
+  the list is too long, a higher `glitch_min_height` is right for a slow corner, and
+  `sta_glitches -endpoints` shows where one is stored.
+- **Clocks and resets** bear more than gates do, since the bump goes through an inverter or two in the
+  cell first. They need no lower limit of their own.
+- Not measured: glitches beyond the rails, bumps on both inputs at once, data inputs at the clock edge, and other
+  technologies.
 
 ## 10. Milestones and issue catalogue
 
