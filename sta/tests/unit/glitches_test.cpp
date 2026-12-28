@@ -943,6 +943,9 @@ namespace
             : Clocks(top, verilog, texts(staged, more))
         {
             corner = *session.write("corner").create_rc_corner({.name = "typ"});
+            // A weak driver beside a strong one: glitches up to most of the supply.
+            swap("u1", "INV_SLOW");
+            swap("w1", "INV_QUICK");
             neighbour = coupled_wire(*this, corner, "g", "w1/Z", "w2/A", {}, 0);
             couple("v", "u1/Z", "u2/A", coupling);
             sdc({"create_clock -name c -period 10 [get_ports clk]", "set_input_transition 0.02 [get_ports {a b clk}]", "set_input_delay 1 -clock c [get_ports {a b}]"});
@@ -951,6 +954,8 @@ namespace
         static std::vector<std::string> texts(const std::vector<std::string> &staged, std::vector<std::string> more)
         {
             more.push_back(staged_library(staged));
+            more.push_back(sized_library("slow", "SLOW", 4));
+            more.push_back(sized_library("quick", "QUICK", 0.25));
             return more;
         }
         void couple(const char *net, const char *from, const char *to, double coupling) { coupled_wire(*this, corner, net, from, to, neighbour, coupling); }
@@ -1048,17 +1053,19 @@ TEST(FollowedGlitches, ReachAPort)
 // A net on the way has a glitch of its own, which adds to the one that comes.
 TEST(FollowedGlitches, AddTheNetsOwn)
 {
-    double coupling = strong;
-    // As strong as still dies out.
-    while (coupling > 0 && Deep(coupling).end() != "dies out")
-        coupling -= 1;
-    ASSERT_GT(coupling, 0);
-    Deep f(coupling);
+    // Neither alone gets through.
+    Deep f(9);
     ASSERT_EQ(f.end(), "dies out");
-    f.couple("x", "u2/Z", "u3/A", 12);
-    ASSERT_EQ(f.end(), "r/D");
+    f.couple("x", "u2/Z", "u3/A", 40);
+    EXPECT_EQ(f.end(), "r/D");
+    EXPECT_TRUE(f.glitch("u3/A", NoiseRegion::below_high).dies_out);
     f.couple("x", "u2/Z", "u3/A", 0);
     EXPECT_EQ(f.end(), "dies out");
+    // One of which nothing is left isn't to blame for the other.
+    Deep other(faint);
+    other.couple("x", "u2/Z", "u3/A", 80);
+    EXPECT_EQ(other.end(), "dies out");
+    EXPECT_TRUE(other.glitch("u3/A", NoiseRegion::below_high).fails());
 }
 
 // What the mode doesn't pass, a glitch doesn't get through either.
@@ -1084,10 +1091,10 @@ TEST(FollowedGlitches, EndInALoop)
     EXPECT_EQ(Deep(faint, staged, {}, verilog, "loop").end(), "dies out");
 }
 
-// What it follows from: each change alone, its undo, and as many threads as there are.
+// What it follows from: each change alone, and its undo.
 TEST(FollowedGlitches, FollowTheirInputs)
 {
-    Deep f(strong, {"INV_X1", "BUF_X1"}, {staged_library({"INV_W1", "BUF_W1"}, {.off = 0.8, .on = 0.88}, "deaf", "W1")});
+    Deep f(strong, {"INV_X1", "BUF_X1"}, {staged_library({"INV_W1", "BUF_W1"}, {.conductance = 0.005}, "deaf", "W1")});
     ASSERT_EQ(f.end(), "r/D");
     const auto follows = [&](const char *what, const std::string &then, const std::function<void()> &change)
     {
@@ -1103,23 +1110,32 @@ TEST(FollowedGlitches, FollowTheirInputs)
     follows("the first gate's stages", "dies out", [&] { f.swap("u2", "INV_W1"); });
     follows("the second gate's stages", "dies out", [&] { f.swap("u3", "BUF_W1"); });
     follows("the first gate's load", "dies out", [&] { f.sdc({"set_load 2 [get_nets x]"}); });
-    follows("the second gate's load", "dies out", [&] { f.sdc({"set_load 2 [get_nets z]"}); });
+    follows("the second gate's load", "dies out", [&] { f.sdc({"set_load 50 [get_nets z]"}); });
     follows("the limits on the way", "borne", [&] { f.option("glitch_min_height", "0.99"); });
     follows("follow_glitches", "not followed", [&] { f.option("follow_glitches", "false"); });
 }
 
 TEST(FollowedGlitches, SameWithAnyThreads)
 {
-    std::vector<std::vector<Glitch>> all;
-    for (const char *threads : {"1", "4"})
+    Deep f(strong);
+    const auto kept = f.glitches();
+    ASSERT_GT(std::ranges::count_if(kept->all(), [](const Glitch &g) { return g.reaches != graph::none; }), 1);
+    const le::ext::ReadView view = f.session.read();
+    const auto rc = f.engine->parasitics(view);
+    ASSERT_TRUE(rc);
+    for (const int threads : {1, 8})
     {
-        Deep f(strong);
-        f.option("threads", threads);
-        all.push_back(f.glitches()->all());
+        util::Executor executor(threads);
+        const auto arrivals = f.engine->arrivals(view, f.scenario);
+        const auto again = Glitches::run(view.root(), *arrivals, *rc, Exclusions(view.root(), f.scenario, *f.netlist, nullptr), {.min_height = 0.05}, &executor);
+        ASSERT_TRUE(again);
+        ASSERT_EQ((*again)->all().size(), kept->all().size());
+        for (std::size_t i = 0; i < kept->all().size(); ++i)
+        {
+            const Glitch &a = kept->all()[i], &b = (*again)->all()[i];
+            EXPECT_TRUE(a.height == b.height && a.reaches == b.reaches && a.dies_out == b.dies_out) << i;
+        }
     }
-    ASSERT_EQ(all[0].size(), all[1].size());
-    for (std::size_t i = 0; i < all[0].size(); ++i)
-        EXPECT_TRUE(all[0][i].height == all[1][i].height && all[0][i].reaches == all[1][i].reaches && all[0][i].dies_out == all[1][i].dies_out) << i;
 }
 
 TEST(FollowedGlitches, ReportedAndStored)

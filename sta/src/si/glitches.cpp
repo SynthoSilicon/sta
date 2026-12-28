@@ -514,7 +514,8 @@ namespace sta::si
             const auto [level, driver, region] = next.key();
             done.emplace_back(driver, region);
             const Index net = n_.pins()[graph_.vertices()[driver].pin].net;
-            if (net == netlist::none)
+            // Next to nothing is left of it, whatever the net's own is.
+            if (net == netlist::none || glitch_shape(next.mapped()).height <= 0.01 * swing(net, mm))
                 continue;
             const auto own = all.glitches.subspan(all.first[net], all.first[net + 1] - all.first[net]);
             bool ends = false;
