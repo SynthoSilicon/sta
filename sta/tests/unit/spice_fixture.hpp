@@ -73,7 +73,7 @@ endmodule
         le::StaCornerId corner;
         le::RcCornerId rc_corner;
 
-        explicit Spiced(const std::string &design = "spiced", const std::string &text = gated) : Clocks(design, text)
+        explicit Spiced(const std::string &design = "spiced", const std::string &text = gated, const std::vector<std::string> &liberty_texts = {}) : Clocks(design, text, liberty_texts)
         {
             le::ext::WriteView view = session.write("setup");
             corner = view.root().get_sta_scenario(scenario)->corner;

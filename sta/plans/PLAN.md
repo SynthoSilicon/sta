@@ -2242,7 +2242,7 @@ reconvergence pessimism"):
   `search::audit_kinds` lists the kinds. It still works, for the kinds that don't need slacks or delays,
   when a scenario can't be timed.
 - Both work everything out when asked and save nothing.
-- To come: multi-voltage kinds (§5.11.5) and drivers and receivers at different signal levels.
+- The multi-voltage kinds are in §5.11.5; drivers and receivers at different levels are among them.
 
 #### 5.8.10 Path enumeration (STA-067)
 
@@ -2689,12 +2689,18 @@ The audit's multi-voltage kinds and `sta_voltages ?-verbose?` report:
 - domains, supplies, voltages per scenario, and power states;
 - missing level shifters: the voltage difference across a net exceeds
   `set_level_shifter_threshold` (`-voltage`/`-percent`, default 0) with no level
-  shifter, or one against `set_level_shifter_strategy -rule`;
-- level shifters in the wrong direction or outside `input/output_voltage_range`;
+  shifter, in a direction `set_level_shifter_strategy -rule` asks for (both thresholds
+  have to be passed: each is 0 by default);
+- level shifters in the wrong direction, outside `input/output_voltage_range`, or whose
+  input's supply isn't at its driver's voltage;
 - missing isolation (a source domain can be OFF while the receiver's is ON, with no
-  isolation cell);
-- always-on cells on switched supplies;
-- `set_variation` range violations.
+  isolation cell), in any power state of the design; seen through level shifters;
+- always-on cells on switched supplies: those a power switch feeds. An isolation cell's
+  may be, when what it drives goes off with it.
+
+They are kinds of `sta_audit` (`upf/voltage_checks.hpp`): `level_shifter_missing`,
+`level_shifter_wrong`, `isolation_missing`, `always_on_switched`. `set_variation` ranges
+aren't checked: a power state's range already gives the voltages of early and late analysis.
 
 #### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)
 
@@ -3143,7 +3149,10 @@ inputs. A deck has no receiver model but the cells themselves.
   - The capturing clock's way is a deck of its own (type `clock`).
 - Changes are far enough apart for everything to settle: twice the deck's delay and four
   times its slowest slew.
-- Supplies: the corner's `StaSupplyVoltage` by the pg_pin's `voltage_name` or name; else
+- Supplies: with power intent, the design's supply that the pg_pin is on, at the scenario's
+  voltage for early or late analysis (0 V for one that the power state has off): one source
+  for each, also where two have the same voltage. A pin whose supply or its voltage isn't
+  known has the corner's `StaSupplyVoltage` by the pg_pin's `voltage_name` or name; else
   the corner's voltage, for what has the library's nominal voltage; else the library's
   (`STA-SPC-013` when none has it). A three-state output starts at the opposite level
   through 1 MΩ; one that is switched off has nothing to measure.

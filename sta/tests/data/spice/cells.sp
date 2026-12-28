@@ -100,3 +100,16 @@ Xl E q cn c VDD VDD VSS latch_
 X1 q CK gn VDD VSS nand_
 X2 gn GCK VDD VSS inv_
 .ends
+
+* From VDDL to VDD: a cross-coupled pair pulled down by A and its inverse, and a buffer.
+.subckt LSLH_MV_X1 A Z VDDL VDD VSS
+X1 A an VDDL VSS inv_
+Xn1 z1 A VSS VSS n_
+Xn2 z1 A VSS VSS n_
+Xn3 z2 an VSS VSS n_
+Xn4 z2 an VSS VSS n_
+Xp1 z1 z2 VDD VDD p_
+Xp2 z2 z1 VDD VDD p_
+X2 z2 zn VDD VSS inv_
+X3 zn Z VDD VSS inv_
+.ends
