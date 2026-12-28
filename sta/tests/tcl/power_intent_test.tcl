@@ -34,6 +34,35 @@ if {![catch {sta_supplies -cells nope} message]} { error "there is a cell nope" 
 expect "no such cell" [string match "*STA-RPT-001*" $message] 1
 sta_message_counts
 expect "said of u_ls/VDDL" [string match "*STA-UPF-004*" [sta_message_counts_cmd]] 1
+# A mode in a power state: what is on, and what isn't timed.
+proc report {args} {
+    global rpt
+    {*}$args -file $rpt
+    set f [open $rpt]
+    set text [read $f]
+    close $f
+    file delete $rpt
+    return $text
+}
+proc expect_match {what actual pattern} {
+    if {![regexp $pattern $actual]} { error "$what: no $pattern in:\n$actual" }
+}
+set rpt [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_power_intent_[pid].rpt"]
+sta_bind -top design:d_mv/mv
+create_sta_corner -name typical
+create_sta_mode -name sleep -power_state PD_CORE.SLEEP
+create_sta_scenario -name sleep -mode sta_mode:sleep -corner sta_corner:typical
+create_sta_supply_voltage -corner sta_corner:typical -name VDD_AON -voltage 0.88
+expect_match "off" [report sta_voltages] {VDD_SW +off +- +- +-\n}
+expect_match "the corner's voltage" [report sta_voltages -digits 2] {VDD_AON +on +0.88 +0.88 +corner typical}
+expect_match "what is off" [report sta_cut_arcs -reasons off] {u_core/b1/A -> Z}
+expect_match "isolation" [report sta_constants] {isolation in the power state}
+update_sta_mode sta_mode:sleep -power_state PD_CORE.RUN
+expect_match "nothing is off" [report sta_cut_arcs -reasons off] {\n *0 +off}
+update_sta_mode sta_mode:sleep -power_state NOPE
+if {![catch {sta_run} message]} { error "timed in a power state that isn't there" }
+expect "no such state" [string match "*STA-UPF-010*" $message] 1
+for {set i 0} {$i < 7} {incr i} { undo }
 undo
 expect "no supply without power intent" [of pin:r_out/Q sta_power_supply] ""
 expect "one undo step" [llength [get_upf_power_intents]] 0

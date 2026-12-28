@@ -752,6 +752,28 @@ namespace sta
         return supplies_;
     }
 
+    Result<std::shared_ptr<const power::PowerState>> Engine::power_state(const le::ReadView &view, le::StaModeId mode)
+    {
+        const le::StaModeData *data = view.root().get_sta_mode(mode);
+        if (!data || data->power_state.empty())
+            return nullptr;
+        auto now = supplies(view);
+        if (!now)
+            return std::unexpected(now.error());
+        std::lock_guard lock(supplies_mutex_);
+        auto &[name, state] = power_states_[mode.index];
+        if (!state || name != data->power_state || state->supplies() != *now)
+        {
+            state = nullptr;
+            auto built = power::PowerState::build(view.root(), std::move(*now), data->power_state);
+            if (!built)
+                return fail(built.error().id, std::format("mode {}: {}", data->name, built.error().text));
+            name = data->power_state;
+            state = std::move(*built);
+        }
+        return state;
+    }
+
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::link(const le::ReadView &view)
     {
         auto compiled = libraries(view.root());
@@ -816,13 +838,16 @@ namespace sta
         if (!leaves)
             return std::unexpected(leaves.error());
         const bool preset_clear = model::options(view.root()).async_pin_to_output_paths;
+        auto power = power_state(view, mode);
+        if (!power)
+            return std::unexpected(power.error());
         {
             std::lock_guard lock(clock_mutex_);
             if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc &&
-                (!it->second.leaves || it->second.leaves == *leaves) && it->second.preset_clear == preset_clear)
+                (!it->second.leaves || it->second.leaves == *leaves) && it->second.preset_clear == preset_clear && it->second.power == *power)
                 return it->second.result;
         }
-        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, **leaves, &messages_, preset_clear);
+        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, **leaves, &messages_, preset_clear, power->get());
         if (!arcs->by_library_cell())
             *leaves = nullptr;
         std::lock_guard lock(clock_mutex_);
@@ -833,9 +858,10 @@ namespace sta
             cache.sdc = std::move(sdc);
             cache.leaves = std::move(*leaves);
             cache.preset_clear = preset_clear;
+            cache.power = std::move(*power);
             return cache.result;
         }
-        cache = {*timing, std::move(sdc), std::move(*leaves), preset_clear, search::mode_graph(*timing, std::move(arcs))};
+        cache = {*timing, std::move(sdc), std::move(*leaves), preset_clear, std::move(*power), search::mode_graph(*timing, std::move(arcs))};
         if (cache.result.graph != *timing)
             cache.result.graph->report_loops(messages_);
         else if (loops_reported_ != *timing)

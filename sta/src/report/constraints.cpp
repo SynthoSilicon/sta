@@ -185,7 +185,7 @@ namespace sta::report
             all.erase(std::ranges::unique(all, [&](const Constant &a, const Constant &b) { return pin(a.vertex) == pin(b.vertex); }).begin(), all.end());
 
             // What was given first, then the ties; then what they lead to.
-            constexpr std::array<const char *, 3> origins{"set_case_analysis or set_logic", "tie cell", "logic and nets from those"};
+            constexpr std::array<const char *, 4> origins{"set_case_analysis or set_logic", "tie cell", "logic and nets from those", "isolation in the power state"};
             const std::string of = modes.size() > 1 ? " in mode " + root.get_sta_mode(mode)->name : "";
             summary.section("Constant pins" + of);
             for (std::size_t k = 0; k < origins.size(); ++k)
@@ -194,6 +194,8 @@ namespace sta::report
                 for (const Constant &c : all)
                     if (static_cast<std::size_t>(c.origin) == k)
                         here.push_back(&c);
+                if (here.empty() && k == static_cast<std::size_t>(Constant::Origin::power))
+                    continue; // most modes have no power state
                 summary.row({std::to_string(here.size()), origins[k]});
                 if (here.empty() || !*most)
                     continue;
@@ -213,6 +215,8 @@ namespace sta::report
                         const liberty::CompiledCell *cell = (*cells)->leaves[r->netlist->pins()[pin(c->vertex)].instance].cell;
                         from = cell ? cell->name : "";
                     }
+                    else if (c->origin == Constant::Origin::power)
+                        from = root.get_sta_mode(mode)->power_state;
                     else
                     {
                         for (const VertexId v : c->from)
@@ -230,9 +234,10 @@ namespace sta::report
 
     Result<std::string> cut_arcs(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)
     {
-        constexpr std::array<const char *, 5> reasons{"disabled", "constant", "condition", "loop", "preset_clear"};
-        constexpr std::array<const char *, 5> meaning{"by set_disable_timing", "one of its pins is constant", "constants at other pins, or a pin that makes one transition only, leave nothing to pass",
-                                                      "a combinational loop is cut there", "preset and clear arcs, without async_pin_to_output_paths"};
+        constexpr std::array<const char *, 6> reasons{"disabled", "constant", "condition", "loop", "off", "preset_clear"};
+        constexpr std::array<const char *, 6> meaning{"by set_disable_timing", "one of its pins is constant", "constants at other pins, or a pin that makes one transition only, leave nothing to pass",
+                                                      "a combinational loop is cut there", "the supply of one of its pins is off in the mode's power state",
+                                                      "preset and clear arcs, without async_pin_to_output_paths"};
         static const sdc::ArgSpec spec = request_spec({{.name = "-reasons", .type = sdc::ArgType::list}, {.name = "-count", .type = sdc::ArgType::integer}}, {}, false);
         const auto r = request(engine, view, spec, "sta_cut_arcs", args);
         if (!r)
@@ -260,7 +265,10 @@ namespace sta::report
                 return std::unexpected(network.error());
             const graph::TimingGraph &graph = (*network)->graph();
             const netlist::FlatNetlist &n = *r->netlist;
-            const search::ArcCuts cuts = search::ModeArcs::cuts(root, (*network)->sdc_ptr().get(), graph, **cells, model::options(root).async_pin_to_output_paths);
+            const auto power = engine.power_state(view, mode);
+            if (!power)
+                return std::unexpected(power.error());
+            const search::ArcCuts cuts = search::ModeArcs::cuts(root, (*network)->sdc_ptr().get(), graph, **cells, model::options(root).async_pin_to_output_paths, power->get());
             const search::ModeArcs &arcs = *(*network)->arcs_ptr();
             const auto name = [&](VertexId v) { return n.pin_name(graph.vertices()[v].pin); };
             const auto type_of = [&](netlist::Index instance, int arc) { return lower(le::to_string(n.instances()[instance].shape->arcs[static_cast<std::size_t>(arc)].timing_type)); };
@@ -271,6 +279,8 @@ namespace sta::report
                 if (!(*wanted)[k])
                     continue;
                 const auto why = static_cast<ArcCut::Why>(k + 1);
+                if (why == ArcCut::Why::off && !*power && !r->args.has("-reasons"))
+                    continue; // most modes have no power state
                 std::size_t found = 0;
                 const bool detail = why == ArcCut::Why::disabled || why == ArcCut::Why::constant;
                 std::vector<Column> columns;

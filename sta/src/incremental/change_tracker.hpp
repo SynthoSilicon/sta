@@ -45,8 +45,8 @@ namespace sta::incremental
     bool is_netlist_class(le::ChangeKlass klass);
 
     /// @brief Whether a change of this class can change which supply a pin has
-    /// (plan §5.11.2): the upf extension's domains, supplies, connections,
-    /// strategies, switches and port attributes.
+    /// (plan §5.11.2) or a supply's state (§5.11.3): the upf extension's domains, supplies,
+    /// connections, strategies, switches, port attributes and power states.
     bool is_power_intent_class(le::ChangeKlass klass);
 
     /// @brief What sta_run and SPICE correlation store: no input of timing.

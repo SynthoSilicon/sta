@@ -601,6 +601,7 @@ namespace sta::power
             Index domain = none;
             bool whole = false;
             std::optional<le::UpfBoundary> applies_to;
+            le::UpfIsolationId isolation;
             // Isolation and retention: their supply. Level shifters: the output side's.
             Rails supply;
             Rails input, internal;
@@ -665,6 +666,7 @@ namespace sta::power
                     if (data.no_isolation)
                         continue;
                     Strategy one = strategy(Strategy::Kind::isolation, d, data);
+                    one.isolation = i;
                     one.applies_to = data.applies_to;
                     one.supply = rails_of(data.isolation_supplies.empty() ? "" : data.isolation_supplies.front(), data.power_net, data.ground_net);
                     fill(one.supply, rails_of(name + ".default_isolation"));
@@ -1024,6 +1026,8 @@ namespace sta::power
             const int in = data_pin(c), out = output_pin(c);
             const End from = end_of(net_at(i, in), true), to = end_of(net_at(i, out), false);
             const Strategy *isolation = c.is_level_shifter && !c.is_isolation_cell && !isolation_cells_.contains(i) ? nullptr : strategy_for(i, Strategy::Kind::isolation, from, to);
+            if (isolation)
+                out_.isolations_.push_back({.instance = i, .strategy = isolation->isolation, .source = from.pin});
             const Strategy *shifter = c.is_level_shifter ? strategy_for(i, Strategy::Kind::level_shifter, from, to) : nullptr;
             const bool backed = std::ranges::any_of(c.pg_pins, [](const CompiledPgPin &p) { return is_backup(type_of(p)); });
 

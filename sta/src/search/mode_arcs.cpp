@@ -32,8 +32,8 @@ namespace sta::search
     {
     public:
         ModeArcsBuilder(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves,
-                        util::MessageLog *messages, bool preset_clear, ModeArcs &out, ArcCuts *cuts = nullptr)
-            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), leaves_(leaves), messages_(messages), preset_clear_(preset_clear), out_(out), cuts_(cuts)
+                        util::MessageLog *messages, bool preset_clear, const power::PowerState *power, ModeArcs &out, ArcCuts *cuts = nullptr)
+            : root_(root), sdc_(sdc), graph_(graph), n_(graph.netlist()), leaves_(leaves), messages_(messages), preset_clear_(preset_clear), power_(power), out_(out), cuts_(cuts)
         {
         }
 
@@ -47,6 +47,7 @@ namespace sta::search
             floating_.assign(graph_.vertices().size(), 0);
             touched_.assign(n_.instances().size(), 0);
             read_cases();
+            read_power();
             find_ties();
             propagate();
             mask_edges();
@@ -63,6 +64,7 @@ namespace sta::search
         const netlist::LeafCells &leaves_;
         util::MessageLog *messages_;
         const bool preset_clear_;
+        const power::PowerState *const power_;
         ModeArcs &out_;
         ArcCuts *const cuts_; // null: not wanted
         std::vector<Passes> passes_;
@@ -128,6 +130,57 @@ namespace sta::search
             for (VertexId v = 0; v < forced_.size(); ++v)
                 if (forced_[v] && out_.values_[v] >= 0)
                     work_.push_back(v);
+        }
+
+        // The enable's value that holds an isolation cell's output whatever its data is. The
+        // strategy's sense is that of its signal, which can reach the cell through an inverter.
+        static std::optional<bool> holding(const liberty::CompiledCell &cell, const std::string &enable)
+        {
+            for (const liberty::CompiledPin &out : cell.pins)
+                if (out.function)
+                    for (const bool value : {false, true})
+                        if (out.function->evaluate([&](const std::string &name) { return name == enable ? std::optional<bool>(value) : std::nullopt; }))
+                            return value;
+            return std::nullopt;
+        }
+
+        // Pins without power, and the isolation cells that hold their signals.
+        void read_power()
+        {
+            if (!power_ || !power_->any_off())
+                return;
+            const power::Supplies &supplies = *power_->supplies();
+            out_.off_.assign(graph_.vertices().size(), 0);
+            for (Index p = 0; p < n_.pins().size(); ++p)
+                if (power_->off(supplies.rails(p)))
+                    each_vertex(p,
+                                [&](VertexId v)
+                                {
+                                    out_.off_[v] = ModeArcs::is_off;
+                                    out_.values_[v] = -1; // whatever its case is
+                                    out_.makes_[v] = 0;
+                                    forced_[v] = 1;
+                                });
+            for (const power::Isolation &one : supplies.isolations())
+            {
+                if (one.source == netlist::none || !power_->off(supplies.rails(one.source)))
+                    continue;
+                const le::UpfIsolationData *strategy = root_.get_upf_isolation(one.strategy);
+                const auto controls = strategy ? root_.get_upf_isolation_controls(one.strategy) : std::vector<le::UpfControlSignalId>();
+                const liberty::CompiledCell *cell = n_.instances()[one.instance].shape;
+                if (controls.empty() || !cell)
+                    continue;
+                const bool sense = root_.get_upf_control_signal(controls.front())->sense == le::UpfSense::HIGH;
+                const netlist::FlatInstance &inst = n_.instances()[one.instance];
+                for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
+                    if (const int at = n_.pins()[p].lib_pin; at >= 0 && cell->pins[static_cast<std::size_t>(at)].isolation_cell_enable_pin)
+                        if (const VertexId v = graph_.vertex(p, false); !forced_[v])
+                        {
+                            forced_[v] = 1;
+                            out_.off_[v] = ModeArcs::is_isolating;
+                            set(v, holding(*cell, cell->pins[static_cast<std::size_t>(at)].name).value_or(sense));
+                        }
+            }
         }
 
         void find_ties()
@@ -341,6 +394,9 @@ namespace sta::search
         ArcCut blocked(VertexId from, VertexId to) const
         {
             for (const VertexId v : {from, to})
+                if (v != graph::none && out_.off(v))
+                    return {.why = Why::off, .pin = v};
+            for (const VertexId v : {from, to})
                 if (v != graph::none && out_.value(v))
                     return {.why = Why::constant, .pin = v};
             return {.why = Why::condition};
@@ -353,7 +409,7 @@ namespace sta::search
             for (std::size_t i = 0; i < checks.size(); ++i)
             {
                 const graph::CheckArc &c = checks[i];
-                out_.checks_[i] = out_.value(c.constrained) || (c.related != graph::none && out_.value(c.related)) ||
+                out_.checks_[i] = out_.off(c.constrained) || (c.related != graph::none && out_.off(c.related)) || out_.value(c.constrained) || (c.related != graph::none && out_.value(c.related)) ||
                                   (touched_[c.instance] && when_false(arc(c.instance, c.arc), c.instance));
                 if (cuts_ && out_.checks_[i])
                     cuts_->checks[i] = blocked(c.related, c.constrained);
@@ -462,18 +518,18 @@ namespace sta::search
     };
 
     std::shared_ptr<const ModeArcs> ModeArcs::build(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph,
-                                                    const netlist::LeafCells &leaves, util::MessageLog *messages, bool preset_clear)
+                                                    const netlist::LeafCells &leaves, util::MessageLog *messages, bool preset_clear, const power::PowerState *power)
     {
         auto out = std::make_shared<ModeArcs>();
-        ModeArcsBuilder(root, sdc, graph, leaves, messages, preset_clear, *out).run();
+        ModeArcsBuilder(root, sdc, graph, leaves, messages, preset_clear, power, *out).run();
         return out;
     }
 
-    ArcCuts ModeArcs::cuts(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves, bool preset_clear)
+    ArcCuts ModeArcs::cuts(const le::Root &root, const sdc::CompiledSdc *sdc, const graph::TimingGraph &graph, const netlist::LeafCells &leaves, bool preset_clear, const power::PowerState *power)
     {
         ArcCuts out;
         ModeArcs arcs;
-        ModeArcsBuilder(root, sdc, graph, leaves, nullptr, preset_clear, arcs, &out).run();
+        ModeArcsBuilder(root, sdc, graph, leaves, nullptr, preset_clear, power, arcs, &out).run();
         for (const graph::LoopBreak &loop : graph.loop_breaks())
             if (ArcCut &cut = out.edges[loop.edge]; cut.why == Why::none)
                 cut.why = Why::loop;
