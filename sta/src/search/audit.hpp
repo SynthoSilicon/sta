@@ -41,6 +41,7 @@ namespace sta::search
         level_shifter_wrong,
         isolation_missing,
         always_on_switched,
+        supply_mismatch,
     };
     struct AuditInfo
     {
@@ -48,7 +49,7 @@ namespace sta::search
         const char *finds;
     };
     /// @brief By AuditKind.
-    inline constexpr std::array<AuditInfo, 19> audit_kinds{{
+    inline constexpr std::array<AuditInfo, 20> audit_kinds{{
         {"clock_missing", "clock pins of registers and latches that no clock gets to"},
         {"several_clocks", "such pins with clocks that set_clock_groups doesn't keep apart"},
         {"clock_ideal", "clocks whose network has no computed delay"},
@@ -68,6 +69,7 @@ namespace sta::search
         {"level_shifter_wrong", "level shifters for another direction or other voltages"},
         {"isolation_missing", "pins that are on while their driver is off, without isolation"},
         {"always_on_switched", "always-on cells whose supply comes from a power switch"},
+        {"supply_mismatch", "power pins on another supply in the netlist than in the power intent"},
     }};
 
     /// @brief One thing found.

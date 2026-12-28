@@ -282,4 +282,17 @@ namespace sta::power
         }
         return out;
     }
+
+    std::vector<SupplyProblem> mismatched_supplies(const Supplies &supplies)
+    {
+        std::vector<SupplyProblem> out;
+        for (const Disagreement &d : supplies.disagreements())
+        {
+            const std::string &pin = supplies.cells()->leaves[d.instance].cell->pg_pins[d.pg_pin].name;
+            out.push_back({d.instance, d.by_domain ? std::format("{} has {} from the netlist; the primary supply of its domain {} is {}", pin, supplies.name(d.wired),
+                                                                 supplies.domains()[supplies.domain(d.instance)].name, supplies.name(d.said))
+                                                   : std::format("{} has {} from the power intent; the netlist connects {}", pin, supplies.name(d.said), supplies.name(d.wired))});
+        }
+        return out;
+    }
 }
