@@ -2633,7 +2633,8 @@ How it is built:
 - `ModeArcs` takes it: `off(v)` where a pin's power or ground is off, so that no transition
   is there, the arcs are cut (`ArcCut::Why::off`) and checks go; and an isolation cell whose
   source pin is off gets its enable as a constant (`Constant::Origin::power`), from the
-  cell's function where that has a holding value, else from the strategy's sense.
+  cell's function where that has a holding value, else from the strategy's sense; but not one that a
+  constant of the mode or the netlist gets to.
 - `sta_voltages` prints both, by scenario.
 
 #### 5.11.4 Multi-voltage timing (STA-133)
