@@ -1054,9 +1054,10 @@ TEST(FollowedGlitches, ReachAPort)
 TEST(FollowedGlitches, AddTheNetsOwn)
 {
     // Neither alone gets through.
-    Deep f(9);
+    Deep f(10);
+    f.couple("x", "u2/Z", "u3/A", 0);
     ASSERT_EQ(f.end(), "dies out");
-    f.couple("x", "u2/Z", "u3/A", 40);
+    f.couple("x", "u2/Z", "u3/A", 15);
     EXPECT_EQ(f.end(), "r/D");
     EXPECT_TRUE(f.glitch("u3/A", NoiseRegion::below_high).dies_out);
     f.couple("x", "u2/Z", "u3/A", 0);
