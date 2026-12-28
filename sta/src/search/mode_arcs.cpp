@@ -50,6 +50,8 @@ namespace sta::search
             read_power();
             find_ties();
             propagate();
+            isolate();
+            propagate();
             mask_edges();
             mask_checks();
             read_disables();
@@ -144,7 +146,7 @@ namespace sta::search
             return std::nullopt;
         }
 
-        // Pins without power, and the isolation cells that hold their signals.
+        // Pins without power.
         void read_power()
         {
             if (!power_ || !power_->any_off())
@@ -161,6 +163,15 @@ namespace sta::search
                                     out_.makes_[v] = 0;
                                     forced_[v] = 1;
                                 });
+        }
+
+        // The isolation cells that hold the signals of pins without power. An enable that a constant
+        // gets to has that one: what the user or the netlist says goes before the power state.
+        void isolate()
+        {
+            if (!power_ || !power_->any_off())
+                return;
+            const power::Supplies &supplies = *power_->supplies();
             for (const power::Isolation &one : supplies.isolations())
             {
                 if (one.source == netlist::none || !power_->off(supplies.rails(one.source)))
@@ -174,7 +185,7 @@ namespace sta::search
                 const netlist::FlatInstance &inst = n_.instances()[one.instance];
                 for (Index p = inst.first_pin; p < inst.first_pin + inst.pin_count; ++p)
                     if (const int at = n_.pins()[p].lib_pin; at >= 0 && cell->pins[static_cast<std::size_t>(at)].isolation_cell_enable_pin)
-                        if (const VertexId v = graph_.vertex(p, false); !forced_[v])
+                        if (const VertexId v = graph_.vertex(p, false); !forced_[v] && !out_.value(v))
                         {
                             forced_[v] = 1;
                             out_.off_[v] = ModeArcs::is_isolating;

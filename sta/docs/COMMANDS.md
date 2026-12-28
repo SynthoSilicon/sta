@@ -595,7 +595,8 @@ each pin that switches between it and another:
 - **no path** starts, ends or passes there, and there are no checks. `sta_cut_arcs` gives the reason `off`;
 - **an isolation cell** whose signal comes from a cell that is off is isolating: its enable has the
   value that makes it hold its output, from the library cell's function, or else from
-  `-isolation_sense`. `sta_constants` shows these. `set_case_analysis` on the enable goes first.
+  `-isolation_sense`. `sta_constants` shows these. A constant that gets to the enable goes first: from
+  `set_case_analysis` on it or on a port or pin that drives it, or from a tie cell.
 
 ### sta_voltages
 

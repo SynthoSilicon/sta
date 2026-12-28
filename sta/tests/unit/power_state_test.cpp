@@ -245,6 +245,66 @@ TEST(PowerState, IsolationCellsHoldTheirOutput)
     EXPECT_EQ(f.constant("r_out/D"), std::nullopt);
 }
 
+// A constant that gets to the enable from elsewhere goes first too.
+TEST(PowerState, WhatDrivesAnIsolationEnableDecides)
+{
+    Powered f;
+    f.state("PD_CORE.SLEEP");
+    ASSERT_EQ(f.constant("u_aon/u_iso/ISO"), true);
+    f.sdc({"set_case_analysis 0 [get_ports iso_en]"});
+    EXPECT_EQ(f.constant("u_aon/u_iso/ISO"), false);
+    EXPECT_EQ(f.constant("r_out/D"), std::nullopt) << "nothing holds it";
+    EXPECT_FALSE(f.text(sta::report::constants).contains("isolation in the power state"));
+    EXPECT_FALSE(f.setups().contains("r_out/D")) << "what drives it is still off";
+    f.undo();
+    EXPECT_EQ(f.constant("u_aon/u_iso/ISO"), true);
+    EXPECT_EQ(f.constant("r_out/D"), false);
+    // One that isolates as well.
+    f.sdc({"set_case_analysis 1 [get_ports iso_en]"});
+    EXPECT_EQ(f.constant("u_aon/u_iso/ISO"), true);
+    EXPECT_EQ(f.constant("r_out/D"), false);
+    // Not a constant: a transition only.
+    f.undo();
+    f.sdc({"set_case_analysis rising [get_ports iso_en]"});
+    EXPECT_EQ(f.constant("u_aon/u_iso/ISO"), true);
+    // The state's isolation is back with the core on and off again.
+    f.undo();
+    f.state("PD_CORE.RUN");
+    EXPECT_EQ(f.constant("u_aon/u_iso/ISO"), std::nullopt);
+    f.state("PD_CORE.SLEEP");
+    EXPECT_EQ(f.constant("u_aon/u_iso/ISO"), true);
+}
+
+// Through a gate, and from a tie cell.
+TEST(PowerState, AConstantGetsToAnIsolationEnable)
+{
+    sta::test::TextReports f("ways", R"(
+module core_blk (d, q);
+  input d;
+  output q;
+  BUF_X1 b (.A(d), .Z(q));
+endmodule
+module ways (d, iso_en, q);
+  input d, iso_en;
+  output [1:0] q;
+  wire n, low, en_b;
+  core_blk u_core (.d(d), .q(n));
+  INV_X1 u_inv (.A(iso_en), .Z(en_b));
+  ISO_X1 gated (.A(n), .ISO(en_b), .Z(q[0]));
+  TIELO_X1 u_tie (.Z(low));
+  ISO_X1 tied (.A(n), .ISO(low), .Z(q[1]));
+endmodule
+)");
+    sta::test::upf_lines(f, intent);
+    ASSERT_TRUE(f.session.write("state").update_sta_mode(f.mode, {.power_state = "PD_CORE.SLEEP"}));
+    const auto constant = [&] { return f.text(sta::report::constants); };
+    const auto isolates = [&](const char *cell) { return std::regex_search(constant(), std::regex(std::format("1 +PD_CORE.SLEEP +{}/ISO", cell))); };
+    EXPECT_TRUE(isolates("gated")) << constant();
+    EXPECT_FALSE(isolates("tied")) << constant();
+    f.sdc({"set_case_analysis 1 [get_ports iso_en]"});
+    EXPECT_FALSE(isolates("gated")) << constant();
+}
+
 TEST(PowerState, TheAuditLeavesOutWhatIsOff)
 {
     // Without I/O delays; the output is of the core's supply.
