@@ -56,6 +56,7 @@ le_add_extension(sta
         src/search/clock_groups.cpp
         src/search/clock_network.cpp
         src/search/clock_skew.cpp
+        src/search/coverage.cpp
         src/search/crpr.cpp
         src/search/depth_derates.cpp
         src/search/derates.cpp
@@ -73,6 +74,7 @@ le_add_extension(sta
         src/search/path_recalc.cpp
         src/search/paths.cpp
         src/report/audit.cpp
+        src/report/coverage.cpp
         src/report/clocks.cpp
         src/report/common.cpp
         src/report/constraints.cpp
@@ -161,6 +163,7 @@ le_add_extension(sta
         tests/unit/si_windows_test.cpp
         tests/unit/arrivals_test.cpp
         tests/unit/audit_test.cpp
+        tests/unit/coverage_test.cpp
         tests/unit/clock_network_test.cpp
         tests/unit/mode_arcs_test.cpp
         tests/unit/relations_test.cpp

@@ -49,6 +49,13 @@ sta_audit
 endpoints that nothing checks, nets without RC. A slack that looks good because half of the design has no
 clock is the most common mistake, so do this first with every new design.
 
+```tcl
+sta_coverage
+```
+
+`sta_coverage` counts the timing checks that at least one scenario times, and says why the others never are,
+with the line of the SDC or UPF command behind it.
+
 ### Reports
 
 ```tcl
@@ -259,7 +266,7 @@ sta_write_sdc -mode func func.sdc
 
 | You see | Look at |
 |---|---|
-| No slack at an endpoint | `sta_audit -only endpoint_unchecked` says why for each |
+| No slack at an endpoint | `sta_coverage` says why, and which command is behind it, for what no scenario times. `sta_audit -only endpoint_unchecked` has each scenario's |
 | A path that can't happen | `sta_constants` and `sta_cut_arcs` show what is switched off. `set_false_path` and `set_case_analysis` switch off more |
 | An exception that does nothing | `sta_exceptions` shows what each one applies to |
 | A clock that isn't where it should be | `sta_clocks`, then `sta_clock_skew` |

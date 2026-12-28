@@ -53,13 +53,23 @@ namespace sta::power
         /// @brief Whether what a signal pin or port switches between is off.
         bool off(const Rails &rails) const { return off(rails.power) || off(rails.ground); }
         bool any_off() const { return any_off_; }
+        /// @brief file:line of the UPF command that made the state.
+        const std::string &source() const { return source_; }
+        /// @brief file:line of the command that made the state a supply's status is from: this one,
+        /// or one it names; for a switched supply that of its input. Empty where nothing says it.
+        const std::string &source(Index supply) const { return sources_[supply]; }
+        /// @brief A state of a supply set, which others are usually made of.
+        bool of_supply_set() const { return of_supply_set_; }
 
     private:
         friend class StateReader;
         std::string name_;
         std::shared_ptr<const Supplies> supplies_;
         std::vector<SupplyState> states_;
+        std::string source_;
+        std::vector<std::string> sources_; // by supply
         bool any_off_ = false;
+        bool of_supply_set_ = false;
     };
 
     struct SupplyVoltage

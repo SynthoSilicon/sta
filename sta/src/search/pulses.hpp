@@ -88,6 +88,10 @@ namespace sta::search
         /// that gets there, wasn't checked against: the width isn't known. Or a
         /// largest skew from a pin that has no clock in common.
         std::vector<std::uint8_t> unchecked;
+        /// @brief By pin: the kinds it has a limit for, as bits, checked or not. Also at
+        /// constant pins, and by timing groups that are switched off in the mode. A library's widths and
+        /// periods for a pin that is no clock pin (a reset's) only where a clock gets to it.
+        std::vector<std::uint8_t> limited;
         /// @brief The least slack of each kind; infinite for none.
         std::array<double, pulse_kinds> worst;
     };

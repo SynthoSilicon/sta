@@ -13,6 +13,9 @@
 
 namespace sta::report
 {
+    /// @brief "from a, b through n1 to c": the paths an exception names.
+    std::string paths_of(const le::Root &root, le::StaExceptionId id);
+
     // -file and -append are the caller's; `date` goes into the first lines.
 
     /// @brief The report for sta_exceptions' arguments: each mode's exceptions, and at how many
