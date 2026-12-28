@@ -18,7 +18,7 @@ proc slacks {check} {
     return $found
 }
 
-set defaults {crosstalk true crosstalk_passes 2 crosstalk_min_share 0.03 crosstalk_max_neighbours 10 crosstalk_any_time false}
+set defaults {crosstalk true crosstalk_passes 2 crosstalk_min_share 0.03 crosstalk_small_chance 0 crosstalk_any_time false}
 set ways {
     "without" {crosstalk false}
     "as it is" {}
@@ -26,9 +26,9 @@ set ways {
     "1 pass" {crosstalk_passes 1}
     "5 passes" {crosstalk_passes 5}
     "share 0.1" {crosstalk_min_share 0.1}
-    "share 0.01" {crosstalk_min_share 0.01 crosstalk_max_neighbours 1000}
-    "every neighbour" {crosstalk_min_share 0 crosstalk_max_neighbours 1000}
-    "3 neighbours" {crosstalk_max_neighbours 3}
+    "share 0.01" {crosstalk_min_share 0.01}
+    "every neighbour" {crosstalk_min_share 0}
+    "small by chance" {crosstalk_small_chance 0.1}
     "clocks quiet" {}
 }
 foreach check {setup hold} {

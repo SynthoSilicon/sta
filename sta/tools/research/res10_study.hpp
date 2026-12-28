@@ -80,7 +80,7 @@ namespace sta::si
 
         static constexpr int late = delaycalc::late;
 
-        void edge(Sum &sum, graph::EdgeId edge, int rf, const search::Tag &launch, double arrival, bool small, double min_share, int most) const
+        void edge(Sum &sum, graph::EdgeId edge, int rf, const search::Tag &launch, double arrival, bool small, double min_share) const
         {
             const auto detail = this->detail(edge, late, rf);
             if (!detail || detail->aggressors.empty())
@@ -176,17 +176,16 @@ namespace sta::si
             sum.delay[path_related] += delta(true, true);
             if (!small)
                 return;
-            // The small ones (below the share, or past the most): as much as three standard
+            // The small ones (below the share): as much as three standard
             // deviations of how many of them switch against the net, each with the chance p.
             double s1 = 0, s2 = 0;
             std::vector<bool> tiny(all.size(), false);
-            int kept = 0;
             for (std::size_t i = 0; i < all.size(); ++i)
             {
                 if (all[i].from.net == netlist::none)
                     continue;
                 const double share = all[i].from.farads / detail->victim_farads;
-                tiny[i] = share < min_share || ++kept > most;
+                tiny[i] = share < min_share;
                 if (tiny[i])
                     s1 += share, s2 += share * share;
             }
@@ -223,8 +222,8 @@ namespace sta::si
         if (!arrivals || !rc)
             return;
         const Exclusions exclusions(view.root(), scenario, (*arrivals)->graph().netlist());
-        const Res10 some(view.root(), *arrivals, **rc, exclusions, {.limits = {.min_ratio = 0.03, .most = 10}, .windows = {}});
-        const Res10 every(view.root(), *arrivals, **rc, exclusions, {.limits = {.min_ratio = 0, .most = 1000}, .windows = {}});
+        const Res10 some(view.root(), *arrivals, **rc, exclusions, {.limits = {.min_ratio = 0.03, .small_chance = 0}, .windows = {}});
+        const Res10 every(view.root(), *arrivals, **rc, exclusions, {.limits = {.min_ratio = 0, .small_chance = 0}, .windows = {}});
         Res10::Sum a, b;
         const std::size_t n = std::min<std::size_t>(paths.size(), 300);
         for (std::size_t k = 0; k < n; ++k)
@@ -234,8 +233,8 @@ namespace sta::si
             for (std::size_t i = 1; i < p.points.size(); ++i)
                 if (const graph::EdgeId e = p.points[i].edge; e != graph::none && (*arrivals)->graph().edges()[e].kind == graph::EdgeKind::net)
                 {
-                    some.edge(a, e, p.points[i].rf, launch, p.points[i - 1].arrival, false, 0.03, 10);
-                    every.edge(b, e, p.points[i].rf, launch, p.points[i - 1].arrival, true, 0.03, 10);
+                    some.edge(a, e, p.points[i].rf, launch, p.points[i - 1].arrival, false, 0.03);
+                    every.edge(b, e, p.points[i].rf, launch, p.points[i - 1].arrival, true, 0.03);
                 }
         }
         const double ps = 1e12 / static_cast<double>(std::max<std::size_t>(n, 1));

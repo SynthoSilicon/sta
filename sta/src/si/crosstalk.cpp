@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <numeric>
 #include <optional>
 
 namespace sta::si
@@ -74,8 +75,7 @@ namespace sta::si
             return false;
         };
         const double volts = swing(net, mm);
-        std::vector<CaseAggressor> out;
-        for (Aggressor &a : select_aggressors(rc, parasitics_, farads, options_.limits, left_out))
+        const auto case_of = [&](Aggressor &a)
         {
             CaseAggressor one;
             if (a.net == netlist::none)
@@ -91,8 +91,39 @@ namespace sta::si
             if (!(one.ramp > 0))
                 one.ramp = ramp;
             one.from = std::move(a);
-            out.push_back(std::move(one));
+            return one;
+        };
+        Aggressors all = select_aggressors(rc, parasitics_, farads, options_.limits, left_out);
+        std::vector<CaseAggressor> out;
+        for (Aggressor &a : all.large)
+            out.push_back(case_of(a));
+        if (all.small.empty())
+            return out;
+        // The small ones as one, whose ramp makes as much current as all of theirs.
+        std::vector<CaseAggressor> small;
+        CaseAggressor together;
+        together.swing = 0;
+        for (Aggressor &a : all.small)
+        {
+            small.push_back(case_of(a));
+            together.swing = std::max(together.swing, small.back().swing);
         }
+        double charge = 0, current = 0;
+        for (CaseAggressor &one : small)
+        {
+            const double swing = one.swing / together.swing, theirs = one.from.farads * swing;
+            together.from.farads += one.from.farads;
+            charge += theirs;
+            current += one.ramp > 0 ? theirs / one.ramp : 0;
+            for (const Injection &c : one.from.couplings)
+                together.from.couplings.push_back({c.node, c.farads * swing});
+            together.small.push_back({theirs, std::move(one.windows)});
+            together.small_nets.push_back(one.from.net);
+        }
+        for (SmallNeighbour &one : together.small)
+            one.part /= charge;
+        together.ramp = current > 0 ? charge / current : 0;
+        out.push_back(std::move(together));
         return out;
     }
 
@@ -130,7 +161,10 @@ namespace sta::si
         for (std::size_t i = 0; i < together.size(); ++i)
         {
             const CaseAggressor &a = solved.aggressors[i];
-            together[i] = {.pulse = &solved.pulses[i][k], .ramp = a.ramp, .share = a.from.farads / solved.farads, .swing = a.swing, .windows = a.windows};
+            double coupled = a.from.farads;
+            if (!a.small.empty())
+                coupled = std::accumulate(a.from.couplings.begin(), a.from.couplings.end(), 0.0, [](double sum, const Injection &c) { return sum + c.farads; });
+            together[i] = {.pulse = &solved.pulses[i][k], .ramp = a.ramp, .share = coupled / solved.farads, .swing = a.swing, .windows = a.windows, .small = a.small, .chance = options_.limits.small_chance};
         }
         const auto instance = [&](VertexId v) { return n_.pins()[graph_.vertices()[v].pin].instance; };
         const Thresholds &from = delays_.thresholds(mm, instance(graph_.edges()[edge].from));
@@ -226,7 +260,7 @@ namespace sta::si
         {
             const Switching victim = switching_of(edge, mm, rf, *own);
             for (CaseAggressor &a : solved->aggressors)
-                a.windows = own_windows(victim, switching(a, mm, rf));
+                set_windows(a, victim, switchings(a, mm, rf));
         }
         out.delta = delta(*solved, 0, edge, mm, rf, own ? own->slew : delays_.slew(graph_.edges()[edge].from, mm, rf));
         out.aggressors = std::move(solved->aggressors);
@@ -235,18 +269,35 @@ namespace sta::si
         return out;
     }
 
-    Switching CrosstalkCalculator::switching(const CaseAggressor &a, int mm, int rf) const
+    Switching CrosstalkCalculator::switching(Index aggressor, int mm, int rf) const
     {
-        return a.from.net == netlist::none ? Switching{.any_time = true} : windows_.switching(a.from.net, mm == late ? 1 - rf : rf);
+        return aggressor == netlist::none ? Switching{.any_time = true} : windows_.switching(aggressor, mm == late ? 1 - rf : rf);
     }
-    std::vector<SwitchingWindow> CrosstalkCalculator::own_windows(const Switching &victim, const Switching &aggressor) const { return windows_.between(victim, aggressor); }
+
+    std::vector<Switching> CrosstalkCalculator::switchings(const CaseAggressor &a, int mm, int rf) const
+    {
+        if (a.small.empty())
+            return {switching(a.from.net, mm, rf)};
+        std::vector<Switching> out;
+        for (const Index net : a.small_nets)
+            out.push_back(switching(net, mm, rf));
+        return out;
+    }
+
+    void CrosstalkCalculator::set_windows(CaseAggressor &a, const Switching &victim, std::span<const Switching> own) const
+    {
+        if (a.small.empty())
+            a.windows = windows_.between(victim, own.front());
+        for (std::size_t i = 0; i < a.small.size(); ++i)
+            a.small[i].windows = windows_.between(victim, own[i]);
+    }
 
     // A net edge solved, and its neighbours' own switching.
     struct PathCrosstalkCalculator::Solved
     {
         bool failed = false;
         CrosstalkCalculator::Case solved;
-        std::vector<Switching> neighbours;
+        std::vector<std::vector<Switching>> neighbours; // more than one for small ones together
     };
 
     std::size_t PathCrosstalkCalculator::Hash::operator()(const Key &k) const
@@ -275,7 +326,7 @@ namespace sta::si
             else
                 at->failed = true;
             for (const CaseAggressor &a : at->solved.aggressors)
-                at->neighbours.push_back(calculator_->switching(a, mm, rf));
+                at->neighbours.push_back(calculator_->switchings(a, mm, rf));
         }
         std::optional<search::PathNoise> out;
         if (!at->failed)
@@ -285,7 +336,7 @@ namespace sta::si
             {
                 const Switching victim = calculator_->switching_of(edge, mm, rf, own);
                 for (std::size_t i = 0; i < at->neighbours.size(); ++i)
-                    at->solved.aggressors[i].windows = calculator_->own_windows(victim, at->neighbours[i]);
+                    calculator_->set_windows(at->solved.aggressors[i], victim, at->neighbours[i]);
                 const Delta d = calculator_->delta(at->solved, 0, edge, mm, rf, own.slew);
                 *out = {d.delay, d.slew};
             }

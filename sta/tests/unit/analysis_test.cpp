@@ -274,7 +274,7 @@ TEST(Analysis, ChecksGuardDirectEdits)
     EXPECT_NE(bad.error().find("STA-API-005"), std::string::npos) << bad.error();
     const auto renamed = view.update_sta_analysis(id, {.name = std::string("other")});
     EXPECT_FALSE(renamed);
-    EXPECT_TRUE(view.update_sta_analysis(id, {.crosstalk_max_neighbours = 3}));
+    EXPECT_TRUE(view.update_sta_analysis(id, {.crosstalk_small_chance = 0.3}));
 
     le::StaAnalysisData second = sta::model::default_options();
     second.name = "second";

@@ -5,8 +5,8 @@
 
 namespace sta::si
 {
-    std::vector<Aggressor> select_aggressors(const parasitics::NetRc &victim, const parasitics::ParasiticCache &cache, double victim_farads,
-                                             const AggressorLimits &limits, const std::function<bool(netlist::Index)> &excluded)
+    Aggressors select_aggressors(const parasitics::NetRc &victim, const parasitics::ParasiticCache &cache, double victim_farads,
+                                 const AggressorLimits &limits, const std::function<bool(netlist::Index)> &excluded)
     {
         std::vector<Aggressor> all;
         std::unordered_map<netlist::Index, std::size_t> place;
@@ -29,7 +29,7 @@ namespace sta::si
         }
         std::erase_if(all,
                       [&](const Aggressor &a)
-                      { return !(a.farads > 0) || a.farads < limits.min_ratio * victim_farads || (a.net != netlist::none && excluded && excluded(a.net)); });
+                      { return !(a.farads > 0) || (!(limits.small_chance > 0) && a.farads < limits.min_ratio * victim_farads) || (a.net != netlist::none && excluded && excluded(a.net)); });
         std::ranges::sort(all,
                           [](const Aggressor &a, const Aggressor &b)
                           {
@@ -38,9 +38,9 @@ namespace sta::si
                                   return b_known;
                               return a.farads != b.farads ? a.farads > b.farads : a.net < b.net;
                           });
-        const std::size_t unknown = !all.empty() && all.front().net == netlist::none;
-        if (all.size() - unknown > static_cast<std::size_t>(limits.most))
-            all.resize(unknown + static_cast<std::size_t>(limits.most));
-        return all;
+        Aggressors out;
+        for (Aggressor &a : all)
+            (a.farads < limits.min_ratio * victim_farads ? out.small : out.large).push_back(std::move(a));
+        return out;
     }
 }

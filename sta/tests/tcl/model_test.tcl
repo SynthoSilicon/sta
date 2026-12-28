@@ -56,8 +56,8 @@ expect_number "a refused set changes nothing" [get_properties sta_analysis:sta .
 
 # LE's generated update is checked the same way.
 expect_error "update_sta_analysis is checked" "*STA-API-005*" {update_sta_analysis sta_analysis:sta -crosstalk_min_share 2}
-update_sta_analysis sta_analysis:sta -crosstalk_max_neighbours 4
-expect "update_sta_analysis edits an option" [get_properties sta_analysis:sta .crosstalk_max_neighbours] 4
+update_sta_analysis sta_analysis:sta -crosstalk_small_chance 0.25
+expect_number "update_sta_analysis edits an option" [get_properties sta_analysis:sta .crosstalk_small_chance] 0.25
 if {[info commands create_sta_analysis] ne ""} {
     error "create_sta_analysis exists: StaAnalysis is made only by sta_set_option"
 }

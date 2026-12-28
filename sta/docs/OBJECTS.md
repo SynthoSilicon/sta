@@ -502,7 +502,8 @@ A net that disturbs a delay, read through its calculation: `get_properties $how 
 | Field | Type | |
 |---|---|---|
 | `calculation` | StaDelayCalculation | |
-| `net_name`, `net` | string, Net | Empty and unset for the neighbours nobody knows, all together |
+| `net_name`, `net` | string, Net | Empty and unset for the neighbours nobody knows, all together, and for the small ones together |
+| `net_count` | int | How many nets it is: 1, or all the small ones; 0 for those nobody knows |
 | `coupling` | capacitance | Its coupling capacitance to the disturbed net |
 | `noise` | number | The height of its noise alone, as a fraction of the disturbed net's swing |
 | `start` | time, optional | When it starts to switch for the worst delay, after the net's driver does; unset when it never does then |

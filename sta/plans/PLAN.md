@@ -474,7 +474,7 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 | `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath), `clock_check` (StaClockCheck) and `glitch` (StaGlitch) where stored |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
 | `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
-| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
+| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `net_count`, `coupling`, `noise`, `start` |
 | `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rails`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `name` (the id), `severity`, `count`, `printed`, `first_text`, `first_source`, `muted`, `limit` (one object per message id) |
@@ -2457,9 +2457,12 @@ derates"):
 #### 5.10.1 Coupling and aggressor selection (STA-120)
 
 - From the store, per victim net: coupling caps grouped by aggressor net, total `Cc_a`.
-- Aggressor filter: `Cc_a / C_total(victim) ≥ crosstalk_min_share` (default 0.03), at
-  most `crosstalk_max_neighbours` per victim (default 10, largest first). The others stay
-  grounded.
+- Aggressor filter: `Cc_a / C_total(victim) ≥ crosstalk_min_share` (default 0.03). There is no limit on their number (issue 256).
+- **Small neighbours**, those below it, are one aggressor together (§9.9): their couplings where they are, one ramp whose current is that of
+  all of theirs (charge over the sum of charge / ramp). At each time a peak may be put at, they start when the best placed of them does, with
+  `p·S₁ + 3·√(p(1−p)·S₂)` of the noise, at most `S₁`. `S₁` and `S₂` are the sums of their shares and of the squares, each share
+  times the noise the neighbour can have there within its own windows over the best placed one's; `p` is `crosstalk_small_chance`
+  (default 0.1; 0: quiet). One solve for all of them: solving each took 5 to 8 times as long on a design with many. Glitches leave them out.
 - Exclusions: aggressors in a different `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
   `StaCrosstalkIgnore` objects (`create_sta_crosstalk_ignore -scenario s -nets nets
   -neighbours nets`). Clocks in `-logically_exclusive` groups are both there and do disturb
@@ -3073,7 +3076,7 @@ generated commands make simple inputs and read everything.
   `statistical_sigmas 3.0`, `statistical_transitions true`, `lvf_moments true`, `path_recalc off`,
   `path_recalc_limit 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
-  `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
+  `crosstalk_small_chance 0.1`, `crosstalk_any_time false`, `glitches false`,
   `glitch_min_height 0.3`.
 - Multi-voltage: `voltage_scaling exact` (`interpolate` needs voltage models, §5.11.6;
   margins and limits have no defaults).
@@ -3965,8 +3968,10 @@ The crosstalk of a path in ps, on average:
   capacitance. Counting all of them adds 20 to 48 % for IHP's designs, and 92 to 188 % for Nangate's, where there are 17 to 33 neighbours a net and most are small.
   All of them at the worst time is unlikely. "By chance" lets those left out act as much as a random number of them would at three standard
   deviations, each switching against the net with a chance of 0.1: it adds 12 to 28 % and 36 to 84 %. With a chance of 0.5 it saves
-  6 % at the most over counting them all. Whether to count them so by default is a decision still to take (issue 256). `crosstalk_max_neighbours` hardly matters:
+  6 % at the most over counting them all. Counting them so with a chance of 0.1 is the default now (issue 256, §5.10.1). A limit on the number of neighbours, which there was then, hardly mattered:
   3 instead of 10 changes the slack lost by 5 % at the most.
+  With the small ones as one aggressor and a chance of 1 the endpoints lose within 5 % of the slack they do with each one solved, and
+  the worst slack is within 2.1 ps but for riscv32i (9 ps of 2300) and ibex (16 ps of 540).
 - **Neighbours that depend on each other hardly matter.** Those that come from the net's own source over buffers and inverters, the same way
   up, can't switch against it, and of two that are always opposite only one can. Leaving those out saves 0 to 1.4 % of the crosstalk, and up to 3.4 % with every
   neighbour counted. Not worth the search, and `sta_crosstalk_ignore` objects can say it for a net where it does matter. Dependence through other gates wasn't looked at.

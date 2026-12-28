@@ -11,7 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <functional>
+#include <set>
 
 using namespace sta;
 using namespace sta::test;
@@ -99,9 +101,15 @@ TEST(Crosstalk, ScenarioAndExclusions)
     EXPECT_EQ(f.delta("u2/A").delay[late][rise], all.delay[late][rise]);
 }
 
+// By whether the neighbour is a small one.
+class CrosstalkFollows : public testing::TestWithParam<bool>
+{
+};
+INSTANTIATE_TEST_SUITE_P(Neighbour, CrosstalkFollows, testing::Bool(), [](const auto &info) { return info.param ? "Small" : "Large"; });
+
 // A read after a change to one thing a kept delta depends on, its undo and its
 // redo gives what a new engine gives, and not what was there before.
-TEST(Crosstalk, FollowsEachDependency)
+TEST_P(CrosstalkFollows, EachDependency)
 {
     // The same cells at a higher voltage.
     std::string high = sized_library("high", "X5", 1);
@@ -111,6 +119,9 @@ TEST(Crosstalk, FollowsEachDependency)
     Rows f(true, {sized_library("strong", "X4", 0.6), sized_library("other", "X3", 1, 30), high});
     f.option("inc_full_threshold", "1");
     f.option("crosstalk", "1");
+    // One small neighbour counts for a third of its coupling.
+    f.option("crosstalk_small_chance", "0.01");
+    f.option("crosstalk_min_share", GetParam() ? "0.6" : "0.03");
     f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 400, 2);
     // The same time, as long as the period is 10.
     f.at(1, 11);
@@ -183,7 +194,9 @@ TEST(Crosstalk, FollowsEachDependency)
                 ASSERT_TRUE(f.session.write("exclusion").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
             });
     follows("crosstalk", option("crosstalk", "0"));
-    follows("crosstalk_min_share", option("crosstalk_min_share", "0.2"));
+    follows("crosstalk_min_share", option("crosstalk_min_share", GetParam() ? "0.03" : "0.6"));
+    if (GetParam())
+        follows("crosstalk_small_chance", option("crosstalk_small_chance", "0.02"));
     f.at(1, 13);
     const std::vector<double> apart = see();
     f.option("crosstalk_any_time", "1");
@@ -316,8 +329,99 @@ TEST(Crosstalk, PassesUntilSettled)
     EXPECT_EQ(f.arrival("ya", late, rise), settled);
     // No coupling that counts: the first pass changes nothing, so it is the last.
     f.option("crosstalk_min_share", "1");
+    f.option("crosstalk_small_chance", "0");
     f.data();
     EXPECT_EQ(f.engine->worked(f.scenario).passes, 1);
+}
+
+// Neighbours below crosstalk_min_share are one together: as strong as a neighbour with as much of their
+// coupling as counts by chance. No number of large ones is too many.
+TEST(Crosstalk, SmallNeighbours)
+{
+    const std::vector<double> many(24, 0.25);
+    const auto delay = [](Rows &f, int mm) { return std::abs(f.delta("u2/A").delay[mm][rise]); };
+    Crowd small(many);
+    for (const int mm : {early, late})
+    {
+        SCOPED_TRACE(mm);
+        const double by_chance = delay(small, mm);
+        small.option("crosstalk_small_chance", "0");
+        EXPECT_EQ(delay(small, mm), 0);
+        small.option("crosstalk_small_chance", "1");
+        const double all = delay(small, mm);
+        // Each on its own, all at the worst time.
+        small.option("crosstalk_min_share", "0");
+        const double each = delay(small, mm);
+        EXPECT_NEAR(all, each, 0.01 * each);
+        small.option("crosstalk_small_chance", "0.1");
+        EXPECT_EQ(delay(small, mm), each);
+        small.option("crosstalk_min_share", "0.03");
+        EXPECT_EQ(delay(small, mm), by_chance);
+        // 0.1 + 0.9 / sqrt(24) of them. Early, twice the noise does less than twice as much.
+        const double part = 0.1 + 0.9 / std::sqrt(24);
+        EXPECT_GT(by_chance, 0.8 * part * each);
+        EXPECT_LT(by_chance, (mm == late ? 1.2 : 1.5) * part * each);
+        // Those that switch at another time don't count.
+        small.sdc({"set_input_delay 4 -clock c [get_ports {b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11}]"});
+        const double fewer = delay(small, mm);
+        EXPECT_LT(fewer, by_chance);
+        EXPECT_GT(fewer, 0);
+        small.sdc({"set_input_delay 4 -clock c [get_ports b*]"});
+        EXPECT_EQ(delay(small, mm), 0);
+        small.sdc({"set_input_delay 1 -clock c [get_ports b*]"});
+        EXPECT_EQ(delay(small, mm), by_chance);
+    }
+    // More than ten large ones.
+    Crowd large(std::vector<double>(14, 1.5), "crowd_of_large_ones");
+    const double all = delay(large, late);
+    large.sdc({"set_case_analysis 0 [get_ports b13]"});
+    EXPECT_LT(delay(large, late), all);
+}
+
+// The same of what a path has at its own time, one after another and alone, and in what shows it.
+TEST(Crosstalk, SmallNeighboursShown)
+{
+    std::vector<double> farads(24, 0.25);
+    farads[0] = 3;
+    Crowd f(farads);
+    f.sdc({"set_output_delay 1 -clock c [get_ports ya]", "set_input_delay 1.02 -clock c [get_ports {b1 b2 b3 b4}]"});
+    const auto delays = f.delays();
+    const EdgeId e = Rows::edge(*delays, "u2/A");
+    const double part = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto details = *f.engine->crosstalk_details(view, f.scenario);
+        const PathCrosstalk one = *f.engine->path_crosstalk(view, f.scenario);
+        const auto d = details(e, late, rise);
+        EXPECT_TRUE(d);
+        EXPECT_EQ(d->aggressors.size(), 2u);
+        EXPECT_TRUE(d->aggressors[0].small.empty());
+        EXPECT_EQ(d->aggressors[1].small.size(), 23u);
+        EXPECT_NEAR(d->aggressors[1].from.farads, 23 * 0.00025 * pf, 1e-24);
+        EXPECT_EQ(d->delta.delay, delays->crosstalk(e)->delay[late][rise]);
+        std::set<double> different;
+        for (const double start : {0.9, 1.0, 1.02, 1.05, 1.1, 1.3, 1.02})
+        {
+            const PathSwitching own{.clock = 0, .clock_edge = 0, .first = start * ns, .last = start * ns, .slew = 0.05 * ns};
+            const auto alone = details(e, late, rise, &own);
+            const auto found = one(e, late, rise, own);
+            EXPECT_EQ(found->delay, alone->delta.delay);
+            EXPECT_EQ(found->slew, alone->delta.slew);
+            different.insert(found->delay);
+        }
+        EXPECT_GE(different.size(), 4u);
+        const auto text = report::delay_calculation(*delays, f.netlist->find_pin("u1/Z"), f.netlist->find_pin("u2/A"), {.min_max = late, .digits = 9, .crosstalk = details});
+        EXPECT_TRUE(text->contains(std::format("23 small neighbours, by chance {:.0f}% of their coupling, fall: coupling 0.005750000 pF, noise up to {:.1f}% of the swing", d->delta.parts[1] * 100,
+                                               d->pulses[1].peak * d->delta.parts[1] * 100)))
+            << *text;
+        const auto nets = report::crosstalk_nets(*f.engine, view, std::vector<std::string>{}, "now");
+        const auto row = lines(*nets, "u2/A").at(0);
+        EXPECT_EQ(row.back(), "g0");
+        EXPECT_EQ(row[4], "24") << *nets;
+        return d->delta.parts[1];
+    }();
+    EXPECT_GT(part, 0.2);
+    EXPECT_LT(part, 0.5);
 }
 
 // What a report shows behind a delta is what timing used.
@@ -482,6 +586,11 @@ TEST(Crosstalk, WorstNets)
         EXPECT_EQ(lines(*all, "u2/A").at(0).back(), "(unknown)");
     }
     unknown.option("crosstalk_min_share", "1");
+    {
+        const le::ext::ReadView view = unknown.session.read();
+        EXPECT_EQ(lines(*report::crosstalk_nets(*unknown.engine, view, std::vector<std::string>{}, "now"), "u2/A").at(0).back(), "ones)");
+    }
+    unknown.option("crosstalk_small_chance", "0");
     const le::ext::ReadView view = unknown.session.read();
     const auto quiet = report::crosstalk_nets(*unknown.engine, view, std::vector<std::string>{}, "now");
     ASSERT_TRUE(quiet);

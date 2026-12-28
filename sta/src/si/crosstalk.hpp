@@ -19,14 +19,19 @@
 
 namespace sta::si
 {
-    /// @brief One neighbour in one case of a victim.
+    /// @brief One neighbour in one case of a victim, or its small ones together.
     struct CaseAggressor
     {
+        /// @brief Of small ones together: no net, and `couplings` has each by how far it swings.
         Aggressor from;
         /// @brief Its ramp (canonical slew), and its swing over the victim's.
         double ramp = 0;
         double swing = 1;
         std::vector<SwitchingWindow> windows;
+        /// @brief The small ones together (AggressorLimits), each with its windows, and their nets. Empty for a
+        /// neighbour on its own.
+        std::vector<SmallNeighbour> small;
+        std::vector<netlist::Index> small_nets;
     };
 
     /// @brief Everything behind one load's delta, for a report.
@@ -64,8 +69,10 @@ namespace sta::si
         Delta delta(const Case &solved, std::size_t k, graph::EdgeId edge, int mm, int rf, double ramp) const;
         // When a path switches the driver of `edge`, and an aggressor of its transition switches.
         Switching switching_of(graph::EdgeId edge, int mm, int rf, const search::PathSwitching &own) const;
-        Switching switching(const CaseAggressor &a, int mm, int rf) const;
-        std::vector<SwitchingWindow> own_windows(const Switching &victim, const Switching &aggressor) const;
+        Switching switching(netlist::Index aggressor, int mm, int rf) const;
+        // The windows of an aggressor, and of each small one, from when they switch, in that order.
+        std::vector<Switching> switchings(const CaseAggressor &a, int mm, int rf) const;
+        void set_windows(CaseAggressor &a, const Switching &victim, std::span<const Switching> own) const;
     };
 
     /// @brief The deltas of detail() for one path after another. What only depends on the net is worked out once, and

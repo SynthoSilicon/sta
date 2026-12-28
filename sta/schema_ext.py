@@ -218,8 +218,9 @@ def _analysis():
         o("crosstalk", "bool", False, True, "Crosstalk delta delay and slew"),
         o("crosstalk_passes", "int", 2, 3, "Most passes of timing windows and crosstalk deltas"),
         o("crosstalk_min_share", "double", 0.03, 0.1,
-          "Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance"),
-        o("crosstalk_max_neighbours", "int", 10, 5, "Most neighbours kept per net"),
+          "A neighbour whose coupling is less than this fraction of the net's total capacitance is a small one"),
+        o("crosstalk_small_chance", "double", 0.1, 0.2,
+          "How likely each small neighbour is taken to switch with the net, for how many of them count together; 0: they are quiet"),
         o("crosstalk_any_time", "bool", False, True, "Treat every neighbour as switching at any time"),
         o("glitches", "bool", False, True, "Glitch analysis"),
         o("glitch_min_height", "double", 0.3, 0.4,
@@ -1315,10 +1316,11 @@ def _result_classes():
     ])
     delay_neighbour = result_class("StaDelayNeighbour", "A net whose switching disturbs a delay", [
         Field(name="calculation", description="The delay's calculation", type="StaDelayCalculation", parent="neighbours"),
-        ref("net", "Net", "The net (unset: the unknown ones, all together)", occurrence=True),
+        ref("net", "Net", "The net (unset: the unknown ones or the small ones, all together)", occurrence=True),
         text("net_name", "n2", "That net's name"),
+        Field(name="net_count", description="How many nets it is: 1, or all the small ones (0: the unknown ones)", type="int", example=1),
         farads("coupling", "Its coupling capacitance to the disturbed net"),
-        Field(name="noise", description="The height of its noise alone, as a fraction of the disturbed net's swing", type="double", example=0.12),
+        Field(name="noise", description="The height of its noise alone, as a fraction of the disturbed net's swing; of small ones, of as many as count", type="double", example=0.12),
         time("start", "When it starts to switch for the worst delay, after the net's driver does (unset: never during this transition)", is_optional=True),
     ])
 
