@@ -3494,7 +3494,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-01 (done; findings in §9.1) | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
 | RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
 | RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
-| RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
+| RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
 | RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
@@ -3641,6 +3641,68 @@ such a design. What made real files slow was many commands of one object each: 1
 exceptions took 57 s at a million cells, and 6.6 s now (issue 234). If a user's constraints do spend their time in
 large queries, the first thing to try is to let an SDC command take what a query nested in
 it found, without making the tokens: that changes no script.
+
+### 9.4 RES-04 findings: several inputs switching together (December 2026)
+
+A library's arc is measured with one input switching. When two switch at nearly the same
+time a gate is faster or slower than that, and Liberty has nothing to say so. Measured on twelve
+SKY130 cells with ngspice (`tools/research/res04_multi_input.py`), at a typical, a fast (-40 °C, 1.95 V) and a
+slow (-40 °C, 1.28 V) corner, three transition times and three loads; against the cell's
+own delays with one input, so no library's error is in it.
+
+- **Transistors in parallel** (a NAND's falling inputs, a NOR's rising ones): both together
+  switch the output sooner than either alone, so STA's *early* arrival is too late and a
+  hold slack too good.
+- **Transistors in series** (a NAND's rising inputs, a NOR's falling ones): the output comes
+  later than after the last input alone, so STA's *late* arrival is too early and a setup
+  slack too good.
+
+How far the output is from STA's time for it, for two inputs at once, in % of the gate's
+delay (mean over cells and loads):
+
+| | Typical | Fast | Slow |
+|---|---|---|---|
+| Parallel, quick inputs | -34 | -34 | -26 |
+| Parallel, middle inputs | -28 | -33 | -16 |
+| Series, quick inputs | 2 | 2 | 3 |
+| Series, middle inputs | 5 | 10 | 5 |
+| Series, slow inputs | 14 | 31 | 6 |
+
+("Quick", "middle" and "slow" are 0.02, 0.1 and 0.3 ns from 20 to 80 %, twelve times that at the slow corner.)
+
+- **The parallel case is the large one**: from -20 to -50 % for two inputs of a NAND or NOR
+  at the typical corner, and to -70 % when all four of a cell switch. Its output transition is
+  half as long too, which makes the next cell faster.
+- **The series case is small but for slow inputs into light loads**, where it is up to 40 %
+  at the typical corner, and there the delay itself is short.
+- **It needs the inputs close together.** With middle and slow inputs half of it is gone when they are 0.2
+  of the ramp (the transition time from 0 to 100 %) apart, and all of it at 0.5 to 1. With quick inputs the
+  gate's own delay takes the place of the ramp.
+
+**How often it may happen** (`tools/research/res04_multi_input.tcl`, the 1000 worst paths each of four
+ISPD22 designs, no RC). It says how many of a path's cells are gates with another input
+whose worst arrival is that close to the path's. Nothing checks that it switches in the same cycle
+or the same way, so this is the most there can be:
+
+| | Setup: cells of a path | within 0.1 ramp | within 0.3 | Hold: cells of a path | within 0.1 ramp | within 0.3 |
+|---|---|---|---|---|---|---|
+| AES_1 | 26 | 14 % | 28 % | 1 | 0 % | 1 % |
+| openMSP430_1 | 18 | 2 % | 6 % | 4 | 8 % | 14 % |
+| SPARX | 16 | 1 % | 9 % | 2 | 0 % | 46 % |
+| Camellia | 30 | 4 % | 8 % | 3 | 19 % | 40 % |
+
+The two tables multiplied, not simulated:
+
+- **Setup** paths lose at most about one or two percent: few gates, a small part each.
+- **Hold** paths are short, so one gate counts: 30 % of one cell's delay in a path of three is
+  some 10 % of the path.
+
+**What to do.** Nothing by default: it isn't in the libraries, so STA would have to be told
+how much. For now an early derate on the gates concerned covers it
+(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`), on all of them, whether their inputs come
+together or not. The better way is a factor the user gives a corner for each cell and transition, as
+`create_sta_cell_variation` does, which counts only where the early arrivals' windows of
+two inputs overlap. STA has those windows for crosstalk already. Issue 246 has it, for hold first.
 
 ## 10. Milestones and issue catalogue
 
