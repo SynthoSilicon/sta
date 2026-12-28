@@ -2429,8 +2429,8 @@ derates"):
   `search/path_recalc.hpp`.
 - **listed:** time each reported path again. Slews follow the path (not worst-merged), so
   each stage's delay and slew are worked out again, and so is the check at its end. AOCV uses the path's depth and distance; POCV is
-  summed along the path; CRPR is exact; clocks' ways, borrowed time, overrides and SI deltas are kept from the graph (RES-10 covers
-  path-specific windows).
+  summed along the path; CRPR is exact; clocks' ways, borrowed time, overrides and SI deltas are kept from the graph (§9.9:
+  a path's own time would take away 30 to 51 % of the crosstalk, issue 255).
 - **worst:** per endpoint, enumerate paths by their graph slack until the next one's ≥ the best
   own slack found (own slack ≥ graph slack), with a cap `path_recalc_limit`
   (default 10 000; `STA-SRC-034` reports endpoints that hit it).
@@ -3456,7 +3456,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 (done; findings in §9.8) | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
-| RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
+| RES-10 (done; findings in §9.9) | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 (done; findings in §9.5) | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
@@ -3831,6 +3831,47 @@ How far a path's deviation is from Monte-Carlo's, from its stages' own deviation
 
 Not measured: variation that a die's cells share (the models vary each transistor alone), checks, clock trees, and IHP's models. Only
 paths of inverters were compared with STA itself; for the others the stages' deviations stand in for it.
+
+### 9.9 RES-10 findings: finer crosstalk analysis (December 2026)
+
+Seven designs routed with an open flow, coupling included (39 to 48 % of their capacitance): three in IHP's 130 nm process and
+four in Nangate's 45 nm library. `tools/research/res10_crosstalk.tcl` times them with different options, and `res10_study.hpp`
+works out the crosstalk again, in other ways, on up to 300 endpoints' worst setup paths, spread evenly over the list.
+
+The crosstalk of a path in ps, on average:
+
+| Design | Nets that count on them | As it is | At the path's own time | Every neighbour | Small ones by chance (0.1) | Every one, own time |
+|---|---|---|---|---|---|---|
+| IHP gcd | 516 | 65.6 | 40.0 (-39 %) | 96.8 | 83.8 | 61.1 |
+| IHP aes | 2241 | 144.3 | 70.7 (-51 %) | 178.2 | 163.1 | 92.4 |
+| IHP riscv32i | 5370 | 395.5 | 262.7 (-34 %) | 473.9 | 442.0 | 316.3 |
+| Nangate gcd | 204 | 8.0 | 5.6 (-30 %) | 23.0 | 14.7 | 16.0 |
+| Nangate aes | 843 | 23.3 | 13.5 (-42 %) | 49.0 | 32.8 | 33.4 |
+| Nangate dynamic_node | 843 | 6.6 | 3.4 (-48 %) | 17.9 | 11.6 | 9.1 |
+| Nangate ibex | 2651 | 96.3 | 51.3 (-47 %) | 185.2 | 131.4 | 92.3 |
+
+- **A path's own time is worth the most:** 30 to 51 % of the crosstalk goes. The graph takes a net to switch at any time
+  between its earliest and latest arrival, but a path gets there at one time. It is also safe to take only the path's latest arrival for setup:
+  against the same neighbours at the same times, a net that starts later never ends earlier, so no earlier start ends later. Of 53,000
+  earlier starts tried on three designs none did. For hold it is the earliest arrival. It belongs in `path_recalc`
+  (issue 255), where a path has its own arrivals and transitions. The graph can't do it: a net has one delta there for all of its paths,
+  and a path that comes earlier than the latest can lose more than it.
+- **Many small neighbours add up.** The default `crosstalk_min_share` of 0.03 takes a neighbour as quiet below 3 % of the net's
+  capacitance. Counting all of them adds 20 to 48 % for IHP's designs, and 92 to 188 % for Nangate's, where there are 17 to 33 neighbours a net and most are small.
+  All of them at the worst time is unlikely. "By chance" lets those left out act as much as a random number of them would at three standard
+  deviations, each switching against the net with a chance of 0.1: it adds 12 to 28 % and 36 to 84 %. With a chance of 0.5 it saves
+  6 % at the most over counting them all. Whether to count them so by default is a decision still to take (issue 256). `crosstalk_max_neighbours` hardly matters:
+  3 instead of 10 changes the slack lost by 5 % at the most.
+- **Neighbours that depend on each other hardly matter.** Those that come from the net's own source over buffers and inverters, the same way
+  up, can't switch against it, and of two that are always opposite only one can. Leaving those out saves 0 to 1.4 % of the crosstalk, and up to 3.4 % with every
+  neighbour counted. Not worth the search, and `sta_crosstalk_ignore` objects can say it for a net where it does matter. Dependence through other gates wasn't looked at.
+- **Clock nets** as neighbours do little here: without the nets of the clock tree the slack lost changes by 0.4 % at most, but for
+  dynamic_node, where it is 16 %. They are timed like any other net, which stays.
+- **Windows and passes:** taking neighbours to switch at any time costs 6 to 75 % more slack. A second pass changes the slack lost by
+  1 to 4 %, and three more by 0.2 % at the most, so the default of 2 is right.
+
+Not measured: these variants against SPICE. The engine's crosstalk itself was compared with it (issue 67), and the variants only change which neighbours
+it is given and when they switch. The chance of 0.1 is an assumption, not a measurement of activity.
 
 ## 10. Milestones and issue catalogue
 
