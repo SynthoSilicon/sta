@@ -1900,7 +1900,7 @@ As built:
 
 Arcs without CCS data fall back to NLDM, counted in STA-DLY-010 and listed by
 `sta_audit -only cell_without_currents`. Full waveform propagation (non-ramp waveforms carried
-between stages) is RES-03.
+between stages) isn't done; what that costs is in §9.6.
 
 #### 5.7.6 Clock network delays
 
@@ -3448,7 +3448,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 |---|---|---|
 | RES-01 (done; findings in §9.1) | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
 | RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
-| RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
+| RES-03 (done; findings in §9.6) | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
 | RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
@@ -3691,6 +3691,49 @@ or reset. The least height for any of the cells, in parts of the supply, by the 
   cell first. They need no lower limit of their own.
 - Not measured: glitches beyond the rails, bumps on both inputs at once, data inputs at the clock edge, and other
   technologies.
+
+### 9.6 RES-03 findings: waveforms between stages (December 2026)
+
+STA hands the next stage a time and a transition time, not the waveform. What that loses was measured with
+ngspice (`tools/research/res03_waveforms.py`): three SKY130 drivers, six wires (0 to 15 kΩ, 5 to 120 fF), seven
+receivers with their loads and both edges, at a typical, a fast (100 °C, 1.95 V) and a slow (-40 °C, 1.28 V) corner,
+756 stages in all. The receiver got the real waveform, then simpler ones that pass half of the supply at the same
+time. Its real waveform given again as points is within 0.1 % on average, which is the method's own error.
+
+Error of the receiver's delay, in % of its input's transition time plus its delay (negative: too early), as the
+mean, and what 95 % of the stages are within:
+
+| Input | Typical | Fast | Slow |
+|---|---|---|---|
+| Ramp with the real 20 to 80 % time | -1.6, 6.6 | -0.7, 3.0 | -8.2, 23.7 |
+| Ramp with the real 10 to 90 % time | -0.1, 3.6 | 0.1, 2.9 | -4.9, 18.0 |
+| Ramp to the middle, then an exponential tail, with the real 20 to 80 % time | 0.7, 5.8 | 0.6, 4.4 | 1.1, 14.5 |
+| Straight lines between the times of 11 levels | 0.2, 0.6 | 0.2, 0.5 | 0.4, 2.5 |
+
+- **What is lost is the tail.** Behind a wire a waveform takes 1.6 to 2.7 times as long from 50 to 90 % as from 10 to
+  50 %. A ramp has no tail, so the receiver switches too early and its output is too steep: 5 % on average at the
+  typical corner, 19 % at the slow one. Both errors are optimistic for setup.
+- **It depends on what the library was characterised with**, since STA looks its tables up by the transition time
+  alone. With ramps it is the first row. With a shape that has a tail it is the third, whose mean is
+  about 1 % and to the safe side for setup.
+- **Short wires lose little.** Without wire resistance a ramp's delay is 3 ps off on average at the typical corner, and with 1 kΩ and
+  40 fF 6 ps of 151. The worst stage is a small inverter with 20 fF behind 4 kΩ and 120 fF, at 64 ps.
+- **The slow corner is worse for falling inputs**, five to fifteen times behind a wire: at 1.28 V the p-channel transistors
+  conduct only at the end of the input's fall, so the delay is that of the tail. Its wires had twelve times the
+  resistance, to be as slow beside the gates as at the other corners. Real wires don't slow down like that, so its
+  results without wire resistance (-2 to -3 % for the ramp) and with the least (-11 %) are nearest to what a design has.
+- **Eleven points are enough** to carry a waveform, at every corner.
+
+**What to do.** Nothing in the delay calculation for now. Carrying the points is cheap: with CCS they are already known
+at the far end of the wire. But nothing in a library says what a gate does with them, because its delay and current tables are both
+by transition time. That takes a model of the gate which follows any input, and the one
+Liberty has is the noise model's (`ccsn_first_stage` and its `dc_current`), whose use is RES-02. If that
+model is built, waveforms can be carried with it, which is worth most at low supplies and behind long wires. Until then:
+
+- keep long resistive nets buffered, for which transition limits help;
+- at a low supply take some of the margin (`set_timing_derate`) for the tail if the library was characterised with ramps.
+
+Not measured: whole paths, crosstalk on the waveform, and other technologies.
 
 ## 10. Milestones and issue catalogue
 
