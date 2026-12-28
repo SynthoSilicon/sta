@@ -253,12 +253,11 @@ TEST(SdcWriter, EveryStaClassHasAnInvalidation)
     for (auto k = static_cast<std::uint16_t>(K::StaAnalysis); k < static_cast<std::uint16_t>(K::None); ++k)
         EXPECT_TRUE(sta::incremental::invalidation(static_cast<K>(k)).has_value()) << "ChangeKlass " << k;
     // Whether a change makes stored results stale: every class but the results and
-    // the SPICE setup and voltage models, which timing doesn't read.
+    // the SPICE setup, which timing doesn't read.
     for (auto k = static_cast<std::uint16_t>(K::StaAnalysis); k < static_cast<std::uint16_t>(K::None); ++k)
     {
         const K klass = static_cast<K>(k);
-        const bool spice = klass == K::StaSpiceSetup || klass == K::StaSpiceModel || klass == K::StaSpiceCorner || klass == K::StaSpiceSupply || klass == K::StaSpicePinMap ||
-                           klass == K::StaVoltageModel; // (voltage_scaling interpolate is what will read it)
+        const bool spice = klass == K::StaSpiceSetup || klass == K::StaSpiceModel || klass == K::StaSpiceCorner || klass == K::StaSpiceSupply || klass == K::StaSpicePinMap;
         EXPECT_NE(sta::incremental::is_input_class(klass), spice || sta::incremental::is_result_class(klass)) << "ChangeKlass " << k;
     }
     EXPECT_EQ(sta::incremental::invalidation(K::StaClock), sta::incremental::Scope::clock_network);

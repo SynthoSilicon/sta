@@ -1166,7 +1166,7 @@ namespace sta::delaycalc
             const CellRatios::Ratios *ratios[2] = {};
             if (in_.options.statistical && graph_.edges()[e].kind == graph::EdgeKind::cell)
                 for (int mm : {early, late})
-                    ratios[mm] = out_.ratios_.of(in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]);
+                    ratios[mm] = out_.ratios_.of(in_.binding[mm]->library_cell(n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance));
             const bool transitions = in_.options.transitions;
             const VertexId from = graph_.edges()[e].from;
             const auto vary = [&](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
@@ -1722,7 +1722,7 @@ namespace sta::delaycalc
         if (!options_.statistical)
             return {};
         const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[graph_->edges()[e].from].pin].instance;
-        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]), options_.moments, options_.transitions);
+        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->library_cell(instance)), options_.moments, options_.transitions);
         if (out.sigma != out.sigma)
             out.sigma = 0;
         return out;

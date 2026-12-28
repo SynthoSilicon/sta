@@ -145,7 +145,9 @@ namespace sta::report
                                    .edge_limit = static_cast<int>(model::options(root).clock_lcm_limit)};
             for (const bool late : {false, true})
             {
-                const auto binding = engine.corner_binding(view, data.corner, late);
+                auto binding = engine.scenario_binding(view, id, late);
+                if (!binding) // `failures` says why the cells' voltages can't be used
+                    binding = engine.corner_binding(view, data.corner, late);
                 if (!binding)
                     return failed(binding.error());
                 in.binding[late] = *binding;

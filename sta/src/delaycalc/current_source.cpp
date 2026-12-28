@@ -95,6 +95,26 @@ namespace sta::delaycalc
         return out;
     }
 
+    CurrentTable CurrentTable::combined(const CurrentTable &a, const CurrentTable &b, const std::function<double(double, double)> &time)
+    {
+        CurrentTable out;
+        out.slews_ = both_axes(a.slews_, b.slews_);
+        out.loads_ = both_axes(a.loads_, b.loads_);
+        for (const double slew : out.slews_)
+            for (const double load : out.loads_)
+            {
+                const WaveTimes x = a.times(slew, load), y = b.times(slew, load);
+                auto &at = out.times_.emplace_back();
+                for (std::size_t k = 0; k < wave_points; ++k)
+                {
+                    at[k] = static_cast<float>(time(x[k], y[k]));
+                    if (k > 0)
+                        at[k] = std::max(at[k], at[k - 1]);
+                }
+            }
+        return out;
+    }
+
     WaveTimes CurrentTable::times(double slew, double load) const
     {
         const Place s = place(slews_, slew), c = place(loads_, load);

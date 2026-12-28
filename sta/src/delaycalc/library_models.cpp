@@ -27,14 +27,17 @@ namespace sta::delaycalc
         std::unordered_map<const liberty::CompiledCell *, MixedModels> out;
         if (libraries.size() < 2)
             return out;
-        std::unordered_map<std::string_view, std::pair<const liberty::CompiledCell *, const liberty::CompiledLibrary *>> first;
+        // The first library with a cell, of each set of conditions.
+        std::unordered_map<std::string_view, std::vector<std::pair<const liberty::CompiledCell *, const liberty::CompiledLibrary *>>> first;
         for (const liberty::CompiledLibrary *library : libraries)
             for (const liberty::CompiledCell &cell : library->cells())
             {
-                const auto [at, added] = first.try_emplace(cell.name, &cell, library);
-                const auto &[used, its] = at->second;
-                if (!added && used != &cell && conditions(*its) == conditions(*library) && kinds(*used) != kinds(cell))
-                    out.try_emplace(used, its, library);
+                auto &seen = first[cell.name];
+                const auto alike = std::ranges::find_if(seen, [&](const auto &one) { return conditions(*one.second) == conditions(*library); });
+                if (alike == seen.end())
+                    seen.emplace_back(&cell, library);
+                else if (alike->first != &cell && kinds(*alike->first) != kinds(cell))
+                    out.try_emplace(alike->first, alike->second, library);
             }
         return out;
     }
