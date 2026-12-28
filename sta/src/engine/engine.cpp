@@ -479,7 +479,7 @@ namespace sta
         // Crosstalk's own first pass reports what is wrong with them, if it is on.
         si::Exclusions exclusions(view.root(), scenario, (*data)->graph().netlist(), with_crosstalk(options, *s) ? nullptr : &messages_);
         return si::Glitches::run(view.root(), std::move(*data), std::move(*rc), std::move(exclusions),
-                                 {.neighbours = crosstalk_options(options), .min_height = options.glitch_min_height, .regions = regions}, &executor_);
+                                 {.neighbours = crosstalk_options(options), .min_height = options.glitch_min_height, .regions = regions, .follow = options.follow_glitches}, &executor_);
     }
 
     Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass)

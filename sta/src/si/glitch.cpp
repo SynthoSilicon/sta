@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace sta::si
@@ -69,7 +70,7 @@ namespace sta::si
             CombinedGlitch out;
             out.parts.assign(sources.size(), 0.0);
             out.starts.assign(starts.begin(), starts.end());
-            std::vector<std::pair<double, double>> samples;
+            GlitchWave samples;
             const auto part = [&](std::size_t i, double t) { return starts[i] == starts[i] ? sources[i].swing * sources[i].pulse->at(t - starts[i]) : 0.0; };
             for (std::size_t i = 0; i < sources.size(); ++i)
                 if (starts[i] == starts[i])
@@ -81,25 +82,107 @@ namespace sta::si
             for (auto &[t, volts] : samples)
                 for (std::size_t i = 0; i < sources.size(); ++i)
                     volts += part(i, t);
-            const auto top = std::ranges::max_element(samples, {}, &std::pair<double, double>::second);
-            out.height = top->second;
-            if (!(out.height > 0))
+            const GlitchShape shape = glitch_shape(samples);
+            if (!(shape.height > 0))
                 return out;
+            out.height = shape.height;
+            out.width = shape.width;
             for (std::size_t i = 0; i < sources.size(); ++i)
-                out.parts[i] = part(i, top->first);
-            const double half = out.height / 2;
-            const auto crossing = [&](const auto &above, const auto &below)
-            { return above.first + (below.first - above.first) * (above.second - half) / (above.second - below.second); };
-            auto before = top, after = top;
-            while (before != samples.begin() && before->second >= half)
-                --before;
-            while (std::next(after) != samples.end() && after->second >= half)
-                ++after;
-            const double from = before->second < half ? crossing(*std::next(before), *before) : before->first;
-            const double to = after->second < half ? crossing(*std::prev(after), *after) : after->first;
-            out.width = to - from;
+                out.parts[i] = part(i, shape.peak_time);
+            out.wave = std::move(samples);
             return out;
         }
+
+        // The two glitches at the times of either, their peaks together.
+        template <typename Fn>
+        GlitchWave together(const GlitchWave &a, const GlitchWave &b, Fn &&fn)
+        {
+            std::vector<double> times;
+            times.reserve(a.size() + b.size());
+            for (const GlitchWave *w : {&a, &b})
+                for (const auto &[t, volts] : *w)
+                    times.push_back(t);
+            std::ranges::sort(times);
+            const auto twice = std::ranges::unique(times);
+            times.erase(twice.begin(), twice.end());
+            GlitchWave out;
+            out.reserve(times.size());
+            for (const double t : times)
+                out.emplace_back(t, fn(volts_at(a, t), volts_at(b, t)));
+            return out;
+        }
+    }
+
+    GlitchShape glitch_shape(const GlitchWave &samples)
+    {
+        GlitchShape out;
+        if (samples.empty())
+            return out;
+        const auto top = std::ranges::max_element(samples, {}, &std::pair<double, double>::second);
+        if (!(top->second > 0))
+            return out;
+        out.height = top->second;
+        out.peak_time = top->first;
+        const double half = out.height / 2;
+        const auto crossing = [&](const auto &above, const auto &below)
+        { return above.first + (below.first - above.first) * (above.second - half) / (above.second - below.second); };
+        auto before = top, after = top;
+        while (before != samples.begin() && before->second >= half)
+            --before;
+        while (std::next(after) != samples.end() && after->second >= half)
+            ++after;
+        const double from = before->second < half ? crossing(*std::next(before), *before) : before->first;
+        const double to = after->second < half ? crossing(*std::prev(after), *after) : after->first;
+        out.width = to - from;
+        return out;
+    }
+
+    double volts_at(const GlitchWave &wave, double time)
+    {
+        if (wave.empty() || time < wave.front().first || time > wave.back().first)
+            return 0;
+        const auto after = std::ranges::lower_bound(wave, time, {}, &std::pair<double, double>::first);
+        if (after == wave.begin() || after->first == time)
+            return after->second;
+        const auto before = std::prev(after);
+        return before->second + (after->second - before->second) * (time - before->first) / (after->first - before->first);
+    }
+
+    GlitchWave thinned(const GlitchWave &wave, double volts)
+    {
+        GlitchWave out;
+        if (wave.empty())
+            return out;
+        out.push_back(wave.front());
+        // The slopes from the last sample kept that pass every one since near enough.
+        double least = -std::numeric_limits<double>::infinity(), most = -least;
+        for (std::size_t i = 1; i < wave.size(); ++i)
+        {
+            const auto slope = [&](double off) { return (wave[i].second + off - out.back().second) / (wave[i].first - out.back().first); };
+            if (const double to = slope(0); to < least || to > most)
+            {
+                out.push_back(wave[i - 1]);
+                least = -std::numeric_limits<double>::infinity();
+                most = -least;
+            }
+            least = std::max(least, slope(-volts));
+            most = std::min(most, slope(volts));
+        }
+        if (wave.size() > 1)
+            out.push_back(wave.back());
+        return out;
+    }
+
+    GlitchWave triangle(double height, double width) { return {{-width, 0.0}, {0.0, height}, {width, 0.0}}; }
+
+    GlitchWave sum(const GlitchWave &a, const GlitchWave &b)
+    {
+        return together(a, b, [](double x, double y) { return x + y; });
+    }
+
+    GlitchWave envelope(const GlitchWave &a, const GlitchWave &b)
+    {
+        return together(a, b, [](double x, double y) { return std::max(x, y); });
     }
 
     CombinedGlitch worst_glitch(std::span<const GlitchSource> sources, std::span<const GlitchPlacement> placements, std::span<const std::uint8_t> apart)

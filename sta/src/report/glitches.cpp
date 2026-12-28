@@ -194,22 +194,25 @@ namespace sta::report
         const auto time = [&](double x) { return number(x / units.scale(Quantity::time), options.digits); };
 
         // Each receiver's worst of each type, then of all.
-        const auto key = [](const Reported &r) { return std::tuple(r.pin, r.type, r.glitch->slack(), r.scenario, r.glitch->edge); };
+        const auto key = [](const Reported &r) { return std::tuple(r.pin, r.type, !r.glitch->fails(), r.glitch->slack(), r.scenario, r.glitch->edge); };
         std::ranges::sort(all, {}, key);
         const auto repeated = std::ranges::unique(all, {}, [](const Reported &r) { return std::pair(r.pin, r.type); });
         all.erase(repeated.begin(), repeated.end());
-        std::array<std::size_t, type_names.size()> failing{}, checked{};
+        std::array<std::size_t, type_names.size()> failing{}, checked{}, dying{};
         std::array<double, type_names.size()> least;
         least.fill(std::numeric_limits<double>::infinity());
         for (const Reported &r : all)
         {
             ++checked[r.type];
-            failing[r.type] += r.glitch->slack() < 0;
-            least[r.type] = std::min(least[r.type], r.glitch->slack());
+            failing[r.type] += r.glitch->fails();
+            if (r.glitch->dies_out)
+                ++dying[r.type];
+            else
+                least[r.type] = std::min(least[r.type], r.glitch->slack());
         }
         for (std::size_t t = 0; t < type_names.size(); ++t)
             if (regions & (1u << static_cast<int>(si::noise_regions[t])))
-                out.kinds.push_back({.name = type_names[t], .failing = failing[t], .checked = checked[t], .worst = checked[t] ? volts(least[t]) : "-", .unit = "V"});
+                out.kinds.push_back({.name = type_names[t], .failing = failing[t], .checked = checked[t], .worst = checked[t] > dying[t] ? volts(least[t]) : "-", .unit = "V"});
         std::ranges::sort(unheld);
         const auto twice = std::ranges::unique(unheld);
         unheld.erase(twice.begin(), twice.end());
@@ -217,17 +220,20 @@ namespace sta::report
             out.notes = std::format("Not checked: {} net{}, such as {}, whose driver doesn't say how strongly it holds {}.\n\n", unheld.size(), unheld.size() == 1 ? "" : "s", n.nets()[unheld.front()].name,
                                unheld.size() == 1 ? "it" : "them");
 
-        std::ranges::sort(all, {}, [](const Reported &r) { return std::tuple(r.pin, r.glitch->slack(), r.type); });
+        std::ranges::sort(all, {}, [](const Reported &r) { return std::tuple(r.pin, !r.glitch->fails(), r.glitch->slack(), r.type); });
         const auto lesser = std::ranges::unique(all, {}, &Reported::pin);
         all.erase(lesser.begin(), lesser.end());
-        const auto fails = static_cast<std::size_t>(std::ranges::count_if(all, [](const Reported &r) { return r.glitch->slack() < 0; }));
+        const auto fails = static_cast<std::size_t>(std::ranges::count_if(all, [](const Reported &r) { return r.glitch->fails(); }));
+        const auto die = static_cast<std::size_t>(std::ranges::count_if(all, [](const Reported &r) { return r.glitch->dies_out; }));
+        if (die)
+            out.notes += std::format("{} more receiver{} a higher glitch than {} bear{}, which dies out in the gates behind (follow_glitches).\n\n", die, die == 1 ? " gets" : "s get", die == 1 ? "it" : "they", die == 1 ? "s" : "");
         if (!options.passing)
-            std::erase_if(all, [](const Reported &r) { return !(r.glitch->slack() < 0); });
+            std::erase_if(all, [](const Reported &r) { return !r.glitch->fails(); });
         const std::size_t shown = std::min(all.size(), options.most);
         if (!shown)
             return out;
         std::ranges::partial_sort(all, all.begin() + static_cast<std::ptrdiff_t>(shown), {},
-                                  [](const Reported &r) { return std::tuple(r.glitch->slack(), -r.glitch->height, r.pin); });
+                                  [](const Reported &r) { return std::tuple(!r.glitch->fails(), r.glitch->slack(), -r.glitch->height, r.pin); });
 
         std::vector<Column> columns;
         for (const char *title : {"Slack", "Height", "Limit", "Width"})
@@ -239,6 +245,11 @@ namespace sta::report
             columns.push_back({.title = "Scenario"});
         for (const char *title : {"Net", "Receiver", "Strongest neighbour"})
             columns.push_back({.title = title});
+        // Only worth a column where some glitch got through a gate, or died in one.
+        const bool followed = std::ranges::any_of(std::span(all).first(shown), [&](const Reported &r)
+                                                  { return r.glitch->dies_out || (r.glitch->reaches != graph::none && r.glitch->reaches != scenarios[r.scenario].delays().graph().edges()[r.glitch->edge].to); });
+        if (followed)
+            columns.push_back({.title = "Reaches"});
         Table table(std::move(columns));
         table.section(std::format("Glitches: {} receiver{} fail{}", fails, fails == 1 ? "" : "s", fails == 1 ? "s" : ""));
         std::string behind;
@@ -255,6 +266,8 @@ namespace sta::report
             if (scenarios.size() > 1)
                 cells.push_back(s.name);
             cells.insert(cells.end(), {n.nets()[n.pins()[r.pin].net].name, n.pin_name(r.pin), detail->neighbours.empty() ? "" : name(detail->neighbours.front().net)});
+            if (followed)
+                cells.push_back(g.dies_out ? "dies out" : g.reaches == graph::none ? "" : n.pin_name(s.delays().graph().vertices()[g.reaches].pin));
             table.row(std::move(cells));
             if (!neighbours)
                 continue;

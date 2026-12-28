@@ -2549,8 +2549,13 @@ derates"):
   receiver's rail, `glitch_min_height` (default 0.3·V; §9.5).
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints` restricts to sequential data,
-  async and clock pins (where a glitch is a functional failure). Propagation of a glitch
-  through cells isn't done; how it could be is in §9.7 (issue 250).
+  async and clock pins (where a glitch is a functional failure).
+- **Through gates** (`follow_glitches`): a glitch between the rails that is higher than its receiver bears is followed
+  with §9.7's model, where the library has CCS noise stages on the arcs. It goes through the cone in order of level with one
+  waveform for each driver and level, the envelope of what the driver's inputs give with their peaks together, and
+  at each receiver the net's own glitch is added at the peak. Where the sum is no higher than the receiver's limit it
+  has died out. It ends at the first pin of a register or clock gate, output port, net between two voltages, or gate whose library
+  doesn't say what comes out, and fails as before; one that ends nowhere doesn't fail.
 - `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
   neighbour, and with `-neighbours` what each neighbour adds.
   For scripts, `sta_run` stores the failing ones as `StaGlitch` objects with
@@ -3834,7 +3839,11 @@ The input transition times of `output_voltage_*` are the whole ramp's.)
   the tail's place is 5 % (fast) and 11 % (slow) too early. So it can tell what a waveform adds to a table's delay.
 
 **What to do.** Glitch analysis keeps its limits, which need no such data. Following glitches to the endpoints with this
-model, where the library has it, is issue 250. What it costs in time wasn't measured.
+model, where the library has it, is `follow_glitches` (§5.10.4). There `C_own` isn't fitted but taken from the charge that the stage's
+current brings during each `output_voltage_*` waveform, over how far that takes the output:
+`(∫ I dt + C_miller · ΔV_in) / ΔV_out - C_load - C_miller`, the mean over the waveforms. The
+results are as good (of 2730 glitches per corner, 1021 pass on 0.3 of the supply at the fast one: 51 of them missed and 15 others
+found, where the fit had 53 and 12), and an arc takes 0.03 to 0.04 ms.
 
 Not measured: glitches on two inputs at once, beyond the rails, or behind a wire, and storage cells, whose stages feed back.
 

@@ -6,10 +6,34 @@
 
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace sta::si
 {
+    /// @brief A glitch's course: times, and volts from the net's level towards the
+    /// other one, straight between them and 0 outside. Its peak is at time 0.
+    using GlitchWave = std::vector<std::pair<double, double>>;
+
+    struct GlitchShape
+    {
+        /// @brief The highest voltage and when it is, and how long the glitch is above half of it.
+        double height = 0;
+        double width = 0;
+        double peak_time = 0;
+    };
+    /// @brief The shape of samples in order of time. All 0 when nothing is above 0.
+    GlitchShape glitch_shape(const GlitchWave &samples);
+    double volts_at(const GlitchWave &wave, double time);
+    /// @brief The same within `volts` of it everywhere, with fewer samples.
+    GlitchWave thinned(const GlitchWave &wave, double volts);
+    /// @brief A triangle of this height, and width at half of it.
+    GlitchWave triangle(double height, double width);
+    /// @brief Two glitches at once with their peaks together.
+    GlitchWave sum(const GlitchWave &a, const GlitchWave &b);
+    /// @brief At each time the higher of the two, or a little more: never less.
+    GlitchWave envelope(const GlitchWave &a, const GlitchWave &b);
+
     /// @brief One time a glitch may be highest: `pivot`, an aggressor, starts as
     /// early or as late as it may after some clock edge, and the others may start
     /// in `windows`, after it does.
@@ -36,6 +60,8 @@ namespace sta::si
         /// @brief Per source: when its ramp starts for that, after any one time; NaN for one
         /// that is left out.
         std::vector<double> starts;
+        /// @brief Its course, from any one time on.
+        GlitchWave wave;
     };
 
     /// @brief The highest glitch over `placements`; with none, the sources may

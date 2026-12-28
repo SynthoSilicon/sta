@@ -24,7 +24,7 @@ namespace sta::results
     struct FailingGlitches
     {
         /// @brief Each receiver's worst glitch of each type that is higher than
-        /// it bears, the least slack first.
+        /// it bears and doesn't die out, the least slack first.
         std::vector<GlitchObjects> glitches;
         std::size_t receivers = 0; ///< with a glitch, failing or not
         std::size_t failing = 0;   ///< receivers with one of `glitches`

@@ -128,6 +128,7 @@ namespace sta::model
                 boolean(field<STA_FIELD(crosstalk_any_time)>("crosstalk_any_time", K::boolean, "False")),
                 boolean(field<STA_FIELD(glitches)>("glitches", K::boolean, "False")),
                 range(field<STA_FIELD(glitch_min_height)>("glitch_min_height", K::number, "0.3"), 0, 1, true),
+                boolean(field<STA_FIELD(follow_glitches)>("follow_glitches", K::boolean, "True")),
                 // Multi-voltage (§5.11.4)
                 choice(field<STA_FIELD(voltage_scaling)>("voltage_scaling", K::choice, "\"EXACT\""), le::all_sta_voltage_scaling_values),
                 // Incremental (§5.12)

@@ -7,6 +7,7 @@
 #include "results/snapshot.hpp"
 #include "rows_fixture.hpp"
 #include "si/glitches.hpp"
+#include "staged_library.hpp"
 #include "upf_lines.hpp"
 
 #include <gtest/gtest.h>
@@ -546,6 +547,10 @@ TEST(Glitches, Unheld)
     f.sdc({"set_input_transition 0 [get_ports a]"});
     EXPECT_EQ(f.glitches()->unheld(), std::vector{f.netlist->find_net("a")});
     EXPECT_NE(f.text({}).find("Not checked: 1 net, such as a, whose driver doesn't say how strongly it holds it."), std::string::npos) << f.text({});
+    // Only for the types asked for, though glitches that are followed need another.
+    f.sdc({"set_input_transition -fall 0.02 [get_ports a]"});
+    EXPECT_EQ(f.text({"-types", "low_up"}).find("Not checked"), std::string::npos);
+    EXPECT_NE(f.text({"-types", "high_down"}).find("Not checked"), std::string::npos);
 }
 
 TEST(Glitches, NotOnIdealOrGivenNets)
@@ -856,6 +861,7 @@ TEST(StoredGlitches, LiveWithTheirSnapshot)
         {"its RC", [](Noisy &f) { f.wire("v", "u1/Z", "u2/A", f.neighbour, 9); }},
         {"the RC corner", [](Noisy &f) { ASSERT_TRUE(f.session.write("scale").update_rc_corner(f.corner, {.coupling_scale = 1.5})); }},
         {"glitch_min_height", [](Noisy &f) { f.option("glitch_min_height", "0.002"); }},
+        {"follow_glitches", [](Noisy &f) { f.option("follow_glitches", "false"); }},
         {"glitches", [](Noisy &f) { f.option("glitches", "false"); }},
         {"a cell", [](Noisy &f) { f.swap("w1", "INV_X4"); }},
         {"a constraint", [](Noisy &f) { f.sdc({"set_input_delay 2 -clock c [get_ports b]"}); }},
@@ -923,4 +929,281 @@ TEST(StoredGlitches, LiveWithTheirSnapshot)
     EXPECT_EQ(of_v, 4);
     ASSERT_TRUE(f.session.write("delete").delete_sta_snapshot(id));
     EXPECT_EQ(count(), (std::pair{0, 0}));
+}
+
+namespace
+{
+    // a -> u1 -v-> u2 -x-> u3 (a buffer) -z-> u4 -> y, with a register r on z and g beside v.
+    const char *const deep = "module deep (a, b, clk, y, yb, q);\n  input a, b, clk;\n  output y, yb, q;\n  wire v, x, z, g;\n"
+                             "  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(x));\n  BUF_X1 u3 (.A(x), .Z(z));\n  INV_X1 u4 (.A(z), .Z(y));\n"
+                             "  DFF_X1 r (.D(z), .CK(clk), .Q(q));\n  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\nendmodule\n";
+
+    struct Deep : Clocks
+    {
+        le::RcCornerId corner;
+        le::NetParasiticsId neighbour;
+
+        // `coupling`: of g to v, in fF.
+        explicit Deep(double coupling, const std::vector<std::string> &staged = {"INV_X1", "BUF_X1"}, const std::vector<std::string> &more = {}, const char *verilog = deep, const char *top = "deep")
+            : Clocks(top, verilog, texts(staged, more))
+        {
+            corner = *session.write("corner").create_rc_corner({.name = "typ"});
+            // A weak driver beside a strong one: glitches up to most of the supply.
+            swap("u1", "INV_SLOW");
+            swap("w1", "INV_QUICK");
+            neighbour = coupled_wire(*this, corner, "g", "w1/Z", "w2/A", {}, 0);
+            couple("v", "u1/Z", "u2/A", coupling);
+            sdc({"create_clock -name c -period 10 [get_ports clk]", "set_input_transition 0.02 [get_ports {a b clk}]", "set_input_delay 1 -clock c [get_ports {a b}]"});
+            option("glitch_min_height", "0.05");
+        }
+        static std::vector<std::string> texts(const std::vector<std::string> &staged, std::vector<std::string> more)
+        {
+            more.push_back(staged_library(staged));
+            more.push_back(sized_library("slow", "SLOW", 4));
+            more.push_back(sized_library("quick", "QUICK", 0.25));
+            return more;
+        }
+        void couple(const char *net, const char *from, const char *to, double coupling) { coupled_wire(*this, corner, net, from, to, neighbour, coupling); }
+        void option(const char *name, const char *value)
+        {
+            le::ext::WriteView view = session.write("option");
+            ASSERT_TRUE(model::set_option(view, name, value));
+        }
+        std::shared_ptr<const Glitches> glitches(unsigned wanted = 0xf)
+        {
+            const le::ext::ReadView view = session.read();
+            const auto made = engine->glitches(view, scenario, wanted);
+            EXPECT_TRUE(made) << (made ? "" : made.error().text);
+            return made.value_or(nullptr);
+        }
+        Glitch glitch(const char *pin, NoiseRegion region = NoiseRegion::above_low)
+        {
+            const auto all = glitches();
+            for (const Glitch &g : all->all())
+                if (g.region == region && Noisy::receiver(*all, g) == pin)
+                    return g;
+            return {.region = region};
+        }
+        // Where the glitch at u2/A ends.
+        std::string end(NoiseRegion region = NoiseRegion::above_low)
+        {
+            const Glitch g = glitch("u2/A", region);
+            if (g.slack() >= 0)
+                return "borne";
+            if (g.dies_out)
+                return "dies out";
+            return g.reaches == graph::none ? "not followed" : netlist->pin_name(engine_pin(g.reaches));
+        }
+        Index engine_pin(VertexId v) { return glitches()->arrivals().graph().vertices()[v].pin; }
+        std::string text(const std::vector<std::string> &args)
+        {
+            const le::ext::ReadView view = session.read();
+            const auto made = report::glitches(*engine, view, args, "now");
+            EXPECT_TRUE(made) << (made ? "" : made.error().text);
+            return made.value_or("");
+        }
+    };
+    // Couplings (fF) whose glitch the gates' input takes, and one it doesn't.
+    constexpr double strong = 40, faint = 3;
+}
+
+// One that a gate doesn't pass on is no failure; one that gets to a register is, as before.
+TEST(FollowedGlitches, DieOutOrReachARegister)
+{
+    for (const NoiseRegion region : {NoiseRegion::above_low, NoiseRegion::below_high})
+    {
+        SCOPED_TRACE(regions[static_cast<int>(region)]);
+        Deep low(faint), high(strong);
+        EXPECT_EQ(low.end(region), "dies out");
+        const Glitch g = low.glitch("u2/A", region);
+        EXPECT_LT(g.slack(), 0);
+        EXPECT_FALSE(g.fails());
+        EXPECT_EQ(high.end(region), "r/D");
+        EXPECT_TRUE(high.glitch("u2/A", region).fails());
+        low.option("follow_glitches", "false");
+        EXPECT_EQ(low.end(region), "not followed");
+        EXPECT_TRUE(low.glitch("u2/A", region).fails());
+        EXPECT_EQ(low.glitch("u2/A", region).height, g.height);
+    }
+    // Beyond the rails nothing says what a gate does.
+    Deep low(faint);
+    for (const NoiseRegion region : {NoiseRegion::above_high, NoiseRegion::below_low})
+    {
+        EXPECT_EQ(low.end(region), "u2/A");
+        EXPECT_TRUE(low.glitch("u2/A", region).fails());
+    }
+}
+
+TEST(FollowedGlitches, StopWhereNothingSaysWhatComesOut)
+{
+    EXPECT_EQ(Deep(faint, {}).end(), "u2/A");
+    EXPECT_EQ(Deep(strong, {"INV_X1"}).end(), "u3/A");
+    // A gate it doesn't get to doesn't need data.
+    EXPECT_EQ(Deep(faint, {"INV_X1"}).end(), "dies out");
+    Deep other(faint, {"INV_X1", "BUF_X1"}, {staged_library({"INV_S1"}, {}, "same", "S1"), sized_library("none", "N1", 1)});
+    other.swap("u2", "INV_S1");
+    EXPECT_EQ(other.end(), "dies out");
+    other.swap("u2", "INV_N1");
+    EXPECT_EQ(other.end(), "u2/A");
+}
+
+TEST(FollowedGlitches, ReachAPort)
+{
+    const char *const verilog = "module out (a, b, clk, y, yb);\n  input a, b, clk;\n  output y, yb;\n  wire v, g;\n  INV_X1 u1 (.A(a), .Z(v));\n  INV_X1 u2 (.A(v), .Z(y));\n"
+                                "  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\nendmodule\n";
+    EXPECT_EQ(Deep(strong, {"INV_X1"}, {}, verilog, "out").end(), "y");
+    EXPECT_EQ(Deep(faint, {"INV_X1"}, {}, verilog, "out").end(), "dies out");
+}
+
+// A net on the way has a glitch of its own, which adds to the one that comes.
+TEST(FollowedGlitches, AddTheNetsOwn)
+{
+    // Neither alone gets through.
+    Deep f(10);
+    f.couple("x", "u2/Z", "u3/A", 0);
+    ASSERT_EQ(f.end(), "dies out");
+    f.couple("x", "u2/Z", "u3/A", 15);
+    EXPECT_EQ(f.end(), "r/D");
+    EXPECT_TRUE(f.glitch("u3/A", NoiseRegion::below_high).dies_out);
+    // Also where only the first one's type is asked for.
+    const auto all = f.glitches(1u << static_cast<int>(NoiseRegion::above_low));
+    EXPECT_TRUE(std::ranges::all_of(all->all(), [](const Glitch &g) { return g.region == NoiseRegion::above_low; }));
+    const auto first = std::ranges::find_if(all->all(), [&](const Glitch &g) { return Noisy::receiver(*all, g) == "u2/A"; });
+    ASSERT_NE(first, all->all().end());
+    EXPECT_FALSE(first->dies_out);
+    f.couple("x", "u2/Z", "u3/A", 0);
+    EXPECT_EQ(f.end(), "dies out");
+    // One of which nothing is left isn't to blame for the other.
+    Deep other(faint);
+    other.couple("x", "u2/Z", "u3/A", 80);
+    EXPECT_EQ(other.end(), "dies out");
+    EXPECT_TRUE(other.glitch("u3/A", NoiseRegion::below_high).fails());
+}
+
+// What the mode doesn't pass, a glitch doesn't get through either.
+TEST(FollowedGlitches, FollowTheModesArcs)
+{
+    Deep disabled(strong);
+    ASSERT_EQ(disabled.end(), "r/D");
+    disabled.sdc({"set_disable_timing [get_cells u3]"});
+    EXPECT_EQ(disabled.end(), "dies out");
+    ASSERT_TRUE(disabled.session.write().undo());
+    EXPECT_EQ(disabled.end(), "r/D");
+}
+
+// Two gates that hold each other: it ends, whatever is kept.
+TEST(FollowedGlitches, EndInALoop)
+{
+    const char *const verilog = "module loop (a, b, s, clk, y, yb);\n  input a, b, s, clk;\n  output y, yb;\n  wire v, p, n, g;\n  INV_X1 u1 (.A(a), .Z(v));\n"
+                                "  NAND2_X1 u2 (.A(v), .B(n), .Z(p));\n  NAND2_X1 u3 (.A(s), .B(p), .Z(n));\n  NOR2_X1 u4 (.A(p), .B(n), .Z(y));\n"
+                                "  INV_X1 w1 (.A(b), .Z(g));\n  INV_X1 w2 (.A(g), .Z(yb));\nendmodule\n";
+    const std::vector<std::string> staged{"INV_X1", "NAND2_X1", "NOR2_X1"};
+    EXPECT_EQ(Deep(strong, staged, {}, verilog, "loop").end(), "y");
+    EXPECT_EQ(Deep(strong, {"INV_X1", "NAND2_X1"}, {}, verilog, "loop").end().substr(0, 3), "u4/");
+    EXPECT_EQ(Deep(faint, staged, {}, verilog, "loop").end(), "dies out");
+}
+
+// What it follows from: each change alone, and its undo.
+TEST(FollowedGlitches, FollowTheirInputs)
+{
+    Deep f(strong, {"INV_X1", "BUF_X1"}, {staged_library({"INV_W1", "BUF_W1"}, {.conductance = 0.005}, "deaf", "W1")});
+    ASSERT_EQ(f.end(), "r/D");
+    const auto follows = [&](const char *what, const std::string &then, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        EXPECT_EQ(f.end(), then);
+        ASSERT_TRUE(f.session.write().undo());
+        EXPECT_EQ(f.end(), "r/D");
+        ASSERT_TRUE(f.session.write().redo());
+        EXPECT_EQ(f.end(), then);
+        ASSERT_TRUE(f.session.write().undo());
+    };
+    follows("the first gate's stages", "dies out", [&] { f.swap("u2", "INV_W1"); });
+    follows("the second gate's stages", "dies out", [&] { f.swap("u3", "BUF_W1"); });
+    follows("the first gate's load", "dies out", [&] { f.sdc({"set_load 2 [get_nets x]"}); });
+    follows("the second gate's load", "dies out", [&] { f.sdc({"set_load 50 [get_nets z]"}); });
+    follows("the limits on the way", "borne", [&] { f.option("glitch_min_height", "0.99"); });
+    follows("follow_glitches", "not followed", [&] { f.option("follow_glitches", "false"); });
+}
+
+// With other libraries for early analysis: it fails when either's gates pass it on.
+TEST(FollowedGlitches, InBothAnalyses)
+{
+    std::string deaf = staged_library({"INV_X1", "BUF_X1"}, {.conductance = 0.005});
+    const std::string name = "library (sta_tt_0p9v)";
+    ASSERT_NE(deaf.find(name), std::string::npos);
+    deaf.replace(deaf.find(name), name.size(), "library (deaf)");
+    Deep f(strong, {"INV_X1", "BUF_X1"}, {deaf});
+    const auto use = [&](const char *late, const char *early)
+    {
+        le::ext::WriteView view = f.session.write("corner");
+        const auto names = [](const char *first) { return std::vector<std::string>{first, "slow", "quick"}; };
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = names(late), .early_library_names = names(early)}));
+    };
+    const char *const open = "sta_tt_0p9v";
+    use("deaf", "deaf");
+    EXPECT_EQ(f.end(), "dies out");
+    use(open, "deaf");
+    EXPECT_EQ(f.end(), "r/D");
+    use("deaf", open);
+    EXPECT_EQ(f.end(), "r/D");
+    use(open, open);
+    EXPECT_EQ(f.end(), "r/D");
+}
+
+TEST(FollowedGlitches, SameWithAnyThreads)
+{
+    Deep f(strong);
+    const auto kept = f.glitches();
+    ASSERT_GT(std::ranges::count_if(kept->all(), [](const Glitch &g) { return g.reaches != graph::none; }), 1);
+    const le::ext::ReadView view = f.session.read();
+    const auto rc = f.engine->parasitics(view);
+    ASSERT_TRUE(rc);
+    for (const int threads : {1, 8})
+    {
+        util::Executor executor(threads);
+        const auto arrivals = f.engine->arrivals(view, f.scenario);
+        const auto again = Glitches::run(view.root(), *arrivals, *rc, Exclusions(view.root(), f.scenario, *f.netlist, nullptr), {.min_height = 0.05}, &executor);
+        ASSERT_TRUE(again);
+        ASSERT_EQ((*again)->all().size(), kept->all().size());
+        for (std::size_t i = 0; i < kept->all().size(); ++i)
+        {
+            const Glitch &a = kept->all()[i], &b = (*again)->all()[i];
+            EXPECT_TRUE(a.height == b.height && a.reaches == b.reaches && a.dies_out == b.dies_out) << i;
+        }
+    }
+}
+
+TEST(FollowedGlitches, ReportedAndStored)
+{
+    Deep low(faint), high(strong);
+    const std::vector<std::string> args{"-types", "low_up"};
+    const std::string dying = low.text(args);
+    EXPECT_NE(dying.find("1 more receiver gets a higher glitch than it bears, which dies out in the gates behind (follow_glitches)."), std::string::npos) << dying;
+    EXPECT_EQ(dying.find("u2/A"), std::string::npos) << dying;
+    EXPECT_EQ(lines(dying, "low_up").back().at(0), "0") << dying;
+    const std::string listed = low.text({"-types", "low_up", "-with_passing"});
+    EXPECT_NE(listed.find("Reaches"), std::string::npos) << listed;
+    const auto row = lines(listed, " u2/A").at(0);
+    EXPECT_EQ((std::vector(row.end() - 2, row.end())), (std::vector<std::string>{"dies", "out"}));
+    const std::string failing = high.text(args);
+    EXPECT_EQ(lines(failing, " u2/A").at(0).back(), "r/D") << failing;
+    EXPECT_EQ(failing.find("dies out"), std::string::npos) << failing;
+    // Not followed: the report has nothing of it.
+    high.option("follow_glitches", "false");
+    EXPECT_EQ(high.text(args).find("Reaches"), std::string::npos);
+    high.option("follow_glitches", "true");
+
+    const auto of = [&](Deep &f)
+    {
+        f.option("glitches", "true");
+        std::vector<std::string> out;
+        for (const Stored &s : stored(f, update(f)))
+            if (s.glitch.receiver == "u2/A" && (s.glitch.type == le::StaGlitchType::LOW_UP || s.glitch.type == le::StaGlitchType::HIGH_DOWN))
+                out.push_back(s.glitch.reaches);
+        return out;
+    };
+    EXPECT_EQ(of(low), std::vector<std::string>{});
+    EXPECT_EQ(of(high), (std::vector<std::string>{"r/D", "r/D"}));
 }
