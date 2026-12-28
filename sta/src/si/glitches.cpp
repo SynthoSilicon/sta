@@ -564,7 +564,12 @@ namespace sta::si
                                                           const GlitchOptions &options, util::Executor *executor)
     {
         const std::size_t nets = arrivals->graph().netlist().nets().size();
-        const std::shared_ptr<Glitches> out(new Glitches(root, std::move(arrivals), std::move(parasitics), std::move(exclusions), options));
+        const auto bit = [](NoiseRegion region) { return 1u << static_cast<int>(region); };
+        // One that is followed goes from the one region between the rails to the other, and meets the nets' own there.
+        GlitchOptions worked = options;
+        if (const unsigned both = bit(NoiseRegion::above_low) | bit(NoiseRegion::below_high); options.follow && (options.regions & both))
+            worked.regions |= both;
+        const std::shared_ptr<Glitches> out(new Glitches(root, std::move(arrivals), std::move(parasitics), std::move(exclusions), worked));
         // Calls make(i) for each into `made`, or gives the first error in order.
         const auto each = [&](auto &made, const auto &make) -> std::optional<Error>
         {
@@ -600,13 +605,14 @@ namespace sta::si
             return out;
         std::vector<std::size_t> high;
         for (std::size_t i = 0; i < out->all_.size(); ++i)
-            if (out->all_[i].slack() < 0)
+            if (out->all_[i].slack() < 0 && (options.regions & bit(out->all_[i].region)))
                 high.push_back(i);
         std::vector<Glitch> ends(high.size());
         if (auto error = each(ends, [&](std::size_t i) { return out->calculator_.followed(out->all_[high[i]], {out->all_, first}); }))
             return std::unexpected(std::move(*error));
         for (std::size_t i = 0; i < high.size(); ++i)
             out->all_[high[i]] = ends[i];
+        std::erase_if(out->all_, [&](const Glitch &g) { return !(options.regions & bit(g.region)); });
         return out;
     }
 }

@@ -857,6 +857,7 @@ TEST(StoredGlitches, LiveWithTheirSnapshot)
         {"its RC", [](Noisy &f) { f.wire("v", "u1/Z", "u2/A", f.neighbour, 9); }},
         {"the RC corner", [](Noisy &f) { ASSERT_TRUE(f.session.write("scale").update_rc_corner(f.corner, {.coupling_scale = 1.5})); }},
         {"glitch_min_height", [](Noisy &f) { f.option("glitch_min_height", "0.002"); }},
+        {"follow_glitches", [](Noisy &f) { f.option("follow_glitches", "false"); }},
         {"glitches", [](Noisy &f) { f.option("glitches", "false"); }},
         {"a cell", [](Noisy &f) { f.swap("w1", "INV_X4"); }},
         {"a constraint", [](Noisy &f) { f.sdc({"set_input_delay 2 -clock c [get_ports b]"}); }},
@@ -964,10 +965,10 @@ namespace
             le::ext::WriteView view = session.write("option");
             ASSERT_TRUE(model::set_option(view, name, value));
         }
-        std::shared_ptr<const Glitches> glitches()
+        std::shared_ptr<const Glitches> glitches(unsigned wanted = 0xf)
         {
             const le::ext::ReadView view = session.read();
-            const auto made = engine->glitches(view, scenario);
+            const auto made = engine->glitches(view, scenario, wanted);
             EXPECT_TRUE(made) << (made ? "" : made.error().text);
             return made.value_or(nullptr);
         }
@@ -1060,6 +1061,12 @@ TEST(FollowedGlitches, AddTheNetsOwn)
     f.couple("x", "u2/Z", "u3/A", 15);
     EXPECT_EQ(f.end(), "r/D");
     EXPECT_TRUE(f.glitch("u3/A", NoiseRegion::below_high).dies_out);
+    // Also where only the first one's type is asked for.
+    const auto all = f.glitches(1u << static_cast<int>(NoiseRegion::above_low));
+    EXPECT_TRUE(std::ranges::all_of(all->all(), [](const Glitch &g) { return g.region == NoiseRegion::above_low; }));
+    const auto first = std::ranges::find_if(all->all(), [&](const Glitch &g) { return Noisy::receiver(*all, g) == "u2/A"; });
+    ASSERT_NE(first, all->all().end());
+    EXPECT_FALSE(first->dies_out);
     f.couple("x", "u2/Z", "u3/A", 0);
     EXPECT_EQ(f.end(), "dies out");
     // One of which nothing is left isn't to blame for the other.
