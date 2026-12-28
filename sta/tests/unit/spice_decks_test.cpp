@@ -1,5 +1,5 @@
 // SPICE decks (STA-082, plan §5.16.2, §5.16.3): what is in them, the golden ones,
-// and, where ngspice is installed, that it measures every value they ask for. The
+// and, where ngspice or Xyce is installed, that it measures every value they ask for. The
 // synthetic library's transistor netlists (tests/data/spice) are ours, and have
 // nothing to do with its delays.
 //
@@ -61,6 +61,11 @@ V_x x 0 PWL( 0 0 1e-09 0.9 )
 )");
     setup.data.simulator = le::StaSpiceSimulator::SPECTRE;
     EXPECT_TRUE(c.text(title, 2e-9).starts_with("simulator lang=spice\n* a deck\n"));
+    EXPECT_FALSE(c.text(title, 2e-9).contains(".save"));
+    // Xyce doesn't read .temp.
+    setup.data.simulator = le::StaSpiceSimulator::XYCE;
+    EXPECT_TRUE(c.text(title, 2e-9).contains("\n.options device temp=125\n"));
+    EXPECT_FALSE(c.text(title, 2e-9).contains(".temp"));
     EXPECT_FALSE(c.text(title, 2e-9).contains(".save"));
     // Long lines go on with a +.
     c.cell("wide", {.name = "WIDE"}, std::vector<std::string>(40, "a_long_node"));
@@ -622,6 +627,39 @@ TEST(SpiceChain, OneSourceForAll)
     // is on does once its clock has been low.
     run({{"LATCH_X1", "D", "Q", true, true}, {"LATCH_X1", "G", "Q", true, true}, gate});
     EXPECT_EQ(following, "11 00 10 ");
+}
+
+// Xyce measures every value of a path's decks too, at the corner's temperature.
+TEST(SpiceDecks, XyceMeasuresAPath)
+{
+    if (!has_xyce())
+        GTEST_SKIP() << "Xyce isn't installed";
+    Spiced f;
+    f.constrain();
+    std::vector<std::pair<std::string, std::string>> texts;
+    std::vector<Quantities> wanted;
+    for (const double temperature : {27.0, 125.0})
+    {
+        {
+            le::ext::WriteView view = f.session.write("edit");
+            ASSERT_TRUE(view.update_sta_spice_setup(f.setup, {.simulator = le::StaSpiceSimulator::XYCE}));
+            ASSERT_TRUE(view.update_sta_corner(f.corner, {.temperature = temperature}));
+        }
+        const auto all = f.decks({f.path("r1/CK", "r2/D")});
+        ASSERT_TRUE(all) << all.error().text;
+        for (const NamedDeck &d : all->front().decks)
+        {
+            ASSERT_TRUE(d.deck) << d.name << ": " << why(d.deck);
+            texts.emplace_back(std::format("{}_{}", d.name, temperature), d.deck->text);
+            wanted.push_back(d.deck->quantities);
+        }
+    }
+    const auto measured = simulate(texts, {}, le::StaSpiceSimulator::XYCE);
+    for (std::size_t i = 0; i < texts.size(); ++i)
+        for (const Quantity &q : wanted[i])
+            ASSERT_TRUE(measured[i].contains(q.name)) << texts[i].first << " " << q.name << "\n" << texts[i].second;
+    for (std::size_t i = 0, half = texts.size() / 2; i < half; ++i)
+        EXPECT_NE(measured[i], measured[i + half]) << texts[i].first << ": the temperature makes no difference";
 }
 
 // Every path of the design, every way: ngspice measures each value.
