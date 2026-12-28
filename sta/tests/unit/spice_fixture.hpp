@@ -173,9 +173,11 @@ endmodule
     }
 
     [[maybe_unused]] bool has_ngspice() { return std::system("command -v ngspice > /dev/null 2>&1") == 0; }
+    [[maybe_unused]] bool has_xyce() { return std::system("command -v Xyce > /dev/null 2>&1") == 0; }
 
-    // Runs decks in ngspice, and gives each one's measurements.
-    [[maybe_unused]] std::vector<std::map<std::string, double>> simulate(const std::vector<std::pair<std::string, std::string>> &decks, const std::string &options = {})
+    // Runs decks in a simulator, and gives each one's measurements.
+    [[maybe_unused]] std::vector<std::map<std::string, double>> simulate(const std::vector<std::pair<std::string, std::string>> &decks, const std::string &options = {},
+                                                                              le::StaSpiceSimulator simulator = le::StaSpiceSimulator::NGSPICE)
     {
         const std::filesystem::path dir = std::filesystem::temp_directory_path() / std::format("sta_spice_decks_{}", getpid());
         std::filesystem::create_directories(dir);
@@ -186,7 +188,7 @@ endmodule
         {
             const std::string at = (dir / name).string();
             std::ofstream(at + ".sp") << text;
-            jobs.push_back({.command = command_for(default_command(le::StaSpiceSimulator::NGSPICE), at + ".sp", at + ".log", dir.string()), .directory = dir.string(), .output = ""});
+            jobs.push_back({.command = command_for(default_command(simulator), at + ".sp", at + ".log", dir.string()), .directory = dir.string(), .output = ""});
         }
         std::vector<std::map<std::string, double>> out;
         const auto outcomes = run_jobs(jobs, 4);
@@ -194,7 +196,7 @@ endmodule
         {
             EXPECT_EQ(outcomes[i].status, Outcome::Status::done) << decks[i].first << ": " << outcomes[i].why;
             const std::string log = (dir / (decks[i].first + ".log")).string();
-            const auto results = read_results(le::StaSpiceSimulator::NGSPICE, log);
+            const auto results = read_results(simulator, results_file(simulator, (dir / (decks[i].first + ".sp")).string(), log));
             EXPECT_TRUE(results) << decks[i].first << "\n" << file_text(log).substr(0, 3000) << decks[i].second;
             auto &values = out.emplace_back();
             if (results)
