@@ -128,6 +128,7 @@ le_add_extension(sta
         src/spice/setup.cpp
         src/upf/supplies.cpp
         src/upf/library_choice.cpp
+        src/upf/net_crossings.cpp
         src/upf/voltages.cpp
         src/util/intern.cpp
         src/util/match.cpp
@@ -213,6 +214,7 @@ le_add_extension(sta
         tests/unit/stored_calculation_test.cpp
         tests/unit/violations_test.cpp
         tests/unit/library_choice_test.cpp
+        tests/unit/net_crossings_test.cpp
         tests/unit/interpolated_cell_test.cpp
         tests/unit/voltage_binding_test.cpp
         tests/unit/voltage_models_test.cpp

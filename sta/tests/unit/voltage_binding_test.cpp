@@ -133,6 +133,26 @@ TEST(VoltageBinding, EachCellFromTheLibraryOfItsVoltage)
     EXPECT_EQ(f.checked(), plain);
 }
 
+// The level shifter has one supply, and is made for a lower swing at its input.
+TEST(VoltageBinding, WhichNetsCross)
+{
+    Volts f;
+    f.corner_volts("VDD_AON", 0.9);
+    f.corner_volts("VDD_CORE", 0.72);
+    const std::string report = f.text(sta::report::voltages);
+    EXPECT_NE(report.find("2 connections from a driver to a load are between two voltages."), std::string::npos) << report;
+    const le::ext::ReadView view = f.session.read();
+    const auto delays = f.engine->delay_calc(view, f.scenario);
+    ASSERT_TRUE(delays) << delays.error().text;
+    const auto &graph = (*delays)->graph();
+    std::vector<std::string> loads;
+    for (std::uint32_t e = 0; e < graph.edges().size(); ++e)
+        if ((*delays)->crossing(e, sta::delaycalc::late))
+            loads.push_back(graph.netlist().pin_name(graph.vertices()[graph.edges()[e].to].pin));
+    std::ranges::sort(loads);
+    EXPECT_EQ(loads, (std::vector<std::string>{"u_core/r1/CK", "u_core/r1/D"}));
+}
+
 TEST(VoltageBinding, NoLibraryForAVoltage)
 {
     Volts f;

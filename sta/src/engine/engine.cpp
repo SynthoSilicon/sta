@@ -4,6 +4,7 @@
 
 #include "model/analysis.hpp"
 #include "sta/sta.hpp"
+#include "upf/net_crossings.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1223,18 +1224,23 @@ namespace sta
         const auto timing = graph(view);
         if (!timing)
             return std::unexpected(timing.error());
+        // (Before the lock: this may run other work.)
+        std::vector<graph::NetCrossing> crossings = power::net_crossings(**timing, **supplies, volts, late, executor_);
         std::lock_guard lock(binding_mutex_);
         VoltageBinding &cache = voltage_bindings_[{scenario.index, late}];
         // Cells are only compared while the corner's binding is of the same libraries, and the cached one holds the interpolated.
-        if (!cache.binding || cache.corner != *corner || cache.cells != chosen)
+        if (!cache.binding || cache.corner != *corner || cache.cells != chosen ||
+            !std::ranges::equal(crossings, cache.binding->crossings ? std::span(*cache.binding->crossings) : std::span<const graph::NetCrossing>()))
         {
             const bool others = std::ranges::any_of(std::views::iota(std::size_t{0}, chosen.size()), [&](std::size_t i) { return chosen[i].cell && chosen[i].cell != (*corner)->cells[i]; });
             cache.binding = *corner;
-            if (others)
+            if (others || !crossings.empty())
             {
                 graph::CornerBinding own = graph::with_cells(**corner, **timing, chosen, &messages_);
                 if (!interpolated->empty())
                     own.interpolated = std::move(interpolated);
+                if (!crossings.empty())
+                    own.crossings = std::make_shared<const std::vector<graph::NetCrossing>>(std::move(crossings));
                 cache.binding = std::make_shared<const graph::CornerBinding>(std::move(own));
             }
         }

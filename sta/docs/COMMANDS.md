@@ -643,6 +643,22 @@ with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
 
 `sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
 
+**A net between two voltages**, from a driver at 0.9 V to a load at 0.72 V for example, is measured where the
+load's thresholds are: it passes half of 0.72 V at 40 % of the driver's swing, so a rising edge arrives earlier
+there than at a load of 0.9 V, and a falling one later. This goes for the delay, the transition time, crosstalk's
+part of both, and the capacitance the receiver's tables give (CCS). `sta_explain_delay` says where the
+threshold is, and `sta_voltages` counts such connections.
+
+- Both supplies' voltages have to be known. Grounds count too, and are 0 V where nothing says.
+- A level shifter whose input has the same supply as its output takes its input's swing as it comes: its library
+  was made with it.
+- Where the driver's swing ends before the load's upper transition threshold, the transition is measured
+  up to 95 % of the swing.
+- A driver that never takes its load past the delay threshold, such as 0.72 V into half of 1.8 V, is an error
+  (`STA-UPF-025`): the scenario isn't timed. A level shifter is missing there. A net delay that you give
+  for the connection, or an ideal net, is used as it is.
+- `sta_glitches` compares a glitch with what the load's library or its supply allows, in volts, as before.
+
 ## SDC
 
 Each mode's SDC runs in its own Tcl interpreter (`sta_sdc_<mode>`), where every SDC

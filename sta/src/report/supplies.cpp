@@ -221,7 +221,12 @@ namespace sta::report
             out += volts.empty() ? "No supplies: there is no power intent (read_upf), and the netlist connects no power pins.\n" : table.text();
             const auto early = engine.scenario_binding(view, r->scenarios[i], false), late = engine.scenario_binding(view, r->scenarios[i], true);
             if (early && late)
+            {
                 out += interpolated(**early, **late, *r);
+                const auto &a = (*early)->crossings, &b = (*late)->crossings;
+                if (const std::size_t most = std::max(a ? a->size() : 0, b ? b->size() : 0); most > 0)
+                    out += std::format("{} from a driver to a load {} between two voltages.\n", most == 1 ? std::string("1 connection") : std::format("{} connections", most), most == 1 ? "is" : "are");
+            }
             else if (const Error &error = early ? late.error() : early.error(); error.id == "STA-UPF-021")
                 out += std::format("It can't be timed: [{}] {}\n", error.id, error.text);
         }

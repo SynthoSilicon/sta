@@ -2675,8 +2675,10 @@ How it is built:
 - **Cross-domain nets:** a driver at `V_d` and a receiver at `V_r`. The receiver's
   arrival is at `p_r·V_r` on the driver's waveform (0 → `V_d`). For a ramp:
   `shift = (p_r·V_r − p_d·V_d)/V_d · S` (rising; mirrored for falling). If
-  `p_r·V_r ≥ V_d`, the receiver never switches: an MV violation, and the arc is timed
-  as infinite delay. SPICE correlation validates this model (§5.16).
+  `p_r·V_r ≥ V_d`, the receiver never switches: an error (`STA-UPF-025`), as an infinite delay
+  would only show in some endpoint far away. `power::net_crossings` has each such edge's place in the
+  driver's swing, with grounds that differ too; the wire's response is measured there, not only a ramp's.
+  SPICE correlation validates this model (§5.16).
 - **Level shifters and isolation cells** time as ordinary cells through their Liberty
   arcs. Their enables take case values from power states (§5.11.3).
 

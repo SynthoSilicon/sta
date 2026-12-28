@@ -137,7 +137,7 @@ namespace sta::si
                                           .ramp = ramp,
                                           .tau = out.ohms * out.farads,
                                           .driver = strength,
-                                          .at = load_fractions(delays_.thresholds(mm, to), rf)};
+                                          .at = load_fractions(delays_.thresholds(mm, to), rf, delays_.crossing(loads[k].edge, mm))};
             out.deltas.push_back(crosstalk_delta(victim, together, mm == late));
         }
         return out;
