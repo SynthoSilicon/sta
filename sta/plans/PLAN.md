@@ -2696,10 +2696,11 @@ The audit's multi-voltage kinds and `sta_voltages ?-verbose?` report:
 - missing isolation (a source domain can be OFF while the receiver's is ON, with no
   isolation cell), in any power state of the design; seen through level shifters;
 - always-on cells on switched supplies: those a power switch feeds. An isolation cell's
-  may be, when what it drives goes off with it.
+  may be, when what it drives goes off with it;
+- power pins that the netlist and the power intent put on different supplies.
 
 They are kinds of `sta_audit` (`upf/voltage_checks.hpp`): `level_shifter_missing`,
-`level_shifter_wrong`, `isolation_missing`, `always_on_switched`. `set_variation` ranges
+`level_shifter_wrong`, `isolation_missing`, `always_on_switched`, `supply_mismatch`. `set_variation` ranges
 aren't checked: a power state's range already gives the voltages of early and late analysis.
 
 #### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)

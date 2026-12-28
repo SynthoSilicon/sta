@@ -1984,13 +1984,17 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `level_shifter_wrong` | Level shifters that are made for the other direction (`level_shifter_type`), outside their library's `input_voltage_range` or `output_voltage_range`, or whose input is on a supply with another voltage than its driver's |
 | `isolation_missing` | Pins that are on in a power state where what drives them is off, and that aren't the data pin of an isolation cell or of a level shifter with an enable. A level shifter without one passes on whether its own driver is off |
 | `always_on_switched` | Always-on cells, and cells with a backup supply, whose supply that has to stay on comes from a power switch. Not isolation cells |
+| `supply_mismatch` | Power pins that the netlist connects to another supply than the power intent, with both supplies and which one the pin has in timing. That is the power intent's where a connection (`connect_supply_net`, `connect_supply_set`) names it. Where only the primary supply of the cell's domain says otherwise it is the netlist's, and the difference may be meant |
 
-The last four need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
+`supply_mismatch` leaves out pins that often have another supply than their domain, unless a connection names them: backup pins, those of isolation cells, level
+shifters and power switches, and those of always-on cells without a backup pin. A netlist net that the power intent doesn't have isn't compared (`STA-UPF-005`).
+
+The last five need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
 Where a supply or its voltage isn't known, nothing is found. `isolation_missing` looks at every power state of the design, not only the mode's.
 States that say whether both supplies are on or off decide, such as a row of a power state table; where there are none, any state that says the driver's
 supply is off does. What UPF strategies ask for (`set_isolation`, `set_level_shifter`) isn't compared with the design's cells.
 
-Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these four. Each thing is listed
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these five. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
 
 When a scenario can't be timed, the report says why and still looks for what doesn't need

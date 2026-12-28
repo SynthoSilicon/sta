@@ -93,6 +93,9 @@ namespace sta::search
                 case AuditKind::always_on_switched:
                     supply_problems(Object::cell, power::switched_always_on(*in_.supplies));
                     break;
+                case AuditKind::supply_mismatch:
+                    supply_problems(Object::cell, power::mismatched_supplies(*in_.supplies));
+                    break;
                 }
                 return std::move(out_);
             }
@@ -535,6 +538,7 @@ namespace sta::search
         case AuditKind::level_shifter_wrong:
         case AuditKind::isolation_missing:
         case AuditKind::always_on_switched:
+        case AuditKind::supply_mismatch:
             return in.supplies != nullptr;
         default:
             return true;

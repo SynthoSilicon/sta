@@ -1,6 +1,7 @@
 #pragma once
 // What a design with several supplies lacks, or has wrong (plan §5.11.5): level
-// shifters, isolation, and always-on cells whose supply can be switched off.
+// shifters, isolation, always-on cells whose supply can be switched off, and power pins
+// that the netlist and the power intent put on different supplies.
 
 #include "graph/timing_graph.hpp"
 #include "upf/supplies.hpp"
@@ -48,4 +49,7 @@ namespace sta::power
     /// @brief Always-on cells, and cells with a backup supply, that have it from a power switch.
     /// Not isolation cells: missing_isolation() says where theirs is off too early.
     std::vector<SupplyProblem> switched_always_on(const Supplies &supplies);
+    /// @brief Cells with a power pin that the netlist has on another supply than the power intent, once
+    /// for each such pin (Supplies::disagreements()).
+    std::vector<SupplyProblem> mismatched_supplies(const Supplies &supplies);
 }
