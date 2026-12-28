@@ -4,10 +4,12 @@
 
 #include "model/analysis.hpp"
 #include "sta/sta.hpp"
+#include "upf/net_crossings.hpp"
 
 #include <algorithm>
 #include <array>
 #include <format>
+#include <ranges>
 #include <span>
 
 namespace sta
@@ -138,6 +140,11 @@ namespace sta
             if (netlist_everything_)
                 netlist_log_.clear();
         }
+        if (event.everything || std::ranges::any_of(event.changes, [](const le::ChangeLogEntry &change) { return incremental::is_power_intent_class(change.klass); }))
+        {
+            std::lock_guard lock(supplies_mutex_);
+            power_intent_changed_ = true;
+        }
         {
             std::lock_guard lock(parasitics_mutex_);
             if (event.everything)
@@ -210,8 +217,6 @@ namespace sta
         // An option that isn't applied would leave the slacks wrong without a word.
         Result<void> check_applied(const le::StaAnalysisData &options)
         {
-            if (options.statistical_transitions)
-                return fail("STA-VAR-005", "slack isn't worked out: STA doesn't apply the option statistical_transitions yet; turn it off");
             if (options.aocv_enabled && options.statistical_timing == le::StaStatisticalTiming::ON)
                 return fail("STA-VAR-008", "slack isn't worked out: aocv_enabled and statistical_timing are both on, and each allows for the same variation; turn one off");
             return {};
@@ -424,7 +429,18 @@ namespace sta
             }
         };
         const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
-        return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+        return CrosstalkDetails(std::shared_ptr<const si::CrosstalkCalculator>(behind, &behind->calculator));
+    }
+
+    Result<search::PathCrosstalk> Engine::path_crosstalk(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto details = crosstalk_details(view, scenario);
+        if (!details)
+            return std::unexpected(details.error());
+        if (!*details)
+            return search::PathCrosstalk();
+        const auto own = std::make_shared<si::PathCrosstalkCalculator>(details->calculator());
+        return [own](graph::EdgeId edge, int mm, int rf, const search::PathSwitching &at) { return (*own)(edge, mm, rf, at); };
     }
 
     Result<si::CoupledNets> Engine::coupled_nets(const le::ReadView &view, le::StaScenarioId scenario)
@@ -502,7 +518,7 @@ namespace sta
         in.passes = mode->arcs->passes_ptr();
         for (bool late : {false, true})
         {
-            auto binding = corner_binding(view, s->corner, late);
+            auto binding = scenario_binding(view, scenario, late);
             if (!binding)
                 return std::unexpected(binding.error());
             in.binding[late] = *binding;
@@ -511,7 +527,7 @@ namespace sta
                 return std::unexpected(rc.error());
             in.rc_corner[late] = *rc;
         }
-        if (auto one = check_one_model(*corner, s->corner.index); !one)
+        if (auto one = check_one_model(*corner, s->corner.index, in.binding); !one)
             return std::unexpected(one.error());
         auto rc = parasitics(view);
         if (!rc)
@@ -560,6 +576,7 @@ namespace sta
         {
             in.options.variations = cell_variations(root, s->corner);
             in.options.moments = options.lvf_moments && has_moments(libs);
+            in.options.transitions = options.statistical_transitions;
         }
         std::uint64_t seen = 0;
         {
@@ -731,6 +748,44 @@ namespace sta
         return leaf_cells_;
     }
 
+    Result<std::shared_ptr<const power::Supplies>> Engine::supplies(const le::ReadView &view)
+    {
+        auto cells = leaf_cells(view);
+        if (!cells)
+            return std::unexpected(cells.error());
+        // Neither changes while the view is open.
+        auto linked = linked_netlist();
+        std::lock_guard lock(supplies_mutex_);
+        if (!supplies_ || power_intent_changed_ || supplies_->netlist() != linked || supplies_->cells() != *cells)
+        {
+            supplies_ = power::Supplies::build(view.root(), std::move(linked), std::move(*cells), &messages_);
+            power_intent_changed_ = false;
+        }
+        return supplies_;
+    }
+
+    Result<std::shared_ptr<const power::PowerState>> Engine::power_state(const le::ReadView &view, le::StaModeId mode)
+    {
+        const le::StaModeData *data = view.root().get_sta_mode(mode);
+        if (!data || data->power_state.empty())
+            return nullptr;
+        auto now = supplies(view);
+        if (!now)
+            return std::unexpected(now.error());
+        std::lock_guard lock(supplies_mutex_);
+        auto &[name, state] = power_states_[mode.index];
+        if (!state || name != data->power_state || state->supplies() != *now)
+        {
+            state = nullptr;
+            auto built = power::PowerState::build(view.root(), std::move(*now), data->power_state);
+            if (!built)
+                return fail(built.error().id, std::format("mode {}: {}", data->name, built.error().text));
+            name = data->power_state;
+            state = std::move(*built);
+        }
+        return state;
+    }
+
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::link(const le::ReadView &view)
     {
         auto compiled = libraries(view.root());
@@ -795,13 +850,16 @@ namespace sta
         if (!leaves)
             return std::unexpected(leaves.error());
         const bool preset_clear = model::options(view.root()).async_pin_to_output_paths;
+        auto power = power_state(view, mode);
+        if (!power)
+            return std::unexpected(power.error());
         {
             std::lock_guard lock(clock_mutex_);
             if (const auto it = modes_.find(mode.index); it != modes_.end() && it->second.base == *timing && it->second.sdc == sdc &&
-                (!it->second.leaves || it->second.leaves == *leaves) && it->second.preset_clear == preset_clear)
+                (!it->second.leaves || it->second.leaves == *leaves) && it->second.preset_clear == preset_clear && it->second.power == *power)
                 return it->second.result;
         }
-        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, **leaves, &messages_, preset_clear);
+        auto arcs = search::ModeArcs::build(view.root(), sdc.get(), **timing, **leaves, &messages_, preset_clear, power->get());
         if (!arcs->by_library_cell())
             *leaves = nullptr;
         std::lock_guard lock(clock_mutex_);
@@ -812,9 +870,10 @@ namespace sta
             cache.sdc = std::move(sdc);
             cache.leaves = std::move(*leaves);
             cache.preset_clear = preset_clear;
+            cache.power = std::move(*power);
             return cache.result;
         }
-        cache = {*timing, std::move(sdc), std::move(*leaves), preset_clear, search::mode_graph(*timing, std::move(arcs))};
+        cache = {*timing, std::move(sdc), std::move(*leaves), preset_clear, std::move(*power), search::mode_graph(*timing, std::move(arcs))};
         if (cache.result.graph != *timing)
             cache.result.graph->report_loops(messages_);
         else if (loops_reported_ != *timing)
@@ -862,7 +921,7 @@ namespace sta
         std::shared_ptr<const graph::CornerBinding> binding[2];
         for (bool late : {false, true})
         {
-            auto bound = corner_binding(view, corner, late);
+            auto bound = scenario_binding(view, scenario, late);
             if (!bound)
                 return std::unexpected(bound.error());
             binding[late] = *bound;
@@ -1040,7 +1099,7 @@ namespace sta
                                .crpr_threshold = options.shared_clock_credit_below};
         for (bool late : {false, true})
         {
-            auto binding = corner_binding(view, s.corner, late);
+            auto binding = scenario_binding(view, scenario, late);
             if (!binding)
                 return std::unexpected(binding.error());
             in.binding[late] = *binding;
@@ -1103,7 +1162,139 @@ namespace sta
         return cache.binding;
     }
 
-    Result<void> Engine::check_one_model(const le::StaCornerData &corner, std::uint32_t index)
+    Result<std::shared_ptr<const graph::CornerBinding>> Engine::scenario_binding(const le::ReadView &view, le::StaScenarioId scenario, bool late)
+    {
+        const le::Root &root = view.root();
+        const le::StaScenarioData *data = root.get_sta_scenario(scenario);
+        if (!data)
+            return fail("STA-SCN-007", "the scenario doesn't exist");
+        auto corner = corner_binding(view, data->corner, late);
+        if (!corner)
+            return corner;
+        const le::StaModeData *mode = root.get_sta_mode(data->mode);
+        if (!mode || (mode->power_state.empty() && root.get_sta_mode_voltages(data->mode).empty() && root.get_sta_corner_supply_voltages(data->corner).empty()))
+            return corner;
+        std::uint64_t seen = 0;
+        {
+            std::lock_guard lock(delay_mutex_);
+            seen = changes_seen_;
+        }
+        {
+            std::lock_guard lock(binding_mutex_);
+            if (const auto it = voltage_bindings_.find({scenario.index, late}); it != voltage_bindings_.end())
+                if (const VoltageBinding &cache = it->second; cache.generation == scenario.generation && cache.changes == seen && cache.corner == *corner)
+                    return cache.binding;
+        }
+        const auto supplies = this->supplies(view);
+        if (!supplies)
+            return std::unexpected(supplies.error());
+        const auto state = power_state(view, data->mode);
+        if (!state)
+            return std::unexpected(state.error());
+        util::MessageLog said;
+        const std::vector<power::SupplyVoltage> volts = power::voltages(root, **supplies, state->get(), data->mode, data->corner, &said);
+        auto warnings = said.take_output();
+        const auto libs = libraries(root);
+        auto among = model::corner_libraries(*root.get_sta_corner(data->corner), *libs, late);
+        if (!among)
+            return std::unexpected(among.error());
+        power::LibraryChooser chooser(root, *libs, std::move(*among), late, model::options(root).voltage_scaling == le::StaVoltageScaling::INTERPOLATE);
+        const auto &leaves = (*corner)->leaves->leaves;
+        std::vector<graph::BoundCell> chosen(leaves.size());
+        auto interpolated = std::make_shared<delaycalc::InterpolatedCells>();
+        // By cell and its supplies, of which there are few.
+        std::map<std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>>, graph::BoundCell> known;
+        std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>> key;
+        for (netlist::Index i = 0; i < leaves.size(); ++i)
+        {
+            const liberty::CompiledCell *cell = leaves[i].cell;
+            if (!cell || cell->pg_pins.empty())
+                continue;
+            key.first = cell;
+            key.second.clear();
+            for (std::size_t pg = 0; pg < cell->pg_pins.size(); ++pg)
+                key.second.push_back((*supplies)->pg_supply(i, pg));
+            auto at = known.find(key);
+            if (at == known.end())
+            {
+                power::PinVolts pins;
+                for (const netlist::Index s : key.second)
+                    pins.push_back(s == netlist::none ? std::nullopt : volts[s].volts[late]);
+                const auto &choice = chooser.choose(*cell, pins);
+                const auto made = choice ? timed_cell(libs, cell->name, *choice) : std::unexpected(choice.error());
+                if (!made)
+                    return fail(made.error().id, std::format("scenario {}, {} analysis, cell {}: {}", data->name, late ? "late" : "early",
+                                                             (*supplies)->netlist()->instances()[i].name, made.error().text));
+                if (made->interpolated)
+                    interpolated->add(made->interpolated);
+                at = known.emplace(key, made->bound).first;
+            }
+            chosen[i] = at->second;
+        }
+        const auto timing = graph(view);
+        if (!timing)
+            return std::unexpected(timing.error());
+        // (Before the lock: this may run other work.)
+        std::vector<graph::NetCrossing> crossings = power::net_crossings(**timing, **supplies, volts, late, executor_);
+        std::lock_guard lock(binding_mutex_);
+        VoltageBinding &cache = voltage_bindings_[{scenario.index, late}];
+        // Cells are only compared while the corner's binding is of the same libraries, and the cached one holds the interpolated.
+        if (!cache.binding || cache.corner != *corner || cache.cells != chosen ||
+            !std::ranges::equal(crossings, cache.binding->crossings ? std::span(*cache.binding->crossings) : std::span<const graph::NetCrossing>()))
+        {
+            const bool others = std::ranges::any_of(std::views::iota(std::size_t{0}, chosen.size()), [&](std::size_t i) { return chosen[i].cell && chosen[i].cell != (*corner)->cells[i]; });
+            cache.binding = *corner;
+            if (others || !crossings.empty())
+            {
+                graph::CornerBinding own = graph::with_cells(**corner, **timing, chosen, &messages_);
+                if (!interpolated->empty())
+                    own.interpolated = std::move(interpolated);
+                if (!crossings.empty())
+                    own.crossings = std::make_shared<const std::vector<graph::NetCrossing>>(std::move(crossings));
+                cache.binding = std::make_shared<const graph::CornerBinding>(std::move(own));
+            }
+        }
+        // Once, not after each edit; and early and late analysis have the same.
+        if (late && cache.warnings != warnings)
+        {
+            power::voltages(root, **supplies, state->get(), data->mode, data->corner, &messages_);
+            cache.warnings = std::move(warnings);
+        }
+        cache.generation = scenario.generation;
+        cache.changes = seen;
+        cache.corner = std::move(*corner);
+        cache.cells = std::move(chosen);
+        return cache.binding;
+    }
+
+    Result<Engine::TimedCell> Engine::timed_cell(const std::shared_ptr<const liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice)
+    {
+        if (!choice.library)
+            return TimedCell{};
+        if (!choice.place)
+            return TimedCell{.bound = {choice.library->cell(cell), choice.library}, .interpolated = {}};
+        std::lock_guard lock(interpolated_mutex_);
+        if (interpolated_of_ != libraries)
+        {
+            interpolated_.clear();
+            interpolated_of_ = libraries;
+        }
+        const std::pair key{cell, *choice.place};
+        auto found = interpolated_.find(key);
+        auto made = found == interpolated_.end() ? nullptr : found->second.lock();
+        if (!made)
+        {
+            std::erase_if(interpolated_, [](const auto &one) { return one.second.expired(); });
+            auto built = delaycalc::InterpolatedCell::make(cell, *choice.place);
+            if (!built)
+                return std::unexpected(built.error());
+            made = std::move(*built);
+            interpolated_[key] = made;
+        }
+        return TimedCell{.bound = {&made->cell(), choice.library}, .interpolated = std::move(made)};
+    }
+
+    Result<void> Engine::check_one_model(const le::StaCornerData &corner, std::uint32_t index, const std::shared_ptr<const graph::CornerBinding> (&binding)[2])
     {
         std::lock_guard lock(binding_mutex_);
         for (const bool late : {true, false})
@@ -1111,9 +1302,10 @@ namespace sta
             const auto it = bindings_.find({index, late});
             if (it == bindings_.end() || it->second.mixed.empty())
                 continue;
-            for (const liberty::CompiledCell *cell : it->second.binding->cells)
-                if (const auto found = it->second.mixed.find(cell); found != it->second.mixed.end())
+            for (netlist::Index i = 0; i < binding[late]->cells.size(); ++i)
+                if (const auto found = it->second.mixed.find(binding[late]->library_cell(i)); found != it->second.mixed.end())
                 {
+                    const liberty::CompiledCell *cell = found->first;
                     const delaycalc::MixedModels &m = found->second;
                     return fail("STA-DLY-012",
                                 std::format("delays aren't worked out: corner {} has cell {} in two libraries that model it differently: {} ({}) and {} ({}). Read only one of these files, "

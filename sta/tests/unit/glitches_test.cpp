@@ -7,6 +7,7 @@
 #include "results/snapshot.hpp"
 #include "rows_fixture.hpp"
 #include "si/glitches.hpp"
+#include "upf_lines.hpp"
 
 #include <gtest/gtest.h>
 
@@ -171,6 +172,25 @@ TEST(Glitches, FourTypes)
     ASSERT_FALSE(up->all().empty());
     for (const Glitch &g : up->all())
         EXPECT_EQ(g.region, NoiseRegion::above_low);
+}
+
+// A net has none where its driver, or the receiver, is off in the mode's power state.
+TEST(Glitches, NoneWhereSuppliesAreOff)
+{
+    Noisy f;
+    f.wire("v", "u1/Z", "u2/A", f.neighbour, 6, 0.001);
+    const auto seen = [&] { return f.glitch("u2/A", NoiseRegion::above_low).height > 0; };
+    ASSERT_TRUE(seen());
+    upf_lines(f, {"create_power_domain TOP -include_scope", "create_power_domain A -elements {u1}", "create_power_domain B -elements {u2}",
+                  "add_power_state -supply A.primary -state {OFF -supply_expr {power == OFF}}", "add_power_state -supply B.primary -state {OFF -supply_expr {power == OFF}}",
+                  "add_power_state -supply TOP.primary -state {ON -supply_expr {power == {FULL_ON 0.9}}}"});
+    for (const char *state : {"A.primary.OFF", "B.primary.OFF"})
+    {
+        ASSERT_TRUE(f.session.write("state").update_sta_mode(f.mode, {.power_state = state}));
+        EXPECT_FALSE(seen()) << state;
+    }
+    ASSERT_TRUE(f.session.write("state").update_sta_mode(f.mode, {.power_state = "TOP.primary.ON"}));
+    EXPECT_TRUE(seen());
 }
 
 // The receiver's tables, else its curve, else the option.

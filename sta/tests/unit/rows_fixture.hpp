@@ -19,6 +19,31 @@ namespace sta::test
     using graph::EdgeId;
     using graph::VertexId;
 
+    // Extracts a net with one load, coupled there to `other`: `coupling` and `unknown` (to nobody knows what) in fF.
+    inline le::NetParasiticsId coupled_wire(Clocks &f, le::RcCornerId corner, const std::string &net, const std::string &from, const std::string &to, le::NetParasiticsId other, double coupling,
+                                            double ohms = 400, double unknown = 0)
+    {
+        le::ext::WriteView view = f.session.write("extract");
+        le::ext::ParasiticsBuilder rc;
+        const std::uint32_t x = rc.add_node(), y = rc.add_node();
+        const Index first = f.netlist->find_pin(from);
+        if (f.netlist->pins()[first].is_port())
+            rc.add_port(x, {f.netlist->pins()[first].port, {}});
+        else
+            rc.add_pin(x, f.netlist->pin_occurrence(first));
+        rc.add_pin(y, f.netlist->pin_occurrence(f.netlist->find_pin(to)));
+        rc.add_resistor(x, y, ohms);
+        rc.add_capacitor(x, 0.003 * pf);
+        rc.add_capacitor(y, 0.003 * pf);
+        if (coupling > 0)
+            rc.add_coupling(y, other, 0, coupling * 0.001 * pf);
+        if (unknown > 0)
+            rc.add_coupling(y, {}, 0, unknown * 0.001 * pf);
+        const auto made = rc.create(view, corner, f.netlist->net_occurrence(f.netlist->find_net(net)), "mock");
+        EXPECT_TRUE(made);
+        return *made;
+    }
+
     // Two rows of inverters: a -> v -> ya and b -> g -> yb, with v and g
     // coupled over some wire.
     inline const char *const two_rows = "module rows (a, b, ya, yb);\n  input a, b;\n  output ya, yb;\n  wire v, g;\n"
@@ -39,28 +64,9 @@ namespace sta::test
             at(1, 1);
         }
 
-        // `coupling` and `unknown` (to nobody knows what) in fF.
         le::NetParasiticsId wire(const char *net, const char *from, const char *to, le::NetParasiticsId other, double coupling, double ohms = 400, double unknown = 0)
         {
-            le::ext::WriteView view = session.write("extract");
-            le::ext::ParasiticsBuilder rc;
-            const std::uint32_t x = rc.add_node(), y = rc.add_node();
-            const Index first = netlist->find_pin(from);
-            if (netlist->pins()[first].is_port())
-                rc.add_port(x, {netlist->pins()[first].port, {}});
-            else
-                rc.add_pin(x, netlist->pin_occurrence(first));
-            rc.add_pin(y, netlist->pin_occurrence(netlist->find_pin(to)));
-            rc.add_resistor(x, y, ohms);
-            rc.add_capacitor(x, 0.003 * pf);
-            rc.add_capacitor(y, 0.003 * pf);
-            if (coupling > 0)
-                rc.add_coupling(y, other, 0, coupling * 0.001 * pf);
-            if (unknown > 0)
-                rc.add_coupling(y, {}, 0, unknown * 0.001 * pf);
-            const auto made = rc.create(view, corner, netlist->net_occurrence(netlist->find_net(net)), "mock");
-            EXPECT_TRUE(made);
-            return *made;
+            return coupled_wire(*this, corner, net, from, to, other, coupling, ohms, unknown);
         }
 
         void option(const char *name, const char *value)

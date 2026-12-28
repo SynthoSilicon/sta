@@ -51,15 +51,6 @@ namespace sta::delaycalc
             return out;
         }
 
-        bool same_thresholds(const Thresholds &a, const Thresholds &b)
-        {
-            const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };
-            for (const int rf : {rise, fall})
-                if (!same(a.input[rf], b.input[rf]) || !same(a.output[rf], b.output[rf]) || !same(a.lower[rf], b.lower[rf]) || !same(a.upper[rf], b.upper[rf]))
-                    return false;
-            return same(a.derate, b.derate);
-        }
-
         // Percentiles are values that are there: the one nearest to the share.
         double percentile(const std::vector<double> &sorted, double share)
         {
@@ -178,7 +169,7 @@ namespace sta::delaycalc
                 return differ(*library, std::format("they are for {} and {} degrees C", a.nom_temperature, b.nom_temperature));
             if (std::abs(a.nom_process - b.nom_process) > 1e-9)
                 return differ(*library, std::format("their nom_process is {} and {}", a.nom_process, b.nom_process));
-            if (!same_thresholds(Thresholds::of(&first), Thresholds::of(library)))
+            if (!alike(Thresholds::of(&first), Thresholds::of(library)))
                 return differ(*library, "their delays or transition times are measured between other thresholds");
             const std::vector<const liberty::CompiledCell *> own = cells_of(*library, patterns);
             for (const liberty::CompiledCell *cell : cells)

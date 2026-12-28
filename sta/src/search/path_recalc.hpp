@@ -9,9 +9,13 @@
 // monotonic) the graph's stays. What a path gains is taken off its arrivals, so that a
 // path that gains nothing keeps every bit.
 //
-// The clocks' ways, a latch's borrowed time, crosstalk and overrides stay the graph's.
+// Crosstalk is that of the path's own switching times. The latest start alone will do for late data: against
+// the same neighbours a net that starts sooner never ends later. So does the earliest for early data.
+//
+// The clocks' ways, a latch's borrowed time and overrides stay the graph's.
 
 #include "search/depth_derates.hpp"
+#include "search/path_switching.hpp"
 #include "search/slacks.hpp"
 
 #include <span>
@@ -24,17 +28,19 @@ namespace sta::search
     class PathRecalc
     {
     public:
-        /// @brief `slacks` has to outlive it.
-        explicit PathRecalc(const Slacks &slacks);
+        /// @brief Both have to outlive it; a null `crosstalk` keeps the graph's.
+        PathRecalc(const Slacks &slacks, const PathCrosstalk &crosstalk);
 
-        /// @brief Times a path's points again, from the slew of the first. Not for several threads at once.
-        void time(std::span<PathPoint> points, int mm);
+        /// @brief Times a path's points again, from the slew of the first. `launch`: its arrivals' tag. Not for
+        /// several threads at once.
+        void time(std::span<PathPoint> points, int mm, TagId launch);
         /// @brief Gives a check, whose arrival, credit and limits are set, the library's time for data
         /// that switches with the slew of the path's `end`.
         void check(Check &check, const PathPoint &end) const;
 
     private:
         const Slacks &slacks_;
+        const PathCrosstalk &crosstalk_;
         const ClockArrivals &clocks_;
         const Derates &derates_;
         const delaycalc::DelayCalc &delays_;
@@ -46,5 +52,7 @@ namespace sta::search
 
         Extent extent(std::span<const PathPoint> points);
         double factor(const PathPoint &p, int mm, const Extent &extent);
+        // The crosstalk on the net edge to `p`, no worse than the graph's; `own` is when it switches, if that counts.
+        PathNoise noise(const PathPoint &from, const PathPoint &p, int mm, const Tag &launch, PathSwitching &own) const;
     };
 }

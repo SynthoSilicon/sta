@@ -176,6 +176,33 @@ namespace sta::search
             };
             std::unordered_map<Index, Driving> driving_;
 
+            // The stricter of what the cells below and above ask for, in the cell's pin order.
+            const std::vector<PinLimits> &limits_of(const delaycalc::InterpolatedCell &made)
+            {
+                const auto [found, added] = cells_.try_emplace(&made.cell());
+                if (!added)
+                    return found->second;
+                std::vector<PinLimits> out = limits_of(made.below(), *made.place().below);
+                const std::vector<PinLimits> &above = limits_of(made.above(), *made.place().above);
+                for (std::size_t i = 0; i < out.size(); ++i)
+                {
+                    const PinLimits &other = above[static_cast<std::size_t>(made.above().pin(made.cell().pins[i].name))];
+                    PinLimits &own = out[i];
+                    for (std::size_t kind = 0; kind < limit_kinds; ++kind)
+                    {
+                        const bool least = static_cast<LimitKind>(kind) == LimitKind::min_capacitance;
+                        if (is_set(other.max[kind]) && (!is_set(own.max[kind]) || (least ? other.max[kind] > own.max[kind] : other.max[kind] < own.max[kind])))
+                        {
+                            own.max[kind] = other.max[kind];
+                            const auto bit = limit_bit(static_cast<LimitKind>(kind));
+                            own.defaults = static_cast<decltype(own.defaults)>((own.defaults & ~bit) | (other.defaults & bit));
+                        }
+                    }
+                    own.fanout_load = std::max(own.fanout_load, other.fanout_load);
+                }
+                return cells_[&made.cell()] = std::move(out);
+            }
+
             const std::vector<PinLimits> &limits_of(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library)
             {
                 const auto [found, added] = cells_.try_emplace(&cell);
@@ -215,7 +242,10 @@ namespace sta::search
                     leaves_[mm].assign(binding.cells.size(), nullptr);
                     for (std::size_t i = 0; i < binding.cells.size(); ++i)
                         if (binding.cells[i] && binding.libraries[i])
-                            leaves_[mm][i] = &limits_of(*binding.cells[i], *binding.libraries[i]);
+                        {
+                            const delaycalc::InterpolatedCell *made = binding.interpolated ? binding.interpolated->find(binding.cells[i]) : nullptr;
+                            leaves_[mm][i] = made ? &limits_of(*made) : &limits_of(*binding.cells[i], *binding.libraries[i]);
+                        }
                 }
             }
 

@@ -670,7 +670,7 @@ TEST(Crpr, RandomDesigns)
         const std::string name = std::format("crpr{}", seed);
         const bool statistical = seed > 40, moments = seed > 80;
         Crprs f(name, "module " + name + " (clk, s, d, y);\n  input clk, s, d;\n  output y;\n" + wires + body + "  BUF_X1 o (.A(n7), .Z(y));\nendmodule\n",
-                moments ? std::vector{with_moments(standard_library())} : std::vector<std::string>{});
+                moments ? std::vector{with_moments(standard_library(), 0.15)} : std::vector<std::string>{});
         const std::string late_cell = std::format("set_timing_derate -late 1.6 [get_cells c{}]", pick(9)),
                           early_cell = std::format("set_timing_derate -early 0.4 [get_cells c{}]", pick(9));
         f.sdc({"create_clock -name clk -period 0.3 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d]", "set_output_delay 0.1 -clock clk [get_ports y]",
@@ -758,6 +758,56 @@ TEST(Crpr, SameForAnyThreadCount)
         ASSERT_EQ((*again)->endpoints().size(), kept->endpoints().size());
         for (std::size_t i = 0; i < kept->endpoints().size(); ++i)
             EXPECT_EQ((*again)->endpoints()[i].slack, kept->endpoints()[i].slack);
+    }
+}
+
+// Several endpoints' credit is worked out at once, as many as there are paths to find.
+TEST(Crpr, SamePathsForAnyThreadCount)
+{
+    std::string body;
+    for (int i = 0; i < 200; ++i)
+        body += std::format("  wire q{0}, n{0}, k{0};\n  CKBUF_X1 c{0} (.A({2}), .Z(k{0}));\n  DFF_X1 r{0} (.D(n{0}), .CK(k{0}), .Q(q{0}));\n"
+                            "  NAND2_X1 g{0} (.A(q{0}), .B({1}), .Z(n{0}));\n",
+                            i, i ? std::format("n{}", i / 2) : "d", i ? std::format("k{}", (i - 1) / 2) : "clk");
+    for (const bool statistical : {false, true})
+    {
+        SCOPED_TRACE(statistical);
+        Crprs f(statistical ? "bushy_varied" : "bushy_plain", std::format("module {} (clk, d);\n  input clk, d;\n", statistical ? "bushy_varied" : "bushy_plain") + body + "endmodule\n");
+        f.sdc({"create_clock -name clk -period 0.2 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports d]", propagated, late_derate, early_derate});
+        if (statistical)
+            f.vary_all();
+        const Slacks &s = f.slacks();
+        const auto list = [&](const PathQuery &q, sta::util::Executor *executor)
+        {
+            std::vector<std::vector<std::tuple<double, double, VertexId, int, EdgeId>>> out;
+            for (const TimingPath &p : find_paths(s, q, executor))
+            {
+                auto &points = out.emplace_back();
+                for (const auto &x : p.points)
+                    points.emplace_back(p.slack(), p.check.credit, x.vertex, x.rf, x.edge);
+            }
+            return out;
+        };
+        const PathQuery all{.hold = false, .max_paths = every, .nworst = 3};
+        const auto first = list(all, nullptr);
+        ASSERT_GT(first.size(), 400u);
+        for (const int threads : {1, 3, 8})
+        {
+            sta::util::Executor executor(threads);
+            EXPECT_EQ(list(all, &executor), first);
+            // Fewer paths are the first of them, however many endpoints are looked at together.
+            for (const std::size_t n : {1, 2, 5, 31, 32, 33, 100})
+            {
+                PathQuery q = all;
+                q.max_paths = n;
+                EXPECT_EQ(list(q, &executor), std::vector(first.begin(), first.begin() + static_cast<std::ptrdiff_t>(n))) << n;
+            }
+            PathQuery q = all;
+            q.slack_lesser_than = std::get<0>(first[50].front());
+            const auto below = list(q, &executor);
+            ASSERT_LE(below.size(), 50u);
+            EXPECT_EQ(below, std::vector(first.begin(), first.begin() + static_cast<std::ptrdiff_t>(below.size())));
+        }
     }
 }
 

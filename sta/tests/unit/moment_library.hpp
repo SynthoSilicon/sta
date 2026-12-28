@@ -40,7 +40,8 @@ namespace sta::test
         return {0.01, 0.06, 0.5};
     }
 
-    inline std::string with_moments(const std::string &library)
+    // `transitions`: the standard deviation of output transitions, as a share of them; 0 for no tables of it.
+    inline std::string with_moments(const std::string &library, double transitions = 0)
     {
         std::istringstream in(library);
         std::string out, line, cell, table, shape;
@@ -88,6 +89,18 @@ namespace sta::test
                             out += "          );\n        }\n";
                         }
                     }
+                else if (transitions > 0 && table.ends_with("_transition"))
+                {
+                    out += std::format("        ocv_std_dev_{} ({}) {{\n          values ( \\\n", table, shape);
+                    for (std::size_t i = 0; i < rows.size(); ++i)
+                    {
+                        out += "            \"";
+                        for (std::size_t j = 0; j < rows[i].size(); ++j)
+                            out += std::format("{}{:.17g}", j ? ", " : "", transitions * rows[i][j]);
+                        out += i + 1 < rows.size() ? "\", \\\n" : "\" \\\n";
+                    }
+                    out += "          );\n        }\n";
+                }
                 table.clear();
             }
         }

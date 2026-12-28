@@ -210,7 +210,7 @@ def _analysis():
           "The distance in microns of a path none of whose cells is placed"),
         o("statistical_timing", "StaStatisticalTiming", "AUTO", "OFF", "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
         o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
-        o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
+        o("statistical_transitions", "bool", True, False, "In statistical timing a transition varies in step with its delay, and slows or speeds the next stage"),
         o("lvf_moments", "bool", True, False, "In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF)"),
         o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again on their own, with the transitions and derates they really have"),
         o("path_recalc_limit", "int", 10000, 100, "The most paths timed again at one endpoint with path_recalc worst"),
@@ -658,7 +658,7 @@ def _mode():
     fields = [
         Field(name="name", description="Its name; sta_read_sdc without -mode uses 'default'", type="str", example="func",
               index=True, read_only=True),
-        Field(name="power_state", description="The UPF power state it is analysed in (STA-131); empty for none",
+        Field(name="power_state", description="The UPF power state it is timed in, TABLE.STATE or OBJECT.STATE; empty for none",
               type="str", example="on", default=""),
         Field(name="sdc_files", description="The SDC files read into it, in order", type="str", example="top.sdc", is_list=True),
         Field(name="sdc_version", description="The last file's sdc_version (1.1 to 2.2; 2.2 when not set)", type="str",

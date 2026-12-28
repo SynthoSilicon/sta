@@ -18,6 +18,9 @@
 #include "search/clock_network.hpp"
 #include "search/mode_arcs.hpp"
 #include "search/slacks.hpp"
+#include "upf/library_choice.hpp"
+#include "upf/supplies.hpp"
+#include "upf/voltages.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -80,6 +83,12 @@ namespace sta
         Result<std::shared_ptr<const netlist::FlatNetlist>> netlist(const le::ReadView &view);
         /// @brief The cell each leaf of netlist(view) has.
         Result<std::shared_ptr<const netlist::LeafCells>> leaf_cells(const le::ReadView &view);
+        /// @brief Which supply each pin of netlist(view) has (plan §5.11.2): worked
+        /// out again when the netlist, its leaves' cells or the power intent changed.
+        Result<std::shared_ptr<const power::Supplies>> supplies(const le::ReadView &view);
+        /// @brief What a mode's power state says of each of supplies(view) (plan §5.11.3); null for
+        /// a mode without one. Worked out again when the supplies or the state's name are others.
+        Result<std::shared_ptr<const power::PowerState>> power_state(const le::ReadView &view, le::StaModeId mode);
         /// @brief Links now, even if nothing changed.
         Result<std::shared_ptr<const netlist::FlatNetlist>> link(const le::ReadView &view);
         /// @brief The last netlist linked, if any; never links.
@@ -107,6 +116,18 @@ namespace sta
         /// when the graph, the libraries or the corner's library names change; where a
         /// leaf got another cell alike, that leaf only.
         Result<std::shared_ptr<const graph::CornerBinding>> corner_binding(const le::ReadView &view, le::StaCornerId corner, bool late);
+        /// @brief The corner's binding, with each cell from the library of its supplies' voltages
+        /// in the scenario's mode (plan §5.11.4). corner_binding() itself when nothing gives a
+        /// supply a voltage. STA-UPF-021 for a cell that no library of the corner has at its voltages,
+        /// and that can't be interpolated between two (voltage_scaling).
+        Result<std::shared_ptr<const graph::CornerBinding>> scenario_binding(const le::ReadView &view, le::StaScenarioId scenario, bool late);
+        /// @brief What times a cell where a LibraryChooser of `libraries` says.
+        struct TimedCell
+        {
+            graph::BoundCell bound;
+            std::shared_ptr<const delaycalc::InterpolatedCell> interpolated; // has bound.cell; null: a library's
+        };
+        Result<TimedCell> timed_cell(const std::shared_ptr<const liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice);
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with the
         /// netlist, NetParasitics and RcCorner changes seen since the last call.
@@ -136,10 +157,13 @@ namespace sta
         Result<std::shared_ptr<const search::Slacks>> slacks(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief What is behind the crosstalk in one net edge's delays, early or
         /// late, for the transition `rf`: si::CrosstalkCalculator::detail().
-        using CrosstalkDetails = std::function<Result<si::CaseDetail>(graph::EdgeId edge, int mm, int rf)>;
+        using CrosstalkDetails = si::CaseDetails;
         /// @brief That for the deltas in delay_calc(view, scenario); null when the
         /// scenario has no crosstalk. To call only while `view` is there.
         Result<CrosstalkDetails> crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief The crosstalk of a single path in slacks(view, scenario), for one search::PathQuery; null when
+        /// the scenario has no crosstalk. To call only while `view` is there, and not by several threads at once.
+        Result<search::PathCrosstalk> path_crosstalk(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief How many nets have neighbours for glitches(): works no timing out.
         Result<si::CoupledNets> coupled_nets(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief The glitches on a scenario's nets (plan §5.10.4), from
@@ -202,6 +226,13 @@ namespace sta
         std::shared_ptr<const netlist::LeafCells> leaf_cells_;
         std::vector<le::ChangeLogEntry> netlist_log_;
         bool netlist_everything_ = true;
+        // The supplies, which hold the netlist and cells they are of, and whether
+        // the power intent changed since.
+        std::mutex supplies_mutex_;
+        std::shared_ptr<const power::Supplies> supplies_;
+        bool power_intent_changed_ = false;
+        // By mode, each with the name it was asked for by.
+        std::map<std::uint32_t, std::pair<std::string, std::shared_ptr<const power::PowerState>>> power_states_;
         std::mutex graph_mutex_;
         std::shared_ptr<graph::TimingGraph> graph_;
         // Constraint changes since the oldest compiled mode last caught up,
@@ -228,8 +259,24 @@ namespace sta
             std::unordered_map<const liberty::CompiledCell *, delaycalc::MixedModels> mixed;
         };
         std::map<std::pair<std::uint32_t, bool>, BindingCache> bindings_;
-        // An error when a cell of the design is in two of a bound corner's libraries that model it differently.
-        Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index);
+        // Each (scenario, late) binding of cells by their voltages, with what it is from.
+        struct VoltageBinding
+        {
+            std::uint32_t generation = 0;
+            std::uint64_t changes = 0; // changes_seen_ when it was last found to be so
+            std::shared_ptr<const graph::CornerBinding> corner;
+            std::vector<graph::BoundCell> cells; // by leaf; null: the corner's
+            std::shared_ptr<const graph::CornerBinding> binding;
+            std::vector<std::string> warnings; // of voltages(), reported
+        };
+        std::map<std::pair<std::uint32_t, bool>, VoltageBinding> voltage_bindings_;
+        // The interpolated cells that something has, of these libraries, so that the same cell at
+        // the same place is the same object.
+        std::mutex interpolated_mutex_;
+        std::shared_ptr<const liberty::CompiledLibraries> interpolated_of_;
+        std::map<std::pair<std::string, delaycalc::VoltagePlace>, std::weak_ptr<const delaycalc::InterpolatedCell>> interpolated_;
+        // An error when a cell of a corner's early or late binding is in two of its libraries that model it differently.
+        Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index, const std::shared_ptr<const graph::CornerBinding> (&binding)[2]);
         // The RC networks, and the parasitics changes since they were last
         // brought up to date (`parasitics_everything_`: read them all again).
         std::mutex parasitics_mutex_;
@@ -314,6 +361,7 @@ namespace sta
             // Null for arcs that don't depend on the leaves' cells.
             std::shared_ptr<const netlist::LeafCells> leaves;
             bool preset_clear; // async_pin_to_output_paths
+            std::shared_ptr<const power::PowerState> power;
             search::ModeGraph result;
         };
         std::map<std::uint32_t, ModeCache> modes_;

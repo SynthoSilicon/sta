@@ -25,16 +25,18 @@ namespace sta::spice
                 given_[d->name] = d->voltage;
     }
 
-    Result<Rail> Supplies::of(const CompiledCell &cell, const CompiledLibrary &library, int pg_pin) const
+    Result<Rail> Supplies::of(const Netlisted &c, int pg_pin) const
     {
-        const auto &pg = cell.pg_pins[pg_pin];
+        if (const auto at = static_cast<std::size_t>(pg_pin); at < c.rails.size() && c.rails[at])
+            return *c.rails[at];
+        const auto &pg = c.cell->pg_pins[pg_pin];
         const std::string &net = pg.voltage_name.empty() ? pg.name : pg.voltage_name;
         for (const std::string &name : {net, pg.name})
             if (const auto found = given_.find(name); found != given_.end())
                 return Rail{name, found->second};
-        if (const auto volts = scaled(pg.voltage, library))
+        if (const auto volts = scaled(pg.voltage, *c.library))
             return Rail{net, *volts};
-        return unknown(cell, net);
+        return unknown(*c.cell, net);
     }
 
     Result<Rail> Supplies::of(const CompiledCell &cell, const CompiledLibrary &library, const std::string &net) const
@@ -46,8 +48,9 @@ namespace sta::spice
         return unknown(cell, net);
     }
 
-    Result<Swing> Supplies::swing(const CompiledCell &cell, const CompiledLibrary &library, int pin, const std::vector<CellPort> &ports) const
+    Result<Swing> Supplies::swing(const Netlisted &c, int pin) const
     {
+        const CompiledCell &cell = *c.cell;
         Swing out;
         for (const bool power : {false, true})
         {
@@ -58,7 +61,7 @@ namespace sta::spice
             Rail &side = power ? out.high : out.low;
             if (rail >= 0)
             {
-                auto found = of(cell, library, rail);
+                auto found = of(c, rail);
                 if (!found)
                     return std::unexpected(found.error());
                 side = std::move(*found);
@@ -66,10 +69,10 @@ namespace sta::spice
             }
             // No pg_pins: the highest and the lowest of its supplies.
             std::optional<Rail> best;
-            for (const CellPort &port : ports)
+            for (const CellPort &port : c.ports)
                 if (port.kind == CellPort::Kind::supply)
                 {
-                    auto found = of(cell, library, port.supply);
+                    auto found = of(cell, *c.library, port.supply);
                     if (!found)
                         return std::unexpected(found.error());
                     if (!best || (power ? found->volts > best->volts : found->volts < best->volts))
@@ -97,7 +100,7 @@ namespace sta::spice
 
     Result<Netlisted> Bench::find(const CompiledCell &cell, const CompiledLibrary &library) const
     {
-        Netlisted out{&cell, &library, netlists_.find(cell.name), {}};
+        Netlisted out{.cell = &cell, .library = &library, .subckt = netlists_.find(cell.name), .ports = {}};
         if (!out.subckt)
             return fail("STA-SPC-012", std::format("cell {} has no .subckt in the setup's cell_netlists", cell.name));
         auto ports = match_ports(cell, *out.subckt, setup_);
@@ -127,7 +130,7 @@ namespace sta::spice
                 ports.push_back(node);
                 continue;
             }
-            const auto supply = port.kind == CellPort::Kind::pg_pin ? supplies_.of(*c.cell, *c.library, port.index) : supplies_.of(*c.cell, *c.library, port.supply);
+            const auto supply = port.kind == CellPort::Kind::pg_pin ? supplies_.of(c, port.index) : supplies_.of(*c.cell, *c.library, port.supply);
             if (!supply)
                 return std::unexpected(supply.error());
             ports.push_back(rail(*supply));

@@ -55,7 +55,7 @@ namespace
     private:
         const le::Root &root_;
         std::shared_ptr<const DelayCalc> delays_;
-        std::function<sta::Result<sta::si::CaseDetail>(EdgeId, int, int)> crosstalk_;
+        sta::si::CaseDetails crosstalk_;
         std::map<std::tuple<std::string, std::string, int>, std::string> reports_;
         Counts counts_;
 

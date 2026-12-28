@@ -374,6 +374,12 @@ library changes. A corner names its libraries (`update_sta_corner
 `liberty` at a sibling checkout (`path = "../liberty"`, the extension is that
 repository's root); commit it pinned by GitHub `rev`.
 
+Power intent (STA-130) is the upf extension's (SynthoSilicon/upf), the same way: its
+classes (`Upf*`), commands (`read_upf`, `upf_eval`), messages (`UPF-nnn`) and C++ API
+(`#include "upf/intent.hpp"`, namespace `upf`). Its test designs are in
+`[upf::test_data]`. It says what the file says; working out each cell's supply is STA's: `engine->supplies(view)`
+(`src/upf/supplies.hpp`, namespace `sta::power`).
+
 Moving the Layout Engine pin (`rev` in `../le_project.toml`): `le install`, then
 `le test sta`. A schema change in Layout Engine rebuilds everything (about 25
 minutes).

@@ -34,7 +34,8 @@ resistance (lumped, ideal, or with `set_load` on the net). Use `driver_load`, no
 to look an arc up. `ceff.hpp` is the cell side (`arc_delay` with a `PiModel`),
 `wire.hpp` the wire side (`WireModel`, `wire_timing`); both are plain values in.
 Voltages there are fractions of the transition done, so a falling edge's thresholds go
-through `progress`/`slew_start`/`slew_end` first. `run` fails, and nothing is kept, when a
+through `progress`/`slew_start`/`slew_end` first. On a net between two voltages they are fractions of the
+driver's swing: measure a load with `load_fractions(thresholds, rf, crossing(edge, mm))`, never without the crossing. `run` fails, and nothing is kept, when a
 net's RC doesn't join a driver to every pin (STA-DLY-006). A new input to the delays needs
 a case in `rc_delay_test.cpp`'s `FollowsEverythingItDependsOn`.
 `report::delay_calculation` works an arc out again with the same functions; keep it on
@@ -66,6 +67,7 @@ checks. What may be overridden is checked in `model/overrides.cpp` without a lin
 Voltage models (STA-134, plan §5.11.6): `voltage_scaling.hpp` interpolates looked-up values
 between libraries and measures the errors, without a database; `model/voltage_model.hpp` has
 the object's checks, its command's text and the hash check, `results/voltage_models.hpp` the
-commands. Nothing in timing reads a `StaVoltageModel` yet: whatever does calls
-`check_model_libraries` first, applies a margin as `value ∓ margin * |value|`, and changes the
-class's scope in `invalidation.cpp`. SKY130's figures are checked in `sky130_voltage_test.tcl`.
+commands. `power::LibraryChooser` reads the models for timing. `interpolated_cell.hpp` makes a cell with
+tables of its own between two libraries', margins included, so nothing else in timing knows of it but what goes by a
+cell's address or ids: that asks `CornerBinding::interpolated` or `library_cell()`. A new field of a cell, pin or arc
+that timing reads has to be interpolated there. SKY130's figures are checked in `sky130_voltage_test.tcl`.

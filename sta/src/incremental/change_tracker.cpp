@@ -94,12 +94,41 @@ namespace sta::incremental
 
     bool is_parasitics_class(le::ChangeKlass klass) { return klass == le::ChangeKlass::RcCorner || klass == le::ChangeKlass::NetParasitics; }
 
+    bool is_power_intent_class(le::ChangeKlass klass)
+    {
+        using K = le::ChangeKlass;
+        switch (klass)
+        {
+        case K::UpfPowerIntent:
+        case K::UpfPowerDomain:
+        case K::UpfIsolation:
+        case K::UpfLevelShifter:
+        case K::UpfRetention:
+        case K::UpfSupplyPort:
+        case K::UpfSupplyNet:
+        case K::UpfSupplySet:
+        case K::UpfSupplyFunction:
+        case K::UpfSupplyConnection:
+        case K::UpfPowerSwitch:
+        case K::UpfPortAttribute:
+        case K::UpfControlSignal:
+        case K::UpfSupplyState:
+        case K::UpfPowerState:
+        case K::UpfStateTerm:
+        case K::UpfPst:
+        case K::UpfPstState:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     bool is_result_class(le::ChangeKlass klass) { return std::ranges::find(result_classes, klass) != std::ranges::end(result_classes); }
 
     bool is_input_class(le::ChangeKlass klass)
     {
-        return klass == le::ChangeKlass::StaAnalysis || is_netlist_class(klass) || is_place_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
-               is_parasitics_class(klass);
+        return klass == le::ChangeKlass::StaAnalysis || klass == le::ChangeKlass::StaVoltageModel || is_netlist_class(klass) || is_place_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
+               is_parasitics_class(klass) || is_power_intent_class(klass);
     }
 
     void ChangeTracker::note(const le::ext::MutationEvent &event)

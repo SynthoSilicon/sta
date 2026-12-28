@@ -54,6 +54,31 @@ namespace sta::delaycalc
         }
     }
 
+    bool alike(const Thresholds &a, const Thresholds &b)
+    {
+        const auto same = [](double x, double y) { return std::abs(x - y) < 1e-9; };
+        for (const int rf : {rise, fall})
+            if (!same(a.input[rf], b.input[rf]) || !same(a.output[rf], b.output[rf]) || !same(a.lower[rf], b.lower[rf]) || !same(a.upper[rf], b.upper[rf]))
+                return false;
+        return same(a.derate, b.derate);
+    }
+
+    std::vector<double> both_axes(std::span<const double> a, std::span<const double> b)
+    {
+        std::vector<double> all(a.begin(), a.end());
+        if (a.size() < 2 && b.size() >= 2)
+            all.clear();
+        if (b.size() >= 2 || all.empty())
+            all.insert(all.end(), b.begin(), b.end());
+        std::ranges::sort(all);
+        std::vector<double> out;
+        const double least = all.empty() ? 0 : (all.back() - all.front()) * 1e-6;
+        for (const double x : all)
+            if (out.empty() || x - out.back() > least)
+                out.push_back(x);
+        return out;
+    }
+
     Lookup lookup(const liberty::CompiledTable &table, const liberty::TableArgs &args)
     {
         Lookup out{table.lookup(args), 0.0};

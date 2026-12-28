@@ -98,10 +98,10 @@ namespace sta::search
             return sigma == 0 ? Spread{} : varied({.sigma = sigma, .third = delays.third(e, mm, in, out)}, e, mm, out, use);
         }
         /// @brief delay() of another delay than the graph's (one of a single path, with
-        /// the same crosstalk in it), by another factor().
-        double delay_of(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const
+        /// `crosstalk` in it), by another factor().
+        double delay_of(const delaycalc::DelayCalc &delays, double delay, double crosstalk, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const
         {
-            const double with_derate = plain_ ? delay : derated(delays, delay, e, mm, rf, use, factor);
+            const double with_derate = plain_ ? delay : derated(delay, crosstalk, e, mm, rf, use, factor);
             return with_derate + delays.added(e, mm, rf);
         }
         /// @brief The spread() of a delay that varies like this.
@@ -115,6 +115,8 @@ namespace sta::search
         const PathExtents &extents() const { return *extents_; }
         /// @brief The part of delay() that is crosstalk, with its derate (-dynamic).
         double crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const;
+        /// @brief That of another delay than the graph's.
+        double crosstalk(double delay, graph::EdgeId e, int mm, int rf, PathUse use) const;
         /// @brief A library check's: late for setup and recovery, early for hold
         /// and removal, by the data's transition.
         double check_factor(netlist::Index instance, int mm, int rf) const { return plain_ ? 1.0 : sets_[cells_[instance]].check[mm][rf]; }
@@ -151,9 +153,9 @@ namespace sta::search
         const Factors &factors(graph::EdgeId e) const;
         double arc_factor(graph::EdgeId e, int mm, int rf, PathUse use) const;
         std::span<const double, 8> arcs(bool net, netlist::Index i) const;
-        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const { return derated(delays, delay, e, mm, rf, use, arc_factor(e, mm, rf, use)); }
-        // Not inline, so that every caller's product is rounded alike.
-        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const;
+        double derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use)  const;
+        // `crosstalk`: the part of `delay` that it is. Not inline, so that every caller's product is rounded alike.
+        double derated(double delay, double crosstalk, graph::EdgeId e, int mm, int rf, PathUse use, double factor) const;
         Spread varied(const delaycalc::Variation &v, graph::EdgeId e, int mm, int rf, PathUse use) const;
 
         std::shared_ptr<const graph::TimingGraph> graph_;

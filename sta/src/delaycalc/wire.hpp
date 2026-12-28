@@ -85,6 +85,8 @@ namespace sta::delaycalc
         double delay = 0.5;
         double lower = 0.2;
         double upper = 0.8;
+        /// @brief The load's swing over the driver's: its canonical slew is of a ramp over its own.
+        double swing = 1;
     };
 
     struct WireTiming

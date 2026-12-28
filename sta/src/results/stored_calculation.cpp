@@ -89,7 +89,7 @@ namespace sta::results
     }
 
     Result<Calculations> Calculations::of(std::span<const search::TimingPath> paths, const DelayCalc &delays,
-                                          const std::function<Result<si::CaseDetail>(EdgeId edge, int mm, int rf)> &crosstalk, util::Executor &executor)
+                                          const si::CaseDetails &crosstalk, util::Executor &executor)
     {
         Calculations out;
         for (const search::TimingPath &p : paths)
@@ -122,7 +122,7 @@ namespace sta::results
                                       add_wire(delays, e, mm, out_rf, o.calculation);
                                       if (!crosstalk)
                                           continue;
-                                      if (const auto detail = crosstalk(e, mm, out_rf))
+                                      if (const auto detail = crosstalk(e, mm, out_rf, own.alone()))
                                           add_crosstalk(delays, *detail, out_rf, o);
                                       else
                                           errors[k] = detail.error();

@@ -255,7 +255,7 @@ scenario's mode can't be deleted (`STA-SCN-003`). Each constraint class (STA-032
 | Field | Type | |
 |---|---|---|
 | `name` | string | Its name |
-| `power_state` | string | The UPF power state it's analysed in (STA-131); empty for none |
+| `power_state` | string | The UPF power state it's timed in, `TABLE.STATE` or `OBJECT.STATE`; empty for none: everything is on. See [Power states](COMMANDS.md#power-states) |
 | `sdc_files` | string list | The SDC files read into it, in order |
 | `sdc_version` | string | The last file's `sdc_version` (2.2 when not set) |
 | `time_unit`, `capacitance_unit`, `resistance_unit`, `voltage_unit`, `current_unit`, `power_unit` | double | SI value of one unit of its SDC numbers (`set_units`): 1e-9, 1e-12, 1e3, 1, 1e-3, 1e-3 by default |
@@ -656,6 +656,16 @@ On a **Net**, for the whole net across the hierarchy, in late analysis:
 | `sta_coupling_capacitance` | The part of its extracted wire that is to other nets, before the coupling factor |
 | `sta_fanout` | How many pins it goes to |
 | `sta_rc_source` | `parasitics:SOURCE`, or `none` for a net timed without RC |
+
+Supplies, from the power intent and the netlist's power connections (`sta_supplies` in
+[`COMMANDS.md`](COMMANDS.md) says how). They need a design that links, but no scenario, and have no
+value where the supply isn't known:
+
+| Property | |
+|---|---|
+| `sta_power_supply`, `sta_ground_supply` | Of a **Pin** or a **Port** of the design: the names of the supplies its signal switches between. Of a power pin: its own supply, as the one or the other |
+| `sta_power_domain` | Of an **Instance**, a cell or a block: its `upf_power_domain` token |
+| `sta_supplies` | Of an **Instance** of a leaf cell: a list of its power pins and their supplies, in turn (`VDD VDD_AON VSS VSS`) |
 
 On sta's own classes:
 
