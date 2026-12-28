@@ -790,7 +790,7 @@ namespace sta
     {
         auto compiled = libraries(view.root());
         std::lock_guard lock(netlist_mutex_);
-        auto linked = netlist::FlatNetlist::link(view.root(), std::move(compiled), link_options(view), &messages_);
+        auto linked = netlist::FlatNetlist::link(view, std::move(compiled), link_options(view), &messages_);
         if (!linked)
             return std::unexpected(linked.error());
         netlist_ = *linked;

@@ -1,7 +1,6 @@
 #include "model/overrides.hpp"
 
 #include "graph/timing_graph.hpp"
-#include "netlist/port_nets.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,7 +8,6 @@
 #include <expected>
 #include <format>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -33,11 +31,11 @@ namespace sta::model
             return out + root.get_instance(data.instance)->name + "/" + data.name;
         }
 
-        // The cells that the loaded libraries have for an Instance's design.
-        std::vector<le::LibertyCellId> cells(const le::Root &root, const le::InstanceData &instance)
+        // The cells that the loaded libraries have for a design.
+        std::vector<le::LibertyCellId> cells(const le::Root &root, le::DesignId id)
         {
             std::vector<le::LibertyCellId> out;
-            if (const le::DesignData *design = root.get_design(instance.reference_design))
+            if (const le::DesignData *design = root.get_design(id))
                 for (const le::LibertyLibraryId library : root.get_liberty_library_ids())
                     if (const le::LibertyCellId cell = root.get_liberty_cell_by_name(library, design->name); cell.valid())
                         out.push_back(cell);
@@ -66,14 +64,14 @@ namespace sta::model
             if (top)
             {
                 out.name = top->name;
-                out.net = {netlist::port_net(root, port), {}};
+                out.net = {le::port_net(root, port), {}};
                 out.drives = top->direction == le::SignalDirection::INPUT || top->direction == le::SignalDirection::INOUT;
                 out.loads = top->direction == le::SignalDirection::OUTPUT || top->direction == le::SignalDirection::INOUT;
                 return out;
             }
             out.name = pin_name(root, pin);
             out.net = {data->net, pin.occurrence};
-            out.cells = cells(root, *root.get_instance(data->instance));
+            out.cells = cells(root, root.get_instance(data->instance)->reference_design);
             if (out.cells.empty())
                 return refused(std::format("{} isn't a pin of a library cell, or its library isn't loaded", out.name));
             for (const le::LibertyCellId cell : out.cells)
@@ -85,90 +83,12 @@ namespace sta::model
             return out;
         }
 
-        // Whether two nets, each in its place in the hierarchy, are one electrically.
-        class Connection
+        // Whether two nets, each in its place in the hierarchy, are one. A design
+        // that a library cell stands for is that cell, whatever netlist it has.
+        bool connected(const le::Root &root, const Segment &a, const Segment &b)
         {
-        public:
-            explicit Connection(const le::Root &root) : root_(root) {}
-
-            bool operator()(const Segment &a, const Segment &b) const
-            {
-                if (!a.id.valid() || !b.id.valid())
-                    return false;
-                // Nearly always they meet at the highest net each is part of.
-                if (highest(a) == highest(b))
-                    return true;
-                // Else along Verilog's assigns, or through a block and out again.
-                std::set<Segment> seen{a};
-                std::vector<Segment> work{a};
-                while (!work.empty())
-                {
-                    const Segment at = std::move(work.back());
-                    work.pop_back();
-                    if (at == b)
-                        return true;
-                    const auto visit = [&](Segment next)
-                    {
-                        if (next.id.valid() && seen.insert(next).second)
-                            work.push_back(std::move(next));
-                    };
-                    visit({root_.get_net(at.id)->joined_to, at.occurrence});
-                    for (const le::NetId joined : root_.get_net_joined_nets(at.id))
-                        visit({joined, at.occurrence});
-                    for (const le::PortId port : netlist::net_ports(root_, at.id))
-                        visit(above(at, port));
-                    for (const le::PinId pin : root_.get_net_pins(at.id))
-                        visit(below(at, pin));
-                }
-                return false;
-            }
-
-        private:
-            const le::Root &root_;
-
-            Segment highest(Segment at) const
-            {
-                for (bool up = true; up;)
-                {
-                    up = false;
-                    for (const le::PortId port : netlist::net_ports(root_, at.id))
-                        if (Segment next = above(at, port); next.id.valid())
-                        {
-                            at = std::move(next);
-                            up = true;
-                            break;
-                        }
-                }
-                return at;
-            }
-            // The net outside the block, on the pin a port of it is.
-            Segment above(const Segment &at, le::PortId port) const
-            {
-                if (at.occurrence.empty())
-                    return {};
-                const le::PinData *pin = root_.get_pin(root_.get_pin_by_name(at.occurrence.path.back(), root_.get_port(port)->name));
-                if (!pin)
-                    return {};
-                Segment out{pin->net, at.occurrence};
-                out.occurrence.path.pop_back();
-                return out;
-            }
-            // The net inside a block, on the port that a pin of the block is.
-            Segment below(const Segment &at, le::PinId id) const
-            {
-                const le::PinData &pin = *root_.get_pin(id);
-                const le::InstanceData &instance = *root_.get_instance(pin.instance);
-                if (!root_.get_design(instance.reference_design))
-                    return {};
-                const le::SchematicId inside = root_.get_design_schematic(instance.reference_design);
-                const le::PortId port = inside.valid() ? root_.get_port_by_name(inside, pin.name) : le::PortId{};
-                if (!root_.get_port(port) || !cells(root_, instance).empty())
-                    return {};
-                Segment out{netlist::port_net(root_, port), at.occurrence};
-                out.occurrence.path.push_back(pin.instance);
-                return out;
-            }
-        };
+            return le::same_net(root, a, b, [&](le::DesignId design) { return !cells(root, design).empty(); });
+        }
 
         // Whether a library cell of both pins has an arc between them that `wanted` takes.
         template <typename Wanted>
@@ -217,7 +137,7 @@ namespace sta::model
                 return has_arc(root, *from, *to, [](le::LibertyTimingType type) { return graph::is_delay(type); })
                            ? std::nullopt
                            : refuse(std::format("no cell arc goes from {} to {}", from->name, to->name));
-            return from->drives && to->loads && Connection(root)(from->net, to->net)
+            return from->drives && to->loads && connected(root, from->net, to->net)
                        ? std::nullopt
                        : refuse(std::format("no net goes from {} to {}: name its driver, then a load", from->name, to->name));
         }

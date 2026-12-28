@@ -103,9 +103,8 @@ namespace sta::netlist
         bool loads() const;
     };
 
-    /// @brief Nets merged across hierarchy and by Verilog's assigns: named
-    /// after the highest-level segment, a port's net first, with the other
-    /// segments' names as aliases.
+    /// @brief A net of Layout Engine's connectivity: named after its canonical
+    /// segment, with the other segments' names as aliases.
     struct FlatNet
     {
         std::string name;
@@ -194,11 +193,12 @@ namespace sta::netlist
         // then the top's own. So what is added to the top's Schematic has the
         // highest numbers, and following an edit numbers as linking does.
 
-        /// @brief Flattens `options.top`. Errors: no Schematic (STA-LNK-001), a
+        /// @brief Flattens `options.top`, its nets as Layout Engine's connectivity
+        /// (le::FlatConnectivity) merges them. Errors: no Schematic (STA-LNK-001), a
         /// placeholder instance without allow_black_boxes (STA-LNK-002), a
         /// design instantiated inside itself (STA-LNK-009). Warnings and the
         /// connectivity checks go to `messages`, when given.
-        static Result<std::shared_ptr<const FlatNetlist>> link(const le::Root &root,
+        static Result<std::shared_ptr<const FlatNetlist>> link(const le::ReadView &view,
                                                                 std::shared_ptr<const liberty::CompiledLibraries> libraries,
                                                                 const LinkOptions &options, util::MessageLog *messages = nullptr);
 
