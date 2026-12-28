@@ -279,9 +279,8 @@ TEST(Statistical, LvfByHand)
     const double of_check = setup[rf](0.6 * p.capture_clock.back().slew, 0) + (rf == rise ? 0.004 : 0.0036) * 0.6 * p.points.back().slew;
     EXPECT_NEAR(p.check.value_spread.variance, square(of_check), 1e-9 * square(of_check));
     expect_near(p.slack(), plain.slack() - 3 * std::sqrt(p.check.arrival_spread.variance + p.check.clock_spread.variance + p.check.value_spread.variance - p.check.shared_spread.variance));
-    // Every arc has a table, whose use of the distance is still to come.
+    // Every arc has a table.
     EXPECT_EQ(f.reported("STA-VAR-002"), 0u);
-    EXPECT_EQ(f.reported("STA-VAR-004"), 1u);
     // A ratio at this corner changes nothing where there are tables.
     {
         le::ext::WriteView view = f.session.write("ratio");

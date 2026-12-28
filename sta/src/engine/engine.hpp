@@ -311,7 +311,7 @@ namespace sta
             std::shared_ptr<const graph::TimingGraph> derates_graph;
             // Null for derates that don't depend on the leaves' cells.
             std::shared_ptr<const graph::CornerBinding> derates_binding[2];
-            // Null and empty without depth derates.
+            // Null and empty without derates by depth or distance.
             search::DepthOptions depth;
             std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
             std::shared_ptr<const search::ClockNetwork> depth_network;

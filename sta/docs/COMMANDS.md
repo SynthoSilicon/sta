@@ -1321,7 +1321,11 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   counts from there. Where paths meet before the latch, that is the worst mean with the largest deviation.
 - **Pulse widths** lose the deviation of both their edges, and skews between clock pins grow by it. With crosstalk, nets may switch as early and as late as their
   drivers may.
-- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`).
+- **Tables by distance.** Where a library has a table for how far apart a path's cells are (`ocv_derate_distance_group`), it counts: it multiplies
+  the cell's delay and its deviation, on top of plain derates and guardbands, for cells on paths but not for nets or checks. The
+  distance is that of "Derates by depth and distance": the diagonal of the box around all paths through the cell, from the cells' placements, or
+  `aocv_default_distance` where none is placed (`STA-VAR-011`). With `path_recalc` a path gets its own distance. The corner's
+  `StaDepthDerate` tables don't count here.
 - **To look at it:** `sta_paths -columns sigma`; the slack's lines have the deviations, and the skewness on its own.
   `sta_explain_delay` shows the mean shift in a delay.
 

@@ -930,22 +930,31 @@ namespace sta
         const auto &graph = (*network)->graph_ptr();
         const le::StaAnalysisData analysis = model::options(view.root());
         const double sigmas = (*delays)->varies() ? analysis.statistical_sigmas : 0;
-        search::DepthOptions depth{.on = analysis.aocv_enabled, .default_distance = 0, .tables = {}, .libraries = {}};
+        search::DepthOptions depth{.on = analysis.aocv_enabled, .statistical = false, .default_distance = 0, .tables = {}, .libraries = {}};
         std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
         std::uint64_t places = 0;
-        if (depth.on)
+        if (depth.on || sigmas != 0)
         {
-            depth.default_distance = analysis.aocv_default_distance * 1e-6;
-            depth.tables = depth_tables(view.root(), corner);
-            depth_libraries = libraries(view.root());
+            auto all = libraries(view.root());
+            std::vector<const liberty::CompiledLibrary *> used;
             for (const bool late : {false, true})
-                if (const auto chosen = model::corner_libraries(*view.root().get_sta_corner(corner), *depth_libraries, late))
-                    depth.libraries.insert(depth.libraries.end(), chosen->begin(), chosen->end());
-            std::lock_guard lock(delay_mutex_);
-            places = places_seen_;
+                if (const auto chosen = model::corner_libraries(*view.root().get_sta_corner(corner), *all, late))
+                    used.insert(used.end(), chosen->begin(), chosen->end());
+            depth.statistical = !depth.on && std::ranges::any_of(used, [](const liberty::CompiledLibrary *l)
+                                                                 { return !l->ocv_derates().empty() && std::ranges::any_of(l->cells(), [](const auto &c) { return c.ocv_derate_distance >= 0; }); });
+            if (depth.used())
+            {
+                depth.default_distance = analysis.aocv_default_distance * 1e-6;
+                if (depth.on)
+                    depth.tables = depth_tables(view.root(), corner);
+                depth.libraries = std::move(used);
+                depth_libraries = std::move(all);
+                std::lock_guard lock(delay_mutex_);
+                places = places_seen_;
+            }
         }
         const auto same_depths = [&](const Timing &t)
-        { return t.depth_libraries == depth_libraries && t.depth == depth && (!depth.on || (t.depth_network == *network && t.depth_places == places)); };
+        { return t.depth_libraries == depth_libraries && t.depth == depth && (!t.derates || !t.derates->by_extents() || (t.depth_network == *network && t.depth_places == places)); };
         const auto same_derates = [&](const Timing &t)
         {
             return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates->sigmas() == sigmas && same_depths(t) &&
@@ -971,11 +980,11 @@ namespace sta
                     drop(unseen->delays.edges, unseen->delays.graph.edges);
                 }
             };
-            const bool may_follow = timing.derates && timing.clocks && depth.on && timing.delays == *delays && !timing.for_clocks.delays.full;
+            const bool may_follow = timing.derates && timing.clocks && timing.derates->by_extents() && timing.delays == *delays && !timing.for_clocks.delays.full;
             std::shared_ptr<const search::Derates> derates;
             std::vector<graph::EdgeId> edges;
             // A resize seldom changes the depth or distance of any path.
-            if (depth.on && timing.derates && timing.derates_sdc == sdc && timing.derates_graph == graph && timing.derates->sigmas() == sigmas && same_depths(timing) &&
+            if (timing.derates && timing.derates->by_extents() && timing.derates_sdc == sdc && timing.derates_graph == graph && timing.derates->sigmas() == sigmas && same_depths(timing) &&
                 timing.derates_binding[0] && timing.derates_binding[1])
                 derates = search::Derates::rebound(timing.derates, timing.derates_binding, binding, edges);
             timing.worked.derates_full = !derates;
@@ -1004,7 +1013,7 @@ namespace sta
             }
             timing.depth = std::move(depth);
             timing.depth_libraries = depth_libraries;
-            timing.depth_network = timing.depth.on ? *network : nullptr;
+            timing.depth_network = timing.derates->by_extents() ? *network : nullptr;
             timing.depth_places = places;
             timing.derates_sdc = sdc;
             timing.derates_graph = graph;

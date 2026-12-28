@@ -77,6 +77,11 @@ namespace sta::search
         return library[mm]->factor(rf == delaycalc::rise, mm == delaycalc::late, use == 0, extent.depth, extent.distance);
     }
 
+    double DepthTables::Choice::statistical_factor(int mm, int rf, int use, const Extent &extent) const
+    {
+        return !statistical[mm] ? 1.0 : statistical[mm]->factor(rf == delaycalc::rise, mm == delaycalc::late, use == 0, extent.depth, extent.distance).value_or(1.0);
+    }
+
     const std::pair<DepthTables::Choice, std::uint16_t> &DepthTables::cell(const Bound &early, const Bound &late)
     {
         const auto [it, added] = known_.try_emplace({early.cell, late.cell});
@@ -91,6 +96,7 @@ namespace sta::search
                 continue;
             out.library[mm] = bound.library->ocv_derate(bound.cell->ocv_derate);
             out.distance |= out.library[mm] && by_distance(*out.library[mm]);
+            out.statistical[mm] = bound.library->ocv_derate(bound.cell->ocv_derate_distance);
             // One that names the cell counts over one for every cell; then the last does.
             for (const DepthTable &t : tables_)
             {
