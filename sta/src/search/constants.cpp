@@ -41,6 +41,8 @@ namespace sta::search
                         c.origin = Constant::Origin::given;
                         c.by = by->second;
                     }
+                    else if (arcs_.isolates(v))
+                        c.origin = Constant::Origin::power;
                     else if (is_tie(v))
                         c.origin = Constant::Origin::tie;
                     out.push_back(std::move(c));

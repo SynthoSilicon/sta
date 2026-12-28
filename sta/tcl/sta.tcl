@@ -176,6 +176,24 @@ register_command_help sta_bind \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_supplies {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_supplies \[-help\] \[-cells patterns\] - Prints the power domains and supplies, or cells' power pins"
+    }
+    set status [sta_supplies_cmd $args]
+    sta::_print_messages
+    sta::_check sta_supplies $status
+    puts -nonewline [sta_last_result_cmd]
+    return
+}
+register_command_help sta_supplies \
+    "sta_supplies \[-help\] \[-cells patterns\]" \
+    "Prints what the power intent (read_upf) and the netlist's power connections say of supplies: each power domain with its cells and primary supply, and each supply with the power pins it feeds, the power switches that feed it, and its other names. With -cells, the supply of each power pin of those cells, and what said so. Links the design first when it has to. Docs: COMMANDS.md." \
+    {
+        {-cells {type list required 0 description {The cells whose power pins to list, by full name or glob pattern}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 # SDC (plan §5.4.1): each mode's SDC runs in its own interpreter, where
 # every SDC command is an alias of ::sta::_sdc_dispatch, so LE's own
 # commands (get_nets, get_pins, ...) in this interpreter are untouched.
@@ -747,6 +765,24 @@ register_command_help sta_exceptions \
         {-help {type flag required 0 description {Show this usage message and return immediately}}}
     }
 
+proc sta_voltages {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_voltages \[-help\] \[options\] - Prints each supply's state and voltage"
+    }
+    sta::_text_report sta_voltages sta_voltages_cmd $args
+    return
+}
+register_command_help sta_voltages \
+    "sta_voltages \[-help\] \[-scenarios list\] \[-digits n\] \[-file value\] \[-append\]" \
+    "Prints each supply of each scenario: whether it is on in the mode's power state, its voltage for early and late analysis, and whether the corner, set_voltage or the power state said so. Docs: COMMANDS.md." \
+    {
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-digits {type int required 0 description {Digits after the decimal point (default: the option report_digits)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
 proc sta_constants {args} {
     if {[lsearch -exact $args "-help"] >= 0} {
         return "sta_constants \[-help\] \[options\] - Prints the pins held at a constant"
@@ -774,9 +810,9 @@ proc sta_cut_arcs {args} {
 }
 register_command_help sta_cut_arcs \
     "sta_cut_arcs \[-help\] \[-reasons list\] \[-count n\] \[-scenarios list\] \[-file value\] \[-append\]" \
-    "Prints the cell and net arcs and the checks that each mode leaves out, by reason: set_disable_timing, a constant, a combinational loop, or a preset or clear arc. Docs: COMMANDS.md." \
+    "Prints the cell and net arcs and the checks that each mode leaves out, by reason: set_disable_timing, a constant, a combinational loop, a supply that is off, or a preset or clear arc. Docs: COMMANDS.md." \
     {
-        {-reasons {type str required 0 description {Only these: any of disabled, constant, condition, loop and preset_clear}}}
+        {-reasons {type str required 0 description {Only these: any of disabled, constant, condition, loop, off and preset_clear}}}
         {-count {type int required 0 description {The most to list for each reason (default 10; 0: only the summary)}}}
         {-scenarios {type str required 0 description {Only the modes of these active scenarios}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}

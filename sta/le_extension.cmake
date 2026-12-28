@@ -26,6 +26,7 @@ le_add_extension(sta
         src/delaycalc/packed_timing.cpp
         src/delaycalc/library_models.cpp
         src/delaycalc/variation.cpp
+        src/delaycalc/interpolated_cell.cpp
         src/delaycalc/voltage_scaling.cpp
         src/delaycalc/what_if.cpp
         src/delaycalc/wave.cpp
@@ -84,6 +85,7 @@ le_add_extension(sta
         src/report/request.cpp
         src/report/spice_correlation.cpp
         src/report/summary.cpp
+        src/report/supplies.cpp
         src/report/table.cpp
         src/report/voltage_models.cpp
         src/results/live_path.cpp
@@ -96,6 +98,7 @@ le_add_extension(sta
         src/results/spice_correlation.cpp
         src/results/stored_glitch.cpp
         src/results/stored_path.cpp
+        src/results/supply_properties.cpp
         src/results/voltage_models.cpp
         src/sdc/args.cpp
         src/sdc/clocks.cpp
@@ -123,6 +126,11 @@ le_add_extension(sta
         src/spice/runner.cpp
         src/spice/sensitize.cpp
         src/spice/setup.cpp
+        src/upf/supplies.cpp
+        src/upf/library_choice.cpp
+        src/upf/net_crossings.cpp
+        src/upf/voltage_checks.cpp
+        src/upf/voltages.cpp
         src/util/intern.cpp
         src/util/match.cpp
         src/util/messages.cpp
@@ -170,6 +178,7 @@ le_add_extension(sta
         tests/unit/incremental_test.cpp
         tests/unit/path_recalc_test.cpp
         tests/unit/paths_test.cpp
+        tests/unit/power_intent_test.cpp
         tests/unit/properties_test.cpp
         tests/unit/hardening_test.cpp
         tests/unit/pulses_test.cpp
@@ -193,6 +202,7 @@ le_add_extension(sta
         tests/unit/spice_decks_test.cpp
         tests/unit/spice_library_check_test.cpp
         tests/unit/spice_crosstalk_test.cpp
+        tests/unit/spice_supplies_test.cpp
         tests/unit/spice_netlists_test.cpp
         tests/unit/spice_results_test.cpp
         tests/unit/spice_runner_test.cpp
@@ -205,10 +215,17 @@ le_add_extension(sta
         tests/unit/message_objects_test.cpp
         tests/unit/stored_calculation_test.cpp
         tests/unit/violations_test.cpp
+        tests/unit/library_choice_test.cpp
+        tests/unit/net_crossings_test.cpp
+        tests/unit/voltage_checks_test.cpp
+        tests/unit/interpolated_cell_test.cpp
+        tests/unit/voltage_binding_test.cpp
         tests/unit/voltage_models_test.cpp
         tests/unit/timing_api_test.cpp
         tests/unit/packed_timing_test.cpp
         tests/unit/parallel_test.cpp
+        tests/unit/supplies_test.cpp
+        tests/unit/power_state_test.cpp
         tests/unit/tcl_list_test.cpp
         tests/unit/units_test.cpp
     # Tcl commands: SWIG declarations and their C functions (le_tcl only).

@@ -247,7 +247,7 @@ sta/
   tcl/
     sta.i               SWIG declarations
     sta_tcl_*.cpp       SWIG-facing C functions (plain C types)
-    sta.tcl  sta_sdc.tcl  sta_upf.tcl   user-facing procs + register_command_help
+    sta.tcl  sta_sdc.tcl   user-facing procs + register_command_help
   tests/
     unit/*.cpp          GoogleTest (all in TESTS)
     tcl/*.tcl           tcl_tests
@@ -344,7 +344,7 @@ database:
 | Kind | Classes | Created by | Undo | Saved in `.led` | Users may |
 |---|---|---|---|---|---|
 | Simple inputs | corners, modes, scenarios, supply voltages, wire RC, annotations, SI exclusions, SPICE setups, AOCV tables and POCV coefficients set in Tcl | LE's generated `create_sta_<type>`, validated by STA's create check (LE-6) | yes, one step per command | yes | read; update; delete |
-| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`sta_read_upf` file | yes | read; update and delete (validated by STA's update checks, LE-6) |
+| Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`read_upf` file | yes | read; SDC's also update and delete (validated by STA's update checks, LE-6); of power intent only the whole `UpfPowerIntent` can be deleted |
 | Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
 | Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
 | Imported data | libraries and everything in them | `liberty_read` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
@@ -442,12 +442,15 @@ Fields are summarized; the issue that adds a class defines all its fields, and
 | Exceptions | `StaException` (`kind`, `setup`, `hold`, `start`, `end`, `rise`, `fall`, `value`, `ignore_clock_latency`, `comment`; child list `points`: `StaExceptionPoint` with `role` (from, through, to), `through_index`, `rf`, and pin, port, instance, net and clock lists), `StaPathGroup` |
 | Conditions, multi-voltage, limits | `StaOperatingConditions`, `StaWireLoadSetting`, `StaVoltage`, `StaVoltageArea`, `StaLevelShifterRule`, `StaDesignLimit` |
 
-**Power intent (inputs, STA-130…132)**: `StaPowerIntent` (root, one object; `top_scope`),
-with child lists of `StaPowerDomain`, `StaSupplyPort`, `StaSupplyNet`, `StaSupplySet`,
-`StaSupplyConnection`, `StaPowerSwitch`, `StaPortState`, `StaPowerState`, `StaPst`
-(+ `StaPstState`), `StaIsolationStrategy`, `StaLevelShifterStrategy`,
-`StaRetentionStrategy`, `StaPortAttributes`, and `StaUpfCommand` (a command STA records
-but doesn't use, kept with its text so nothing is lost silently).
+**Power intent (inputs, STA-130…132)**: the `upf` extension's classes (§3.6; its
+`docs/OBJECTS.md` lists every field). `UpfPowerIntent` (root, one object) has child lists
+of `UpfPowerDomain` (with its `UpfIsolation`, `UpfLevelShifter` and `UpfRetention`
+strategies), `UpfSupplyPort`, `UpfSupplyNet`, `UpfSupplySet` (+ `UpfSupplyFunction`),
+`UpfSupplyConnection`, `UpfPowerSwitch` (+ `UpfSwitchState`), `UpfSupplyState`,
+`UpfPowerState` (+ `UpfStateTerm`: what its expressions say of each supply), `UpfPst`
+(+ `UpfPstState`), `UpfVariation`, `UpfCellMapping`, `UpfPortAttribute`,
+`UpfDesignAttribute`, `UpfLogicNet`, `UpfLogicPort`, and `UpfCommand` (a command that has
+no effect, kept with its text so nothing is lost silently).
 
 **Overrides and crosstalk exclusions (inputs, children of StaScenario, STA-053, STA-120)**:
 `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaCrosstalkIgnore`.
@@ -571,8 +574,8 @@ every tool can reach it, and STA becomes one of its users:
   returns the libraries, and `update_sta_corner -library_names` lists them. STA keeps
   what is about timing: binding cells to the netlist (§5.2), corners naming libraries
   (§5.5), and everything that reads the compiled model.
-- **UPF → the `upf` extension** (its own repository, proposed `SynthoSilicon/upf`; prefix
-  `upf`; STA-130). It holds the power-intent classes of §3.5.2 (renamed `Upf*`) and
+- **UPF → the `upf` extension** (its own repository, `SynthoSilicon/upf`; prefix
+  `upf`; STA-130). It holds the power-intent classes of §3.5.2 and
   §5.11.1's interpreter and reader. STA keeps supply resolution, power states in
   scenarios and multi-voltage timing (§5.11.2–§5.11.6), which need Liberty's pg_pins and
   the flat netlist. SDC's own multi-voltage commands (`set_level_shifter_strategy` and
@@ -2240,7 +2243,7 @@ reconvergence pessimism"):
   `search::audit_kinds` lists the kinds. It still works, for the kinds that don't need slacks or delays,
   when a scenario can't be timed.
 - Both work everything out when asked and save nothing.
-- To come: multi-voltage kinds (§5.11.5) and drivers and receivers at different signal levels.
+- The multi-voltage kinds are in §5.11.5; drivers and receivers at different levels are among them.
 
 #### 5.8.10 Path enumeration (STA-067)
 
@@ -2567,14 +2570,14 @@ See §5.16.6.
 #### 5.11.1 Reading UPF (STA-130)
 
 This reader and the power-intent classes are built in the `upf` extension (§3.6); its
-commands take that extension's prefix. The design below stands; "the flat netlist" is LE's
-connectivity snapshot (LE-13).
+commands take that extension's prefix. It looks names up in the hierarchy itself, not in
+the flat netlist.
 
 - Same interpreter mechanism as SDC (§5.4.1), one interpreter for the design:
-  `sta_read_upf file` and `sta_upf_eval script`. Each command creates or updates
-  power-intent objects (§3.5.2, children of the one `StaPowerIntent`); a file is one undo
+  `read_upf file` and `upf_eval script`. Each command creates or updates
+  power-intent objects (§3.5.2, children of the one `UpfPowerIntent`); a file is one undo
   step, all or nothing, as for SDC.
-- Commands (IEEE 1801-2018 subset that affects timing; the others are accepted, recorded,
+- Commands (IEEE 1801-2018 subset that affects timing; UPF's others are accepted, recorded,
   and warned about once): `upf_version`, `set_scope`, `set_design_top`, `load_upf`
   (`-scope`), `find_objects`, `create_power_domain` (`-elements`, `-include_scope`,
   `-supply`, `-exclude_elements`), `create_supply_port`, `create_supply_net`
@@ -2589,21 +2592,35 @@ connectivity snapshot (LE-13).
   `use_interface_cell`, `set_port_attributes` (`-driver_supply`, `-receiver_supply`,
   `-repeater_supply`), `set_design_attributes`, `create_logic_port`,
   `create_logic_net`, `connect_logic_net`, `name_format`, `set_variation`.
-- Scoped names resolve against the flat netlist's hierarchy (`set_scope`).
+- Names resolve against the design's hierarchy, from the current scope (`set_scope`); one
+  that isn't there is an error. So is a command that isn't UPF's, as in SDC.
+- Objects say what the file says, with nothing worked out: supplies are STA's (§5.11.2).
 
 #### 5.11.2 Supply resolution (STA-131)
 
-- Each leaf instance → its power domain (the most specific `-elements` match) → primary
-  supply set (power/ground nets).
-- Each instance pg_pin is connected to a supply net, in this order: explicit
-  `connect_supply_net -pins`; netlist PG connections (DB pins matching pg_pins, §5.2);
-  the domain's primary supply by `pg_type`; and for always-on, retention, isolation and
-  level-shifter cells, the strategies' supplies.
+`power::Supplies` (`src/upf/supplies.hpp`), kept by the engine and worked out again when the
+netlist, a leaf's cell or the power intent changes; shown by `sta_supplies` and properties.
+
+- A supply is a set of connected supply nets, supply ports and supply set functions; a net
+  and a port of one name are one. A supply set's function without a net is a supply too,
+  since power states can give it a voltage. A netlist's power net that the power intent
+  doesn't have is a supply by itself, so a design without UPF can have voltages too.
+- Each leaf instance → its power domain (the most specific `-elements` match, less
+  `-exclude_elements`) → primary supply set (power/ground nets).
+- Each instance pg_pin is connected to a supply, in this order: explicit
+  `connect_supply_net -pins`; connections by `-pg_type`, the most specific first; netlist PG
+  connections (DB pins matching pg_pins, §5.2); for retention, isolation, level-shifter and
+  power-switch cells and always-on cells' backup pins, the strategies' supplies; the
+  domain's primary supply by `pg_type`.
+- A strategy's cells are those its `-instance` names; others are matched by the domains of
+  the cells that their signal comes from and goes to. A level shifter without supplies of
+  its own has those of its driver and its receiver. A backup pin that nothing decides stays
+  unknown (`STA-UPF-007`) rather than guessed.
 - Each signal pin's rail comes from its Liberty `related_power_pin`/`related_ground_pin`
   through that mapping. Ports use `set_port_attributes -driver_supply/-receiver_supply`,
   else the top domain's primary supply.
 - Supply nets through power switches take the input supply's voltage when the switch is
-  on in the power state.
+  on in the power state (§5.11.3): `Supply::switches` says which switches feed one.
 
 #### 5.11.3 Power states and scenario voltages (STA-132)
 
@@ -2611,20 +2628,34 @@ connectivity snapshot (LE-13).
   `add_power_state` on the top domain or supply sets, or a PST state). That gives every
   supply net ON (with a nominal voltage) or OFF.
 - A corner overrides voltages per supply net (`StaSupplyVoltage` objects:
-  `create_sta_supply_voltage -corner c -supply VDDL -voltage 0.6`), else SDC
+  `create_sta_supply_voltage -corner c -name VDDL -voltage 0.6`), else SDC
   `set_voltage` in the mode, else the state's nominal value.
-  UPF `set_variation` ranges are reported and, when a corner has no override, checked
-  against the corner voltage.
+  UPF `set_variation` ranges aren't checked against these.
 - **OFF domains:** their instances' outputs are not startpoints, their inputs are not
   endpoints, and their arcs are disabled. An isolation cell whose source domain is OFF
   gets its enable's active value as a case constant (from `set_isolation
   -isolation_signal/-isolation_sense`), so its output is constant (`-clamp_value`).
+
+How it is built:
+- `src/upf/voltages.{hpp,cpp}`: `PowerState` (each supply's state in one named state) and
+  `voltages` (each supply's at a corner, with what said so). A supply nothing mentions is
+  taken as on; a switch output nothing mentions is off when every switch feeding it has its
+  input off.
+- `Engine::power_state(view, mode)` keeps the mode's by its name and the `Supplies` it is for.
+- `ModeArcs` takes it: `off(v)` where a pin's power or ground is off, so that no transition
+  is there, the arcs are cut (`ArcCut::Why::off`) and checks go; and an isolation cell whose
+  source pin is off gets its enable as a constant (`Constant::Origin::power`), from the
+  cell's function where that has a holding value, else from the strategy's sense.
+- `sta_voltages` prints both, by scenario.
 
 #### 5.11.4 Multi-voltage timing (STA-133)
 
 - **Library selection per instance and corner:** a library containing the cell whose
   `voltage_map` value for each of the cell's rails equals the instance's rail voltage
   (±1 mV). For multi-rail cells (level shifters), every rail must match.
+  `power::LibraryChooser` (`src/upf/library_choice.*`) chooses; `Engine::scenario_binding`
+  gives each scenario the corner's binding with the chosen cells (`graph::with_libraries`),
+  or the corner's own object when no supply has a voltage or none changes a library.
 - **Between library voltages only after analysis.** An instance whose rail voltage has
   no exact library is timed by interpolating between two bracketing libraries (same
   cell, all other rails equal) only when `voltage_scaling interpolate` is set **and**
@@ -2632,15 +2663,18 @@ connectivity snapshot (LE-13).
   default margins or gap limits: every number used comes from an analysis of the
   user's own libraries. Otherwise it is an error (`STA-UPF-021`, naming the libraries
   and voltage and the command to analyse them). `voltage_scaling` is `exact` by
-  default, so designs whose rails all have exact libraries need no analysis;
-  `nearest` times with the nearest library under a warning, for exploration only.
+  default, so designs whose rails all have exact libraries need no analysis.
   IR-drop-aware timing (per-instance voltages, RES-05) goes through the same gate.
-- **How it interpolates.** Lookup results are interpolated in voltage, not the tables,
-  so each library's thresholds stay valid. The model's `method` says how: `log`
+- **How it interpolates.** `delaycalc::InterpolatedCell` is a cell with tables of its own, which
+  has the points of both libraries' tables and at each what their lookups give in between, so the
+  libraries may have different points. Everything that reads a cell then times it, and the same cell at the
+  same place is one object (`Engine::timed_cell`), which is how incremental timing sees that a
+  voltage or model changed. The two have to have the same thresholds, arcs and tables. The model's `method` says how: `log`
   (`d(V) = d1·(d2/d1)^((V − V1)/(V2 − V1))`, linear when either value is ≤ 0, since
   50 % delays can be negative at slow input slews) or `linear`, chosen by the analysis
   as the one with the smaller p95 error. Constraints, capacitances and sigmas are
-  always linear.
+  always linear. Output currents (CCS) are interpolated as the times each fraction of the
+  charge takes; CCS noise stages are left out. Limits are the stricter library's.
 - **Margins from the model.** An interpolated delay or slew `d` is taken as
   `d + late_margin·|d|` for late analysis and `d − early_margin·|d|` for early analysis (a
   delay may be negative), with the margins the model measured (§5.11.6). On SKY130 interpolation errs slow at about
@@ -2648,13 +2682,15 @@ connectivity snapshot (LE-13).
   the model measures both, since other libraries may differ.
 - **Range.** A voltage outside the model's validated range, or a bracket wider than its
   `max_gap`, is an error, not an extrapolation.
-- `sta_voltages` lists every interpolated instance with its bracket, model, method
-  and margins, and warns when its constraints come from interpolated libraries.
+- `sta_voltages` counts the interpolated cells by voltage and bracket, with the method and
+  margins, and says how many have constraints, which get no margin.
 - **Cross-domain nets:** a driver at `V_d` and a receiver at `V_r`. The receiver's
   arrival is at `p_r·V_r` on the driver's waveform (0 → `V_d`). For a ramp:
   `shift = (p_r·V_r − p_d·V_d)/V_d · S` (rising; mirrored for falling). If
-  `p_r·V_r ≥ V_d`, the receiver never switches: an MV violation, and the arc is timed
-  as infinite delay. SPICE correlation validates this model (§5.16).
+  `p_r·V_r ≥ V_d`, the receiver never switches: an error (`STA-UPF-025`), as an infinite delay
+  would only show in some endpoint far away. `power::net_crossings` has each such edge's place in the
+  driver's swing, with grounds that differ too; the wire's response is measured there, not only a ramp's.
+  SPICE correlation validates this model (§5.16).
 - **Level shifters and isolation cells** time as ordinary cells through their Liberty
   arcs. Their enables take case values from power states (§5.11.3).
 
@@ -2665,12 +2701,18 @@ The audit's multi-voltage kinds and `sta_voltages ?-verbose?` report:
 - domains, supplies, voltages per scenario, and power states;
 - missing level shifters: the voltage difference across a net exceeds
   `set_level_shifter_threshold` (`-voltage`/`-percent`, default 0) with no level
-  shifter, or one against `set_level_shifter_strategy -rule`;
-- level shifters in the wrong direction or outside `input/output_voltage_range`;
+  shifter, in a direction `set_level_shifter_strategy -rule` asks for (both thresholds
+  have to be passed: each is 0 by default);
+- level shifters in the wrong direction, outside `input/output_voltage_range`, or whose
+  input's supply isn't at its driver's voltage;
 - missing isolation (a source domain can be OFF while the receiver's is ON, with no
-  isolation cell);
-- always-on cells on switched supplies;
-- `set_variation` range violations.
+  isolation cell), in any power state of the design; seen through level shifters;
+- always-on cells on switched supplies: those a power switch feeds. An isolation cell's
+  may be, when what it drives goes off with it.
+
+They are kinds of `sta_audit` (`upf/voltage_checks.hpp`): `level_shifter_missing`,
+`level_shifter_wrong`, `isolation_missing`, `always_on_switched`. `set_variation` ranges
+aren't checked: a power state's range already gives the voltages of early and late analysis.
 
 #### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)
 
@@ -2988,8 +3030,8 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
-| Setup | `liberty_read`, `sta_bind`, `sta_use_scenarios`, `sta_reset` |
-| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `sta_read_upf`, `sta_upf_eval` |
+| Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_voltages`, `sta_use_scenarios`, `sta_reset` |
+| Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |
 | Timing | `sta_run` (computes, then writes a `StaSnapshot`, §5.8.10) |
@@ -3119,7 +3161,10 @@ inputs. A deck has no receiver model but the cells themselves.
   - The capturing clock's way is a deck of its own (type `clock`).
 - Changes are far enough apart for everything to settle: twice the deck's delay and four
   times its slowest slew.
-- Supplies: the corner's `StaSupplyVoltage` by the pg_pin's `voltage_name` or name; else
+- Supplies: with power intent, the design's supply that the pg_pin is on, at the scenario's
+  voltage for early or late analysis (0 V for one that the power state has off): one source
+  for each, also where two have the same voltage. A pin whose supply or its voltage isn't
+  known has the corner's `StaSupplyVoltage` by the pg_pin's `voltage_name` or name; else
   the corner's voltage, for what has the library's nominal voltage; else the library's
   (`STA-SPC-013` when none has it). A three-state output starts at the opposite level
   through 1 MΩ; one that is switched off has nothing to measure.
@@ -4550,8 +4595,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
   power-intent classes of §3.5.2, written by UPF commands (one undo step per file),
   with its own interpreter. STA depends on it.
 - Acceptance: the `mv` fixture's UPF loads in the `upf` extension's own tests; scoping;
-  unknown commands are recorded and warned about once; STA reads the power intent
-  through the dependency.
+  UPF commands with no effect are recorded and warned about once, and unknown ones are
+  errors; STA reads the power intent through the dependency.
 
 **STA-131 · Supply resolution** · M13 · area:upf · depends STA-130, STA-016
 - Scope: §5.11.2.
@@ -4597,8 +4642,8 @@ The no-RC fallback and `.sta_rc_source` are STA-050's.
 **STA-141 · Determinism, sanitizers and parser fuzzing** · M14 · area:perf, area:infra · depends STA-091
 - Scope: thread-count invariance tests across all reports; the TSan job enabled; fuzz-style
   random mutation tests for the Liberty, SPEF, SDC and UPF parsers (no crash, bounded
-  errors). `tests/unit/hardening_test.cpp` has them, but for UPF, which STA-130 adds
-  with its reader.
+  errors). `tests/unit/hardening_test.cpp` has them, but for UPF, whose own are in the
+  `upf` extension.
 - Acceptance: CI jobs green.
 
 **STA-142 · User guide and command reference** · M14 · area:docs · depends all

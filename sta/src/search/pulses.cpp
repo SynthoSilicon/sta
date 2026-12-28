@@ -145,14 +145,28 @@ namespace sta::search
                         const auto [found, added] = cells_.try_emplace(cell);
                         if (!added)
                             continue;
+                        const auto &made = in_.binding[mm]->interpolated;
+                        const delaycalc::InterpolatedCell *between = made ? made->find(cell) : nullptr;
                         std::vector<Minimums> pins(cell->pins.size(), nothing);
                         bool any = false;
+                        const auto read = [&](Minimums &into, le::LibertyPinId pin)
+                        {
+                            const le::LibertyPinData *data = root_.get_liberty_pin(pin);
+                            if (!data)
+                                return;
+                            const Minimums own = {data->min_pulse_width_high.value_or(unset), data->min_pulse_width_low.value_or(unset), data->min_period.value_or(unset)};
+                            for (std::size_t k = 0; k < own.size(); ++k)
+                                if (is_set(own[k]) && !(into[k] >= own[k]))
+                                    into[k] = own[k];
+                            any = any || std::ranges::any_of(into, is_set);
+                        };
                         for (std::size_t i = 0; i < pins.size(); ++i)
-                            if (const le::LibertyPinData *data = root_.get_liberty_pin(cell->pins[i].id))
-                            {
-                                pins[i] = {data->min_pulse_width_high.value_or(unset), data->min_pulse_width_low.value_or(unset), data->min_period.value_or(unset)};
-                                any = any || std::ranges::any_of(pins[i], is_set);
-                            }
+                        {
+                            read(pins[i], cell->pins[i].id);
+                            // An interpolated cell has the longer of its two libraries'.
+                            if (between)
+                                read(pins[i], between->above().pins[static_cast<std::size_t>(between->above().pin(cell->pins[i].name))].id);
+                        }
                         if (any)
                             found->second = std::move(pins);
                     }

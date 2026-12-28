@@ -43,7 +43,8 @@ jobs:
   build-test:
     if: github.event_name != 'schedule' && !inputs.coverage && !inputs.sanitizers && !inputs.spice
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # Two hours aren't always enough without a cache, as after a dependency's pin moves.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 

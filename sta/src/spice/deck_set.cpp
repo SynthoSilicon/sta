@@ -24,6 +24,9 @@ namespace sta::spice
             std::shared_ptr<const delaycalc::DelayCalc> delays;
             std::shared_ptr<const parasitics::ParasiticCache> parasitics;
             std::shared_ptr<const search::ModeArcs> arcs;
+            std::shared_ptr<const power::Supplies> supplies;
+            std::shared_ptr<const power::PowerState> state;
+            std::vector<power::SupplyVoltage> volts;
 
             static Result<Sources> of(Engine &engine, const le::ReadView &view, le::StaSpiceSetupId setup, const le::StaScenarioData &data, le::StaScenarioId scenario)
             {
@@ -42,11 +45,18 @@ namespace sta::spice
                 auto mode = engine.mode_graph(view, data.mode);
                 if (!mode)
                     return std::unexpected(mode.error());
-                return Sources{std::move(*at), std::move(*netlists), std::move(*delays), std::move(*parasitics), mode->arcs};
+                auto supplies = engine.supplies(view);
+                if (!supplies)
+                    return std::unexpected(supplies.error());
+                auto state = engine.power_state(view, data.mode);
+                if (!state)
+                    return std::unexpected(state.error());
+                auto volts = power::voltages(view.root(), **supplies, state->get(), data.mode, data.corner);
+                return Sources{std::move(*at), std::move(*netlists), std::move(*delays), std::move(*parasitics), mode->arcs, std::move(*supplies), std::move(*state), std::move(volts)};
             }
             DeckWriter writer(const le::Root &root, const le::StaScenarioData &data, const DeckOptions &options) const
             {
-                return DeckWriter({root, setup, netlists, data.corner, data.name, *delays, *parasitics, *arcs, options});
+                return DeckWriter({root, setup, netlists, data.corner, data.name, *delays, *parasitics, *arcs, options, supplies.get(), volts, state.get()});
             }
         };
     }

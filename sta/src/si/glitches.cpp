@@ -215,6 +215,8 @@ namespace sta::si
         const auto &arcs = windows_.arrivals().clocks().network().arcs_ptr();
         if (const auto value = arcs ? arcs->value(driver) : std::nullopt; value && *value != held_high(region))
             return out;
+        if (arcs && arcs->off(driver))
+            return out; // nothing holds a value there
         const std::vector<double> caps = capacitances(pin, *rc, mm, held);
         double farads = 0;
         for (double c : caps)
@@ -326,6 +328,7 @@ namespace sta::si
     Result<GlitchCalculator::Net> GlitchCalculator::net(Index net) const
     {
         Net out;
+        const auto &arcs = windows_.arrivals().clocks().network().arcs_ptr();
         for (const Index pin : n_.nets()[net].pins)
         {
             if (!n_.pins()[pin].drives())
@@ -349,7 +352,7 @@ namespace sta::si
                     for (std::size_t k = 0; k < solved->glitches.size(); ++k)
                     {
                         Glitch one{.edge = all[k].edge, .region = region, .height = solved->glitches[k].height, .width = solved->glitches[k].width};
-                        if (!(one.height > 0))
+                        if (!(one.height > 0) || (arcs && arcs->off(graph_.edges()[one.edge].to)))
                             continue;
                         limit(one, mm);
                         const auto before = std::ranges::find(out.glitches.begin() + static_cast<std::ptrdiff_t>(first), out.glitches.end(), one.edge, &Glitch::edge);

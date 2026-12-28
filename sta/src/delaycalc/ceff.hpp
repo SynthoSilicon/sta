@@ -11,6 +11,11 @@
 #include <algorithm>
 #include <cmath>
 
+namespace sta::graph
+{
+    struct NetCrossing;
+}
+
 namespace sta::delaycalc
 {
     /// @brief The capacitance that takes the charge the pi model does while
@@ -90,8 +95,9 @@ namespace sta::delaycalc
     inline double slew_start(const Thresholds &t, int rf) { return rf == rise ? t.lower[rf] : 1 - t.upper[rf]; }
     inline double slew_end(const Thresholds &t, int rf) { return rf == rise ? t.upper[rf] : 1 - t.lower[rf]; }
     /// @brief Where a load with these thresholds measures a wire's response.
-    inline LoadFractions load_fractions(const Thresholds &t, int rf)
-    {
-        return {.delay = progress(t.input[rf], rf), .lower = slew_start(t, rf), .upper = slew_end(t, rf)};
-    }
+    /// `crossing`: of a net between two voltages, or null.
+    LoadFractions load_fractions(const Thresholds &t, int rf, const graph::NetCrossing *crossing = nullptr);
+    /// @brief Whether a transition of the driver takes the load past its delay threshold: not one
+    /// that ends before it, or starts after it.
+    bool switches(const Thresholds &load, int rf, const graph::NetCrossing &crossing);
 }

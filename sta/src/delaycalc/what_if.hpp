@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -25,6 +26,8 @@ namespace sta::delaycalc
         netlist::Index instance = netlist::none;
         const liberty::CompiledCell *cell[2] = {};
         const liberty::CompiledLibrary *library[2] = {};
+        /// @brief Those of `cell` that are interpolated, which they need.
+        std::shared_ptr<const InterpolatedCell> interpolated[2];
     };
 
     class WhatIf
@@ -70,9 +73,17 @@ namespace sta::delaycalc
         WireModel wire_model(graph::EdgeId e, int mm, int rf) const;
         double load(graph::VertexId driver, int mm, int rf) const { return wires_.contains(driver) ? driver_load(driver, mm, rf).total() : base_->load(driver, mm, rf); }
         const WireMoments *wire(graph::EdgeId e, int mm, int rf) const;
+        /// @brief A cell in another's place has the same supplies.
+        const graph::NetCrossing *crossing(graph::EdgeId e, int mm) const { return base_->crossing(e, mm); }
         const Wave *wave(graph::VertexId driver, int mm, int rf) const;
         const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
-        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const { return base_->currents(arc, out_rf); }
+        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const
+        {
+            for (const auto &made : other_.interpolated)
+                if (const CurrentTable *found = made && options().currents ? made->currents(arc, out_rf) : nullptr)
+                    return found;
+            return base_->currents(arc, out_rf);
+        }
         bool pins_in_wire(netlist::Index net, int mm, int rf) const { return base_->pins_in_wire(net, mm, rf); }
         const Thresholds &transition_measure() const { return base_->transition_measure(); }
 

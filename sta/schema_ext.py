@@ -658,7 +658,7 @@ def _mode():
     fields = [
         Field(name="name", description="Its name; sta_read_sdc without -mode uses 'default'", type="str", example="func",
               index=True, read_only=True),
-        Field(name="power_state", description="The UPF power state it is analysed in (STA-131); empty for none",
+        Field(name="power_state", description="The UPF power state it is timed in, TABLE.STATE or OBJECT.STATE; empty for none",
               type="str", example="on", default=""),
         Field(name="sdc_files", description="The SDC files read into it, in order", type="str", example="top.sdc", is_list=True),
         Field(name="sdc_version", description="The last file's sdc_version (1.1 to 2.2; 2.2 when not set)", type="str",

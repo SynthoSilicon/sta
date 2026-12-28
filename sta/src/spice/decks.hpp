@@ -17,6 +17,7 @@
 #include "spice/cell_netlists.hpp"
 #include "spice/constraint.hpp"
 #include "spice/setup.hpp"
+#include "upf/voltages.hpp"
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -133,6 +134,11 @@ namespace sta::spice
         const parasitics::ParasiticCache &parasitics;
         const search::ModeArcs &arcs;
         DeckOptions options;
+        /// @brief Which supply each pin has, its voltage in the scenario, and which the mode's
+        /// power state has off; null where that isn't known.
+        const power::Supplies *supplies = nullptr;
+        std::span<const power::SupplyVoltage> volts = {};
+        const power::PowerState *state = nullptr;
     };
 
     class DeckWriter

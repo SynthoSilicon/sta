@@ -35,6 +35,17 @@ namespace sta::spice
         const Rail &rail(bool level) const { return level ? high : low; }
     };
 
+    /// @brief A cell with its .subckt.
+    struct Netlisted
+    {
+        const liberty::CompiledCell *cell = nullptr;
+        const liberty::CompiledLibrary *library = nullptr;
+        const Subckt *subckt = nullptr;
+        std::vector<CellPort> ports;
+        /// @brief By pg_pin, the design's supply it is on, where that and its voltage are known.
+        std::vector<std::optional<Rail>> rails = {};
+    };
+
     /// @brief The supplies of a corner's cells, or with no corner (an invalid id) as the library
     /// has them, but for the setup's own voltages. STA-SPC-013 for one that nothing gives a
     /// voltage.
@@ -43,13 +54,13 @@ namespace sta::spice
     public:
         Supplies(const le::Root &root, const Setup &setup, le::StaCornerId corner);
 
-        /// @brief A pg_pin's: the corner's voltage for the supply or for the pin, by name;
+        /// @brief A pg_pin's: the design's supply it is on; else the corner's voltage for the supply or for the pin, by name;
         /// then the corner's own, for what has the library's nominal voltage; then the
         /// library's.
-        Result<Rail> of(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library, int pg_pin) const;
+        Result<Rail> of(const Netlisted &c, int pg_pin) const;
         /// @brief One the library doesn't have as a pg_pin.
         Result<Rail> of(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library, const std::string &net) const;
-        Result<Swing> swing(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library, int pin, const std::vector<CellPort> &ports) const;
+        Result<Swing> swing(const Netlisted &c, int pin) const;
 
     private:
         const le::StaCornerData *corner_; // null for none
@@ -58,15 +69,6 @@ namespace sta::spice
 
         std::optional<double> scaled(std::optional<double> volts, const liberty::CompiledLibrary &library) const;
         std::unexpected<Error> unknown(const liberty::CompiledCell &cell, const std::string &net) const;
-    };
-
-    /// @brief A cell with its .subckt.
-    struct Netlisted
-    {
-        const liberty::CompiledCell *cell = nullptr;
-        const liberty::CompiledLibrary *library = nullptr;
-        const Subckt *subckt = nullptr;
-        std::vector<CellPort> ports;
     };
 
     /// @brief The circuit and the supplies of its cells.
@@ -82,7 +84,7 @@ namespace sta::spice
 
         /// @brief STA-SPC-012 for a cell without a netlist.
         Result<Netlisted> find(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library) const;
-        Result<Swing> swing(const Netlisted &c, int pin) const { return supplies_.swing(*c.cell, *c.library, pin, c.ports); }
+        Result<Swing> swing(const Netlisted &c, int pin) const { return supplies_.swing(c, pin); }
         std::string rail(const Rail &r) { return circuit.supply(r.net, r.volts); }
 
         /// @brief `nodes`: by the cell's pin index; a pin without one is tied to `levels`,

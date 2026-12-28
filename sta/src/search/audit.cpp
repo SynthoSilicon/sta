@@ -81,6 +81,18 @@ namespace sta::search
                 case AuditKind::cell_without_variation:
                     cells_without_variation();
                     break;
+                case AuditKind::level_shifter_missing:
+                    supply_problems(Object::pin, power::missing_level_shifters(graph_, *in_.supplies, in_.volts, in_.shift));
+                    break;
+                case AuditKind::level_shifter_wrong:
+                    supply_problems(Object::cell, power::wrong_level_shifters(root_, graph_, *in_.supplies, in_.volts, in_.binding[late]->cells));
+                    break;
+                case AuditKind::isolation_missing:
+                    supply_problems(Object::pin, power::missing_isolation(graph_, *in_.supplies, in_.states));
+                    break;
+                case AuditKind::always_on_switched:
+                    supply_problems(Object::cell, power::switched_always_on(*in_.supplies));
+                    break;
                 }
                 return std::move(out_);
             }
@@ -98,6 +110,11 @@ namespace sta::search
 
             void found(Object object, Index index, std::string why) { out_.push_back({kind_, object, index, {}, std::move(why)}); }
             void found_clock(std::string name, std::string why) { out_.push_back({kind_, Object::clock, netlist::none, std::move(name), std::move(why)}); }
+            void supply_problems(Object object, std::vector<power::SupplyProblem> problems)
+            {
+                for (power::SupplyProblem &one : problems)
+                    found(object, one.index, std::move(one.why));
+            }
             const Clock &clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)]; }
             Index pin_of(VertexId v) const { return graph_.vertices()[v].pin; }
             std::string name(VertexId v) const { return n_.pin_name(pin_of(v)); }
@@ -230,7 +247,7 @@ namespace sta::search
                 for (const Index port : n_.ports())
                 {
                     const VertexId v = graph_.vertex(port, !output);
-                    if (has[port] || arcs_.value(v) || network_.is_clock_source(v))
+                    if (has[port] || arcs_.value(v) || arcs_.off(v) || network_.is_clock_source(v))
                         continue;
                     bool connected = false;
                     const auto edge = [&](EdgeId) { connected = true; };
@@ -301,7 +318,7 @@ namespace sta::search
                         for (const ClockGate &g : network_.gates_at(v))
                             related.push_back(g.clock_pin);
                     const auto output = graph_.vertices()[v].loads ? outputs.find(pin_of(v)) : outputs.end();
-                    if ((related.empty() && output == outputs.end()) || arcs_.value(v) || data.defines_clock(v))
+                    if ((related.empty() && output == outputs.end()) || arcs_.value(v) || arcs_.off(v) || data.defines_clock(v))
                         continue;
                     bool checked = false;
                     in_.slacks->for_each_check(v, [&](const Check &) { checked = true; });
@@ -514,6 +531,11 @@ namespace sta::search
         case AuditKind::cell_without_currents:
         case AuditKind::cell_without_variation:
             return in.delays != nullptr;
+        case AuditKind::level_shifter_missing:
+        case AuditKind::level_shifter_wrong:
+        case AuditKind::isolation_missing:
+        case AuditKind::always_on_switched:
+            return in.supplies != nullptr;
         default:
             return true;
         }

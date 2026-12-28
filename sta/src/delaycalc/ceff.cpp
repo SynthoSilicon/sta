@@ -1,5 +1,7 @@
 #include "delaycalc/ceff.hpp"
 
+#include "graph/timing_graph.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -15,6 +17,33 @@ namespace sta::delaycalc
         // c_far's voltage over the driver's: 1 - (1 - e^-u)/u.
         const double charged = u < 1e-4 ? u / 2 - u * u / 6 : 1 + std::expm1(-u) / u;
         return load.c_near + load.c_far * charged;
+    }
+
+    LoadFractions load_fractions(const Thresholds &t, int rf, const graph::NetCrossing *crossing)
+    {
+        LoadFractions out{.delay = progress(t.input[rf], rf), .lower = slew_start(t, rf), .upper = slew_end(t, rf)};
+        if (!crossing)
+            return out;
+        // The load may ask for more than the driver swings: a transition is then measured as far as
+        // it goes, short of the ends, which a wire never quite reaches.
+        constexpr double end = 0.95, least = 0.1;
+        const auto at = [&](double threshold) { return std::clamp(progress(crossing->of(threshold), rf), 1 - end, end); };
+        out.delay = at(t.input[rf]);
+        out.lower = at(rf == rise ? t.lower[rf] : t.upper[rf]);
+        out.upper = at(rf == rise ? t.upper[rf] : t.lower[rf]);
+        if (out.upper - out.lower < least)
+        {
+            out.lower = std::min(out.lower, end - least);
+            out.upper = out.lower + least;
+        }
+        out.swing = crossing->ratio;
+        return out;
+    }
+
+    bool switches(const Thresholds &load, int rf, const graph::NetCrossing &crossing)
+    {
+        const double at = crossing.of(load.input[rf]);
+        return at > 0 && at < 1;
     }
 
     std::optional<LoadedArcDelay> arc_delay(const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf, double in_slew,

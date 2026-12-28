@@ -18,6 +18,11 @@
 #include <unordered_map>
 #include <vector>
 
+namespace sta::delaycalc
+{
+    class InterpolatedCells;
+}
+
 namespace sta::graph
 {
     using VertexId = std::uint32_t;
@@ -275,6 +280,16 @@ namespace sta::graph
         values.resize(size, fresh);
     }
 
+    /// @brief A net edge between two voltages (plan §5.11.4): where the load's rails are in the driver's
+    /// swing. A voltage that is the fraction x of the load's swing is `offset + ratio * x` of the driver's.
+    struct NetCrossing
+    {
+        EdgeId edge = none;
+        double offset = 0, ratio = 1;
+        bool operator==(const NetCrossing &) const = default;
+        double of(double fraction) const { return offset + ratio * fraction; }
+    };
+
     /// @brief One corner's binding (plan §5.3): each leaf's cell in the
     /// corner's libraries, and each cell edge's and check's arc in it
     /// (-1: disabled in this corner).
@@ -288,10 +303,24 @@ namespace sta::graph
         // Shared by the bindings rebind() makes, which seldom differ in them.
         std::shared_ptr<const std::vector<int>> edge_arcs;
         std::shared_ptr<const std::vector<int>> check_arcs;
+        /// @brief Of `cells`, those that are no library's; null for none. Their library is the one below.
+        std::shared_ptr<const delaycalc::InterpolatedCells> interpolated;
+        /// @brief The net edges between two voltages, by edge; null for none.
+        std::shared_ptr<const std::vector<NetCrossing>> crossings;
 
         int edge_arc(EdgeId edge) const { return (*edge_arcs)[edge]; }
         int check_arc(std::uint32_t check) const { return (*check_arcs)[check]; }
         bool enabled(EdgeId edge) const { return edge_arc(edge) >= 0; }
+        /// @brief Null for an edge whose ends have the same voltages, or where they aren't known.
+        const NetCrossing *crossing(EdgeId edge) const
+        {
+            if (!crossings)
+                return nullptr;
+            const auto at = std::ranges::lower_bound(*crossings, edge, {}, &NetCrossing::edge);
+            return at != crossings->end() && at->edge == edge ? &*at : nullptr;
+        }
+        /// @brief A leaf's cell as its library has it: of an interpolated one, the cell below.
+        const liberty::CompiledCell *library_cell(netlist::Index leaf) const;
     };
 
     /// @brief Binds the leaves' cells in every corner. `corners[c]` is corner c's
@@ -309,6 +338,16 @@ namespace sta::graph
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
                          const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr,
                          const GraphChanges &changes = {});
+    /// @brief A leaf's cell and the library it is from.
+    struct BoundCell
+    {
+        const liberty::CompiledCell *cell = nullptr;
+        const liberty::CompiledLibrary *library = nullptr;
+        bool operator==(const BoundCell &) const = default;
+    };
+    /// @brief `corner` with other cells: `cells` has each leaf's, null for the corner's own.
+    /// Reports what those lack, as bind_corners() does.
+    CornerBinding with_cells(const CornerBinding &corner, const TimingGraph &graph, std::span<const BoundCell> cells, util::MessageLog *messages = nullptr);
     /// @brief The leaves whose cell or library differs between two bindings, in order,
     /// of those the same in both graphs; empty (nullopt) when an arc of theirs is
     /// disabled in only one of them.

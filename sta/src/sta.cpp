@@ -9,6 +9,7 @@
 #include "model/voltage_model.hpp"
 #include "results/properties.hpp"
 #include "results/snapshot.hpp"
+#include "results/supply_properties.hpp"
 #include "spice/setup.hpp"
 
 // Fails the build if Layout Engine's extension API moves on: the changelog in
@@ -45,4 +46,5 @@ void le_ext_sta_register(le::ext::Registry &registry)
     sta::spice::register_checks(registry);
     sta::results::register_properties(registry);
     sta::results::register_timing_properties(registry);
+    sta::results::register_supply_properties(registry);
 }

@@ -5,6 +5,7 @@
 #include "report/common.hpp"
 #include "report/table.hpp"
 #include "search/audit.hpp"
+#include "upf/voltages.hpp"
 
 #include <algorithm>
 #include <format>
@@ -118,6 +119,10 @@ namespace sta::report
         const auto netlist = engine.netlist(view);
         if (!netlist)
             return std::unexpected(netlist.error());
+        const auto supplies = engine.supplies(view);
+        if (!supplies)
+            return std::unexpected(supplies.error());
+        const auto states = power::PowerState::all(root, *supplies);
         std::vector<std::string> names;
         std::array<std::vector<Reported>, kinds> found;
         // In how many scenarios a kind was looked for.
@@ -143,9 +148,18 @@ namespace sta::report
                                    .setup = data.setup,
                                    .hold = data.hold,
                                    .edge_limit = static_cast<int>(model::options(root).clock_lcm_limit)};
+            const auto state = engine.power_state(view, data.mode);
+            if (!state)
+                return failed(state.error());
+            in.supplies = *supplies;
+            in.states = states;
+            in.volts = power::voltages(root, **supplies, state->get(), data.mode, data.corner);
+            in.shift = power::ShiftRule::of(root, data.mode);
             for (const bool late : {false, true})
             {
-                const auto binding = engine.corner_binding(view, data.corner, late);
+                auto binding = engine.scenario_binding(view, id, late);
+                if (!binding) // `failures` says why the cells' voltages can't be used
+                    binding = engine.corner_binding(view, data.corner, late);
                 if (!binding)
                     return failed(binding.error());
                 in.binding[late] = *binding;

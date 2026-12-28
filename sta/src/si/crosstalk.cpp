@@ -138,7 +138,7 @@ namespace sta::si
                                       .ramp = ramp,
                                       .tau = solved.ohms * solved.farads,
                                       .driver = SaturatingDriver::of(ramp, slew_start(from, rf), slew_end(from, rf)),
-                                      .at = load_fractions(delays_.thresholds(mm, instance(graph_.edges()[edge].to)), rf)};
+                                      .at = load_fractions(delays_.thresholds(mm, instance(graph_.edges()[edge].to)), rf, delays_.crossing(edge, mm))};
         return crosstalk_delta(victim, together, mm == late);
     }
 

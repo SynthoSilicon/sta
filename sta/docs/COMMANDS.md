@@ -158,6 +158,13 @@ doesn't have either, but for the decks below. A deck that can't be made doesn't 
 why (`STA-SPC-020`). `manifest.tcl` and `results.tcl` of an earlier call are deleted; its decks
 stay unless one has the same name.
 
+With power intent a deck has a source for each of the design's supplies (`v_VDD_AON`...), at its voltage in
+the scenario for the path's early or late analysis; one that the mode's power state has off is at 0 V. A cell's power
+pin without a known supply or voltage has what the corner or else its library says. Each pin is measured at its own
+supply's levels, also on a net between two voltages; there the transition time isn't measured where the
+driver's voltage is too low, or its ground too high, to get past both of its thresholds. For a cell that is interpolated between two libraries STA's
+values have the voltage model's margins in them, which the simulation doesn't have.
+
 #### Crosstalk and glitches
 
 A `crosstalk` deck is of a cell and its net where a neighbour may switch while the net does, in a
@@ -252,7 +259,7 @@ timing would be if it were interpolated between two libraries, and keep the answ
 `StaVoltageModel`: which way to interpolate, and by how much to move the values so that they are safe.
 STA has no margins of its own to fall back on, as they differ from process to process.
 
-`sta_run` doesn't interpolate yet: each corner is timed with its libraries as they are.
+`sta_run` interpolates only with a model, and only when asked to: see "Between two libraries' voltages" under `sta_voltages`.
 
 ### sta_analyze_voltage_scaling
 
@@ -495,7 +502,7 @@ An instance with no design at all (a placeholder) is error `STA-LNK-002`, unless
 
 A leaf gets one pin per Liberty signal pin, connected or not, so unconnected
 outputs keep their arcs. Database pins named like the cell's `pg_pin`s are kept
-for power intent, not timed. Nets are merged across the hierarchy through each
+for `sta_supplies`, not timed. Nets are merged across the hierarchy through each
 hierarchical pin and the child port of the same name; a merged net is named
 after its highest-level segment (`m1`, not `u_mid1/q`), and its other names
 still find it. Names are full hierarchical paths (`u_mid1/u_leaf/u_ff/D`).
@@ -517,6 +524,147 @@ Both are saved with the design, and only when they differ from what is stored:
 linking with neither makes no `StaAnalysis`. Timing commands link by themselves,
 and link again when the netlist, Placements, libraries or these settings change;
 `sta_bind` links now and reports.
+
+### sta_supplies
+
+```
+sta_supplies [-help] [-cells patterns]
+```
+
+Prints which supplies the design has and what they feed, from the power intent (`read_upf`) and from
+the power pins the netlist connects: each power domain with its cells and primary supply, and each
+supply with how many power pins it feeds, the power switches that feed it, and its other names. With
+`-cells`, each power pin of those cells with its supply and what said so. It needs no scenario.
+
+- **One supply** is all the supply nets, supply ports and supply set functions connected to each
+  other, named after the net or port nearest the top. A power switch's output is another supply than
+  its input.
+- **A cell's domain** is that of the nearest instance above it, or itself, that a domain names.
+- **A power pin's supply** is the first of these that there is:
+  1. `connect_supply_net -pins`;
+  2. a connection by power pin type (`-pg_type`, `connect_supply_set`), the one naming the nearest
+     instance first;
+  3. the net it is on in the netlist, by the design port that a supply is connected to, or by its name;
+  4. for special cells, their strategy: see below;
+  5. its domain's primary supply.
+- **Isolation cells** have the isolation supply on their backup power pin, or on their only one.
+  **Level shifters** have the strategy's input and output supplies at their two sides, else those of
+  the cells before and after them. **Retention registers** have the retention supply on their backup
+  pin. **Power switch cells** have the switch's input and output.
+- **Which strategy** a cell implements is what `-instance` says; else it is found from where the cell's
+  signal comes from and goes to, seen through other level shifters and isolation cells. A buffer
+  between a cell and the domain's boundary hides it.
+- **Another cell's backup pin** has the one other supply its domain has, if there is just one. When
+  there is none and the primary supply isn't switched, it has that; else its supply isn't known
+  (`STA-UPF-007`).
+- **A signal pin** switches between its cell's `related_power_pin` and `related_ground_pin`. **A port**
+  has the `-driver_supply` (inputs) or `-receiver_supply` (outputs) of `set_port_attributes`, else its
+  `-related_power_port` and `-related_ground_port`, else the top design's domain's primary supply.
+
+The properties `sta_power_supply`, `sta_ground_supply`, `sta_power_domain` and `sta_supplies` give the
+same for one object: see [`OBJECTS.md`](OBJECTS.md). What is on in a mode, and at which voltage:
+[`sta_voltages`](#sta_voltages).
+
+### Power states
+
+A mode is timed in the power state that its `power_state` names:
+
+```tcl
+create_sta_mode -name sleep -power_state modes.sleep   ;# a row of the power state table `modes`
+update_sta_mode sta_mode:func -power_state PD_CORE.RUN ;# a state of a domain or supply set
+```
+
+`TABLE.STATE` is a row of a power state table (`add_pst_state`), `OBJECT.STATE` a state from
+`add_power_state`. The state's name alone does where only one is called that. A name that none or
+several have is an error (`STA-UPF-010`), and so is a state that says two things of one supply
+(`STA-UPF-011`): the mode's scenarios aren't timed then. Without a `power_state` everything is on.
+
+A supply that the state doesn't mention is taken as on. A power switch's output that it doesn't
+mention is off when all the switches that feed it have their input off. Where a supply is off, so is
+each pin that switches between it and another:
+
+- **no path** starts, ends or passes there, and there are no checks. `sta_cut_arcs` gives the reason `off`;
+- **an isolation cell** whose signal comes from a cell that is off is isolating: its enable has the
+  value that makes it hold its output, from the library cell's function, or else from
+  `-isolation_sense`. `sta_constants` shows these. `set_case_analysis` on the enable goes first.
+
+### sta_voltages
+
+```
+sta_voltages [-help] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Prints, for each scenario, each supply's state in the mode's power state, its voltage for early and
+for late analysis, and what said so. It is the first of these that there is:
+
+1. the corner's: `create_sta_supply_voltage -corner sta_corner:slow -name VDDL -voltage 0.72`;
+2. the mode's `set_voltage` for that supply, then the mode's `set_voltage` without `-object_list`,
+   for power supplies only;
+3. the nominal voltage in the mode's power state; where it gives only a range, its highest for early and
+   its lowest for late analysis.
+
+A switched supply that neither the corner nor a `set_voltage -object_list` names has the voltage of
+its switch's input where they name that one, or where it has none itself. A supply that is off has no voltage. A name in 1 or 2 that no supply has is a warning
+(`STA-UPF-012`).
+
+**Each cell is timed with the library of its voltages:** the first of the corner's libraries whose
+`voltage_map` has the voltage of each of the cell's power pins, to within 1 mV. So a corner for a
+design with supplies of 0.9 V and 0.72 V needs the libraries of both:
+
+```tcl
+create_sta_corner -name slow -library_names {slow_0p9 slow_0p72}
+create_sta_supply_voltage -corner sta_corner:slow -name VDD_AON -voltage 0.9
+create_sta_supply_voltage -corner sta_corner:slow -name VDD_CORE -voltage 0.72
+```
+
+- A power pin whose voltage isn't known, or that the library gives none, fits any library. A cell
+  with none known has the corner's first library with it, as without voltages.
+- A cell that no library has at its voltages is an error (`STA-UPF-021`): the scenario isn't timed.
+- A power state's voltages are nominal. Where the corner's libraries are for others, such as 0.81 V
+  for a slow corner of a 0.9 V supply, give the corner its own with `create_sta_supply_voltage`.
+- `set_driving_cell` has the first library with the cell, or its `-library`, whatever the voltages.
+
+**Between two libraries' voltages** a cell can be interpolated, but only where the error was measured:
+
+```tcl
+sta_analyze_voltage_scaling -libraries {slow_0p72 slow_0p80 slow_0p88}
+sta_set_option voltage_scaling interpolate
+create_sta_supply_voltage -corner sta_corner:slow -name VDD_CORE -voltage 0.76
+```
+
+A cell with no library at its voltages is then timed between the two next to them, if a voltage model
+("Voltage models") has both, its range has the voltage, and they are no further apart than the model
+was measured for. All the model's libraries have to be the corner's, with the contents they were measured
+with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
+
+- Delays and transition times are interpolated by the model's method, and moved to the safe side by its
+  margin: up by `late_margin` for late analysis, down by `early_margin` for early. This goes for
+  output currents (CCS) too.
+- Setup, hold and other constraint times, capacitances and variation (LVF) are linear, with no margin.
+- Limits (`max_transition`, `max_capacitance`, minimum pulse widths and so on) are the stricter of the two
+  libraries'. `set_timing_derate`, depth derates and `create_sta_cell_variation` for a library cell are those of
+  the library below.
+- CCS noise currents aren't interpolated: for glitches (`sta_glitches`), such a cell holds its output as strongly
+  as its steady-state resistances say, or else its transition tables.
+- The two libraries have to model the cell alike: with other arcs, tables or thresholds in one, it is `STA-UPF-021`.
+
+`sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
+
+**A net between two voltages**, from a driver at 0.9 V to a load at 0.72 V for example, is measured where the
+load's thresholds are: it passes half of 0.72 V at 40 % of the driver's swing, so a rising edge arrives earlier
+there than at a load of 0.9 V, and a falling one later. This goes for the delay, the transition time, crosstalk's
+part of both, and the capacitance the receiver's tables give (CCS). `sta_explain_delay` says where the
+threshold is, and `sta_voltages` counts such connections.
+
+- Both supplies' voltages have to be known. Grounds count too, and are 0 V where nothing says.
+- A level shifter whose input has the same supply as its output takes its input's swing as it comes: its library
+  was made with it.
+- Where the driver's swing ends before the load's upper transition threshold, the transition is measured
+  up to 95 % of the swing.
+- A driver that never takes its load past the delay threshold, such as 0.72 V into half of 1.8 V, is an error
+  (`STA-UPF-025`): the scenario isn't timed. A level shifter is missing there. A net delay that you give
+  for the connection, or an ideal net, is used as it is.
+- `sta_glitches` compares a glitch with what the load's library or its supply allows, in volts, as before.
 
 ## SDC
 
@@ -1845,8 +1993,17 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `net_without_rc` | Nets without parasitics in the scenario's corner. Not ideal nets |
 | `cell_without_currents` | Where some library has output currents (CCS): cells with an arc that is timed by its delay tables, because the library has no output currents for it that can be used |
 | `cell_without_variation` | In statistical timing: cells with a delay, or a setup, hold, recovery or removal time, that neither a library (LVF) nor a `StaCellVariation` says the variation of, so it counts as exact |
+| `level_shifter_missing` | Pins on a supply with another voltage than their driver's, where no level shifter is between. How much is allowed, and which way, is what `set_level_shifter_threshold` and `set_level_shifter_strategy` say: a difference has to be above both `-voltage` and `-percent` (of the driver's voltage), and above 1 mV |
+| `level_shifter_wrong` | Level shifters that are made for the other direction (`level_shifter_type`), outside their library's `input_voltage_range` or `output_voltage_range`, or whose input is on a supply with another voltage than its driver's |
+| `isolation_missing` | Pins that are on in a power state where what drives them is off, and that aren't the data pin of an isolation cell or of a level shifter with an enable. A level shifter without one passes on whether its own driver is off |
+| `always_on_switched` | Always-on cells, and cells with a backup supply, whose supply that has to stay on comes from a power switch. Not isolation cells |
 
-Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out. Each thing is listed
+The last four need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
+Where a supply or its voltage isn't known, nothing is found. `isolation_missing` looks at every power state of the design, not only the mode's.
+States that say whether both supplies are on or off decide, such as a row of a power state table; where there are none, any state that says the driver's
+supply is off does. What UPF strategies ask for (`set_isolation`, `set_level_shifter`) isn't compared with the design's cells.
+
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these four. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
 
 When a scenario can't be timed, the report says why and still looks for what doesn't need
@@ -1986,8 +2143,8 @@ sta_exceptions -unused -count 100
 sta_constants [-help] [-count n] [-scenarios list] [-file name [-append]]
 ```
 
-Prints the pins that don't switch in each mode, or switch one way only: those `set_case_analysis` and `set_logic_*` name, tie cells, and
-the pins that get their value from those, with the ones it comes from. At most `-count` are listed of each (default 10; 0 gives only
+Prints the pins that don't switch in each mode, or switch one way only: those `set_case_analysis` and `set_logic_*` name, tie cells,
+the enables of isolation cells that isolate in the mode's [power state](#power-states), and the pins that get their value from those, with the ones it comes from. At most `-count` are listed of each (default 10; 0 gives only
 the summary).
 
 ### sta_cut_arcs
@@ -2001,12 +2158,13 @@ Prints the cell arcs, net arcs and checks that each mode doesn't time, and why:
 | Reason | |
 |---|---|
 | `disabled` | `set_disable_timing`, with the object it was set on |
+| `off` | A pin's supply is off in the mode's power state. Not listed for a mode without one |
 | `constant` | One of the arc's pins is constant |
 | `condition` | Constants at other pins of the cell, or a pin that switches one way only, leave nothing to pass |
 | `loop` | A combinational loop is cut there |
 | `preset_clear` | Preset and clear arcs, without the option `async_pin_to_output_paths` |
 
-Each arc has one reason: `disabled` where that holds too, else `preset_clear`, else the first of the others. An arc that passes only some of its transitions isn't there.
+Each arc has one reason: `disabled` where that holds too, else `off`, else `preset_clear`, else the first of the others. An arc that passes only some of its transitions isn't there.
 
 ### sta_units
 
