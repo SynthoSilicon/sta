@@ -14,6 +14,7 @@ const char *sta_check_command_names_cmd(const char *commands, const char *genera
 int sta_set_option_cmd(const char *name, const char *value);
 const char *sta_take_output_cmd();
 int sta_bind_cmd(const char *top, int allow_black_boxes);
+int sta_supplies_cmd(const char *args);
 int sta_sdc_begin_cmd(const char *mode);
 const char *sta_sdc_command_names_cmd();
 int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);
@@ -64,6 +65,7 @@ const char *sta_check_command_names_cmd(const char *commands, const char *genera
 int sta_set_option_cmd(const char *name, const char *value);
 const char *sta_take_output_cmd();
 int sta_bind_cmd(const char *top, int allow_black_boxes);
+int sta_supplies_cmd(const char *args);
 int sta_sdc_begin_cmd(const char *mode);
 const char *sta_sdc_command_names_cmd();
 int sta_sdc_exec_cmd(const char *mode, const char *source, const char *version, int continue_on_error, const char *cmdline);

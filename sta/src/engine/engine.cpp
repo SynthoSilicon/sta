@@ -138,6 +138,11 @@ namespace sta
             if (netlist_everything_)
                 netlist_log_.clear();
         }
+        if (event.everything || std::ranges::any_of(event.changes, [](const le::ChangeLogEntry &change) { return incremental::is_power_intent_class(change.klass); }))
+        {
+            std::lock_guard lock(supplies_mutex_);
+            power_intent_changed_ = true;
+        }
         {
             std::lock_guard lock(parasitics_mutex_);
             if (event.everything)
@@ -729,6 +734,22 @@ namespace sta
             return std::unexpected(linked.error());
         std::lock_guard lock(netlist_mutex_);
         return leaf_cells_;
+    }
+
+    Result<std::shared_ptr<const power::Supplies>> Engine::supplies(const le::ReadView &view)
+    {
+        auto cells = leaf_cells(view);
+        if (!cells)
+            return std::unexpected(cells.error());
+        // Neither changes while the view is open.
+        auto linked = linked_netlist();
+        std::lock_guard lock(supplies_mutex_);
+        if (!supplies_ || power_intent_changed_ || supplies_->netlist() != linked || supplies_->cells() != *cells)
+        {
+            supplies_ = power::Supplies::build(view.root(), std::move(linked), std::move(*cells), &messages_);
+            power_intent_changed_ = false;
+        }
+        return supplies_;
     }
 
     Result<std::shared_ptr<const netlist::FlatNetlist>> Engine::link(const le::ReadView &view)
