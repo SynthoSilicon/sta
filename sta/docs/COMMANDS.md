@@ -1803,6 +1803,7 @@ own glitch is added, as if both were highest at once, and the sum is compared wi
   macro, or an output port. The column `Reaches` names the first one.
 - It also fails when it gets to a gate whose library doesn't have the data, or a net between two voltages: `Reaches` is
   where it was lost, which may be the receiver itself. With no such libraries the report is as without following.
+- With other libraries or parasitics for early analysis, it fails when it does in either analysis.
 - Constants and disabled arcs stop a glitch. Glitches on two inputs of a gate at once aren't combined.
 - The option `follow_glitches` turns it off: then every glitch over its receiver's limit fails.
 

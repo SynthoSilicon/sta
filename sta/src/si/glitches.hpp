@@ -113,8 +113,9 @@ namespace sta::si
         struct Net
         {
             std::vector<Glitch> glitches; ///< those higher than 0
-            /// @brief A neighbour disturbs it, but nothing says how strongly it is held.
-            bool unheld = false;
+            /// @brief The regions, a bit each, in which a neighbour disturbs it but nothing says how
+            /// strongly it is held.
+            unsigned unheld = 0;
         };
         Result<Net> net(netlist::Index net) const;
         /// @brief One of net()'s glitches again, with its neighbours.
@@ -128,7 +129,8 @@ namespace sta::si
         };
         /// @brief `glitch`, which is higher than its receiver bears, with `dies_out` or `reaches`
         /// (GlitchOptions::follow). At each receiver after the first the net's own glitch is added
-        /// to what comes, whenever either is there.
+        /// to what comes, whenever either is there. Where the one of `glitch`'s analysis dies out, the
+        /// other analysis's is followed too, and returned instead when it fails.
         Result<Glitch> followed(const Glitch &glitch, const All &all) const;
 
     private:
@@ -159,6 +161,8 @@ namespace sta::si
         };
         // Nothing where the library doesn't say.
         std::optional<std::vector<Output>> through(graph::VertexId receiver, int mm, NoiseRegion region, const GlitchWave &wave) const;
+        // `out`, the glitch `wave` of one analysis, after following it.
+        Glitch follow(Glitch out, const GlitchWave &wave, int mm, const All &all) const;
         // The two analyses, or only early where late is the same.
         std::span<const int> analyses() const;
         // Whether what is read of both analyses is the same on every net.

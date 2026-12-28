@@ -547,6 +547,10 @@ TEST(Glitches, Unheld)
     f.sdc({"set_input_transition 0 [get_ports a]"});
     EXPECT_EQ(f.glitches()->unheld(), std::vector{f.netlist->find_net("a")});
     EXPECT_NE(f.text({}).find("Not checked: 1 net, such as a, whose driver doesn't say how strongly it holds it."), std::string::npos) << f.text({});
+    // Only for the types asked for, though glitches that are followed need another.
+    f.sdc({"set_input_transition -fall 0.02 [get_ports a]"});
+    EXPECT_EQ(f.text({"-types", "low_up"}).find("Not checked"), std::string::npos);
+    EXPECT_NE(f.text({"-types", "high_down"}).find("Not checked"), std::string::npos);
 }
 
 TEST(Glitches, NotOnIdealOrGivenNets)
@@ -1121,6 +1125,31 @@ TEST(FollowedGlitches, FollowTheirInputs)
     follows("the second gate's load", "dies out", [&] { f.sdc({"set_load 50 [get_nets z]"}); });
     follows("the limits on the way", "borne", [&] { f.option("glitch_min_height", "0.99"); });
     follows("follow_glitches", "not followed", [&] { f.option("follow_glitches", "false"); });
+}
+
+// With other libraries for early analysis: it fails when either's gates pass it on.
+TEST(FollowedGlitches, InBothAnalyses)
+{
+    std::string deaf = staged_library({"INV_X1", "BUF_X1"}, {.conductance = 0.005});
+    const std::string name = "library (sta_tt_0p9v)";
+    ASSERT_NE(deaf.find(name), std::string::npos);
+    deaf.replace(deaf.find(name), name.size(), "library (deaf)");
+    Deep f(strong, {"INV_X1", "BUF_X1"}, {deaf});
+    const auto use = [&](const char *late, const char *early)
+    {
+        le::ext::WriteView view = f.session.write("corner");
+        const auto names = [](const char *first) { return std::vector<std::string>{first, "slow", "quick"}; };
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = names(late), .early_library_names = names(early)}));
+    };
+    const char *const open = "sta_tt_0p9v";
+    use("deaf", "deaf");
+    EXPECT_EQ(f.end(), "dies out");
+    use(open, "deaf");
+    EXPECT_EQ(f.end(), "r/D");
+    use("deaf", open);
+    EXPECT_EQ(f.end(), "r/D");
+    use(open, open);
+    EXPECT_EQ(f.end(), "r/D");
 }
 
 TEST(FollowedGlitches, SameWithAnyThreads)

@@ -351,7 +351,8 @@ namespace sta::si
                     const auto solved = solve(driver, mm, region, all);
                     if (!solved)
                         return std::unexpected(solved.error());
-                    out.unheld = out.unheld || (solved->disturbed && !solved->holding);
+                    if (solved->disturbed && !solved->holding)
+                        out.unheld |= 1u << static_cast<int>(region);
                     for (std::size_t k = 0; k < solved->glitches.size(); ++k)
                     {
                         Glitch one{.edge = all[k].edge, .region = region, .height = solved->glitches[k].height, .width = solved->glitches[k].width};
@@ -471,16 +472,46 @@ namespace sta::si
 
     Result<Glitch> GlitchCalculator::followed(const Glitch &glitch, const All &all) const
     {
-        Glitch out = glitch;
-        out.reaches = graph_.edges()[glitch.edge].to;
         if (glitch.region == NoiseRegion::above_high || glitch.region == NoiseRegion::below_low)
+        {
+            Glitch out = glitch;
+            out.reaches = graph_.edges()[glitch.edge].to;
             return out;
+        }
         const auto detail = this->detail(glitch);
         if (!detail)
             return std::unexpected(detail.error());
-        const int mm = detail->mm;
+        const Glitch out = follow(glitch, detail->wave, detail->mm, all);
+        if (!out.dies_out)
+            return out;
+        // The other analysis's libraries may pass on one that is lower against its limit.
+        const VertexId driver = graph_.edges()[glitch.edge].from;
+        for (const int mm : analyses())
+        {
+            const auto rc = mm == detail->mm ? nullptr : network(n_.pins()[graph_.vertices()[driver].pin].net, mm);
+            if (!rc)
+                continue;
+            const std::vector<Load> receivers = loads(driver, *rc);
+            const auto solved = solve(driver, mm, glitch.region, receivers);
+            if (!solved)
+                return std::unexpected(solved.error());
+            const auto k = static_cast<std::size_t>(std::ranges::find(receivers, glitch.edge, &Load::edge) - receivers.begin());
+            if (k >= solved->glitches.size() || !(solved->glitches[k].height > 0))
+                continue;
+            Glitch other{.edge = glitch.edge, .region = glitch.region, .height = solved->glitches[k].height, .width = solved->glitches[k].width};
+            limit(other, mm);
+            if (other.slack() < 0)
+                if (other = follow(other, solved->glitches[k].wave, mm, all); other.fails())
+                    return other;
+        }
+        return out;
+    }
+
+    Glitch GlitchCalculator::follow(Glitch out, const GlitchWave &wave, int mm, const All &all) const
+    {
+        out.reaches = graph_.edges()[out.edge].to;
         // Its height means something else in another supply.
-        if (delays_.crossing(glitch.edge, mm))
+        if (delays_.crossing(out.edge, mm))
             return out;
         // What comes out of gates and hasn't been followed yet, the drivers with the lowest level first: by
         // then every glitch that gets there is known, but round a loop.
@@ -488,12 +519,12 @@ namespace sta::si
         std::map<Key, GlitchWave> waiting;
         std::vector<std::pair<VertexId, NoiseRegion>> done;
         // Whether that is the end of the way.
-        const auto arrives = [&](VertexId receiver, NoiseRegion region, const GlitchWave &wave)
+        const auto arrives = [&](VertexId receiver, NoiseRegion region, const GlitchWave &there)
         {
             out.reaches = receiver;
             if (harmful(receiver, mm))
                 return true;
-            auto outputs = through(receiver, mm, region, wave);
+            auto outputs = through(receiver, mm, region, there);
             if (!outputs)
                 return true;
             for (Output &o : *outputs)
@@ -506,7 +537,7 @@ namespace sta::si
             }
             return false;
         };
-        if (arrives(out.reaches, glitch.region, detail->wave))
+        if (arrives(out.reaches, out.region, wave))
             return out;
         while (!waiting.empty())
         {
@@ -529,8 +560,8 @@ namespace sta::si
                                     if (arcs && arcs->off(receiver))
                                         return;
                                     const auto here = std::ranges::find_if(own, [&](const Glitch &g) { return g.edge == e && g.region == region; });
-                                    const GlitchWave wave = here == own.end() ? next.mapped() : sum(next.mapped(), triangle(here->height, here->width));
-                                    const GlitchShape shape = glitch_shape(wave);
+                                    const GlitchWave together = here == own.end() ? next.mapped() : sum(next.mapped(), triangle(here->height, here->width));
+                                    const GlitchShape shape = glitch_shape(together);
                                     if (!(shape.height > 0))
                                         return;
                                     Glitch one{.edge = e, .region = region, .height = shape.height, .width = shape.width};
@@ -541,7 +572,7 @@ namespace sta::si
                                         if (ends)
                                             out.reaches = receiver;
                                         else
-                                            ends = arrives(receiver, region, wave);
+                                            ends = arrives(receiver, region, together);
                                     }
                                 });
             if (ends)
@@ -598,7 +629,7 @@ namespace sta::si
         {
             out->all_.insert(out->all_.end(), each_net[i].glitches.begin(), each_net[i].glitches.end());
             first.push_back(out->all_.size());
-            if (each_net[i].unheld)
+            if (each_net[i].unheld & options.regions)
                 out->unheld_.push_back(static_cast<Index>(i));
         }
         if (!options.follow)
