@@ -2618,14 +2618,25 @@ netlist, a leaf's cell or the power intent changes; shown by `sta_supplies` and 
   `add_power_state` on the top domain or supply sets, or a PST state). That gives every
   supply net ON (with a nominal voltage) or OFF.
 - A corner overrides voltages per supply net (`StaSupplyVoltage` objects:
-  `create_sta_supply_voltage -corner c -supply VDDL -voltage 0.6`), else SDC
+  `create_sta_supply_voltage -corner c -name VDDL -voltage 0.6`), else SDC
   `set_voltage` in the mode, else the state's nominal value.
-  UPF `set_variation` ranges are reported and, when a corner has no override, checked
-  against the corner voltage.
+  UPF `set_variation` ranges aren't checked against these.
 - **OFF domains:** their instances' outputs are not startpoints, their inputs are not
   endpoints, and their arcs are disabled. An isolation cell whose source domain is OFF
   gets its enable's active value as a case constant (from `set_isolation
   -isolation_signal/-isolation_sense`), so its output is constant (`-clamp_value`).
+
+How it is built:
+- `src/upf/voltages.{hpp,cpp}`: `PowerState` (each supply's state in one named state) and
+  `voltages` (each supply's at a corner, with what said so). A supply nothing mentions is
+  taken as on; a switch output nothing mentions is off when every switch feeding it has its
+  input off.
+- `Engine::power_state(view, mode)` keeps the mode's by its name and the `Supplies` it is for.
+- `ModeArcs` takes it: `off(v)` where a pin's power or ground is off, so that no transition
+  is there, the arcs are cut (`ArcCut::Why::off`) and checks go; and an isolation cell whose
+  source pin is off gets its enable as a constant (`Constant::Origin::power`), from the
+  cell's function where that has a holding value, else from the strategy's sense.
+- `sta_voltages` prints both, by scenario.
 
 #### 5.11.4 Multi-voltage timing (STA-133)
 
@@ -2995,7 +3006,7 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
-| Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_use_scenarios`, `sta_reset` |
+| Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_voltages`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |

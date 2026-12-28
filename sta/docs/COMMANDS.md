@@ -555,7 +555,50 @@ supply with how many power pins it feeds, the power switches that feed it, and i
   `-related_power_port` and `-related_ground_port`, else the top design's domain's primary supply.
 
 The properties `sta_power_supply`, `sta_ground_supply`, `sta_power_domain` and `sta_supplies` give the
-same for one object: see [`OBJECTS.md`](OBJECTS.md). Timing doesn't use the supplies' voltages yet.
+same for one object: see [`OBJECTS.md`](OBJECTS.md). What is on in a mode, and at which voltage:
+[`sta_voltages`](#sta_voltages).
+
+### Power states
+
+A mode is timed in the power state that its `power_state` names:
+
+```tcl
+create_sta_mode -name sleep -power_state modes.sleep   ;# a row of the power state table `modes`
+update_sta_mode sta_mode:func -power_state PD_CORE.RUN ;# a state of a domain or supply set
+```
+
+`TABLE.STATE` is a row of a power state table (`add_pst_state`), `OBJECT.STATE` a state from
+`add_power_state`. The state's name alone does where only one is called that. A name that none or
+several have is an error (`STA-UPF-010`), and so is a state that says two things of one supply
+(`STA-UPF-011`): the mode's scenarios aren't timed then. Without a `power_state` everything is on.
+
+A supply that the state doesn't mention is taken as on. A power switch's output that it doesn't
+mention is off when all the switches that feed it have their input off. Where a supply is off, so is
+each pin that switches between it and another:
+
+- **no path** starts, ends or passes there, and there are no checks. `sta_cut_arcs` gives the reason `off`;
+- **an isolation cell** whose signal comes from a cell that is off is isolating: its enable has the
+  value that makes it hold its output, from the library cell's function, or else from
+  `-isolation_sense`. `sta_constants` shows these. `set_case_analysis` on the enable goes first.
+
+### sta_voltages
+
+```
+sta_voltages [-help] [-scenarios list] [-digits n] [-file name [-append]]
+```
+
+Prints, for each scenario, each supply's state in the mode's power state, its voltage for early and
+for late analysis, and what said so. It is the first of these that there is:
+
+1. the corner's: `create_sta_supply_voltage -corner sta_corner:slow -name VDDL -voltage 0.72`;
+2. the mode's `set_voltage` for that supply, then the mode's `set_voltage` without `-object_list`,
+   for power supplies only;
+3. the nominal voltage in the mode's power state; where it gives only a range, its highest for early and
+   its lowest for late analysis.
+
+A switched supply that neither the corner nor a `set_voltage -object_list` names has the voltage of
+its switch's input where they name that one, or where it has none itself. A supply that is off has no voltage. A name in 1 or 2 that no supply has is a warning
+(`STA-UPF-012`). Timing doesn't use these voltages yet: a cell is timed at its library's.
 
 ## SDC
 
@@ -2012,8 +2055,8 @@ sta_exceptions -unused -count 100
 sta_constants [-help] [-count n] [-scenarios list] [-file name [-append]]
 ```
 
-Prints the pins that don't switch in each mode, or switch one way only: those `set_case_analysis` and `set_logic_*` name, tie cells, and
-the pins that get their value from those, with the ones it comes from. At most `-count` are listed of each (default 10; 0 gives only
+Prints the pins that don't switch in each mode, or switch one way only: those `set_case_analysis` and `set_logic_*` name, tie cells,
+the enables of isolation cells that isolate in the mode's [power state](#power-states), and the pins that get their value from those, with the ones it comes from. At most `-count` are listed of each (default 10; 0 gives only
 the summary).
 
 ### sta_cut_arcs
@@ -2027,12 +2070,13 @@ Prints the cell arcs, net arcs and checks that each mode doesn't time, and why:
 | Reason | |
 |---|---|
 | `disabled` | `set_disable_timing`, with the object it was set on |
+| `off` | A pin's supply is off in the mode's power state. Not listed for a mode without one |
 | `constant` | One of the arc's pins is constant |
 | `condition` | Constants at other pins of the cell, or a pin that switches one way only, leave nothing to pass |
 | `loop` | A combinational loop is cut there |
 | `preset_clear` | Preset and clear arcs, without the option `async_pin_to_output_paths` |
 
-Each arc has one reason: `disabled` where that holds too, else `preset_clear`, else the first of the others. An arc that passes only some of its transitions isn't there.
+Each arc has one reason: `disabled` where that holds too, else `off`, else `preset_clear`, else the first of the others. An arc that passes only some of its transitions isn't there.
 
 ### sta_units
 

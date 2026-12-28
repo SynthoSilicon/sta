@@ -19,6 +19,7 @@
 #include "search/mode_arcs.hpp"
 #include "search/slacks.hpp"
 #include "upf/supplies.hpp"
+#include "upf/voltages.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -84,6 +85,9 @@ namespace sta
         /// @brief Which supply each pin of netlist(view) has (plan §5.11.2): worked
         /// out again when the netlist, its leaves' cells or the power intent changed.
         Result<std::shared_ptr<const power::Supplies>> supplies(const le::ReadView &view);
+        /// @brief What a mode's power state says of each of supplies(view) (plan §5.11.3); null for
+        /// a mode without one. Worked out again when the supplies or the state's name are others.
+        Result<std::shared_ptr<const power::PowerState>> power_state(const le::ReadView &view, le::StaModeId mode);
         /// @brief Links now, even if nothing changed.
         Result<std::shared_ptr<const netlist::FlatNetlist>> link(const le::ReadView &view);
         /// @brief The last netlist linked, if any; never links.
@@ -211,6 +215,8 @@ namespace sta
         std::mutex supplies_mutex_;
         std::shared_ptr<const power::Supplies> supplies_;
         bool power_intent_changed_ = false;
+        // By mode, each with the name it was asked for by.
+        std::map<std::uint32_t, std::pair<std::string, std::shared_ptr<const power::PowerState>>> power_states_;
         std::mutex graph_mutex_;
         std::shared_ptr<graph::TimingGraph> graph_;
         // Constraint changes since the oldest compiled mode last caught up,
@@ -323,6 +329,7 @@ namespace sta
             // Null for arcs that don't depend on the leaves' cells.
             std::shared_ptr<const netlist::LeafCells> leaves;
             bool preset_clear; // async_pin_to_output_paths
+            std::shared_ptr<const power::PowerState> power;
             search::ModeGraph result;
         };
         std::map<std::uint32_t, ModeCache> modes_;

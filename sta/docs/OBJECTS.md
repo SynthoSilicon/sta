@@ -255,7 +255,7 @@ scenario's mode can't be deleted (`STA-SCN-003`). Each constraint class (STA-032
 | Field | Type | |
 |---|---|---|
 | `name` | string | Its name |
-| `power_state` | string | The UPF power state it's analysed in (STA-131); empty for none |
+| `power_state` | string | The UPF power state it's timed in, `TABLE.STATE` or `OBJECT.STATE`; empty for none: everything is on. See [Power states](COMMANDS.md#power-states) |
 | `sdc_files` | string list | The SDC files read into it, in order |
 | `sdc_version` | string | The last file's `sdc_version` (2.2 when not set) |
 | `time_unit`, `capacitance_unit`, `resistance_unit`, `voltage_unit`, `current_unit`, `power_unit` | double | SI value of one unit of its SDC numbers (`set_units`): 1e-9, 1e-12, 1e3, 1, 1e-3, 1e-3 by default |

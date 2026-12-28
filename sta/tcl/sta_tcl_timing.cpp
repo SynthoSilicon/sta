@@ -18,6 +18,7 @@
 #include "report/paths.hpp"
 #include "report/pulses.hpp"
 #include "report/summary.hpp"
+#include "report/supplies.hpp"
 #include "results/report_tables.hpp"
 #include "results/snapshot.hpp"
 #include "sta_tcl_common.hpp"
@@ -103,6 +104,7 @@ int sta_clock_skew_cmd(const char *args, const char *date) { return text_report(
 int sta_shared_clock_cmd(const char *args, const char *date) { return text_report("sta_shared_clock", sta::report::shared_clock, args, date); }
 int sta_net_cmd(const char *args, const char *date) { return text_report("sta_net", sta::report::net, args, date); }
 int sta_exceptions_cmd(const char *args, const char *date) { return text_report("sta_exceptions", sta::report::exceptions, args, date); }
+int sta_voltages_cmd(const char *args, const char *date) { return text_report("sta_voltages", sta::report::voltages, args, date); }
 int sta_constants_cmd(const char *args, const char *date) { return text_report("sta_constants", sta::report::constants, args, date); }
 int sta_cut_arcs_cmd(const char *args, const char *date) { return text_report("sta_cut_arcs", sta::report::cut_arcs, args, date); }
 int sta_units_cmd(const char *args, const char *date) { return text_report("sta_units", sta::report::units, args, date); }

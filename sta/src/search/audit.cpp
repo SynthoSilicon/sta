@@ -230,7 +230,7 @@ namespace sta::search
                 for (const Index port : n_.ports())
                 {
                     const VertexId v = graph_.vertex(port, !output);
-                    if (has[port] || arcs_.value(v) || network_.is_clock_source(v))
+                    if (has[port] || arcs_.value(v) || arcs_.off(v) || network_.is_clock_source(v))
                         continue;
                     bool connected = false;
                     const auto edge = [&](EdgeId) { connected = true; };
@@ -301,7 +301,7 @@ namespace sta::search
                         for (const ClockGate &g : network_.gates_at(v))
                             related.push_back(g.clock_pin);
                     const auto output = graph_.vertices()[v].loads ? outputs.find(pin_of(v)) : outputs.end();
-                    if ((related.empty() && output == outputs.end()) || arcs_.value(v) || data.defines_clock(v))
+                    if ((related.empty() && output == outputs.end()) || arcs_.value(v) || arcs_.off(v) || data.defines_clock(v))
                         continue;
                     bool checked = false;
                     in_.slacks->for_each_check(v, [&](const Check &) { checked = true; });
