@@ -6,6 +6,7 @@
 #include "check_fixture.hpp"
 #include "current_library.hpp"
 #include "path_listing.hpp"
+#include "rows_fixture.hpp"
 
 #include "delaycalc/explain.hpp"
 #include "report/paths.hpp"
@@ -15,10 +16,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <functional>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <tuple>
@@ -52,9 +55,13 @@ endmodule
         using Checks::Checks;
 
         // Every path timed again, or none.
-        std::vector<TimingPath> all(Recalc recalc = Recalc::listed)
+        std::vector<TimingPath> all(Recalc recalc = Recalc::listed) { return find({.max_paths = every, .nworst = every, .recalc = recalc}); }
+        std::vector<TimingPath> find(PathQuery q, sta::util::MessageLog *log = nullptr)
         {
-            return find_paths(slacks(), {.max_paths = every, .nworst = every, .recalc = recalc});
+            const Slacks &s = slacks();
+            const le::ext::ReadView view = session.read();
+            q.crosstalk = *engine->path_crosstalk(view, scenario);
+            return find_paths(s, q, nullptr, log);
         }
         std::string report(const Args &args)
         {
@@ -128,7 +135,7 @@ endmodule
                     expected.push_back(p->slack());
                 }
                 sta::util::MessageLog log;
-                const auto found = find_paths(*f.timed, {.max_paths = max_paths, .nworst = nworst, .unique_pins = unique, .recalc = Recalc::worst}, nullptr, &log);
+                const auto found = f.find({.max_paths = max_paths, .nworst = nworst, .unique_pins = unique, .recalc = Recalc::worst}, &log);
                 EXPECT_TRUE(log.counts().empty());
                 ASSERT_EQ(found.size(), expected.size());
                 for (std::size_t i = 0; i < found.size(); ++i)
@@ -237,7 +244,7 @@ TEST(PathRecalc, WorstIsTheWorstOfAll)
         for (const bool currents : {false, true})
         {
             SCOPED_TRACE(what + (currents ? ", currents" : ""));
-            const std::string library = what == "moments" ? with_moments(standard_library()) : standard_library();
+            const std::string library = what == "moments" ? with_moments(standard_library(), 0.15) : standard_library();
             Again f("web", web, {currents ? with_currents(library) : library});
             constrain(f);
             if (currents)
@@ -247,6 +254,373 @@ TEST(PathRecalc, WorstIsTheWorstOfAll)
             EXPECT_GT(none_worse(f), 20u);
             compare_worst(f, "worst");
         }
+}
+
+namespace
+{
+    // A fast way and a slow one through a gate to the net v, and the net g beside it.
+    const char *const two_times = R"(
+module times (clk, a, s, b, yb, y);
+  input clk, a, s, b;
+  output yb, y;
+  wire v, g, m, s1, s2, s3;
+  BUF_X1 d1 (.A(s), .Z(s1));
+  BUF_X1 d2 (.A(s1), .Z(s2));
+  BUF_X1 d3 (.A(s2), .Z(s3));
+  NAND2_X1 u1 (.A(a), .B(s3), .Z(v));
+  INV_X1 u2 (.A(v), .Z(m));
+  DFF_X1 r (.D(m), .CK(clk), .Q(y));
+  INV_X1 w1 (.A(b), .Z(g));
+  INV_X1 w2 (.A(g), .Z(yb));
+endmodule
+)";
+    struct Beside : Again
+    {
+        le::RcCornerId corner;
+        le::NetParasiticsId neighbour;
+        explicit Beside(const std::string &design = "times", const std::string &text = two_times, const std::vector<std::string> &libs = {})
+            : Again(design, text, libs), corner(*session.write("corner").create_rc_corner({.name = "typ"}))
+        {
+            option("crosstalk", "true");
+        }
+        void constrain(const char *ports = "[get_ports {a s}]")
+        {
+            neighbour = coupled_wire(*this, corner, "g", "w1/Z", "w2/A", {}, 0);
+            coupled_wire(*this, corner, "v", "u1/Z", "u2/A", neighbour, 6);
+            sdc({"create_clock -name clk -period 10 [get_ports clk]", "set_input_transition 0.05 [all_inputs]", "set_input_delay 1 -clock clk [get_ports b]",
+                 std::format("set_input_delay 1 -clock clk {}", ports).c_str()});
+            // The slow way takes a load.
+            sdc({"set_load 0.1 [get_nets {s1 s2 s3}]"});
+        }
+        EdgeId to(const char *pin) const
+        {
+            const auto &graph = timed->arrivals().graph();
+            return graph.in_edges(graph.vertex(graph.netlist().find_pin(pin), false)).front();
+        }
+        // The worst path from an input over v, for the transition of v; and its point at u2/A.
+        TimingPath from(const char *input, int mm, int rf, Recalc recalc = Recalc::listed)
+        {
+            for (const TimingPath &p : all(recalc))
+                if (p.check.mm == mm && at_v(p) && at_v(p)->rf == rf && p.points.front().vertex == timed->arrivals().graph().vertex(netlist->find_pin(input), true))
+                    return p;
+            ADD_FAILURE() << input;
+            return {};
+        }
+        const PathPoint *at_v(const TimingPath &p) const
+        {
+            const EdgeId e = to("u2/A");
+            const auto found = std::ranges::find(p.points, e, &PathPoint::edge);
+            return found == p.points.end() ? nullptr : &*found;
+        }
+    };
+
+    // Each net's own crosstalk is what the calculator says for the switching the path has there. How many are less than the graph's.
+    std::size_t own_noise(Again &f)
+    {
+        const auto paths = f.all();
+        const DelayCalc &d = *f.timed->arrivals().clocks().delays_ptr();
+        const Derates &derates = f.timed->arrivals().clocks().derates();
+        const le::ext::ReadView view = f.session.read();
+        const auto details = *f.engine->crosstalk_details(view, f.scenario);
+        std::size_t less = 0;
+        for (const TimingPath &p : paths)
+            for (std::size_t i = 1; i < p.points.size(); ++i)
+            {
+                const PathPoint &x = p.points[i], &before = p.points[i - 1];
+                const PathSwitching *own = x.own.alone();
+                const auto *graph = x.edge == sta::graph::none ? nullptr : d.crosstalk(x.edge);
+                if (!graph)
+                    EXPECT_FALSE(own);
+                if (!own)
+                    continue;
+                ++less;
+                EXPECT_EQ(own->slew, before.slew);
+                EXPECT_EQ(own->clock, Arrivals::tag(p.check.launch).clock);
+                EXPECT_NEAR((own->first + own->last) / 2, before.arrival, 1e-20);
+                EXPECT_EQ(own->first == own->last, before.spread.variance == 0);
+                const auto alone = details(x.edge, p.check.mm, x.rf, own);
+                if (!alone)
+                {
+                    ADD_FAILURE();
+                    continue;
+                }
+                const double in_graph = graph->delay[p.check.mm][x.rf], noise = p.check.mm == late ? std::min(alone->delta.delay, in_graph) : std::max(alone->delta.delay, in_graph);
+                const double quiet = d.net_case(x.edge, p.check.mm, x.rf, own->slew, nullptr).delay, all = d.edge(x.edge).delay[p.check.mm][x.rf][x.rf];
+                if (!d.options().currents)
+                {
+                    EXPECT_NEAR(x.own.delay, p.check.mm == late ? std::min(quiet + noise, all) : std::max(quiet + noise, all), 1e-18);
+                    if (x.own.delay != all)
+                        EXPECT_NEAR(x.crosstalk, derates.crosstalk(noise, x.edge, p.check.mm, x.rf, PathUse::data), 1e-20);
+                }
+            }
+        return less;
+    }
+}
+
+// A neighbour that switches with the fast way only: the graph takes it for both.
+TEST(PathRecalc, CrosstalkAtItsOwnTime)
+{
+    Beside f;
+    f.constrain();
+    for (const int rf : {rise, fall})
+    {
+        const TimingPath fast = f.from("a", late, rf), slow = f.from("s", late, rf), before = f.from("s", late, rf, Recalc::off);
+        const double graph = f.timed->arrivals().clocks().delays_ptr()->crosstalk(f.to("u2/A"))->delay[late][rf];
+        ASSERT_GT(graph, 1e-12);
+        EXPECT_GT(f.at_v(fast)->crosstalk, 0.5 * graph);
+        EXPECT_EQ(f.at_v(before)->crosstalk, graph);
+        EXPECT_EQ(f.at_v(slow)->crosstalk, 0);
+        ASSERT_TRUE(f.at_v(slow)->own.alone());
+        EXPECT_GE(slow.slack(), before.slack() + graph - 1e-18);
+        // And the other way round for early data.
+        const double sooner = f.timed->arrivals().clocks().delays_ptr()->crosstalk(f.to("u2/A"))->delay[early][rf];
+        ASSERT_LT(sooner, -1e-12);
+        EXPECT_EQ(f.at_v(f.from("s", early, rf))->crosstalk, 0);
+        EXPECT_LT(f.at_v(f.from("a", early, rf))->crosstalk, 0.5 * sooner);
+    }
+    EXPECT_GT(own_noise(f), 0u);
+    // Any time is any time.
+    f.option("crosstalk_any_time", "true");
+    EXPECT_NEAR(f.at_v(f.from("s", late, rise))->crosstalk, f.at_v(f.from("s", late, rise, Recalc::off))->crosstalk, 1e-15);
+    f.option("crosstalk", "false");
+    EXPECT_EQ(f.at_v(f.from("s", late, rise))->crosstalk, 0);
+    EXPECT_FALSE(f.at_v(f.from("s", late, rise))->own.alone());
+}
+
+// What the own crosstalk comes from changes alone; it is worked out anew by every search.
+TEST(PathRecalc, OwnCrosstalkFollowsEachDependency)
+{
+    Beside f("times", two_times, {sized_library("strong", "X4", 0.6)});
+    // A small neighbour counts for a third of its coupling.
+    f.option("crosstalk_small_chance", "0.01");
+    f.constrain();
+    const auto see = [&]
+    {
+        std::vector<double> out;
+        for (const int mm : {early, late})
+            for (const char *input : {"a", "s"})
+            {
+                const TimingPath p = f.from(input, mm, rise);
+                out.insert(out.end(), {f.at_v(p)->crosstalk, p.slack()});
+            }
+        return out;
+    };
+    const auto first = see();
+    const auto follows = [&](const char *what, const auto &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const auto now = see();
+        bool other = false;
+        for (std::size_t i = 0; i < now.size(); i += 2)
+            other |= now[i] != first[i];
+        EXPECT_TRUE(other);
+        ASSERT_TRUE(*f.session.write().undo());
+        EXPECT_EQ(see(), first);
+        ASSERT_TRUE(*f.session.write().redo());
+        EXPECT_EQ(see(), now);
+        ASSERT_TRUE(*f.session.write().undo());
+        EXPECT_EQ(see(), first);
+    };
+    follows("when the neighbour switches", [&] { f.sdc({"set_input_delay 1.05 -clock clk [get_ports b]"}); });
+    follows("when the path does", [&] { f.sdc({"set_input_delay 1.05 -clock clk [get_ports a]"}); });
+    follows("the path's transition", [&] { f.sdc({"set_input_transition 0.3 [get_ports a]"}); });
+    follows("the neighbour's transition", [&] { f.swap("w1", "INV_X4"); });
+    follows("the coupling", [&] { coupled_wire(f, f.corner, "v", "u1/Z", "u2/A", f.neighbour, 9); });
+    follows("the coupling's scale", [&] { ASSERT_TRUE(f.session.write("edit").update_rc_corner(f.corner, {.coupling_scale = 1.5})); });
+    follows("the limits", [&] { f.option("crosstalk_min_share", "0.9"); });
+    follows("any time", [&] { f.option("crosstalk_any_time", "true"); });
+    follows("a net to ignore",
+            [&]
+            {
+                const auto net = [&](const char *name) { return std::vector{f.netlist->net_occurrence(f.netlist->find_net(name))}; };
+                ASSERT_TRUE(f.session.write("edit").create_sta_crosstalk_ignore({.scenario = f.scenario, .nets = net("v"), .neighbours = net("g")}));
+            });
+}
+
+// For late data the path's latest start is enough, for early data its earliest: against the same neighbours no
+// start on the other side of it ends beyond.
+TEST(PathRecalc, NoOtherStartIsWorse)
+{
+    Beside f;
+    f.constrain();
+    f.slacks();
+    const le::ext::ReadView view = f.session.read();
+    const auto details = *f.engine->crosstalk_details(view, f.scenario);
+    const EdgeId e = f.to("u2/A");
+    std::size_t disturbed = 0;
+    for (const int mm : {early, late})
+        for (const int rf : {rise, fall})
+            for (int i = 0; i < 40; ++i)
+            {
+                // From well before the neighbour to well after it.
+                const double start = (0.9 + 0.01 * i) * ns;
+                const auto end = [&](double t)
+                {
+                    const PathSwitching own{.clock = 0, .clock_edge = 0, .first = t, .last = t, .slew = 0.05 * ns};
+                    const auto d = details(e, mm, rf, &own);
+                    disturbed += d->delta.delay != 0;
+                    return t + d->delta.delay;
+                };
+                const double at = end(start);
+                for (const double away : {0.002, 0.005, 0.01, 0.02, 0.05, 0.1})
+                    if (mm == late)
+                        EXPECT_LE(end(start - away * ns), at + 0.0002 * ns) << i << " " << away;
+                    else
+                        EXPECT_GE(end(start + away * ns), at - 0.0002 * ns) << i << " " << away;
+            }
+    EXPECT_GT(disturbed, 100u);
+}
+
+// One calculator for path after path gives what the net alone does, whatever it was asked before.
+TEST(PathRecalc, OwnCrosstalkOfOnePathAfterAnother)
+{
+    Beside f;
+    f.constrain();
+    f.slacks();
+    const le::ext::ReadView view = f.session.read();
+    const auto details = *f.engine->crosstalk_details(view, f.scenario);
+    const PathCrosstalk one = *f.engine->path_crosstalk(view, f.scenario);
+    const PathSwitching base{.clock = 0, .clock_edge = 0, .first = 1.05 * ns, .last = 1.05 * ns, .slew = 0.05 * ns};
+    std::vector<PathSwitching> asked(6, base);
+    asked[1].first = 0.9 * ns;
+    asked[2].last = 1.2 * ns;
+    asked[3].slew = 0.4 * ns;
+    asked[4].clock_edge = 1;
+    asked[5].first = asked[5].last = 5 * ns;
+    std::set<std::pair<double, double>> different;
+    for (int round = 0; round < 2; ++round)
+        for (const char *pin : {"u2/A", "w2/A"})
+            for (const int mm : {early, late})
+                for (const int rf : {rise, fall})
+                    for (const PathSwitching &own : asked)
+                    {
+                        const auto alone = details(f.to(pin), mm, rf, &own);
+                        const auto found = one(f.to(pin), mm, rf, own);
+                        ASSERT_TRUE(alone && found);
+                        EXPECT_EQ(found->delay, alone->delta.delay);
+                        EXPECT_EQ(found->slew, alone->delta.slew);
+                        if (pin[0] == 'u' && mm == late && rf == rise)
+                            different.insert({found->delay, found->slew});
+                    }
+    EXPECT_GE(different.size(), 4u);
+}
+
+// Many paths over coupled nets: never worse than in the graph, and the worst found is the worst of all.
+TEST(PathRecalc, CrosstalkOnRandomDesigns)
+{
+    std::size_t better = 0, less = 0;
+    for (unsigned seed = 1; seed <= 16; ++seed)
+    {
+        SCOPED_TRACE(seed);
+        std::mt19937 random(seed);
+        const auto pick = [&](std::size_t n) { return static_cast<std::size_t>(random() % n); };
+        std::string body, wires;
+        std::vector<std::string> nets{"a", "b", "c"};
+        // One load each, so that a net's extraction is two pins.
+        std::vector<std::array<std::string, 3>> links;
+        std::vector<std::string> free{"a", "b", "c", "a", "b", "c", "a", "b", "c", "a", "b", "c"};
+        std::map<std::string, std::string> driver;
+        for (int i = 0; i < 10; ++i)
+        {
+            const auto take = [&](const std::string &pin)
+            {
+                const std::size_t at = pick(free.size());
+                const std::string net = free[at];
+                free.erase(free.begin() + static_cast<std::ptrdiff_t>(at));
+                if (driver.contains(net))
+                    links.push_back({net, driver[net], pin});
+                return net;
+            };
+            const bool two = pick(3) != 0;
+            const std::string g = std::format("g{}", i), a = take(g + "/A");
+            const std::string b = two ? take(g + "/B") : "";
+            body += two ? std::format("  {} {} (.A({}), .B({}), .Z(n{}));\n", pick(2) ? "NAND2_X1" : "XOR2_X1", g, a, b, i) : std::format("  INV_X1 {} (.A({}), .Z(n{}));\n", g, a, i);
+            wires += std::format("  wire n{0}, h{0};\n", i);
+            // The other load of a net comes after a buffer.
+            body += std::format("  BUF_X1 k{0} (.A(n{0}), .Z(h{0}));\n", i);
+            links.push_back({std::format("n{}", i), g + "/Z", std::format("k{}/A", i)});
+            driver[std::format("h{}", i)] = std::format("k{}/Z", i);
+            free.push_back(std::format("h{}", i));
+        }
+        std::string outs, ports;
+        for (std::size_t i = 0; i < free.size(); ++i)
+            if (driver.contains(free[i]))
+            {
+                body += std::format("  DFF_X1 r{0} (.D({1}), .CK(clk), .Q(q{0}));\n", i, free[i]);
+                links.push_back({free[i], driver[free[i]], std::format("r{}/D", i)});
+                ports += std::format(", q{}", i);
+                outs += std::format("  output q{};\n", i);
+            }
+        const std::string name = std::format("beside{}", seed);
+        const bool statistical = seed % 4 == 1, currents = seed % 4 == 2;
+        Beside f(name, "module " + name + " (clk, a, b, c" + ports + ");\n  input clk, a, b, c;\n" + outs + wires + body + "endmodule\n",
+                 currents ? std::vector{with_currents(standard_library())} : std::vector<std::string>{});
+        f.sdc({"create_clock -name clk -period 0.6 [get_ports clk]", "set_input_transition 0.05 [all_inputs]", "set_input_transition 0.3 [get_ports b]", "set_input_delay 0.1 -clock clk [get_ports a]",
+               "set_input_delay 0.12 -clock clk [get_ports b]", "set_input_delay 0.2 -clock clk [get_ports c]"});
+        if (currents)
+            f.option("delay_calc_model", "ccs");
+        if (statistical)
+        {
+            f.vary_all();
+        }
+        if (seed % 4 == 3)
+            f.sdc({"set_timing_derate -late 1.1", "set_timing_derate -early 0.9", "set_timing_derate -late -dynamic 1.4"});
+        le::NetParasiticsId last{};
+        for (const auto &[net, from, to] : links)
+            last = coupled_wire(f, f.corner, net, from, to, last, last.valid() ? 5 : 0);
+        better += none_worse(f);
+        less += own_noise(f);
+        compare_worst(f, "worst");
+    }
+    EXPECT_GT(better, 100u);
+    EXPECT_GT(less, 100u);
+}
+
+// Crosstalk comes on top of a delay that is given, and data no clock launches has no time of its own.
+TEST(PathRecalc, CrosstalkOfGivenDelaysAndUnclockedData)
+{
+    Beside f;
+    f.constrain();
+    {
+        le::ext::WriteView view = f.session.write("override");
+        const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+        ASSERT_TRUE(view.create_sta_delay_override({.scenario = f.scenario, .kind = le::StaArcKind::NET, .from = pin("u1/Z"), .to = pin("u2/A"), .value = 0.2 * ns}));
+    }
+    EXPECT_GT(f.at_v(f.from("s", late, rise, Recalc::off))->incr, 0.21 * ns);
+    const TimingPath p = f.from("s", late, rise);
+    EXPECT_TRUE(f.at_v(p)->own.alone());
+    EXPECT_NEAR(f.at_v(p)->incr, 0.2 * ns, 1e-20);
+    const TimingPath fast = f.from("a", late, rise);
+    EXPECT_GT(f.at_v(fast)->crosstalk, 0);
+    EXPECT_NEAR(f.at_v(fast)->incr, 0.2 * ns + f.at_v(fast)->crosstalk, 1e-20);
+    Beside g;
+    g.constrain("[get_ports a]");
+    g.sdc({"set_max_delay 3 -from [get_ports s]"});
+    const TimingPath free = g.from("s", late, rise);
+    EXPECT_FALSE(g.at_v(free)->own.alone());
+    EXPECT_GT(g.at_v(free)->crosstalk, 0);
+}
+
+// What a stored delay came from has the path's own crosstalk too.
+TEST(PathRecalc, StoredOwnCrosstalk)
+{
+    Beside f;
+    f.constrain();
+    const auto snapshot = f.run({"-check", "both", "-count", "50", "-per_endpoint", "50", "-delay_calculation", "-path_recalc", "listed"});
+    const le::ext::ReadView view = f.session.read();
+    const le::Root &root = view.root();
+    std::set<double> noise;
+    for (const le::StaPathId id : root.get_sta_snapshot_paths(snapshot))
+        for (const le::StaPathStepId step : root.get_sta_path_steps(id))
+            if (const le::StaDelayCalculationData *c = root.get_sta_delay_calculation(root.get_sta_path_step_delay_calculation(step)); c && root.get_sta_path_step(step)->name == "u2/A")
+            {
+                EXPECT_NEAR(c->delay, root.get_sta_path_step(step)->delay, 1e-18);
+                EXPECT_NEAR(c->crosstalk_delay, root.get_sta_path_step(step)->crosstalk, 1e-18);
+                noise.insert(c->crosstalk_delay);
+            }
+    EXPECT_GT(noise.size(), 4u);
+    EXPECT_TRUE(noise.contains(0.0));
 }
 
 // Data that waits for a latch to open: what was borrowed before the latch stays.

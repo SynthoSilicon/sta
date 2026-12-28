@@ -92,7 +92,7 @@ namespace
     {
     public:
         bool moments() const { return std::string_view(GetParam()) == "Moments"; }
-        std::vector<std::string> library() const { return moments() ? std::vector{with_moments(standard_library())} : std::vector<std::string>{}; }
+        std::vector<std::string> library() const { return moments() ? std::vector{with_moments(standard_library(), 0.15)} : std::vector<std::string>{}; }
         // Whether the design is timed statistically now.
         bool vary(Paths &f) const
         {

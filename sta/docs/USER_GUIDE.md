@@ -190,7 +190,8 @@ sta_paths -check setup -columns crosstalk
 
 Crosstalk makes late paths later and early ones earlier, by what the neighbours do that can switch at the same
 time. A glitch is a bump on a net that should be still. It fails where a register, latch or clock pin could take it for a
-change. To turn either on in some scenarios only, use the scenario's own switches:
+change. Where your library has CCS noise data, a glitch that dies out in the gates before one isn't a failure
+(`sta_glitches`, `Through gates`). To turn either on in some scenarios only, use the scenario's own switches:
 
 ```tcl
 sta_set_option crosstalk false

@@ -84,18 +84,24 @@ namespace sta::report
             return out;
         }
 
-        // The neighbour whose noise is highest, and how many there are.
+        // The neighbour whose noise is highest, and how many there are. Small ones count, but aren't
+        // the strongest one unless there is no other.
         std::pair<std::string, std::size_t> neighbours(const si::CaseDetail &detail, const netlist::FlatNetlist &n)
         {
             std::string name;
             double most = -1;
+            std::size_t small = 0;
             for (std::size_t i = 0; i < detail.aggressors.size(); ++i)
-                if (const double height = detail.pulses[i].peak * detail.aggressors[i].swing; height > most)
+                if (!detail.aggressors[i].small.empty())
+                    small = detail.aggressors[i].small.size();
+                else if (const double height = detail.pulses[i].peak * detail.aggressors[i].swing; height > most)
                 {
                     most = height;
                     const Index net = detail.aggressors[i].from.net;
                     name = net == netlist::none ? "(unknown)" : n.nets()[net].name;
                 }
+            if (small)
+                return {name.empty() ? "(small ones)" : name, detail.aggressors.size() - 1 + small};
             return {name, detail.aggressors.size()};
         }
     }

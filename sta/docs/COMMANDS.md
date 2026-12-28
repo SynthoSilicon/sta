@@ -110,6 +110,10 @@ the case. `create_sta_spice_pin_map` is for a pin the netlist names otherwise, a
 `create_sta_spice_supply` for the supply ports of a library whose cells have no
 pg_pins.
 
+Transistor models are written for a simulator. For Xyce give the PDK's own Xyce models,
+where it has them; where they name the devices otherwise, the cells' netlist needs those
+names too.
+
 ngspice and Xyce are started from `PATH`. For HSPICE and Spectre, or a wrapper that
 sends the work elsewhere, give the command:
 
@@ -369,6 +373,11 @@ units; default 5 ps): a large part of a very short delay matters little. For a s
 recovery or removal time only the second counts, since it may be near 0; `Slack` is the
 path's slack with SPICE's value in place of the library's. For a glitch's height it is 10 mV in
 place of `-time_tolerance`.
+
+The defaults are what a good comparison reaches. The open PDKs' own libraries are further from SPICE: a fifth to
+two thirds of their delays are outside. To find what is wrong with a library or a setup, start with
+`-tolerance 0.2 -time_tolerance 0.02` (20 ps), which leaves some 1 to 6 % of theirs. If the median error is over 10 %, see first
+whether the cells' netlists have their wires' capacitance.
 
 `-csv` also writes every value to a file, in seconds, volts and farads.
 
@@ -646,7 +655,7 @@ with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
   libraries'. `set_timing_derate`, depth derates and `create_sta_cell_variation` for a library cell are those of
   the library below.
 - CCS noise currents aren't interpolated: for glitches (`sta_glitches`), such a cell holds its output as strongly
-  as its steady-state resistances say, or else its transition tables.
+  as its steady-state resistances say, or else its transition tables, and a glitch isn't followed through it.
 - The two libraries have to model the cell alike: with other arcs, tables or thresholds in one, it is `STA-UPF-021`.
 
 `sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
@@ -1017,8 +1026,11 @@ coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate befo
 - **What it changes.** Late delays and slews get larger, by neighbours that switch the other way; early
   ones smaller, by neighbours that switch the same way. That is added to the net's delay at each load, and to the slew
   there. Setup slack and hold slack both get worse.
-- **Which neighbours.** Those with at least `crosstalk_min_share` of the net's whole capacitance, at most
-  `crosstalk_max_neighbours`, the largest first. The others' coupling is capacitance to ground.
+- **Which neighbours.** Each with at least `crosstalk_min_share` of the net's whole capacitance counts on its own, however many there are.
+- **Small neighbours** have less than that. A long net has many of them, which add up, but they seldom all switch together. So they count
+  as one, with as much of their coupling as a random number of them would have at three standard deviations, if each switched
+  against the net (with it, for early delays) with the chance `crosstalk_small_chance`. That is all of it for a single one, and with a chance of 0.1 about 28 %
+  of it for 24 alike. Only those that may switch at that time count. With a chance of 0 they are quiet, and with 1 all of them switch.
 - **When.** Only neighbours that may switch while the net does, from their earliest and latest
   arrivals and clocks. Clocks that are asynchronous (`set_clock_groups -asynchronous`), have no common period within
   `clock_lcm_limit`, or are ideal may switch at any time. `crosstalk_any_time` says so of all neighbours.
@@ -1032,6 +1044,7 @@ coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate befo
   works them out again from each result, until no net's delay changes by 1 ps or more, or `crosstalk_passes` times.
 - **Shared clock paths.** Neighbours may do something else in the next cycle, so crosstalk on the
   shared part of two clock paths is given back only when launch and capture are the very same edge.
+- **A single path** switches each net at one time only. `path_recalc` takes that into account ("Paths timed on their own").
 - **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_explain_delay` for one net.
 
 #### Constants and disabled arcs
@@ -1282,9 +1295,18 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   give the corner: `create_sta_cell_variation -corner c -ratio 0.05`, for some cells with `-cells {INV_* LIB/BUF_X1}`,
   and with `-early_late` and `-rf` for some delays only. A variation that names the cell counts instead of those for
   every cell; of several, the largest ratio counts. Setup, hold, recovery and removal times vary where the library has
-  LVF tables for them. Nets don't vary, and neither do input and output delays;
+  LVF tables for them. Input and output delays don't vary, nor does a net but for the transition that comes into it;
   a port's `set_driving_cell` does. A delay or check you override keeps its deviation: that of the LVF table, or
   the ratio of the value you give. What an override adds doesn't vary.
+- **Transitions vary too.** A cell that is late also has a slower transition, which makes the next cells later. A cell's transition
+  has the deviation of the library's tables (`ocv_sigma_rise_transition` and `ocv_sigma_fall_transition`, or `ocv_std_dev`), or the cell's ratio
+  where its delay goes by a ratio, and deviates in step with the delay. The next delay, of a net or a cell, varies with it by as much as
+  that delay grows with the transition into it, and so on down the path. Compared with Monte-Carlo circuits of chains of cells,
+  a path's deviation comes out a tenth to a half too small without this. `sta_set_option statistical_transitions
+  false` leaves it out. Where a delay gets shorter with a slower transition, it is taken not to vary with it. A transition that is given
+  (`set_input_transition`, `set_ideal_transition`, an override), or whose library has a table for the delay but none for the transition,
+  doesn't vary. Setup, hold, recovery and removal times don't vary with the transitions at the check, and
+  `-pocvm_coefficient_scale_factor` scales a delay's whole deviation, not that of the transition after it.
 - **What nothing is said of is exact.** Cell arcs with neither a table nor a ratio, such as those of a memory whose library has no
   LVF tables, count as exact, with a warning (`STA-VAR-002`); so do setup, hold, recovery and removal times without LVF tables
   (`STA-VAR-013`), which no ratio is for. `sta_audit -only cell_without_variation` lists the cells. With `statistical_timing on`, there is no slack
@@ -1312,8 +1334,11 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   counts from there. Where paths meet before the latch, that is the worst mean with the largest deviation.
 - **Pulse widths** lose the deviation of both their edges, and skews between clock pins grow by it. With crosstalk, nets may switch as early and as late as their
   drivers may.
-- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`), and transitions'
-  deviations: turning on `statistical_transitions` is an error (`STA-VAR-005`), not a slack without them.
+- **Tables by distance.** Where a library has a table for how far apart a path's cells are (`ocv_derate_distance_group`), it counts: it multiplies
+  the cell's delay and its deviation, on top of plain derates and guardbands, for cells on paths but not for nets or checks. The
+  distance is that of "Derates by depth and distance": the diagonal of the box around all paths through the cell, from the cells' placements, or
+  `aocv_default_distance` where none is placed (`STA-VAR-011`). With `path_recalc` a path gets its own distance. The corner's
+  `StaDepthDerate` tables don't count here.
 - **To look at it:** `sta_paths -columns sigma`; the slack's lines have the deviations, and the skewness on its own.
   `sta_explain_delay` shows the mean shift in a delay.
 
@@ -1326,7 +1351,8 @@ sta_paths -columns sigma
 ### Paths timed on their own
 
 Where paths meet, STA goes on with the worst transition of them all, so a path that comes there fast gets the delays of
-a slow one. Its slack is safe but may be worse than it really is. With `path_recalc`, an option and a flag of
+a slow one, and a net's crosstalk is that of the worst time any of them switches it. Its slack is safe but may be worse than it
+really is. With `path_recalc`, an option and a flag of
 `sta_paths` and `sta_run`, paths are timed again with what they have on their own:
 
 | `path_recalc` | |
@@ -1338,7 +1364,10 @@ a slow one. Its slack is safe but may be worse than it really is. With `path_rec
 - **What changes:** each cell and wire of the data path has the transition that comes down this path, and the check at the end the
   path's own transition too. With `aocv_enabled` the cells' derates are for the path's own depth and distance, and in statistical
   timing the deviations are those at its own transitions.
-- **What stays:** the clocks' paths, what was borrowed before an open latch, crosstalk, overridden delays and transitions, and
+- **Crosstalk** is that of the time this path switches each of its nets, and of its own transition there. The neighbours may switch
+  at any time they do in the whole design. This often takes away a third to a half of a path's crosstalk, and more paths then come close
+  together, so `worst` takes longer than without crosstalk.
+- **What stays:** the clocks' paths with their crosstalk, what was borrowed before an open latch, overridden delays and transitions, and
   ideal nets. With CCS, a cell's current starts from a ramp with the path's transition.
 - **No path gets worse by it.** Where a delay of its own would be worse, as in a table that falls while the transition grows, the path
   keeps the one it had.
@@ -1624,7 +1653,7 @@ whole report.
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
 | `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire` or `Fanout`. A net without a row, as after an ideal clock's source, has its fanout on its driver's row. |
-| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`; `sigma`, the standard deviation of the row's cell delay ("Statistical timing"), 0 without statistical timing. |
+| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`; `sigma`, the standard deviation of the row's delay ("Statistical timing"), 0 without statistical timing. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_digits`. |
 
@@ -1729,9 +1758,9 @@ transition and scenario where it changes most:
 | `Delay`, `Slew` | What crosstalk adds to the net's delay, and to the transition time at the load; negative for hold. Without derates. |
 | `Slack` | The load's worst slack, with crosstalk in it; `-` where nothing constrains it. It may keep some clock reconvergence pessimism. |
 | `Edge` | The net's transition. |
-| `Neighbours` | How many neighbours were counted. |
+| `Neighbours` | How many neighbours were counted, the small ones too. |
 | `Net`, `Load` | |
-| `Strongest neighbour` | The one with the highest noise; `(unknown)` for an estimate's. |
+| `Strongest neighbour` | The one with the highest noise; `(unknown)` for an estimate's, `(small ones)` where there are no others. |
 
 Without crosstalk in any of the scenarios it is an error (`STA-RPT-006`). `-scenarios`, `-digits`, `-file`
 and `-append` are as in `sta_paths`, and so are the units.
@@ -1762,7 +1791,7 @@ receiver bears; the report says how many fail for each type and lists them, wors
 **The glitch.** The net's driver holds it through a resistance, from its CCS noise current, else its
 steady-state resistance, else its transition tables. From those it is what a transistor has near its rail, and
 more for a higher glitch, since the transistor saturates. The neighbours are chosen as for crosstalk
-(`crosstalk_min_share`, `crosstalk_max_neighbours`, `sta_crosstalk_ignore` objects), and each swings by its own supply, with
+(`crosstalk_min_share`, `sta_crosstalk_ignore` objects), but smaller ones are quiet, and each swings by its own supply, with
 its fastest transition. Their noise is added up as far as they may switch at the same time: their
 switching windows count (unless `crosstalk_any_time` is on), and clocks that are never both there are not added
 up.
@@ -1780,12 +1809,31 @@ nets have real ones (`Nets with coupling capacitances: 1234 of 5000`). When no n
 - `library curve`: its `hyperbolic_noise_...`. A glitch narrower than the curve's `width_coefficient` does nothing (`none`).
 - `glitch_min_height`: that option's share of the receiver's supply.
 
+**Through gates.** A `low_up` or `high_down` glitch that is higher than its limit is followed through the gates behind the receiver, where
+their library has CCS noise data (`ccsn_first_stage` and `ccsn_last_stage` with a `dc_current` in the timing arcs). Such
+data say what comes out of a gate, for the glitch's own waveform and the load. At each receiver further on, the net's
+own glitch is added, as if both were highest at once, and the sum is compared with that receiver's limit.
+
+- Where every branch gets under a limit, the glitch **dies out**: it doesn't fail, and `sta_run` doesn't store it. The report
+  says how many receivers have one, and `-with_passing` lists them.
+- It fails when it gets, higher than the limit there, to a pin of a register, latch, clock gate or
+  macro, or an output port. The column `Reaches` names the first one.
+- It also fails when it gets to a gate whose library doesn't have the data, or a net between two voltages: `Reaches` is
+  where it was lost, which may be the receiver itself. With no such libraries the report is as without following.
+- With other libraries or parasitics for early analysis, it fails when it does in either analysis.
+- Constants and disabled arcs stop a glitch. Glitches on two inputs of a gate at once aren't combined.
+- The option `follow_glitches` turns it off: then every glitch over its receiver's limit fails.
+
+Near the height where a gate begins to switch, no model is certain. Against SPICE, of 1021 glitches that a SKY130
+gate passes on at 0.3 of its supply or more, 51 came out lower than that here, and 15 more came out higher.
+
 | Column | |
 |---|---|
-| `Slack` | `Limit` minus `Height`: negative fails. |
+| `Slack` | `Limit` minus `Height`: negative fails, unless the glitch dies out. |
 | `Height` | Volts from the level the net is held at. |
 | `Width` | How long it is above half its height. |
 | `Neighbours` | How many were counted; `Strongest neighbour` adds the most. |
+| `Reaches` | Where a followed glitch ends, or `dies out`. Only there when some glitch in the list got through a gate or died out. |
 
 | Option | |
 |---|---|
@@ -1985,13 +2033,17 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `level_shifter_wrong` | Level shifters that are made for the other direction (`level_shifter_type`), outside their library's `input_voltage_range` or `output_voltage_range`, or whose input is on a supply with another voltage than its driver's |
 | `isolation_missing` | Pins that are on in a power state where what drives them is off, and that aren't the data pin of an isolation cell or of a level shifter with an enable. A level shifter without one passes on whether its own driver is off |
 | `always_on_switched` | Always-on cells, and cells with a backup supply, whose supply that has to stay on comes from a power switch. Not isolation cells |
+| `supply_mismatch` | Power pins that the netlist connects to another supply than the power intent, with both supplies and which one the pin has in timing. That is the power intent's where a connection (`connect_supply_net`, `connect_supply_set`) names it. Where only the primary supply of the cell's domain says otherwise it is the netlist's, and the difference may be meant |
 
-The last four need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
+`supply_mismatch` leaves out pins that often have another supply than their domain, unless a connection names them: backup pins, those of isolation cells, level
+shifters and power switches, and those of always-on cells without a backup pin. A netlist net that the power intent doesn't have isn't compared (`STA-UPF-005`).
+
+The last five need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
 Where a supply or its voltage isn't known, nothing is found. `isolation_missing` looks at every power state of the design, not only the mode's.
 States that say whether both supplies are on or off decide, such as a row of a power state table; where there are none, any state that says the driver's
 supply is off does. What UPF strategies ask for (`set_isolation`, `set_level_shifter`) isn't compared with the design's cells.
 
-Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these four. Each thing is listed
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these five. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
 
 When a scenario can't be timed, the report says why and still looks for what doesn't need
@@ -2302,17 +2354,18 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `aocv_default_distance` | `0` | ≥ 0 (microns) | The distance of a path none of whose cells is placed |
 | `statistical_timing` | `auto` | `auto`, `off`, `on` | Statistical timing: cells' delays vary ("Statistical timing"). `auto`: in corners whose libraries have LVF tables of cells' delays, or that have a `StaCellVariation`, unless `aocv_enabled` is on. `true` and `false` mean `on` and `off` |
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
-| `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
+| `statistical_transitions` | `true` | switch | In statistical timing a transition varies in step with its delay, and slows or speeds the next stage |
 | `lvf_moments` | `true` | switch | In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF); `false` uses `ocv_sigma` tables only |
-| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions ("Paths timed on their own") |
+| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions and crosstalk ("Paths timed on their own") |
 | `path_recalc_limit` | `10000` | ≥ 1 | The most paths timed again at one endpoint with `path_recalc worst` |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
 | `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
-| `crosstalk_min_share` | `0.03` | 0 to 1 | Ignore a neighbour whose coupling is less than this fraction of the net's total capacitance |
-| `crosstalk_max_neighbours` | `10` | ≥ 1 | Most neighbours kept per net |
+| `crosstalk_min_share` | `0.03` | 0 to 1 | A neighbour whose coupling is less than this fraction of the net's total capacitance is a small one ("Crosstalk") |
+| `crosstalk_small_chance` | `0.1` | 0 to 1 | How likely each small neighbour is taken to switch with the net, for how many of them count together; 0: they are quiet |
 | `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
 | `glitches` | `false` | switch | Glitch analysis in `sta_run`, in every scenario; a scenario's `noise` turns it on for that one. `sta_glitches` doesn't need it |
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
+| `follow_glitches` | `true` | switch | Follow glitches through gates whose library has CCS noise data: one that dies out before a register or port doesn't fail |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
 | `report_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |

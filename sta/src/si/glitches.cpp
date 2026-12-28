@@ -1,12 +1,15 @@
 #include "si/glitches.hpp"
 
 #include "search/mode_arcs.hpp"
+#include "si/gate_glitch.hpp"
 #include "si/saturating_driver.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 namespace sta::si
@@ -145,7 +148,8 @@ namespace sta::si
             switching.emplace_back(other, std::move(s));
             return false;
         };
-        out.aggressors = select_aggressors(rc, parasitics_, farads, options_.limits, left_out);
+        // The small ones are quiet here.
+        out.aggressors = select_aggressors(rc, parasitics_, farads, {.min_ratio = options_.limits.min_ratio, .small_chance = 0}, left_out).large;
         std::erase_if(out.aggressors, [](const Aggressor &a) { return a.net == netlist::none; });
         const std::size_t n = out.aggressors.size();
         const double volts = rail(rc.net, mm);
@@ -348,7 +352,8 @@ namespace sta::si
                     const auto solved = solve(driver, mm, region, all);
                     if (!solved)
                         return std::unexpected(solved.error());
-                    out.unheld = out.unheld || (solved->disturbed && !solved->holding);
+                    if (solved->disturbed && !solved->holding)
+                        out.unheld |= 1u << static_cast<int>(region);
                     for (std::size_t k = 0; k < solved->glitches.size(); ++k)
                     {
                         Glitch one{.edge = all[k].edge, .region = region, .height = solved->glitches[k].height, .width = solved->glitches[k].width};
@@ -393,8 +398,189 @@ namespace sta::si
             for (std::size_t i = 0; i < n.aggressors.size(); ++i)
                 out.neighbours.push_back({n.aggressors[i].net, n.aggressors[i].farads, n.ramps[i], solved->pulses[i][k].peak * n.swings[i], together.parts[i], n.swings[i],
                                           together.starts[i], n.aggressors[i].couplings});
+            out.wave = together.wave;
+            const double peak = glitch_shape(out.wave).peak_time;
+            for (auto &[t, volts] : out.wave)
+                t -= peak;
             break;
         }
+        return out;
+    }
+
+    bool GlitchCalculator::harmful(VertexId receiver, int mm) const
+    {
+        const Index pin = graph_.vertices()[receiver].pin, instance = n_.pins()[pin].instance;
+        if (instance == netlist::none || !graph_.checks_at(receiver).empty())
+            return true;
+        const liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
+        const liberty::CompiledCell *cell = delays_.binding(mm).cells[instance];
+        return !lib || !cell || lib->is_clock || cell->register_class != le::LibertyRegisterClass::NONE || cell->is_clock_gate;
+    }
+
+    std::optional<std::vector<GlitchCalculator::Output>> GlitchCalculator::through(VertexId receiver, int mm, NoiseRegion region, const GlitchWave &wave) const
+    {
+        const Index pin = graph_.vertices()[receiver].pin, instance = n_.pins()[pin].instance;
+        const graph::CornerBinding &binding = delays_.binding(mm);
+        const liberty::CompiledCell &cell = *binding.cells[instance];
+        const auto rails = [&](const liberty::CompiledPin &lib)
+        { return Rails{cell.rail_voltage(lib, false).value_or(0.0), cell.rail_voltage(lib, true).value_or(binding.libraries[instance]->data().nom_voltage)}; };
+        std::vector<Output> out;
+        bool known = true, any = false;
+        graph_.for_each_out(receiver,
+                            [&](EdgeId e)
+                            {
+                                if (graph_.edges()[e].kind != graph::EdgeKind::cell || !known)
+                                    return;
+                                any = true;
+                                const std::uint8_t passes = delays_.passes(e);
+                                if (!passes)
+                                    return;
+                                const liberty::CompiledArc *arc = delays_.arc(e, mm);
+                                if (!arc)
+                                {
+                                    known = false;
+                                    return;
+                                }
+                                const Rails in = rails(cell.pins[static_cast<std::size_t>(arc->from_pin)]), outside = rails(cell.pins[static_cast<std::size_t>(arc->to_pin)]);
+                                const VertexId driver = graph_.edges()[e].to;
+                                const bool high = held_high(region);
+                                std::optional<GateGlitches> made;
+                                // A level shifter's stages have two supplies.
+                                if (std::abs(in.low - outside.low) <= 0.01 * in.swing() && std::abs(in.high - outside.high) <= 0.01 * in.swing())
+                                    made = through_arc(*arc, wave, high, in, [&](bool inverted) { return delays_.load(driver, mm, high != inverted ? fall : rise); });
+                                if (!made)
+                                {
+                                    known = false;
+                                    return;
+                                }
+                                for (const bool inverted : {false, true})
+                                {
+                                    using search::pass_bit;
+                                    if (!(*made)[inverted] || !(passes & (inverted ? pass_bit(rise, fall) | pass_bit(fall, rise) : pass_bit(rise, rise) | pass_bit(fall, fall))))
+                                        continue;
+                                    const NoiseRegion to = high != inverted ? NoiseRegion::below_high : NoiseRegion::above_low;
+                                    const auto same = std::ranges::find_if(out, [&](const Output &o) { return o.driver == driver && o.region == to; });
+                                    if (same == out.end())
+                                        out.push_back({driver, to, std::move(*(*made)[inverted])});
+                                    else
+                                        same->wave = envelope(same->wave, *(*made)[inverted]);
+                                }
+                            });
+        if (!known || !any)
+            return std::nullopt;
+        return out;
+    }
+
+    Result<Glitch> GlitchCalculator::followed(const Glitch &glitch, const All &all) const
+    {
+        if (glitch.region == NoiseRegion::above_high || glitch.region == NoiseRegion::below_low)
+        {
+            Glitch out = glitch;
+            out.reaches = graph_.edges()[glitch.edge].to;
+            return out;
+        }
+        const auto detail = this->detail(glitch);
+        if (!detail)
+            return std::unexpected(detail.error());
+        const Glitch out = follow(glitch, detail->wave, detail->mm, all);
+        if (!out.dies_out)
+            return out;
+        // The other analysis's libraries may pass on one that is lower against its limit.
+        const VertexId driver = graph_.edges()[glitch.edge].from;
+        for (const int mm : analyses())
+        {
+            const auto rc = mm == detail->mm ? nullptr : network(n_.pins()[graph_.vertices()[driver].pin].net, mm);
+            if (!rc)
+                continue;
+            const std::vector<Load> receivers = loads(driver, *rc);
+            const auto solved = solve(driver, mm, glitch.region, receivers);
+            if (!solved)
+                return std::unexpected(solved.error());
+            const auto k = static_cast<std::size_t>(std::ranges::find(receivers, glitch.edge, &Load::edge) - receivers.begin());
+            if (k >= solved->glitches.size() || !(solved->glitches[k].height > 0))
+                continue;
+            Glitch other{.edge = glitch.edge, .region = glitch.region, .height = solved->glitches[k].height, .width = solved->glitches[k].width};
+            limit(other, mm);
+            if (other.slack() < 0)
+                if (other = follow(other, solved->glitches[k].wave, mm, all); other.fails())
+                    return other;
+        }
+        return out;
+    }
+
+    Glitch GlitchCalculator::follow(Glitch out, const GlitchWave &wave, int mm, const All &all) const
+    {
+        out.reaches = graph_.edges()[out.edge].to;
+        // Its height means something else in another supply.
+        if (delays_.crossing(out.edge, mm))
+            return out;
+        // What comes out of gates and hasn't been followed yet, the drivers with the lowest level first: by
+        // then every glitch that gets there is known, but round a loop.
+        using Key = std::tuple<std::uint32_t, VertexId, NoiseRegion>;
+        std::map<Key, GlitchWave> waiting;
+        std::vector<std::pair<VertexId, NoiseRegion>> done;
+        // Whether that is the end of the way.
+        const auto arrives = [&](VertexId receiver, NoiseRegion region, const GlitchWave &there)
+        {
+            out.reaches = receiver;
+            if (harmful(receiver, mm))
+                return true;
+            auto outputs = through(receiver, mm, region, there);
+            if (!outputs)
+                return true;
+            for (Output &o : *outputs)
+            {
+                if (std::ranges::find(done, std::pair(o.driver, o.region)) != done.end())
+                    continue;
+                const auto [at, fresh] = waiting.try_emplace({graph_.level(o.driver), o.driver, o.region}, std::move(o.wave));
+                if (!fresh)
+                    at->second = envelope(at->second, o.wave);
+            }
+            return false;
+        };
+        if (arrives(out.reaches, out.region, wave))
+            return out;
+        while (!waiting.empty())
+        {
+            const auto next = waiting.extract(waiting.begin());
+            const auto [level, driver, region] = next.key();
+            done.emplace_back(driver, region);
+            const Index net = n_.pins()[graph_.vertices()[driver].pin].net;
+            // Next to nothing is left of it, whatever the net's own is.
+            if (net == netlist::none || glitch_shape(next.mapped()).height <= 0.01 * swing(net, mm))
+                continue;
+            const auto own = all.glitches.subspan(all.first[net], all.first[net + 1] - all.first[net]);
+            bool ends = false;
+            graph_.for_each_out(driver,
+                                [&](EdgeId e)
+                                {
+                                    if (ends || graph_.edges()[e].kind != graph::EdgeKind::net)
+                                        return;
+                                    const VertexId receiver = graph_.edges()[e].to;
+                                    const auto &arcs = windows_.arrivals().clocks().network().arcs_ptr();
+                                    if (arcs && arcs->off(receiver))
+                                        return;
+                                    const auto here = std::ranges::find_if(own, [&](const Glitch &g) { return g.edge == e && g.region == region; });
+                                    const GlitchWave together = here == own.end() ? next.mapped() : sum(next.mapped(), triangle(here->height, here->width));
+                                    const GlitchShape shape = glitch_shape(together);
+                                    if (!(shape.height > 0))
+                                        return;
+                                    Glitch one{.edge = e, .region = region, .height = shape.height, .width = shape.width};
+                                    limit(one, mm);
+                                    if (one.slack() < 0)
+                                    {
+                                        ends = delays_.crossing(e, mm) != nullptr;
+                                        if (ends)
+                                            out.reaches = receiver;
+                                        else
+                                            ends = arrives(receiver, region, together);
+                                    }
+                                });
+            if (ends)
+                return out;
+        }
+        out.reaches = graph::none;
+        out.dies_out = true;
         return out;
     }
 
@@ -410,30 +596,55 @@ namespace sta::si
                                                           const GlitchOptions &options, util::Executor *executor)
     {
         const std::size_t nets = arrivals->graph().netlist().nets().size();
-        const std::shared_ptr<Glitches> out(new Glitches(root, std::move(arrivals), std::move(parasitics), std::move(exclusions), options));
-        std::vector<GlitchCalculator::Net> each(nets);
-        std::vector<std::optional<Error>> errors(nets);
-        const auto body = [&](std::size_t begin, std::size_t end)
+        const auto bit = [](NoiseRegion region) { return 1u << static_cast<int>(region); };
+        // One that is followed goes from the one region between the rails to the other, and meets the nets' own there.
+        GlitchOptions worked = options;
+        if (const unsigned both = bit(NoiseRegion::above_low) | bit(NoiseRegion::below_high); options.follow && (options.regions & both))
+            worked.regions |= both;
+        const std::shared_ptr<Glitches> out(new Glitches(root, std::move(arrivals), std::move(parasitics), std::move(exclusions), worked));
+        // Calls make(i) for each into `made`, or gives the first error in order.
+        const auto each = [&](auto &made, const auto &make) -> std::optional<Error>
         {
-            for (std::size_t i = begin; i < end; ++i)
-                if (auto one = out->calculator_.net(static_cast<Index>(i)))
-                    each[i] = std::move(*one);
-                else
-                    errors[i] = one.error();
+            std::vector<std::optional<Error>> errors(made.size());
+            const auto body = [&](std::size_t begin, std::size_t end)
+            {
+                for (std::size_t i = begin; i < end; ++i)
+                    if (auto one = make(i))
+                        made[i] = std::move(*one);
+                    else
+                        errors[i] = std::move(one.error());
+            };
+            if (executor)
+                executor->parallel_for(made.size(), 16, body);
+            else
+                body(0, made.size());
+            const auto first = std::ranges::find_if(errors, [](const auto &error) { return error.has_value(); });
+            return first == errors.end() ? std::nullopt : std::move(*first);
         };
-        if (executor)
-            executor->parallel_for(nets, 16, body);
-        else
-            body(0, nets);
-        for (const auto &error : errors)
-            if (error)
-                return std::unexpected(*error);
+        std::vector<GlitchCalculator::Net> each_net(nets);
+        if (auto error = each(each_net, [&](std::size_t i) { return out->calculator_.net(static_cast<Index>(i)); }))
+            return std::unexpected(std::move(*error));
+        std::vector<std::size_t> first{0};
+        first.reserve(nets + 1);
         for (std::size_t i = 0; i < nets; ++i)
         {
-            out->all_.insert(out->all_.end(), each[i].glitches.begin(), each[i].glitches.end());
-            if (each[i].unheld)
+            out->all_.insert(out->all_.end(), each_net[i].glitches.begin(), each_net[i].glitches.end());
+            first.push_back(out->all_.size());
+            if (each_net[i].unheld & options.regions)
                 out->unheld_.push_back(static_cast<Index>(i));
         }
+        if (!options.follow)
+            return out;
+        std::vector<std::size_t> high;
+        for (std::size_t i = 0; i < out->all_.size(); ++i)
+            if (out->all_[i].slack() < 0 && (options.regions & bit(out->all_[i].region)))
+                high.push_back(i);
+        std::vector<Glitch> ends(high.size());
+        if (auto error = each(ends, [&](std::size_t i) { return out->calculator_.followed(out->all_[high[i]], {out->all_, first}); }))
+            return std::unexpected(std::move(*error));
+        for (std::size_t i = 0; i < high.size(); ++i)
+            out->all_[high[i]] = ends[i];
+        std::erase_if(out->all_, [&](const Glitch &g) { return !(options.regions & bit(g.region)); });
         return out;
     }
 }

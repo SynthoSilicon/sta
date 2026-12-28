@@ -86,6 +86,18 @@ namespace sta::power
         domain,
     };
 
+    /// @brief A power pin that the netlist has on another supply than the power intent.
+    struct Disagreement
+    {
+        Index instance = none;
+        std::size_t pg_pin = 0;
+        /// @brief What the power intent gives it, and the netlist.
+        Index said = none, wired = none;
+        /// @brief Whether `said` is only its domain's primary supply: the pin has `wired` then. Else
+        /// a connection names it, and the pin has `said`.
+        bool by_domain = false;
+    };
+
     /// @brief The supplies of one linked netlist. Immutable: share it freely.
     class Supplies
     {
@@ -99,6 +111,10 @@ namespace sta::power
         const std::vector<Domain> &domains() const { return domains_; }
         const std::vector<Switch> &switches() const { return switches_; }
         const std::vector<Isolation> &isolations() const { return isolations_; }
+        /// @brief In the leaves' order. A netlist net that the power intent doesn't have isn't among them, nor
+        /// is a pin that often has another supply than its domain: a backup pin, one of an isolation cell,
+        /// level shifter or power switch, or one of an always-on cell without a backup pin.
+        const std::vector<Disagreement> &disagreements() const { return disagreements_; }
         /// @brief The supply with this full name; none for no such.
         Index find(const std::string &full_name) const;
         /// @brief A supply's name; empty for none.
@@ -128,6 +144,7 @@ namespace sta::power
         std::vector<Domain> domains_;
         std::vector<Switch> switches_;
         std::vector<Isolation> isolations_;
+        std::vector<Disagreement> disagreements_;
         // By leaf and by hierarchical instance; empty without domains.
         std::vector<Index> instance_domains_, hier_domains_;
         // A leaf's power pins are pg_[first_pg_[leaf]...]; all empty when no pin has a supply.

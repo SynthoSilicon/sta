@@ -120,7 +120,7 @@ namespace sta::test
         sta::Result<std::shared_ptr<const FlatNetlist>> link(bool allow_black_boxes = false, le::LayoutId layout = {})
         {
             le::ext::ReadView view = session.read();
-            return FlatNetlist::link(view.root(), libraries, {.top = top, .allow_black_boxes = allow_black_boxes, .layout = layout}, &messages);
+            return FlatNetlist::link(view, libraries, {.top = top, .allow_black_boxes = allow_black_boxes, .layout = layout}, &messages);
         }
 
         // Gives an instance of the top design (or of `in`) another library cell, as a

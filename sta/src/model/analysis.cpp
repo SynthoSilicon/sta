@@ -116,7 +116,7 @@ namespace sta::model
                 range(field<STA_FIELD(aocv_default_distance)>("aocv_default_distance", K::number, "0.0"), 0),
                 choice(field<STA_FIELD(statistical_timing)>("statistical_timing", K::choice, "\"AUTO\""), le::all_sta_statistical_timing_values),
                 range(field<STA_FIELD(statistical_sigmas)>("statistical_sigmas", K::number, "3.0"), 0, unbounded, true),
-                boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "False")),
+                boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "True")),
                 boolean(field<STA_FIELD(lvf_moments)>("lvf_moments", K::boolean, "True")),
                 choice(field<STA_FIELD(path_recalc)>("path_recalc", K::choice, "\"OFF\""), le::all_sta_path_recalc_values),
                 range(field<STA_FIELD(path_recalc_limit)>("path_recalc_limit", K::integer, "10000"), 1),
@@ -124,10 +124,11 @@ namespace sta::model
                 boolean(field<STA_FIELD(crosstalk)>("crosstalk", K::boolean, "False")),
                 range(field<STA_FIELD(crosstalk_passes)>("crosstalk_passes", K::integer, "2"), 1),
                 range(field<STA_FIELD(crosstalk_min_share)>("crosstalk_min_share", K::number, "0.03"), 0, 1),
-                range(field<STA_FIELD(crosstalk_max_neighbours)>("crosstalk_max_neighbours", K::integer, "10"), 1),
+                range(field<STA_FIELD(crosstalk_small_chance)>("crosstalk_small_chance", K::number, "0.1"), 0, 1),
                 boolean(field<STA_FIELD(crosstalk_any_time)>("crosstalk_any_time", K::boolean, "False")),
                 boolean(field<STA_FIELD(glitches)>("glitches", K::boolean, "False")),
                 range(field<STA_FIELD(glitch_min_height)>("glitch_min_height", K::number, "0.3"), 0, 1, true),
+                boolean(field<STA_FIELD(follow_glitches)>("follow_glitches", K::boolean, "True")),
                 // Multi-voltage (§5.11.4)
                 choice(field<STA_FIELD(voltage_scaling)>("voltage_scaling", K::choice, "\"EXACT\""), le::all_sta_voltage_scaling_values),
                 // Incremental (§5.12)

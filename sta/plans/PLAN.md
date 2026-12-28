@@ -108,8 +108,8 @@ updated for Layout Engine `main` at f8d71c6 (December 2026), which has LE-1…LE
    (`reference_design`, `reference_name`), each with `Pin`s (`net`, optional
    `direction`); `Net`s (one per bit, `bus`/`bit_index`); `Port`s (`direction`,
    `net`). A Layout has `Placement`s (`name`, `instance` link, `location`, `orientation`),
-   `Route`s (`net` link) and `PhysicalPort`s. There is **no Net → Pin index**: STA builds
-   its own connectivity by scanning pins.
+   `Route`s (`net` link) and `PhysicalPort`s. Which nets are one across
+   hierarchy is Layout Engine's connectivity's to say (§3.6).
 2. **Leaf cells.** `read_verilog` gives cells read from LEF a *stub* module (a Schematic
    with ports and no instances). STA therefore decides "leaf" by a Liberty cell match
    first (§5.2).
@@ -474,7 +474,7 @@ netlists, command, options, step, time limit, criteria) with child lists `models
 | `StaViolation` | StaSnapshot | `scenario`, `kind` (every kind of path, clock, limit and glitch check), `name`, `pin`/`port`/`net` (occurrence), `net_name`, `slack`, `actual`, `limit`, `unit`, `path` (StaPath), `clock_check` (StaClockCheck) and `glitch` (StaGlitch) where stored |
 | `StaGlitch` | StaSnapshot | one per failing receiver, type and scenario: `scenario`, `type` (`StaGlitchType`), `net` (occurrence) and `net_name`, `receiver` (name; `receiver_pin` or `receiver_port`), `slack`, `height`, `limit`, `limit_from`, `width`, `holding_resistance`; child list `neighbours`: `StaNeighbour` (`net`, `net_name`, `adds`, `alone`, `coupling`). Computed: `stale` |
 | `StaDelayCalculation` | StaPathStep | `from_rf`, `input_slew`, `delay`, `slew`; of a cell `arc`, `when`, `load`, π model (`load_near`, `wire_resistance`, `load_far`), `delay_capacitance`, `slew_capacitance`, `delay_passes`, `slew_passes`, `settled`, `extrapolated`, `driver_resistance`; of a net `elmore`, `wire_response`, `crosstalk_delay`, `crosstalk_slew`; child list `neighbours` |
-| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `coupling`, `noise`, `start` |
+| `StaDelayNeighbour` | StaDelayCalculation | `net` (occurrence), `net_name`, `net_count`, `coupling`, `noise`, `start` |
 | `StaCorrelationRun` | root | `name` (`decks_N`), `directory`, `setup` (the name of the StaSpiceSetup), `decks`, `missing` (decks that couldn't be made); child list `results`: `StaCorrelationResult` (`deck`, `measure`, `quantity`, `scenario_name`, `path`, `from_name`, `from_rf`, `to_name`, `to_rf`, `sta_value`, `spice_value`, `error`, `relative_error`, `slack`, `message`) |
 | `StaVoltageModel` | root (saved) | made by `sta_analyze_voltage_scaling` or `sta_run_spice_library_check` (§5.11.6): `library_names` (and each library's file name and SHA-256 content hash, so a changed library is noticed), `rails`, `voltage_min`/`voltage_max`, `source` (the command and, for a SPICE check, its run directory), `method`, `max_gap`, error statistics per quantity, `early_margin`, `late_margin`, `cells`, `points` |
 | `StaMessage` | root | `name` (the id), `severity`, `count`, `printed`, `first_text`, `first_source`, `muted`, `limit` (one object per message id) |
@@ -550,8 +550,8 @@ every tool can reach it, and STA becomes one of its users:
   immutable snapshot of a top Design's connectivity across hierarchy: leaf occurrences,
   merged nets (a canonical name and occurrence, the other segments as aliases, the leaf
   pins and top ports on each) and the Placement of each leaf, with dense indices. The
-  caller says which Designs are leaves. STA-023 rebuilds §5.2's `link()` on it: until then
-  STA's own flattening agrees with it.
+  caller says which Designs are leaves. §5.2's `link()` is built on it, and so is the check
+  that an overridden net delay's pins are on one net (`le::same_net`).
 - **Liberty → the `liberty` extension** (its own repository,
   `SynthoSilicon/liberty`; prefix `liberty`; done in STA-018). It takes §5.1 whole:
   - the parser, builder and compiled model;
@@ -813,6 +813,7 @@ time, within its target, and sharing needs the same corner, transitions and case
   never a new command.
 - What an SDC query returns is a Tcl list of tokens, which Tcl's own list commands and
   LE's `get_properties` take. Very large ones cost about a second for each million objects (§9.3).
+  Work that needs fast answers uses the C++ API (§5.14).
 - Outside SDC, names, options and report layouts are STA's own, never another timing
   tool's.
 
@@ -1028,7 +1029,7 @@ Checked against the Liberty 2020.09 reference and user guide (RES-01):
   wins) is the logic depth an arc contributes to `path_depth` (§5.9.2).
 - **Distance derating of LVF sigma:** a cell's `ocv_derate_distance_group` (else the
   library's `default_ocv_derate_distance_group`) names an `ocv_derate` group whose
-  tables are indexed by `path_distance` only; it scales the cell's sigma (§5.9.3).
+  tables are indexed by `path_distance` only; it scales the cell's delay and its sigma (§5.9.3).
 
 How STA-014 builds it:
 - An LVF group keeps its base kind and gets a `statistic`: `ocv_sigma_cell_fall`
@@ -1162,16 +1163,17 @@ How STA-017 builds it:
 
 ### 5.2 Netlist adaptor (STA-020)
 
-Layout Engine holds the one complete connectivity model, and `FlatNetlist` is to be built on
-it (STA-023, decided). Until then `FlatNetlist::link()` flattens the design itself, and gives the nets that Layout Engine's
-connectivity snapshot (LE-13, §3.6) gives: the same segments, pins and ports on each, and
-the same canonical occurrence and name, the one `NetParasitics` uses. A test compares the
-two on random hierarchies and after random edits (`Netlist.NetsAreLayoutEngines`,
-`Netlist.FollowsRandomEdits`). For 1M cells the snapshot takes 1.0 s and 0.5 GB, and what
-it replaces in a link of 1.8 s, the merging of nets and the maps from occurrences, takes
-about 0.4 s: Layout Engine has to make it faster first, not STA keep a second one. The rest
-of the link looks up each cell's pins and names, which stays STA's. The interface of
-`FlatNetlist` stays, so the graph and SDC code don't change.
+Layout Engine holds the one complete connectivity model, and `FlatNetlist` is built on it
+(STA-023): `FlatNetlist::link()` asks its connectivity snapshot (LE-13, §3.6) which net
+each segment is on, and that net's canonical occurrence and name, the one `NetParasitics`
+uses. STA merges no nets itself. What it adds is the Liberty cell and arcs of each leaf,
+the pins a cell has and the netlist doesn't, the names, and an order that following an
+edit can keep: the snapshot's own indices hold deleted objects' places until it is built
+again. The snapshot is dropped after the link, because Layout Engine copies one that is
+held when an edit ends. A test compares the two on random hierarchies and after random
+edits (`Netlist.NetsAreLayoutEngines`, `Netlist.FollowsRandomEdits`).
+Linking 1M cells takes 1.9 s with 8 threads and 2.1 s with 2, against 2.3 s when STA merged
+the nets itself; Layout Engine keeps the snapshot, about 185 MB, for the next to ask.
 
 - **Top design.** `sta_bind ?-top design_token?`. The default is the current Layout's
   Design, else the current Schematic's. It needs a Schematic: a DEF-only design has no
@@ -1195,9 +1197,10 @@ of the link looks up each cell's pins and names, which stays STA's. The interfac
   - Top ports become `FlatPin`s with a `le::PortId`.
   - DB pins named like a Liberty `pg_pin` are left out of the graph but recorded for UPF
     supply connectivity.
-- **Nets.** Union-find over (hierarchical occurrence, `le::NetId`), merged through each
-  hierarchical Pin ↔ child Port pair (by name; bus bits use LE's bracketed bit names
-  `A[3]`). A Port that says no Net is on the one of its name (`port_nets.hpp`). A flat net
+- **Nets.** Layout Engine merges them: through each hierarchical Pin ↔ child Port pair (by
+  name; bus bits use its bracketed bit names `A[3]`; a Port that says no Net is on the one
+  of its name) and by `joined_to`. The Designs with a netlist that a Liberty cell stands
+  for are given to it as leaves. A flat net
   is named after its highest-level segment, of those a port's before another, then the
   first by name, as LE does, and keeps its other names as aliases.
 - **Name indexes.** Full hierarchical name → flat instance, pin or net, built lazily (on
@@ -2387,10 +2390,11 @@ derates"):
   LVF tables win over a ratio for the same arc; a ratio naming the cell beats one for every
   cell; of several, the largest counts. `statistical_timing auto` (the default) makes timing
   statistical when either says anything of some cell; with `on`, neither for any cell is an
-  error (`STA-VAR-001`). Arcs and checks they leave out are exact, with a warning. Not done yet: when the
-  cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), σ is
-  multiplied by that table at the path distance (GBA: the bounding-box distance of
-  §5.9.2; PBA: the path's). Side-file POCV
+  error (`STA-VAR-001`). Arcs and checks they leave out are exact, with a warning. When the
+  cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), that table's factor at the path's
+  distance (GBA: the bounding-box distance of §5.9.2; PBA: the path's) multiplies the cell's delay and its σ, as `-pocvm_guardband`
+  does and on top of it: it stands for what varies from place to place, which moves the mean. (Public descriptions of the method
+  multiply the two; early factors below 1 make no sense for σ alone.) Checks and nets have none. Side-file POCV
   coefficient formats aren't read, for the reason in §5.9.2. σ is
   derated by `set_timing_derate -pocvm_coefficient_scale_factor` and
   `-pocvm_guardband`.
@@ -2408,8 +2412,17 @@ derates"):
   fully correlated in the launch and capture paths, so its variance cancels (statistical
   CRPR). `σ_common²` is accumulated along the clock path to the common point.
 - **Constraint and transition sigma:** LVF constraint σ adds to the check's variance.
-  Transition σ is recorded and used only when `statistical_transitions` is on (default off).
-  Until that is applied, turning it on is an error (`STA-VAR-005`).
+- **Transitions** (`statistical_transitions`, on by default; `delaycalc/variation.hpp`, `carried()`): a stage's output slew
+  deviates in step with its delay, by the LVF transition tables, or by the ratio where the delay's σ is by ratio. At each
+  vertex the graph keeps, of the slew, its variance V and its covariance C with the arrival (with moments also the third
+  central moments that have the slew in them). A stage whose delay grows by g and whose output slew by m per unit of input slew, and
+  whose own deviations are d and s, adds d² + max(0, 2gC + g²V) to the arrival's variance and leaves V' = m²V + s² and
+  C' = m(C + gV) + ds. What it adds depends only on what comes into it, so σ² still adds up edge by edge and the
+  searches are unchanged; nets get a σ this way too. g and m are differences over one σ of the input slew towards less slack;
+  a negative one counts as 0. Where ways meet the larger of each is kept, which bounds every way; `path_recalc` follows
+  the path's own. Left out: checks' dependence on slews' variation, a mean shift of transitions, and
+  `-pocvm_coefficient_scale_factor` on the slew's part. Nor is what the clocks share exact: a transition that varies at their common point
+  counts in full after it in both, which is on the safe side. RES-08 found why it is needed.
 - **Reports:** `sta_paths -columns sigma`, and a line of the slack for its standard deviations.
 
 #### 5.9.4 LVF moments (STA-113)
@@ -2427,7 +2440,7 @@ derates"):
   both clocks and the check add up, and the shared clock part is taken away, as for κ2.
 - `lvf_moments` is on by default: what a library has counts once read. `ocv_std_dev` is used instead of `ocv_sigma`;
   the mean shift is in the delay itself. An overridden delay or check gets no shift.
-- Validation against Monte-Carlo SPICE is RES-08.
+- Against Monte-Carlo SPICE: §9.8.
 
 #### 5.9.5 Paths timed on their own (STA-114)
 
@@ -2435,8 +2448,10 @@ derates"):
   `search/path_recalc.hpp`.
 - **listed:** time each reported path again. Slews follow the path (not worst-merged), so
   each stage's delay and slew are worked out again, and so is the check at its end. AOCV uses the path's depth and distance; POCV is
-  summed along the path; CRPR is exact; clocks' ways, borrowed time, overrides and SI deltas are kept from the graph (RES-10 covers
-  path-specific windows).
+  summed along the path; CRPR is exact; clocks' ways, borrowed time and overrides are kept from the graph.
+- **Crosstalk at the path's own time** (issue 255, from §9.9): `Engine::path_crosstalk()` gives a net's delta when the path alone
+  switches it, at its latest arrival for setup and its earliest for hold, with its own transition; the neighbours keep the windows that the
+  graph's last deltas had. A net's neighbours and their noise are solved once for a search, and the same switching isn't worked out twice.
 - **worst:** per endpoint, enumerate paths by their graph slack until the next one's ≥ the best
   own slack found (own slack ≥ graph slack), with a cap `path_recalc_limit`
   (default 10 000; `STA-SRC-034` reports endpoints that hit it).
@@ -2448,9 +2463,12 @@ derates"):
 #### 5.10.1 Coupling and aggressor selection (STA-120)
 
 - From the store, per victim net: coupling caps grouped by aggressor net, total `Cc_a`.
-- Aggressor filter: `Cc_a / C_total(victim) ≥ crosstalk_min_share` (default 0.03), at
-  most `crosstalk_max_neighbours` per victim (default 10, largest first). The others stay
-  grounded.
+- Aggressor filter: `Cc_a / C_total(victim) ≥ crosstalk_min_share` (default 0.03). There is no limit on their number (issue 256).
+- **Small neighbours**, those below it, are one aggressor together (§9.9): their couplings where they are, one ramp whose current is that of
+  all of theirs (charge over the sum of charge / ramp). At each time a peak may be put at, they start when the best placed of them does, with
+  `p·S₁ + 3·√(p(1−p)·S₂)` of the noise, at most `S₁`. `S₁` and `S₂` are the sums of their shares and of the squares, each share
+  times the noise the neighbour can have there within its own windows over the best placed one's; `p` is `crosstalk_small_chance`
+  (default 0.1; 0: quiet). One solve for all of them: solving each took 5 to 8 times as long on a design with many. Glitches leave them out.
 - Exclusions: aggressors in a different `-physically_exclusive` clock group, constant (case-analysis) nets, and the user's
   `StaCrosstalkIgnore` objects (`create_sta_crosstalk_ignore -scenario s -nets nets
   -neighbours nets`). Clocks in `-logically_exclusive` groups are both there and do disturb
@@ -2541,8 +2559,13 @@ derates"):
   receiver's rail, `glitch_min_height` (default 0.3·V; §9.5).
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints` restricts to sequential data,
-  async and clock pins (where a glitch is a functional failure). Propagation of a glitch
-  through cells isn't done; how it could be is in §9.7 (issue 250).
+  async and clock pins (where a glitch is a functional failure).
+- **Through gates** (`follow_glitches`): a glitch between the rails that is higher than its receiver bears is followed
+  with §9.7's model, where the library has CCS noise stages on the arcs. It goes through the cone in order of level with one
+  waveform for each driver and level, the envelope of what the driver's inputs give with their peaks together, and
+  at each receiver the net's own glitch is added at the peak. Where the sum is no higher than the receiver's limit it
+  has died out. It ends at the first pin of a register or clock gate, output port, net between two voltages, or gate whose library
+  doesn't say what comes out, and fails as before; one that ends nowhere doesn't fail.
 - `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
   neighbour, and with `-neighbours` what each neighbour adds.
   For scripts, `sta_run` stores the failing ones as `StaGlitch` objects with
@@ -2701,10 +2724,11 @@ The audit's multi-voltage kinds and `sta_voltages ?-verbose?` report:
 - missing isolation (a source domain can be OFF while the receiver's is ON, with no
   isolation cell), in any power state of the design; seen through level shifters;
 - always-on cells on switched supplies: those a power switch feeds. An isolation cell's
-  may be, when what it drives goes off with it.
+  may be, when what it drives goes off with it;
+- power pins that the netlist and the power intent put on different supplies.
 
 They are kinds of `sta_audit` (`upf/voltage_checks.hpp`): `level_shifter_missing`,
-`level_shifter_wrong`, `isolation_missing`, `always_on_switched`. `set_variation` ranges
+`level_shifter_wrong`, `isolation_missing`, `always_on_switched`, `supply_mismatch`. `set_variation` ranges
 aren't checked: a power state's range already gives the voltages of early and late analysis.
 
 #### 5.11.6 Voltage models: analysing interpolation before using it (STA-134)
@@ -3057,10 +3081,10 @@ generated commands make simple inputs and read everything.
   `time_unconstrained_data false`.
 - CRPR: `shared_clock_credit true`, `shared_clock_credit_edges same`, `shared_clock_credit_below 0`.
 - Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing auto`,
-  `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments true`, `path_recalc off`,
+  `statistical_sigmas 3.0`, `statistical_transitions true`, `lvf_moments true`, `path_recalc off`,
   `path_recalc_limit 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
-  `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,
+  `crosstalk_small_chance 0.1`, `crosstalk_any_time false`, `glitches false`,
   `glitch_min_height 0.3`.
 - Multi-voltage: `voltage_scaling exact` (`interpolate` needs voltage models, §5.11.6;
   margins and limits have no defaults).
@@ -3101,8 +3125,8 @@ create_sta_spice_pin_map -setup $setup -cell CELL -pin A -spice_pin a ;# excepti
   SG13G2) has its cells' supply ports from the `StaSpiceSupply` objects.
 - **Dialects:** the deck is written in HSPICE-compatible SPICE (`.include`, `.lib`,
   `.param`, `.temp`, `.option`, `.tran`, `.meas tran ... TRIG ... VAL= RISE= TARG ...`,
-  PWL sources). ngspice and Xyce read it directly, with dialect fixes per simulator
-  (e.g. ngspice `.control` for batch output). Spectre gets `simulator lang=spice` at the
+  PWL sources). ngspice and Xyce read it directly, but for the temperature, which Xyce
+  reads from `.options device temp=` alone (§9.11). Spectre gets `simulator lang=spice` at the
   top. Measurement parsers per simulator: ngspice log `name = value`, HSPICE/Xyce `.mt0`,
   Spectre `.measure` output. Commercial-simulator validation is RES-07.
 
@@ -3372,7 +3396,7 @@ small, local interims, listed below.
 | LE-10 | **Physical unit field types.** `time`, `capacitance`, `resistance`, `voltage`, `current`, `power`, `frequency` field types stored as SI `double`; `get_properties`, `report_properties`, `-filter`, generated update flags and the Properties panel use per-session user units, set through the SDK (`ReadView::units()` extension) and shown by `report_units` | `.slack` reads in ns and `-filter {.slack < -0.05}` means ns, not seconds (§3.5.1) | None: STA-006 waits for it (§10.2) |
 | LE-11 | **Saved occurrence references and reference lists** (layout_engine #438): `.led` files store `occurrence=True` reference fields and reference lists, so persistent classes may have them | Constraints are saved inputs (§4.4) and name occurrence pins and object lists | None: merged |
 | LE-12 | **Property paths through lists** (layout_engine #454): a field after list hops reads on every object reached (`.arcs.tables.values`, `.points.arrival`), list fields may end a path, and doubles print at full precision | Users script over libraries and timing results with `get_properties` paths (§3.5) | None: merged |
-| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, which agrees with it, until STA-023 |
+| LE-13 | **Flat connectivity** (layout_engine #481): a cached, immutable snapshot of a top Design's connectivity across hierarchy. It holds leaf occurrences (the caller says which Designs are leaves), merged nets with a canonical occurrence, aliases and leaf pins, the Placement of each leaf, and dense indices both ways. Tcl gets leaf-pin and all-connected queries | One definition of a net across hierarchy for STA, extractors (`NetParasitics` names the canonical occurrence), routing, power and the GUI (§3.6) | STA-020's own flattening, which STA-023 replaced |
 | LE-14 | **SPEF reader and writer** (layout_engine #490): `read_spef`/`write_spef` for `RcCorner`/`NetParasitics`, as §5.6.3 describes. Parsed in parallel, all-or-nothing with `file:line` errors, objects replaced in place and couplings set after, one undo step, write → read identity | SPEF is the file form of core classes; timing, IR drop, EM, the GUI and extractors all need it (§5.6.3) | None: STA reads `NetParasitics`, made by an extractor or tests, until then |
 | LE-15 | **Computed properties reach extension data** (layout_engine #493): a computed property's getter gets its extension's `ExtensionContext` (or a way to make one from the view), so it can read `data<T>()` | Every STA computed property (§3.5: `.sta_rc_source`, slacks, slews, capacitances) reads the engine's cached results | None for timing; the properties are registered when it lands |
 
@@ -3438,7 +3462,7 @@ allocator gives freed memory back at once.
 ### 7.3a Open PDKs (fetched, not committed)
 
 Three open PDKs, all Apache-2.0, provide real libraries and SPICE models.
-`tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|ihp-sg13g2 ...` downloads them
+`tools/fetch_pdk.sh sky130|sky130-extracted|gf180mcu|gf180mcu-extracted|ihp-sg13g2 ...` downloads them
 into a cache directory, `STA_PDK_DIR`, one directory each with its source in `SOURCE`.
 Tests that need one skip when it's absent.
 
@@ -3456,7 +3480,7 @@ models are Verilog-A, which OpenVAF has to compile first.
 | IHP SG13G2 (`IHP-GmbH/IHP-Open-PDK`) | `sg13g2_stdcell` | **complete NLDM libraries** (fast, slow, typ at 1.2 V and 1.5 V nominal) | ngspice models with corner, **statistical and mismatch** libraries | the quickest real Liberty input (no assembly); Monte-Carlo studies |
 
 None ships LVF, CCS timing or AOCV data, so those stay covered by the synthetic
-libraries (§7.1) until a study characterises them (RES-08).
+libraries (§7.1). How much some of SKY130's cells vary is in §9.8.
 
 ### 7.4 Reference comparison (optional)
 
@@ -3500,12 +3524,12 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-02 (done; findings in §9.7) | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
 | RES-03 (done; findings in §9.6) | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
-| RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
-| RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
-| RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
-| RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
-| RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
-| RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
+| RES-05 (done; findings in §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
+| RES-06 (done; findings in §9.10) | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of the delay and its σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
+| RES-07 (Xyce done; findings in §9.11) | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site) |
+| RES-08 (done; findings in §9.8) | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
+| RES-09 (done; findings in §9.12) | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. |
+| RES-10 (done; findings in §9.9) | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 (done; findings in §9.5) | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
@@ -3534,7 +3558,7 @@ nothing copied. Each finding is written into the section it affects:
   with required `rf_type`, `derate_type`, `path_type`; library- or cell-level groups;
   `default_ocv_derate_group`. Found `ocv_arc_depth` (an arc's depth contribution),
   now used for path depth (§5.9.2), and `ocv_derate_distance_group`, a distance derate
-  of LVF sigma (§5.9.3; noted under RES-06).
+  for LVF (§5.9.3; noted under RES-06).
 - **Table variables.** `related_out_total_output_net_capacitance` added (§5.1.2).
 - **Side files.** The Liberty guide maps its AOCV syntax to another tool's AOCV file
   keywords, but gives no grammar for that file, so §5.9.2's decision stands.
@@ -3598,8 +3622,47 @@ the libraries' own too: five cells between ss 1.40 and 1.60 V are off by 10 % / 
 public models, but by 2 % / 3 % against the 1.44 V library, since that library is itself up to 37 % off
 those models. A model from SPICE is for models that the libraries were made with.
 
-**Still open in RES-05:** IR-drop-aware timing (per-instance voltage annotation) needs
-an IR-drop data source and SPICE validation.
+#### Cells with a supply of their own (IR drop, December 2026)
+
+**Method.** `tools/research/res05_supply_drop.py` simulates extracted SKY130 cells with ngspice at three corners: typical 1.80 V, fast 1.95 V,
+slow 1.28 V (the last near the thresholds). The estimates come from the same circuits at constant supplies, so no library's error is in them.
+
+*Chains:* ten gates, each with its own drop of 0 to 10 % of the supply, on the supply alone or shared with a bounce of the ground; 288 cases a corner.
+Error of the time through nine of them, mean and 95 % within, in %:
+
+| What is taken | Typical | Fast | Slow |
+|---|---|---|---|
+| No drop | -12, 19 | -9, 15 | -40, 55 |
+| Every cell at the lowest, 10 % down | +15, 22 | +12, 20 | +77, 138 |
+| Every cell at the chain's average | 0, 6 | 0, 5 | +1, 24 |
+| Each its own, between libraries 10 % apart | 0, 6 | +1, 5 | +6, 22 |
+| and where the driver's swing crosses its threshold | +1, 3 | +1, 2 | +6, 20 |
+| and libraries 5 % apart | 0, 3 | 0, 2 | +2, 18 |
+| and half of the driver's level in the cell's voltage | 0, 2 | 0, 2 | +1, 11 |
+
+*Dips:* one gate whose supply dips by a triangle of 0.5 to 10 times its switching. Error of its delay with a constant supply, 95 % within, in %:
+
+| Constant supply | Typical, 10 % deep | 20 % deep | Slow, 10 % deep |
+|---|---|---|---|
+| Lowest value | 38 (too slow) | 110 | 165 |
+| Average from its input's start to its output's end | 6 | 13 | 20 |
+| Average over ten times that | 18 (too fast) | 36 | 42 |
+| No drop | 25 | 47 | 55 |
+
+**Conclusions:**
+- **Each cell at its own voltage works.** With what multi-voltage timing has already, interpolation (§5.11.4) and the crossing on the driver's
+  swing, a path is within 3 % at normal voltages, where one voltage for all is off by 15 to 22 %.
+- **A gate's own supply isn't all of its voltage.** What turns its transistors on is its driver's high level against its own ground, or its own supply
+  against its driver's low level. Half of that and half of its own supply (a quarter and three quarters in a gate of two stages) takes away up to half of what error is left. The
+  half was chosen on these chains; it was the best or near it at each corner. It may serve cells between two voltages too, which wasn't looked at.
+- **Near the thresholds it stays rough:** with 10 % less supply the delay is three times as long there.
+- **A drop that changes with time** has to come as each cell's average while it switches. The lowest value is far too slow and the average over a cycle too fast.
+  At 20 % and near the thresholds no constant stands for it (errors of 2 and more times).
+- **Where the voltages come from:** power-grid analysers write a voltage for each instance; OpenROAD's `analyze_power_grid` does with `-voltage_file`. That
+  one has no time in it. STA needs for each cell and corner a supply and a ground.
+- **Cost:** a cell with its own voltage has its own interpolated tables. Voltages in steps of a few millivolts let cells share them.
+
+Building it is issue 268. Not checked: other processes, wires between the gates, constraints of registers, a whole routed design with a real grid.
 
 ---
 
@@ -3645,7 +3708,8 @@ constraint file names all pins of a design rarely, and seconds are little beside
 such a design. What made real files slow was many commands of one object each: 16,000
 exceptions took 57 s at a million cells, and 6.6 s now (issue 234). If a user's constraints do spend their time in
 large queries, the first thing to try is to let an SDC command take what a query nested in
-it found, without making the tokens: that changes no script.
+it found, without making the tokens: that changes no script. Work that needs fast answers, such as an
+optimizer's, uses the C++ API (§5.14), not Tcl.
 
 ### 9.4 RES-04 findings: several inputs switching together (December 2026)
 
@@ -3702,12 +3766,10 @@ The two tables multiplied, not simulated:
 - **Hold** paths are short, so one gate counts: 30 % of one cell's delay in a path of three is
   some 10 % of the path.
 
-**What to do.** Nothing by default: it isn't in the libraries, so STA would have to be told
-how much. For now an early derate on the gates concerned covers it
-(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`), on all of them, whether their inputs come
-together or not. The better way is a factor the user gives a corner for each cell and transition, as
-`create_sta_cell_variation` does, which counts only where the early arrivals' windows of
-two inputs overlap. STA has those windows for crosstalk already. Issue 246 has it, for hold first.
+**What to do.** Nothing. John decided on 28 December 2026 that STA takes a library's characterization as
+it is and adds no pessimism of its own, so there will be no factor for inputs that switch together
+(issue 246, closed). Who wants to cover it can give the gates concerned an early derate
+(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`).
 
 ### 9.5 RES-11 findings: glitch limits without noise data (December 2026)
 
@@ -3826,9 +3888,249 @@ The input transition times of `output_voltage_*` are the whole ramp's.)
   the tail's place is 5 % (fast) and 11 % (slow) too early. So it can tell what a waveform adds to a table's delay.
 
 **What to do.** Glitch analysis keeps its limits, which need no such data. Following glitches to the endpoints with this
-model, where the library has it, is issue 250. What it costs in time wasn't measured.
+model, where the library has it, is `follow_glitches` (§5.10.4). There `C_own` isn't fitted but taken from the charge that the stage's
+current brings during each `output_voltage_*` waveform, over how far that takes the output:
+`(∫ I dt + C_miller · ΔV_in) / ΔV_out - C_load - C_miller`, the mean over the waveforms. The
+results are as good (of 2730 glitches per corner, 1021 pass on 0.3 of the supply at the fast one: 51 of them missed and 15 others
+found, where the fit had 53 and 12), and an arc takes 0.03 to 0.04 ms.
 
 Not measured: glitches on two inputs at once, beyond the rails, or behind a wire, and storage cells, whose stages feed back.
+
+### 9.8 RES-08 findings: statistical timing against Monte-Carlo (December 2026)
+
+Chains of ten SKY130 cells with the transistors' mismatch models, in ngspice (`tools/research/res08_monte_carlo.py`):
+inverters with little load ("small") and with 50 fF ("loaded"), strong cells with 40 fF, and ten different
+cells ("mixed"). Each path ran 1000 to 2000 times as a whole, and each of its stages 250 to 500 times alone. Typical is
+25 °C and 1.80 V, slow -40 °C and 1.28 V. A deviation from 1000 runs is itself uncertain by 2 %, one from 250 by 4.5 %.
+
+How far a path's deviation is from Monte-Carlo's, from its stages' own deviations in SPICE:
+
+| Path, output edge | Typical: deviation | stages alone | with transitions | Slow: deviation | stages alone | with transitions |
+|---|---|---|---|---|---|---|
+| Loaded, fall | 45.7 ps | -27 % | -4 % | 1567 ps | -48 % | -5 % |
+| Loaded, rise | 45.3 ps | -31 % | -6 % | 1440 ps | -46 % | 1 % |
+| Strong, fall | 9.3 ps | -8 % | 0 % | 316 ps | -26 % | -1 % |
+| Strong, rise | 6.8 ps | -22 % | -5 % | 194 ps | -46 % | -2 % |
+| Mixed, rise | 14.1 ps | -10 % | -2 % | 494 ps | -18 % | -3 % |
+| Small, fall | 7.8 ps | -27 % | -10 % | 273 ps | -49 % | -6 % |
+| Small, rise | 8.2 ps | -26 % | -11 % | 248 ps | -41 % | -6 % |
+
+- **Transitions have to vary too.** "Stages alone" is the root of the sum of the stages' variances, which takes them as
+  independent. They aren't: a cell that is late also has a slower output, which makes the next one late. At
+  the slow corner half of the deviation is missing without that. "With transitions" lets each
+  stage's transition deviate in step with its delay, which is what issue 241 (`statistical_transitions`) builds.
+- **STA itself**, with one ratio of deviation to delay for the inverter and each edge, on the paths of inverters, in % of the arrival:
+
+  | | Loaded, fall | Loaded, rise | Small, fall | Small, rise |
+  |---|---|---|---|---|
+  | Typical: Monte-Carlo | 1.15 | 1.19 | 1.04 | 1.11 |
+  | STA with transitions | 1.08 | 1.10 | 1.02 | 1.01 |
+  | STA without | 0.79 | 0.79 | 0.77 | 0.78 |
+  | Slow: Monte-Carlo | 4.9 | 5.0 | 4.9 | 4.6 |
+  | STA with transitions | 4.3 | 4.5 | 4.2 | 4.2 |
+  | STA without | 2.7 | 2.7 | 2.6 | 2.9 |
+
+- **A ratio is a fair stand-in for LVF tables, but by edge.** At the typical corner it is 2.0 to 2.8 % for the cells of
+  strength 1 on average, and 1.8 to 3.6 % at all but the slowest transition, and half of that for `inv_4`, which has four times the transistor
+  width. At the slow corner rising outputs of inverting cells vary by 9 to 11 % and falling ones by 4 %: the p-channel
+  transistors have little voltage left above their threshold. So give `create_sta_cell_variation` an `-rf` there, and bigger cells
+  smaller ratios with `-cells`. At the library's slowest transitions a ratio means nothing, since the delay there can be near zero.
+- **Skewness matters at the slow corner only.** It is at most 0.11 at the typical one, and 0.18 to 0.48 at the slow one, where the
+  99.87 % point is 3.1 to 3.8 deviations from the mean instead of 3. The expansion of §5.9.4 gives 3.2 to 3.6
+  for those, up to 0.2 off either way. It takes LVF moments; a ratio has none, so at a low supply `statistical_sigmas` 3.5 is
+  the safer choice with ratios.
+- **The libraries' delays** are another matter. At the slow corner SPICE's mean for the paths of inverters is 60 to 70 % later than STA's, since
+  its rising inverter delays are 1.5 to 1.8 times the library's. Hence the percentages above: in ps STA's deviation there is
+  about half of Monte-Carlo's.
+
+Not measured: variation that a die's cells share (the models vary each transistor alone), checks, clock trees, and IHP's models. Only
+paths of inverters were compared with STA itself; for the others the stages' deviations stand in for it.
+
+### 9.9 RES-10 findings: finer crosstalk analysis (December 2026)
+
+Seven designs routed with an open flow, coupling included (39 to 48 % of their capacitance): three in IHP's 130 nm process and
+four in Nangate's 45 nm library. `tools/research/res10_crosstalk.tcl` times them with different options, and `res10_study.hpp`
+works out the crosstalk again, in other ways, on up to 300 endpoints' worst setup paths, spread evenly over the list.
+
+The crosstalk of a path in ps, on average:
+
+| Design | Nets that count on them | As it is | At the path's own time | Every neighbour | Small ones by chance (0.1) | Every one, own time |
+|---|---|---|---|---|---|---|
+| IHP gcd | 516 | 65.6 | 40.0 (-39 %) | 96.8 | 83.8 | 61.1 |
+| IHP aes | 2241 | 144.3 | 70.7 (-51 %) | 178.2 | 163.1 | 92.4 |
+| IHP riscv32i | 5370 | 395.5 | 262.7 (-34 %) | 473.9 | 442.0 | 316.3 |
+| Nangate gcd | 204 | 8.0 | 5.6 (-30 %) | 23.0 | 14.7 | 16.0 |
+| Nangate aes | 843 | 23.3 | 13.5 (-42 %) | 49.0 | 32.8 | 33.4 |
+| Nangate dynamic_node | 843 | 6.6 | 3.4 (-48 %) | 17.9 | 11.6 | 9.1 |
+| Nangate ibex | 2651 | 96.3 | 51.3 (-47 %) | 185.2 | 131.4 | 92.3 |
+
+- **A path's own time is worth the most:** 30 to 51 % of the crosstalk goes. The graph takes a net to switch at any time
+  between its earliest and latest arrival, but a path gets there at one time. It is also safe to take only the path's latest arrival for setup:
+  against the same neighbours at the same times, a net that starts later never ends earlier, so no earlier start ends later. Of 53,000
+  earlier starts tried on three designs none did. For hold it is the earliest arrival. It belongs in `path_recalc`
+  (issue 255), where a path has its own arrivals and transitions. The graph can't do it: a net has one delta there for all of its paths,
+  and a path that comes earlier than the latest can lose more than it.
+- **Many small neighbours add up.** The default `crosstalk_min_share` of 0.03 takes a neighbour as quiet below 3 % of the net's
+  capacitance. Counting all of them adds 20 to 48 % for IHP's designs, and 92 to 188 % for Nangate's, where there are 17 to 33 neighbours a net and most are small.
+  All of them at the worst time is unlikely. "By chance" lets those left out act as much as a random number of them would at three standard
+  deviations, each switching against the net with a chance of 0.1: it adds 12 to 28 % and 36 to 84 %. With a chance of 0.5 it saves
+  6 % at the most over counting them all. Counting them so with a chance of 0.1 is the default now (issue 256, §5.10.1). A limit on the number of neighbours, which there was then, hardly mattered:
+  3 instead of 10 changes the slack lost by 5 % at the most.
+  With the small ones as one aggressor and a chance of 1 the endpoints lose within 5 % of the slack they do with each one solved, and
+  the worst slack is within 2.1 ps but for riscv32i (9 ps of 2300) and ibex (16 ps of 540).
+- **Neighbours that depend on each other hardly matter.** Those that come from the net's own source over buffers and inverters, the same way
+  up, can't switch against it, and of two that are always opposite only one can. Leaving those out saves 0 to 1.4 % of the crosstalk, and up to 3.4 % with every
+  neighbour counted. Not worth the search, and `sta_crosstalk_ignore` objects can say it for a net where it does matter. Dependence through other gates wasn't looked at.
+- **Clock nets** as neighbours do little here: without the nets of the clock tree the slack lost changes by 0.4 % at most, but for
+  dynamic_node, where it is 16 %. They are timed like any other net, which stays.
+- **Windows and passes:** taking neighbours to switch at any time costs 6 to 75 % more slack. A second pass changes the slack lost by
+  1 to 4 %, and three more by 0.2 % at the most, so the default of 2 is right.
+
+Not measured: these variants against SPICE. The engine's crosstalk itself was compared with it (issue 67), and the variants only change which neighbours
+it is given and when they switch. The chance of 0.1 is an assumption, not a measurement of activity.
+
+### 9.10 RES-06 findings: variation that near cells share (December 2026)
+
+Statistical timing takes every cell's variation as independent of the others' (§5.9.3). Cells near each other may also vary together: a
+part of σ whose correlation falls with their distance. The question is what a slack's σ misses without it.
+
+**What was measured on silicon** (from the papers' abstracts and excerpts; the papers themselves weren't gone through):
+
+- Ring oscillators and SRAM test chips at 90 nm show clear correlation, those at 65 and 45 nm little or none: from 90 to 45 nm the
+  random part more than doubled while the systematic one fell
+  ([Pang 2008](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-108.pdf),
+  [Park 2009](https://people.eecs.berkeley.edu/~bora/Conferences/2009/CICC09-Park.pdf),
+  [Qian 2009](https://people.eecs.berkeley.edu/~bora/Conferences/2009/SPIE09-Qian.pdf)).
+- What looks like correlation is mostly a trend across the wafer that a die sees a piece of; without the trend none is left. A
+  model of correlation by distance was up to 6.5 % off in timing
+  ([Cheng et al.](https://nanocad.ee.ucla.edu/wp-content/papercite-data/pdf/j14.pdf)).
+- Nothing public was found for 28 nm and below, nor a file format for such correlation.
+
+**What it would do to a slack.** `tools/research/res06_spatial.py` works it out exactly for a launching and a capturing register, each behind its own
+branch of the clock, with a shared part of correlation exp(-distance / reach). The slack's σ over that of independent cells, for a shared part of
+0.2 and 0.5 of each cell's own σ, by the distance of the registers in reaches:
+
+| Data cells, clock cells each side | 0.2: 0.1 | 0.2: 1 | 0.2: 3 | 0.5: 0.1 | 0.5: 1 | 0.5: 3 |
+|---|---|---|---|---|---|---|
+| 2, 8 (hold) | 1.01 | 1.03 | 1.04 | 1.05 | 1.16 | 1.21 |
+| 2, 30 (hold, deep clock) | 1.02 | 1.09 | 1.13 | 1.09 | 1.50 | 1.65 |
+| 20, 8 (setup) | 1.20 | 1.16 | 1.11 | 1.93 | 1.79 | 1.58 |
+| 20, 8, beyond what a corner covers | 1.01 | 1.08 | 1.15 | 1.06 | 1.41 | 1.73 |
+
+- **In a small region the shared part moves every cell alike.** Launch and capture clock cancel, so hold hardly notices. Setup
+  does (the first number of row three), but that is what a slow corner is for: taken from the shared part at the launching register, little is left (row four).
+- **What nothing covers grows with the distance**, most for deep clocks whose branches are far apart, and for long data paths.
+- **It depends on both cells of a pair, but a factor for each cell that grows with the path's size can stand for it.** That is what Liberty's
+  `ocv_derate_distance_group` gives, which a foundry's library has when its process needs it. By the public descriptions found it multiplies the
+  delay itself as well as its σ, as it stands for differences from place to place, not for chance.
+
+**So:** no model of correlation between cells. It would need a covariance for each pair of cells on a path (or tens of shared variables per
+arrival), a reach and a share that no library or file gives, and by the measurements above there is little to model. Statistical
+timing uses the libraries' distance tables instead (issue 60, §5.9.3).
+
+Not checked: any foundry's data, and correlation between nets' variation (wires aren't varied at all).
+
+### 9.11 RES-07 findings: the decks on Xyce (December 2026)
+
+Xyce 7.10.0, built from its source, ran STA's decks beside ngspice 42: the golden ones of every kind (stage, path, clock, crosstalk and
+glitch), and the library check's (§5.16.2) on SKY130 and GF180MCU with extracted cells.
+
+- **It reads the decks as they are, but for one line, and STA reads every value it measures.** Xyce skips `.temp` with a
+  warning and simulates at 27 °C. Its decks now have `.options device temp=`.
+- **How far Xyce is from ngspice**, at the diagonal of the libraries' tables. SKY130 is 21 cells and 1,053 delays and as many slews, GF180MCU
+  two cells and 72 of each:
+
+| Library | Delay: median, 95 %, most | Slew: median, 95 %, most |
+|---|---|---|
+| SKY130 tt, 25 °C | 0.8, 2.3, 43 % (at most 3.7 ps where over 20 %) | 0.9, 2.7, 5.2 % |
+| SKY130 ss, 100 °C | 0.7, 2.0, 5.6 % | 0.9, 2.8, 5.5 % |
+| the same with `.temp` | 9.8, 22.5, 87 % | 12.0, 18.7, 22.7 % |
+| GF180MCU tt 5.0 V, 25 °C | 0.2, 1.0, 2.5 % | 0.6, 0.9, 1.8 % |
+
+- **Constraints:** the 20 setup and hold times of SKY130's `dfxtp_1`: at most 9 ps apart, 2.5 % at the median.
+
+- **SKY130 is the further off, probably for its models:** they are of BSIM4 version 4.5, and Xyce says that it takes the oldest it
+  has, 4.6.1. Not checked further.
+- **A PDK's models are written for a simulator.** open_pdks has GF180MCU's for ngspice only, which Xyce refuses ("no valid model card").
+  The foundry's repository has some for Xyce, under older names of the devices: the cells' netlist had to be renamed
+  (`nfet_05v0` to `nmos_6p0`, `pfet_05v0` to `pmos_6p0`).
+- One golden deck, `path_from_clock`, ends early on Xyce ("time step too small") with each of the six settings of its options tried. Its transistors are the simple ones of
+  STA's tests, of level 1. STA reports such a deck as failed, by Xyce's exit code.
+
+Not checked: HSPICE and Spectre, which need a licence. Their results are parsed from files written by hand after their
+formats (`spice_results_test.cpp`), and their decks have never been simulated.
+
+### 9.12 RES-09 findings: how near a library is to SPICE (December 2026)
+
+STA's library check (§5.16.9) with `tools/research/res09_limits.tcl` and ngspice 42, on SKY130 and GF180MCU: 21 cells at the diagonal of their tables,
+4 registers, latches and clock gates at the ends of theirs. Cells are extracted from their layouts; `fetch_pdk.sh gf180mcu-extracted` now
+does that for GF180MCU too. These are errors of the libraries' own tables, with no design and no wires, so no comparison of paths can be nearer.
+
+**Delays and transition times**, the library less SPICE. A delay's error is taken as a part of SPICE's delay, or of a fifth of the input's
+transition time if that is more:
+
+| Library | Delay: mean, median, 95 %, 99 % | Slew: mean, median, 95 % |
+|---|---|---|
+| SKY130 tt 1.80 V | 2.7, 5.6, 15.6, 22.7 % | 5.1, 6.6, 22.1 % |
+| SKY130 ss 1.60 V, 100 °C | 0.0, 6.5, 16.9, 24.0 % | 2.9, 7.8, 21.0 % |
+| SKY130 ff 1.95 V, -40 °C | 2.2, 5.8, 19.1, 28.0 % | 4.7, 6.9, 20.9 % |
+| GF180MCU tt 5.0 V | 4.3, 3.6, 11.2, 17.9 % | 3.7, 2.0, 11.2 % |
+| GF180MCU ss 4.5 V, 125 °C | 6.2, 5.2, 15.3, 20.5 % | 4.7, 2.7, 14.1 % |
+| GF180MCU ff 5.5 V, -40 °C | 3.1, 2.6, 8.9, 14.3 % | 3.0, 1.6, 9.4 % |
+| GF180MCU tt 3.3 V | 4.0, 3.2, 10.7, 16.5 % | 3.1, 1.2, 10.1 % |
+| SKY130 tt, cells without their wires | 29.4, 24.8, 74.8, 92.5 % | 31.8, 24.6, 81.8 % |
+| GF180MCU tt 5.0 V, cells without their wires | 36.4, 27.0, 107, 129 % | 27.2, 9.9, 98 % |
+
+- **The cells' netlist matters more than anything else.** The PDKs' own netlists have no wire capacitance and are useless for this. A library
+  whose median error is over 10 % has most likely been given such a netlist.
+- All 145 of SKY130's `_1` cells are as the 21: mean 3.5 %, median 4.8 %, 95 % 15.6 %.
+- GF180MCU's largest errors (`addf_1` from CI, 89 %) are at arcs without a `when`: the library doesn't say what the other inputs were.
+
+**Limits.** The share of delays that a pair of `-tolerance` and `-time_tolerance` reports:
+
+| Library | 5 %, 5 ps (default) | 10 %, 10 ps | 20 %, 20 ps |
+|---|---|---|---|
+| SKY130 tt, ss, ff | 46, 62, 49 % | 21, 22, 26 % | 3.0, 3.9, 5.7 % |
+| GF180MCU tt, ss, ff at 5 V, tt at 3.3 V | 35, 53, 22, 32 % | 10, 20, 5, 10 % | 1.7, 3.7, 1.1, 3.2 % |
+
+The default stays at 5 %: it is what a good comparison should reach, and these libraries don't. For finding what is wrong with a library or a setup,
+20 % and 20 ps leaves few enough to look at one by one; `COMMANDS.md` says so.
+
+**Constraint times**, the library less SPICE, in ps, at pushouts (how much later the output may switch):
+
+| Library | Pushout | Mean | Median | 95 % | Most | Most that the library asks less by |
+|---|---|---|---|---|---|---|
+| SKY130 tt | 5 % | -14 | 38 | 144 | 324 | 324 |
+| | 10 % | 6 | 28 | 119 | 157 | 157 |
+| | 20 % | 9 | 28 | 113 | 157 | 157 |
+| | 50 % | 22 | 30 | 139 | 279 | 157 |
+| | 500 % | 37 | 36 | 139 | 855 | 157 |
+| SKY130 ss | 10 % | -3 | 108 | 362 | 525 | 525 |
+| | 50 % | 65 | 107 | 501 | 1004 | 525 |
+| SKY130 ff | 10 % | -7 | 30 | 108 | 204 | 204 |
+| | 50 % | 14 | 31 | 106 | 220 | 115 |
+| GF180MCU tt 5.0 V | 5 % | 38 | 53 | 292 | 628 | 403 |
+| | 10 % | 63 | 79 | 376 | 628 | 403 |
+| | 20 % | 85 | 93 | 406 | 1037 | 403 |
+| | 50 % | 107 | 98 | 437 | 1591 | 403 |
+| | 500 % | 117 | 98 | 469 | 1764 | 403 |
+| GF180MCU ss 4.5 V | 10 % | 126 | 144 | 661 | 1067 | 668 |
+| | 50 % | 204 | 174 | 839 | 2785 | 668 |
+| GF180MCU ff 5.5 V | 10 % | 39 | 51 | 253 | 442 | 270 |
+| | 50 % | 68 | 65 | 270 | 1042 | 270 |
+
+- **The default pushout of 10 % stays.** SKY130's libraries have no error on average there, at all three corners. GF180MCU's ask for more than SPICE at every
+  pushout, least at 5 %; none explains it, so it may be a margin, or another way of measuring.
+- **The glitch limit hardly matters**, so 10 % stays too. Between 5 and 30 % of the supply, 12 of SKY130's 90 values change by over 1 ps, by 29 ps at most.
+  GF180MCU's median goes from 84 to 73 ps; about a fifth of its values change at each step (5, 10, 30 %), by up to 191 ps.
+- **A single time limit fits no library.** The median error goes from 28 to 144 ps between these corners, and grows with the transition times: at SKY130 tt
+  it is 12 ps where both are under a third of the table's largest, else 33 ps. A user has to give `-time_tolerance`; 150 ps covers 99 % of SKY130's
+  values at tt, and 77 % of GF180MCU's.
+
+Not checked: IHP SG13G2, whose models need another compiler; the mixed corners (sf, fs); a commercial library, whose
+netlists and limits only its owner has. 8 to 10 of GF180MCU's 264 values fail at tt and ff, those of
+`dffq_1` and `dffrnq_1` with equal transitions and the smallest load: ngspice gives up with "timestep too small" at a corner of an input's ramp.
+The one deck looked at runs with a step of 2 ps in place of 1.
 
 ## 10. Milestones and issue catalogue
 
@@ -4134,11 +4436,11 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 
 **STA-023 · Build the flat netlist on Layout Engine's connectivity** · M2 · area:netlist · depends STA-022, LE-13
 - Scope: `FlatNetlist::link()` binds Liberty cells over LE's snapshot (§5.2), with the
-  same interface, and STA's own merging of nets goes. First `link()` gives the same nets
-  (done), and LE's snapshot is made faster.
+  same interface, and STA's own merging of nets goes.
 - Acceptance: every STA-020 and later netlist, graph and SDC test passes unchanged; a
   merged net's segments, name and canonical occurrence match LE's on random designs and
   after edits; linking the Nangate45 benchmark design is no slower than before (§4.8).
+- Done, on layout_engine #564.
 
 #### M3 SDC
 

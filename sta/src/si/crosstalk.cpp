@@ -4,7 +4,9 @@
 #include "util/same_bits.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <numeric>
 #include <optional>
 
 namespace sta::si
@@ -14,13 +16,12 @@ namespace sta::si
     using graph::VertexId;
     using netlist::Index;
 
-    // One driver's transition, solved for some of its loads.
+    // The neighbours of one driver's transition and their noise at some of its loads.
     struct CrosstalkCalculator::Case
     {
         double ohms = 0, farads = 0;
         std::vector<CaseAggressor> aggressors;
         std::vector<std::vector<Pulse>> pulses; // [aggressor][load]
-        std::vector<Delta> deltas;              // per load
     };
 
     // Whether it only carries clocks whose network is ideal: its delay is never used.
@@ -74,8 +75,7 @@ namespace sta::si
             return false;
         };
         const double volts = swing(net, mm);
-        std::vector<CaseAggressor> out;
-        for (Aggressor &a : select_aggressors(rc, parasitics_, farads, options_.limits, left_out))
+        const auto case_of = [&](Aggressor &a)
         {
             CaseAggressor one;
             if (a.net == netlist::none)
@@ -91,8 +91,39 @@ namespace sta::si
             if (!(one.ramp > 0))
                 one.ramp = ramp;
             one.from = std::move(a);
-            out.push_back(std::move(one));
+            return one;
+        };
+        Aggressors all = select_aggressors(rc, parasitics_, farads, options_.limits, left_out);
+        std::vector<CaseAggressor> out;
+        for (Aggressor &a : all.large)
+            out.push_back(case_of(a));
+        if (all.small.empty())
+            return out;
+        // The small ones as one, whose ramp makes as much current as all of theirs.
+        std::vector<CaseAggressor> small;
+        CaseAggressor together;
+        together.swing = 0;
+        for (Aggressor &a : all.small)
+        {
+            small.push_back(case_of(a));
+            together.swing = std::max(together.swing, small.back().swing);
         }
+        double charge = 0, current = 0;
+        for (CaseAggressor &one : small)
+        {
+            const double swing = one.swing / together.swing, theirs = one.from.farads * swing;
+            together.from.farads += one.from.farads;
+            charge += theirs;
+            current += one.ramp > 0 ? theirs / one.ramp : 0;
+            for (const Injection &c : one.from.couplings)
+                together.from.couplings.push_back({c.node, c.farads * swing});
+            together.small.push_back({theirs, std::move(one.windows)});
+            together.small_nets.push_back(one.from.net);
+        }
+        for (SmallNeighbour &one : together.small)
+            one.part /= charge;
+        together.ramp = current > 0 ? charge / current : 0;
+        out.push_back(std::move(together));
         return out;
     }
 
@@ -106,8 +137,7 @@ namespace sta::si
         const std::vector<double> caps = capacitances(pin, *rc, mm, rf);
         for (double c : caps)
             out.farads += c;
-        const double ramp = delays_.slew(driver, mm, rf);
-        out.aggressors = aggressors(*rc, net, mm, rf, out.farads, ramp);
+        out.aggressors = aggressors(*rc, net, mm, rf, out.farads, delays_.slew(driver, mm, rf));
         if (out.aggressors.empty())
             return out;
 
@@ -122,25 +152,36 @@ namespace sta::si
                 return std::unexpected(pulses.error());
             out.pulses.push_back(std::move(*pulses));
         }
-        std::vector<SwitchingAggressor> together(out.aggressors.size());
-        const Thresholds &from = delays_.thresholds(mm, n_.pins()[pin].instance);
-        const auto strength = SaturatingDriver::of(ramp, slew_start(from, rf), slew_end(from, rf));
-        for (std::size_t k = 0; k < loads.size(); ++k)
-        {
-            for (std::size_t i = 0; i < together.size(); ++i)
-            {
-                const CaseAggressor &a = out.aggressors[i];
-                together[i] = {.pulse = &out.pulses[i][k], .ramp = a.ramp, .share = a.from.farads / out.farads, .swing = a.swing, .windows = a.windows};
-            }
-            const Index to = n_.pins()[graph_.vertices()[graph_.edges()[loads[k].edge].to].pin].instance;
-            const VictimTransition victim{.wire = delays_.wire_model(loads[k].edge, mm, rf),
-                                          .ramp = ramp,
-                                          .tau = out.ohms * out.farads,
-                                          .driver = strength,
-                                          .at = load_fractions(delays_.thresholds(mm, to), rf, delays_.crossing(loads[k].edge, mm))};
-            out.deltas.push_back(crosstalk_delta(victim, together, mm == late));
-        }
         return out;
+    }
+
+    Delta CrosstalkCalculator::delta(const Case &solved, std::size_t k, EdgeId edge, int mm, int rf, double ramp) const
+    {
+        std::vector<SwitchingAggressor> together(solved.aggressors.size());
+        for (std::size_t i = 0; i < together.size(); ++i)
+        {
+            const CaseAggressor &a = solved.aggressors[i];
+            double coupled = a.from.farads;
+            if (!a.small.empty())
+                coupled = std::accumulate(a.from.couplings.begin(), a.from.couplings.end(), 0.0, [](double sum, const Injection &c) { return sum + c.farads; });
+            together[i] = {.pulse = &solved.pulses[i][k], .ramp = a.ramp, .share = coupled / solved.farads, .swing = a.swing, .windows = a.windows, .small = a.small, .chance = options_.limits.small_chance};
+        }
+        const auto instance = [&](VertexId v) { return n_.pins()[graph_.vertices()[v].pin].instance; };
+        const Thresholds &from = delays_.thresholds(mm, instance(graph_.edges()[edge].from));
+        const VictimTransition victim{.wire = delays_.wire_model(edge, mm, rf),
+                                      .ramp = ramp,
+                                      .tau = solved.ohms * solved.farads,
+                                      .driver = SaturatingDriver::of(ramp, slew_start(from, rf), slew_end(from, rf)),
+                                      .at = load_fractions(delays_.thresholds(mm, instance(graph_.edges()[edge].to)), rf, delays_.crossing(edge, mm))};
+        return crosstalk_delta(victim, together, mm == late);
+    }
+
+    Switching CrosstalkCalculator::switching_of(EdgeId edge, int mm, int rf, const search::PathSwitching &own) const
+    {
+        const Index pin = graph_.vertices()[graph_.edges()[edge].from].pin;
+        // The ramp starts before its delay threshold, where arrivals are taken.
+        const double before = progress(delays_.thresholds(mm, n_.pins()[pin].instance).output[rf], rf) * own.slew;
+        return {.ranges = {{own.clock, own.clock_edge, own.first - before, own.last - before}}};
     }
 
     Result<std::vector<CrosstalkDelta>> CrosstalkCalculator::net(Index net) const
@@ -171,11 +212,15 @@ namespace sta::si
                     const auto solved = solve(driver, mm, rf, all);
                     if (!solved)
                         return std::unexpected(solved.error());
-                    for (std::size_t k = 0; k < solved->deltas.size(); ++k)
+                    if (solved->aggressors.empty())
+                        continue;
+                    const double ramp = delays_.slew(driver, mm, rf);
+                    for (std::size_t k = 0; k < all.size(); ++k)
                     {
                         const auto at = std::ranges::find(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(), all[k].edge, &CrosstalkDelta::edge);
-                        at->delay[mm][rf] = solved->deltas[k].delay;
-                        at->slew[mm][rf] = solved->deltas[k].slew;
+                        const Delta d = delta(*solved, k, all[k].edge, mm, rf, ramp);
+                        at->delay[mm][rf] = d.delay;
+                        at->slew[mm][rf] = d.slew;
                     }
                 }
             }
@@ -190,27 +235,118 @@ namespace sta::si
         return out;
     }
 
-    Result<CaseDetail> CrosstalkCalculator::detail(EdgeId edge, int mm, int rf) const
+    Result<CrosstalkCalculator::Case> CrosstalkCalculator::solve(EdgeId edge, int mm, int rf) const
     {
         const VertexId driver = graph_.edges()[edge].from;
-        const Index net = n_.pins()[graph_.vertices()[driver].pin].net;
-        const auto rc = network(net, mm);
-        CaseDetail out;
+        const auto rc = network(n_.pins()[graph_.vertices()[driver].pin].net, mm);
         if (!rc)
-            return out;
+            return Case();
         std::vector<Load> one = loads(driver, *rc);
         std::erase_if(one, [&](const Load &load) { return load.edge != edge; });
-        auto solved = solve(driver, mm, rf, one);
+        return one.empty() ? Case() : solve(driver, mm, rf, one);
+    }
+
+    Result<CaseDetail> CrosstalkCalculator::detail(EdgeId edge, int mm, int rf, const search::PathSwitching *own) const
+    {
+        auto solved = solve(edge, mm, rf);
         if (!solved)
             return std::unexpected(solved.error());
+        CaseDetail out;
         out.driver_ohms = solved->ohms;
         out.victim_farads = solved->farads;
-        if (solved->deltas.empty())
+        if (solved->aggressors.empty())
             return out;
+        if (own)
+        {
+            const Switching victim = switching_of(edge, mm, rf, *own);
+            for (CaseAggressor &a : solved->aggressors)
+                set_windows(a, victim, switchings(a, mm, rf));
+        }
+        out.delta = delta(*solved, 0, edge, mm, rf, own ? own->slew : delays_.slew(graph_.edges()[edge].from, mm, rf));
         out.aggressors = std::move(solved->aggressors);
         for (std::vector<Pulse> &pulses : solved->pulses)
             out.pulses.push_back(std::move(pulses.front()));
-        out.delta = std::move(solved->deltas.front());
+        return out;
+    }
+
+    Switching CrosstalkCalculator::switching(Index aggressor, int mm, int rf) const
+    {
+        return aggressor == netlist::none ? Switching{.any_time = true} : windows_.switching(aggressor, mm == late ? 1 - rf : rf);
+    }
+
+    std::vector<Switching> CrosstalkCalculator::switchings(const CaseAggressor &a, int mm, int rf) const
+    {
+        if (a.small.empty())
+            return {switching(a.from.net, mm, rf)};
+        std::vector<Switching> out;
+        for (const Index net : a.small_nets)
+            out.push_back(switching(net, mm, rf));
+        return out;
+    }
+
+    void CrosstalkCalculator::set_windows(CaseAggressor &a, const Switching &victim, std::span<const Switching> own) const
+    {
+        if (a.small.empty())
+            a.windows = windows_.between(victim, own.front());
+        for (std::size_t i = 0; i < a.small.size(); ++i)
+            a.small[i].windows = windows_.between(victim, own[i]);
+    }
+
+    // A net edge solved, and its neighbours' own switching.
+    struct PathCrosstalkCalculator::Solved
+    {
+        bool failed = false;
+        CrosstalkCalculator::Case solved;
+        std::vector<std::vector<Switching>> neighbours; // more than one for small ones together
+    };
+
+    std::size_t PathCrosstalkCalculator::Hash::operator()(const Key &k) const
+    {
+        const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+        std::uint64_t h = k.edge;
+        for (const std::uint64_t x : {static_cast<std::uint64_t>(4 * k.own.clock_edge + 2 * k.mm + k.rf), static_cast<std::uint64_t>(k.own.clock), bits(k.own.first), bits(k.own.last), bits(k.own.slew)})
+            h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 32;
+        return h;
+    }
+
+    PathCrosstalkCalculator::PathCrosstalkCalculator(std::shared_ptr<const CrosstalkCalculator> calculator) : calculator_(std::move(calculator)) {}
+    PathCrosstalkCalculator::~PathCrosstalkCalculator() = default;
+
+    std::optional<search::PathNoise> PathCrosstalkCalculator::operator()(EdgeId edge, int mm, int rf, const search::PathSwitching &own)
+    {
+        const Key key{edge, mm, rf, own};
+        if (const auto it = results_.find(key); it != results_.end())
+            return it->second;
+        std::unique_ptr<Solved> &at = solved_[Key{edge, mm, rf, {}}];
+        if (!at)
+        {
+            at = std::make_unique<Solved>();
+            if (auto solved = calculator_->solve(edge, mm, rf))
+                at->solved = std::move(*solved);
+            else
+                at->failed = true;
+            for (const CaseAggressor &a : at->solved.aggressors)
+                at->neighbours.push_back(calculator_->switchings(a, mm, rf));
+        }
+        std::optional<search::PathNoise> out;
+        if (!at->failed)
+        {
+            out.emplace();
+            if (!at->solved.aggressors.empty())
+            {
+                const Switching victim = calculator_->switching_of(edge, mm, rf, own);
+                for (std::size_t i = 0; i < at->neighbours.size(); ++i)
+                    calculator_->set_windows(at->solved.aggressors[i], victim, at->neighbours[i]);
+                const Delta d = calculator_->delta(at->solved, 0, edge, mm, rf, own.slew);
+                *out = {d.delay, d.slew};
+            }
+        }
+        // Enough for the paths looked at next, which share most of their nets.
+        if (solved_.size() >= most_solved)
+            solved_.clear();
+        if (results_.size() >= most_results)
+            results_.clear();
+        results_.emplace(key, out);
         return out;
     }
 

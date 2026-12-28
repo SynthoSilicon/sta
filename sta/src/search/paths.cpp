@@ -12,7 +12,7 @@
 #include <queue>
 #include <set>
 #include <tuple>
-#include <unordered_map>
+#include <utility>
 
 namespace sta::search
 {
@@ -44,7 +44,7 @@ namespace sta::search
                   waits_(sigmas_ != 0 || query.recalc == Recalc::worst), executor_(executor)
             {
                 if (query.recalc != Recalc::off)
-                    recalc_.emplace(slacks);
+                    recalc_.emplace(slacks, query.crosstalk);
                 if (filtered_)
                     filter(executor);
             }
@@ -129,30 +129,83 @@ namespace sta::search
                 std::vector<Way> ways;
                 std::size_t way;
             };
-            // An arrival on some path to a root.
-            struct StateHash
+            // The worst arrivals behind a root, by place(): numbered as they are added.
+            class Arrived
             {
-                std::size_t operator()(const std::tuple<VertexId, TagId, int, int> &s) const
+            public:
+                static constexpr std::uint32_t none = 0xffffffff;
+
+                bool empty() const { return values_.empty(); }
+                void clear()
                 {
-                    const auto &[v, tag, rf, matched] = s;
-                    std::size_t h = v;
-                    for (const std::uint64_t x : {static_cast<std::uint64_t>(tag), static_cast<std::uint64_t>(4 * matched + rf)})
-                        h = (h ^ x) * 0x9E3779B97F4A7C15ull, h ^= h >> 32;
-                    return h;
+                    slots_.clear();
+                    values_.clear();
                 }
+                /// @brief An arrival's number, and whether it is new.
+                std::pair<std::uint32_t, bool> add(std::uint64_t key)
+                {
+                    if (2 * (values_.size() + 1) > slots_.size())
+                        grow();
+                    Slot &slot = slots_[look(key)];
+                    if (slot.at != none)
+                        return {slot.at, false};
+                    slot = {key, static_cast<std::uint32_t>(values_.size())};
+                    values_.push_back(unset);
+                    return {slot.at, true};
+                }
+                double &operator[](std::uint32_t number) { return values_[number]; }
+                double operator[](std::uint32_t number) const { return values_[number]; }
+                /// @brief Not set for one that was never added.
+                double find(std::uint64_t key) const
+                {
+                    if (slots_.empty())
+                        return unset;
+                    const Slot &slot = slots_[look(key)];
+                    return slot.at == none ? unset : values_[slot.at];
+                }
+
+            private:
+                struct Slot
+                {
+                    std::uint64_t key = 0;
+                    std::uint32_t at = none;
+                };
+                // Where a key is, or would be. At most half of the slots, a power of 2, are taken.
+                std::size_t look(std::uint64_t key) const
+                {
+                    const std::uint64_t h = key * 0x9E3779B97F4A7C15ull;
+                    std::size_t i = (h ^ h >> 32) & (slots_.size() - 1);
+                    while (slots_[i].at != none && slots_[i].key != key)
+                        i = (i + 1) & (slots_.size() - 1);
+                    return i;
+                }
+                void grow()
+                {
+                    const std::vector<Slot> old = std::exchange(slots_, std::vector<Slot>(std::max<std::size_t>(64, 2 * slots_.size())));
+                    for (const Slot &slot : old)
+                        if (slot.at != none)
+                            slots_[look(slot.key)] = slot;
+                }
+                std::vector<Slot> slots_;
+                std::vector<double> values_;
             };
-            using Arrived = std::unordered_map<std::tuple<VertexId, TagId, int, int>, double, StateHash>;
-            // An arrival behind a root, and the ways to it: data from states before
-            // it, and starts.
-            struct Into
+            // The states behind a root, those of a lower level first, and the ways into
+            // them: data from other states, and starts.
+            struct Behind
             {
-                State state;
+                struct Into
+                {
+                    State state;
+                    std::uint32_t at; // in Root::arrived
+                    std::size_t data, data_end, starts, starts_end;
+                };
                 struct Data
                 {
-                    State from;
+                    std::uint32_t from; // in Root::arrived
                     double delay;
                     Spread spread;
                 };
+                std::vector<Into> states;
                 std::vector<Data> data;
                 std::vector<Fanin> starts;
             };
@@ -224,6 +277,10 @@ namespace sta::search
                 }
             };
 
+            // Endpoints whose credit is worked out at once: each keeps its arrivals until its
+            // paths are found.
+            static constexpr std::size_t most_at_once = 32;
+
             const Slacks &slacks_;
             const PathQuery &query_;
             const Arrivals &data_;
@@ -267,9 +324,10 @@ namespace sta::search
                 return (data_.first(v) + static_cast<std::size_t>(a - data_.at(v).data())) * static_cast<std::size_t>(through_ + 1) + static_cast<std::size_t>(matched);
             }
             Value &value(VertexId v, const Arrival *a, int matched) { return values_[place(v, a, matched)]; }
-            double arrival(const State &s)
+            double arrival(const State &s) { return arrival(s, data_.find(s.v, s.tag)); }
+            // `a`: the state's in Arrivals, if there is one.
+            double arrival(const State &s, const Arrival *a)
             {
-                const Arrival *a = data_.find(s.v, s.tag);
                 if (!a || !is_set(a->v[s.mm][s.rf]))
                     return unset;
                 return filtered_ ? value(s.v, a, s.matched).v[s.mm][s.rf] : a->v[s.mm][s.rf];
@@ -518,13 +576,16 @@ namespace sta::search
                 return {std::move(out), best};
             }
 
+            // A state's in Root::arrived (a root is of one `mm`); `a`: its arrival.
+            std::uint64_t key(const State &s, const Arrival *a) const { return 2 * static_cast<std::uint64_t>(place(s.v, a, s.matched)) + static_cast<std::uint64_t>(s.rf); }
+
             // An arrival on a path to `root`, with the credit of the worst.
             double arrival(const Root &root, const State &s)
             {
                 if (root.arrived.empty())
                     return arrival(s);
-                const auto it = root.arrived.find({s.v, s.tag, s.rf, s.matched});
-                return it == root.arrived.end() ? unset : it->second;
+                const Arrival *a = data_.find(s.v, s.tag);
+                return a ? root.arrived.find(key(s, a)) : unset;
             }
             static const Check &check(const Root &root, std::size_t i) { return i == 0 ? root.check : root.others[i - 1]; }
             // What a path that starts by `f` gets back, against the root's first
@@ -557,6 +618,18 @@ namespace sta::search
                 return (c.mm == late ? c.required - at : at - c.required) - root.price.of(c.clock_spread + c.value_spread) - root.price.offset;
             }
 
+            // For an endpoint's roots, whose best paths are its first candidates. Changes
+            // nothing but the endpoint: several can be done at once.
+            void give_back(Endpoint &e)
+            {
+                e.credited = true;
+                for (std::uint32_t r = 0; r < e.roots.size(); ++r)
+                {
+                    give_back(e.roots[r]);
+                    e.push({.slack = best(e.roots[r]), .order = 0, .root = r});
+                }
+            }
+
             // Works out the root's `arrived`: finds every state behind it, then goes
             // forward over them by level. Its check gets the worst path's arrival and credit.
             void give_back(Root &root)
@@ -572,7 +645,7 @@ namespace sta::search
                 if (std::ranges::none_of(credits, &Slacks::Credits::any) && most == 0)
                     return;
                 root.credits = std::move(credits);
-                const std::vector<Into> found = behind(root);
+                const Behind found = behind(root);
                 if (most == 0)
                 {
                     settle(root, found);
@@ -619,7 +692,7 @@ namespace sta::search
 
             // The least and the most third moment for each unit of variance among the parts of
             // the paths to a root: a path's own is between them.
-            static std::pair<double, double> ratios(Root &root, const std::vector<Into> &found)
+            static std::pair<double, double> ratios(Root &root, const Behind &found)
             {
                 double low = std::numeric_limits<double>::infinity(), high = -low;
                 const auto add = [&](const Spread &s)
@@ -631,18 +704,15 @@ namespace sta::search
                     low = std::min(low, ratio);
                     high = std::max(high, ratio);
                 };
-                for (const Into &x : found)
+                for (const Behind::Data &d : found.data)
+                    add(d.spread);
+                for (const Fanin &f : found.starts)
                 {
-                    for (const Into::Data &d : x.data)
-                        add(d.spread);
-                    for (const Fanin &f : x.starts)
+                    add(f.spread);
+                    for (std::size_t i = 0; i <= root.others.size(); ++i)
                     {
-                        add(f.spread);
-                        for (std::size_t i = 0; i <= root.others.size(); ++i)
-                        {
-                            const Check &c = check(root, i);
-                            add(f.before_spread + c.clock_spread + c.value_spread - root.credits[i].of(f).spread);
-                        }
+                        const Check &c = check(root, i);
+                        add(f.before_spread + c.clock_spread + c.value_spread - root.credits[i].of(f).spread);
                     }
                 }
                 return low <= high ? std::pair{low, high} : std::pair{0.0, 0.0};
@@ -670,19 +740,24 @@ namespace sta::search
                 return out;
             }
 
-            std::vector<Into> behind(Root &root)
+            Behind behind(Root &root)
             {
-                std::vector<Into> found;
+                Behind found;
                 root.arrived.clear();
-                auto reach = [&](const State &s)
+                // The number of a state, which has the arrival `a`.
+                const auto reach = [&](const State &s, const Arrival *a)
                 {
-                    if (root.arrived.try_emplace({s.v, s.tag, s.rf, s.matched}, unset).second)
-                        found.push_back({s, {}, {}});
+                    const auto [at, added] = root.arrived.add(key(s, a));
+                    if (added)
+                        found.states.push_back({s, at, 0, 0, 0, 0});
+                    return at;
                 };
-                reach({root.check.endpoint, root.check.launch, root.check.mm, root.check.rf, through_});
-                for (std::size_t i = 0; i < found.size(); ++i)
+                const Check &c = root.check;
+                reach({c.endpoint, c.launch, c.mm, c.rf, through_}, data_.find(c.endpoint, c.launch));
+                for (std::size_t i = 0; i < found.states.size(); ++i)
                 {
-                    const State s = found[i].state;
+                    const State s = found.states[i].state;
+                    const std::size_t data = found.data.size(), starts = found.starts.size();
                     each_way(s.v,
                              [&](const Fanin &f, int before, int here)
                              {
@@ -690,33 +765,41 @@ namespace sta::search
                                      return;
                                  if (f.kind != Fanin::Kind::data)
                                  {
-                                     found[i].starts.push_back(f);
+                                     found.starts.push_back(f);
                                      return;
                                  }
                                  const State from{f.from, f.from_tag, f.mm, f.from_rf, before};
-                                 if (!is_set(arrival(from)))
-                                     return;
-                                 reach(from);
-                                 found[i].data.push_back({from, f.delay, f.spread});
+                                 const Arrival *a = data_.find(from.v, from.tag);
+                                 if (is_set(arrival(from, a)))
+                                     found.data.push_back({reach(from, a), f.delay, f.spread});
                              },
                              s.mm, s.rf);
+                    Behind::Into &x = found.states[i];
+                    x.data = data, x.data_end = found.data.size();
+                    x.starts = starts, x.starts_end = found.starts.size();
                 }
-                std::ranges::stable_sort(found, {}, [&](const Into &x) { return graph_.level(x.state.v); });
+                std::ranges::stable_sort(found.states, {}, [&](const Behind::Into &x) { return graph_.level(x.state.v); });
                 return found;
             }
 
-            void settle(Root &root, const std::vector<Into> &found)
+            void settle(Root &root, const Behind &found)
             {
-                for (const Into &x : found)
+                for (const Behind::Into &x : found.states)
                 {
                     const State &s = x.state;
                     const double latency = ideal(s.v, s.mm, s.rf);
                     double worst = unset;
-                    for (const Fanin &f : x.starts)
+                    for (std::size_t i = x.starts; i < x.starts_end; ++i)
+                    {
+                        const Fanin &f = found.starts[i];
                         merge(worst, credited(root, f) + (f.delay + latency) + cost(root, f.spread, s.mm), s.mm);
-                    for (const auto &[from, delay, spread] : x.data)
-                        merge(worst, arrival(root, from) + (delay + latency) + cost(root, spread, s.mm), s.mm);
-                    root.arrived[{s.v, s.tag, s.rf, s.matched}] = worst;
+                    }
+                    for (std::size_t i = x.data; i < x.data_end; ++i)
+                    {
+                        const auto &[from, delay, spread] = found.data[i];
+                        merge(worst, root.arrived[from] + (delay + latency) + cost(root, spread, s.mm), s.mm);
+                    }
+                    root.arrived[x.at] = worst;
                 }
             }
 
@@ -771,13 +854,27 @@ namespace sta::search
                     Endpoint &e = endpoints[i];
                     if (!e.credited)
                     {
-                        e.credited = true;
-                        for (std::uint32_t r = 0; r < e.roots.size(); ++r)
+                        // With those right after it, which most likely come up too: as many as
+                        // there are paths to find. The same ones for any number of threads.
+                        std::vector<std::size_t> batch{i};
+                        const std::size_t most = std::min(most_at_once, query_.max_paths - (out.size() - first));
+                        while (batch.size() < most && !heap.empty() && !endpoints[heap.top().second].credited &&
+                               !(query_.slack_lesser_than && !(heap.top().first < *query_.slack_lesser_than)))
                         {
-                            give_back(e.roots[r]);
-                            e.push({.slack = best(e.roots[r]), .order = 0, .root = r});
+                            batch.push_back(heap.top().second);
+                            heap.pop();
                         }
-                        heap.push({e.bound(), i});
+                        const auto body = [&](std::size_t begin, std::size_t end)
+                        {
+                            for (std::size_t k = begin; k < end; ++k)
+                                give_back(endpoints[batch[k]]);
+                        };
+                        if (executor_ && batch.size() > 1)
+                            executor_->parallel_for(batch.size(), 1, body);
+                        else
+                            body(0, batch.size());
+                        for (const std::size_t k : batch)
+                            heap.push({endpoints[k].bound(), k});
                         continue;
                     }
                     // A path nothing to come can be worse than.
@@ -1050,7 +1147,7 @@ namespace sta::search
                 if (again)
                 {
                     out.slack_before = out.check.slack();
-                    recalc_->time(out.points, first.mm);
+                    recalc_->time(out.points, first.mm, root.launch);
                     const PathPoint &end = out.points.back();
                     out.check = tightest(from, start, end.arrival, sigmas_ == 0 ? Spread{} : end.spread, &end);
                 }

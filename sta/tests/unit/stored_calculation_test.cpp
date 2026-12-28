@@ -23,7 +23,7 @@ namespace
 
     struct Counts
     {
-        std::size_t data = 0, clock = 0, none_on_clock = 0, resistive = 0, elmore = 0, disturbed = 0, extrapolated = 0;
+        std::size_t data = 0, clock = 0, none_on_clock = 0, resistive = 0, elmore = 0, disturbed = 0, small = 0, extrapolated = 0;
     };
 
     // Compares every calculation of the last snapshot with the report of its two pins.
@@ -55,7 +55,7 @@ namespace
     private:
         const le::Root &root_;
         std::shared_ptr<const DelayCalc> delays_;
-        std::function<sta::Result<sta::si::CaseDetail>(EdgeId, int, int)> crosstalk_;
+        sta::si::CaseDetails crosstalk_;
         std::map<std::tuple<std::string, std::string, int>, std::string> reports_;
         Counts counts_;
 
@@ -156,7 +156,12 @@ namespace
                     has.push_back(std::format("coupling {:.9f} pF, noise up to {:.1f}% of the swing, {}", n.coupling / pf, n.noise * 100,
                                               n.start ? std::format("worst when it starts {}", time(std::abs(*n.start))) : "never during this transition"));
                     EXPECT_EQ(n.net_name.empty(), !n.net.id.valid());
-                    EXPECT_TRUE(text.contains((n.net_name.empty() ? "Unknown neighbours" : n.net_name) + " ")) << text;
+                    const bool small = n.net_name.empty() && n.net_count > 0;
+                    counts_.small += small ? n.net_count : 0;
+                    if (!small)
+                        EXPECT_EQ(n.net_count, n.net_name.empty() ? 0 : 1);
+                    const std::string name = small ? std::format("{} small neighbour{}{}", n.net_count, n.net_count == 1 ? "" : "s", n.start ? ", by chance" : "") : n.net_name.empty() ? "Unknown neighbours" : n.net_name;
+                    EXPECT_TRUE(text.contains(name + " ")) << text;
                 }
             }
             counts_.extrapolated += c.extrapolated;
@@ -275,6 +280,25 @@ TEST(StoredCalculation, WithRcAndCrosstalk)
     unknown.sdc({"set_output_delay 1 -clock c [all_outputs]"});
     unknown.option("crosstalk", "1");
     EXPECT_GT(compare(unknown).disturbed, 0u);
+}
+
+// The small ones together, with how many they are.
+TEST(StoredCalculation, WithSmallNeighbours)
+{
+    for (const std::size_t n : {1, 24})
+    {
+        SCOPED_TRACE(n);
+        std::vector<double> farads(n + 1, 0.2);
+        farads[0] = 3;
+        Crowd f(farads);
+        f.sdc({"set_output_delay 1 -clock c [get_ports ya]"});
+        const Counts found = compare(f, {"-check", "setup", "-to", "ya"});
+        EXPECT_EQ(found.small, n * found.disturbed);
+        EXPECT_GT(found.small, 0u);
+        // None that can switch then.
+        f.sdc({"set_input_delay 5 -clock c [get_ports b*]", "set_input_delay 1.05 -clock c [get_ports b0]"});
+        compare(f, {"-check", "setup", "-to", "ya"});
+    }
 }
 
 TEST(StoredCalculation, WithOverrides)

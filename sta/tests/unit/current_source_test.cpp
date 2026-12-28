@@ -783,6 +783,7 @@ endmodule
     ASSERT_TRUE(f.run("create_clock -name clk -period 1 [get_ports clk]"));
     f.wire("b", "g/Z", "m/D", 2, 1500, 5);
     f.wire("c", "m/Q", "h/A", 2, 1500, 25);
+    f.option("statistical_transitions", "false");
     const std::pair<const char *, const char *> of_cells[] = {{"r1/CK", "r1/Q"}, {"g/A", "g/Z"}, {"h/A", "h/Z"}};
     const auto sigma = [&](const char *from, const char *to, const DelayCalc &d, int out) { return d.sigma(f.edge_id(from, to, d), late, std::string_view(from).ends_with("CK") ? rise : 1 - out, out); };
     const auto delay = [&](const char *from, const char *to, const DelayCalc &d, int out) { return f.edge(from, to, d).delay[late][std::string_view(from).ends_with("CK") ? rise : 1 - out][out]; };
@@ -856,6 +857,16 @@ endmodule
     EXPECT_EQ(worst("m/D").slack(), to_memory.slack());
     ASSERT_TRUE(f.run("set_timing_derate -late -cell_check 1.1 [get_cells m]"));
     near_rel(worst("m/D").slack(), to_memory.slack() - 0.1 * to_memory.value, 1e-9);
+
+    // The memory's transition varies by the ratio too, and so does what comes after it.
+    f.option("statistical_transitions", "true");
+    const auto carried = f.calc();
+    for (int out : {rise, fall})
+    {
+        near_rel(sigma("m/CK", "m/Q", *carried, out), sigma("m/CK", "m/Q", *given, out), 1e-12);
+        EXPECT_GT(carried->sigma(f.edge_id("m/Q", "h/A", *carried), late, out, out), 0);
+        EXPECT_GT(sigma("h/A", "h/Z", *carried, out), 1.01 * sigma("h/A", "h/Z", *given, out));
+    }
 }
 
 // The currents are read from the libraries once: another library's count from then on.
@@ -1093,8 +1104,8 @@ TEST(CurrentSourceDesign, BenchNangate45)
     // Here the two differ by the receivers' capacitances too, which this library has above its pins'.
     compare("without wires");
     {
+        const auto netlist = *sta::netlist::FlatNetlist::link(session.read(), libraries, {.top = top});
         le::ext::WriteView view = session.write("extract");
-        const auto netlist = *sta::netlist::FlatNetlist::link(view.root(), libraries, {.top = top});
         std::mt19937 random(3);
         for (Index k = 0; k < netlist->nets().size(); ++k)
         {

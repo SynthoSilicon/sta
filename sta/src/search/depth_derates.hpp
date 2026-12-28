@@ -1,7 +1,8 @@
 #pragma once
 // Derates that depend on how many cells a path goes through and how far apart
 // they are (plan §5.9.2, STA-111): the corner's own tables (StaDepthDerate), and its
-// libraries' ocv_derate groups for the cells those say nothing of.
+// libraries' ocv_derate groups for the cells those say nothing of. And for statistical timing what
+// the libraries' distance groups multiply cells' delays and their deviations by (plan §5.9.3).
 // Plain values in and out: no database, no graph.
 
 #include "search/path_extents.hpp"
@@ -39,6 +40,10 @@ namespace sta::search
     struct DepthOptions
     {
         bool on = false;
+        /// @brief Timing is statistical, and some of the corner's libraries have distance tables for
+        /// it. Never together with `on`.
+        bool statistical = false;
+        bool used() const { return on || statistical; }
         /// @brief In metres (aocv_default_distance).
         double default_distance = 0;
         std::vector<DepthTable> tables;
@@ -66,11 +71,15 @@ namespace sta::search
             const DepthTable *own[2][2][2] = {}; // [early/late][transition][PathUse]
             const liberty::CompiledOcvDerate *library[2] = {};
             bool distance = false; // one of them depends on it
+            /// @brief Those for statistical timing (ocv_derate_distance_group). They have no part in the rest here.
+            const liberty::CompiledOcvDerate *statistical[2] = {};
 
             bool any() const;
             /// @brief A DerateSource for each case in turn, two bits each, the last case highest.
             std::uint16_t sources() const;
             std::optional<double> factor(int mm, int rf, int use, const Extent &extent) const;
+            /// @brief What `statistical` multiplies by; 1 without a table for the case.
+            double statistical_factor(int mm, int rf, int use, const Extent &extent) const;
         };
         struct Bound
         {

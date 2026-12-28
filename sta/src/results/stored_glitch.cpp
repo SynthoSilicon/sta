@@ -33,8 +33,9 @@ namespace sta::results
             const Glitch *glitch;
         };
 
-        GlitchObjects to_objects(const Failing &f, si::GlitchDetail detail, const netlist::FlatNetlist &n)
+        GlitchObjects to_objects(const Failing &f, si::GlitchDetail detail, const graph::TimingGraph &graph)
         {
+            const netlist::FlatNetlist &n = graph.netlist();
             const netlist::FlatPin &pin = n.pins()[f.pin];
             const Glitch &g = *f.glitch;
             GlitchObjects out{.glitch = {.type = si::glitch_type(g.region),
@@ -47,6 +48,7 @@ namespace sta::results
                                          .height = g.height,
                                          .limit = g.limit,
                                          .limit_from = source(g.from),
+                                         .reaches = g.reaches == graph::none ? "" : n.pin_name(graph.vertices()[g.reaches].pin),
                                          .width = g.width,
                                          .holding_resistance = detail.holding.ohms},
                               .neighbours = {},
@@ -66,7 +68,7 @@ namespace sta::results
         worst.reserve(all.all().size());
         for (const Glitch &g : all.all())
             worst.push_back({graph.vertices()[graph.edges()[g.edge].to].pin, &g});
-        std::ranges::sort(worst, {}, [](const Failing &f) { return std::tuple(f.pin, f.glitch->region, f.glitch->slack(), f.glitch->edge); });
+        std::ranges::sort(worst, {}, [](const Failing &f) { return std::tuple(f.pin, f.glitch->region, !f.glitch->fails(), f.glitch->slack(), f.glitch->edge); });
 
         FailingGlitches out{.unheld = all.unheld().size()};
         // A net with several drivers has a glitch from each.
@@ -80,7 +82,7 @@ namespace sta::results
             return count;
         };
         out.receivers = receivers();
-        std::erase_if(worst, [](const Failing &f) { return !(f.glitch->slack() < 0); });
+        std::erase_if(worst, [](const Failing &f) { return !f.glitch->fails(); });
         out.failing = receivers();
         std::ranges::sort(worst, {}, [](const Failing &f) { return std::tuple(f.glitch->slack(), f.pin, f.glitch->region); });
 
@@ -93,7 +95,7 @@ namespace sta::results
                                   {
                                       auto detail = all.detail(*worst[i].glitch);
                                       if (detail)
-                                          out.glitches[i] = to_objects(worst[i], std::move(*detail), graph.netlist());
+                                          out.glitches[i] = to_objects(worst[i], std::move(*detail), graph);
                                       else
                                           errors[i] = std::move(detail.error());
                                   }

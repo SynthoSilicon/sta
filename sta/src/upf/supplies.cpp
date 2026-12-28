@@ -838,11 +838,16 @@ namespace sta::power
         }
         void disagree(Index i, const CompiledCell &c, std::size_t pg, Index said, Index wired)
         {
-            // A net that the power intent doesn't know can be any supply.
-            const Supply &other = out_.supplies_[wired];
-            if (other.names.size() == 1 && names_[nodes_.at(other.name)].kind == wire)
+            if (is_stranger(wired))
                 return;
-            conflicts_.add([&] { return std::format("{}/{} ({} in the power intent, {} in the netlist)", netlist_.instances()[i].name, c.pg_pins[pg].name, out_.name(said), other.name); });
+            out_.disagreements_.push_back({.instance = i, .pg_pin = pg, .said = said, .wired = wired});
+            conflicts_.add([&] { return std::format("{}/{} ({} in the power intent, {} in the netlist)", netlist_.instances()[i].name, c.pg_pins[pg].name, out_.name(said), out_.name(wired)); });
+        }
+        // A net that the power intent doesn't know can be any supply.
+        bool is_stranger(Index supply) const
+        {
+            const Supply &one = out_.supplies_[supply];
+            return one.names.size() == 1 && names_[nodes_.at(one.name)].kind == wire;
         }
 
         bool unknown(Index i, std::size_t pg) const { return out_.pg_[out_.first_pg_[i] + pg] == none; }
@@ -904,6 +909,8 @@ namespace sta::power
                     power_switch = &out_.switches_[own->second.front()];
             // A header switches the power, a footer the ground.
             const bool footer = std::ranges::any_of(c.pg_pins, [](const CompiledPgPin &p) { return type_of(p) == Type::INTERNAL_GROUND; });
+            const bool elsewhere = power_switch || c.switch_cell_type == le::LibertySwitchCellType::COARSE_GRAIN ||
+                                   (c.always_on && std::ranges::none_of(c.pg_pins, [](const CompiledPgPin &p) { return is_backup(type_of(p)); }));
             const Type in = footer ? Type::PRIMARY_GROUND : Type::PRIMARY_POWER, out = footer ? Type::INTERNAL_GROUND : Type::INTERNAL_POWER;
 
             const Strategy *retention = nullptr;
@@ -918,9 +925,14 @@ namespace sta::power
             }
             for (std::size_t pg = 0; pg < c.pg_pins.size(); ++pg)
             {
-                if (!unknown(i, pg))
-                    continue;
                 const Type type = type_of(c.pg_pins[pg]);
+                if (!unknown(i, pg))
+                {
+                    const Index wired = out_.pg_supply(i, pg), usual = primary(domain, type);
+                    if (!elsewhere && (type == Type::PRIMARY_POWER || type == Type::PRIMARY_GROUND) && out_.pg_origin(i, pg) == Origin::netlist && usual != none && usual != wired && !is_stranger(wired))
+                        out_.disagreements_.push_back({.instance = i, .pg_pin = pg, .said = usual, .wired = wired, .by_domain = true});
+                    continue;
+                }
                 const bool is_switched = type == Type::INTERNAL_POWER || type == Type::INTERNAL_GROUND;
                 if (power_switch && type == out)
                     set(i, pg, power_switch->output, Origin::strategy);

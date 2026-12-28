@@ -164,7 +164,8 @@ namespace sta::spice
             out += model.section ? std::format(".lib '{}' {}\n", model.file, *model.section) : std::format(".include '{}'\n", model.file);
         for (const std::string &file : setup_.cell_netlists)
             out += std::format(".include '{}'\n", file);
-        out += std::format(".temp {}\n", number(setup_.temperature));
+        // Xyce skips a .temp line with a warning, and simulates at 27 degrees.
+        out += std::format("{}{}\n", setup_.data.simulator == le::StaSpiceSimulator::XYCE ? ".options device temp=" : ".temp ", number(setup_.temperature));
         for (const std::string &option : setup_.data.options)
             out += option + "\n";
         out += "\n" + supply_text_ + "\n" + body_ + "\n";

@@ -67,38 +67,49 @@ namespace
 TEST(CrosstalkAggressors, LargestCouplingFirst)
 {
     Coupled f;
-    const auto all = select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0});
+    const auto [all, small] = select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0});
     EXPECT_EQ(f.names(all), (Names{"in", "n1", "n3", "out"}));
+    EXPECT_TRUE(small.empty());
     EXPECT_NEAR(all[0].farads, 0.4 * pf, 1e-24);
     ASSERT_EQ(all[0].couplings.size(), 2u);
     EXPECT_NE(all[0].couplings[0].node, all[0].couplings[1].node);
 }
 
-TEST(CrosstalkAggressors, Limits)
+// Their share alone says which count on their own, however many there are.
+TEST(CrosstalkAggressors, SmallOnes)
 {
     Coupled f;
-    EXPECT_EQ(f.names(select_aggressors(*f.victim, *f.cache, 1 * pf, {})), (Names{"in", "n1", "n3"}));
-    EXPECT_EQ(f.names(select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0.25})), (Names{"in", "n1"}));
-    EXPECT_EQ(f.names(select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0, .most = 1})), Names{"in"});
-    EXPECT_TRUE(select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0, .most = 0}).empty());
-    const Index in = f.netlist->find_net("in");
-    // One left out makes room for the next.
-    EXPECT_EQ(f.names(select_aggressors(*f.victim, *f.cache, 1 * pf, {.most = 2}, [&](Index n) { return n == in; })), (Names{"n1", "n3"}));
+    const auto by = [&](AggressorLimits limits, const std::function<bool(Index)> &excluded = {})
+    {
+        const auto [large, small] = select_aggressors(*f.victim, *f.cache, 1 * pf, limits, excluded);
+        return std::pair(f.names(large), f.names(small));
+    };
+    EXPECT_EQ(by({}), std::pair(Names{"in", "n1", "n3"}, Names{"out"}));
+    EXPECT_EQ(by({.min_ratio = 0.25}), std::pair(Names{"in", "n1"}, Names{"n3", "out"}));
+    EXPECT_EQ(by({.min_ratio = 1}), std::pair(Names{}, Names{"in", "n1", "n3", "out"}));
+    // With no chance they are quiet, and nobody asks about them.
+    std::vector<Index> asked;
+    EXPECT_EQ(by({.min_ratio = 0.25, .small_chance = 0}, [&](Index n) { asked.push_back(n); return false; }), std::pair(Names{"in", "n1"}, Names{}));
+    EXPECT_EQ(asked.size(), 2u);
+    const auto out_of = [&](const char *name) { return [&f, net = f.netlist->find_net(name)](Index n) { return n == net; }; };
+    EXPECT_EQ(by({}, out_of("in")), std::pair(Names{"n1", "n3"}, Names{"out"}));
+    EXPECT_EQ(by({}, out_of("out")), std::pair(Names{"in", "n1", "n3"}, Names{}));
 }
 
-// An estimate's neighbours have no net; they don't use up a place.
+// An estimate's neighbours have no net; all of them are one, large or small.
 TEST(CrosstalkAggressors, UnknownNeighbours)
 {
     Coupled f(true);
-    const auto all = select_aggressors(*f.victim, *f.cache, 1 * pf, {.most = 1}, [](Index) { return false; });
-    EXPECT_EQ(f.names(all), (Names{"?", "in"}));
-    EXPECT_NEAR(all[0].farads, 0.05 * pf, 1e-24);
+    const auto [large, small] = select_aggressors(*f.victim, *f.cache, 1 * pf, {}, [](Index) { return false; });
+    EXPECT_EQ(f.names(large), (Names{"?", "in", "n1", "n3"}));
+    EXPECT_NEAR(large[0].farads, 0.05 * pf, 1e-24);
+    EXPECT_EQ(f.names(select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0.25}).small), (Names{"?", "n3", "out"}));
 }
 
 TEST(CrosstalkAggressors, ScalesCoupling)
 {
     Coupled f(false, 2);
-    const auto all = select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0});
+    const auto all = select_aggressors(*f.victim, *f.cache, 1 * pf, {.min_ratio = 0}).large;
     ASSERT_EQ(all.size(), 4u);
     EXPECT_NEAR(all[0].farads, 0.8 * pf, 1e-24);
     EXPECT_NEAR(all[0].couplings[0].farads + all[0].couplings[1].farads, 0.8 * pf, 1e-24);

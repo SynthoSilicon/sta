@@ -14,6 +14,7 @@ namespace sta::si
         {
             double volts = 0;
             double start = never;
+            double part = 1; // of its pulse
         };
 
         // A victim's transition and its noise, in steps of one length.
@@ -32,7 +33,7 @@ namespace sta::si
                 double narrowest = infinity, ramps = 0, after = 0;
                 begin_ = 0;
                 for (const SwitchingAggressor &a : aggressors_)
-                    if (a.pulse->peak > 0 && a.swing > 0 && !a.windows.empty())
+                    if (a.pulse->peak > 0 && a.swing > 0 && a.switches())
                     {
                         narrowest = std::min(narrowest, a.pulse->width());
                         ramps = std::max(ramps, a.ramp);
@@ -70,18 +71,24 @@ namespace sta::si
             double from() const { return from_; }
             double to() const { return to_; }
 
-            // The aggressors' starts that put the most noise at time t, each alone.
-            void align(double t, std::vector<double> &starts)
+            // The aggressors' starts that put the most noise at time t, each alone, and how much of its noise
+            // each has then.
+            void align(double t, std::vector<double> &starts, std::vector<double> &parts)
             {
                 for (std::size_t i = 0; i < aggressors_.size(); ++i)
-                    starts[i] = most(i, t).start;
+                {
+                    const Contribution c = aggressors_[i].small.empty() ? most(i, t) : most_small(i, t);
+                    starts[i] = c.start;
+                    parts[i] = c.part;
+                }
             }
 
-            // The victim's waveform with each aggressor started at starts[i], until it has
+            // The victim's waveform with parts[i] of each aggressor started at starts[i], until it has
             // crossed `stop` for the last time, or early for the first.
-            void run(std::span<const double> starts, double stop)
+            void run(std::span<const double> starts, std::span<const double> parts, double stop)
             {
                 starts_ = starts;
+                parts_ = parts;
                 // The noise of each step, from the first one that has any to the last.
                 double first = infinity, last = -infinity;
                 for (std::size_t i = 0; i < aggressors_.size(); ++i)
@@ -95,7 +102,7 @@ namespace sta::si
                 for (std::size_t i = 0; i < aggressors_.size(); ++i)
                     if (starts[i] == starts[i])
                     {
-                        const double charge = sign_ * aggressors_[i].share * aggressors_[i].swing;
+                        const double charge = sign_ * aggressors_[i].share * aggressors_[i].swing * parts[i];
                         const std::size_t begin = step_of(starts[i]), end = step_of(starts[i] + aggressors_[i].ramp);
                         const double begun = ramped(i, time(begin) - starts[i]);
                         if (begin == end)
@@ -180,10 +187,9 @@ namespace sta::si
             // The most an aggressor can add at time t. A pulse only rises to its
             // peak and then only falls, so it is with the peak as near t as it may be,
             // on one side or the other.
-            Contribution most(std::size_t i, double t)
+            Contribution most(std::size_t i, double t) { return most(aggressors_[i], aggressors_[i].windows, t, places_[i]); }
+            Contribution most(const SwitchingAggressor &a, std::span<const SwitchingWindow> windows, double t, std::size_t &place) const
             {
-                const SwitchingAggressor &a = aggressors_[i];
-                std::size_t &place = places_[i];
                 Contribution best;
                 const double peak_at = a.pulse->peak_time;
                 const auto take = [&](double start)
@@ -196,7 +202,7 @@ namespace sta::si
                 const double low = from_ - peak_at, high = to_ - peak_at;
                 const bool switching = t >= from_ && t <= to_;
                 const double wanted = std::clamp(t - peak_at, low, high);
-                for (const SwitchingWindow &w : a.windows)
+                for (const SwitchingWindow &w : windows)
                 {
                     // The window that starts last at or before the wanted time, and
                     // the next one.
@@ -211,6 +217,35 @@ namespace sta::si
                             break;
                     }
                 }
+                return best;
+            }
+
+            // The same of small neighbours together. They count as one that starts when the best placed of
+            // them does, with as much of its noise as they all add at time t by chance.
+            Contribution most_small(std::size_t i, double t)
+            {
+                const SwitchingAggressor &a = aggressors_[i];
+                Contribution best;
+                small_volts_.clear();
+                for (const SmallNeighbour &one : a.small)
+                {
+                    const Contribution c = most(a, one.windows, t, places_[i]);
+                    small_volts_.push_back(one.part * c.volts);
+                    if (one.part > 0 && c.volts > best.volts)
+                        best = c;
+                }
+                if (!(best.volts > 0))
+                    return best;
+                double sum = 0, squares = 0;
+                for (const double volts : small_volts_)
+                {
+                    const double part = volts / best.volts;
+                    sum += part;
+                    squares += part * part;
+                }
+                best.part = chance_part(sum, squares, a.chance);
+                if (!(best.part > 0))
+                    best.start = never;
                 return best;
             }
 
@@ -294,7 +329,7 @@ namespace sta::si
             }
 
             // What the wire keeps of an aggressor's noise.
-            double local(std::size_t i, double t) const { return kept_[i].volts.empty() ? 0 : kept_[i].at(t - starts_[i], places_[i]); }
+            double local(std::size_t i, double t) const { return kept_[i].volts.empty() ? 0 : parts_[i] * kept_[i].at(t - starts_[i], places_[i]); }
 
             // The waveform at `t`, in step `j`.
             double with(double t, std::size_t j) const
@@ -327,26 +362,33 @@ namespace sta::si
             std::span<const SwitchingAggressor> aggressors_;
             delaycalc::RampResponse wire_;
             mutable std::vector<std::size_t> places_; // per aggressor: where its pulse was read last
+            std::vector<double> small_volts_;         // of small ones together: what each adds
             double sign_;
             bool late_, ideal_;
             double from_, to_;
             double begin_ = 0, end_ = 0, step_ = 0;
             std::vector<Pulse> kept_; // per aggressor: the noise that the wire keeps, with its swing
             double most_kept_ = 0;    // no more than this of all of them
-            std::span<const double> starts_;
+            std::span<const double> starts_, parts_;
             // At the start of each step, without and with noise, on the net without wire
             // resistance; the noise of each step; and the receiver's waveform without any.
             std::vector<double> quiet_, disturbed_, noise_, undisturbed_;
         };
     }
 
+    double chance_part(double sum, double squares, double chance)
+    {
+        return std::min(sum, chance * sum + 3 * std::sqrt(chance * (1 - chance) * squares));
+    }
+
     Delta crosstalk_delta(const VictimTransition &victim, std::span<const SwitchingAggressor> aggressors, bool late)
     {
         Delta out;
         out.starts.assign(aggressors.size(), never);
+        out.parts.assign(aggressors.size(), 1.0);
         double highest = 0;
         for (const SwitchingAggressor &a : aggressors)
-            highest += a.windows.empty() ? 0 : a.swing * a.pulse->peak;
+            highest += a.switches() ? a.swing * a.pulse->peak : 0;
         if (!(highest > 0))
             return out;
         Composite c(victim, aggressors, late);
@@ -357,20 +399,22 @@ namespace sta::si
         constexpr int tries = 6, closer = 3;
         const double low = late ? quiet : std::min(c.from(), quiet), high = late ? std::max(c.to(), quiet) : quiet;
         double worst = quiet, best = never;
-        std::vector<double> starts(aggressors.size()), last;
+        std::vector<double> starts(aggressors.size()), parts(aggressors.size()), last, last_parts;
         const auto same = [](double a, double b) { return a == b || (a != a && b != b); };
         const auto take = [&](double t)
         {
-            c.align(t, starts);
-            if (std::ranges::equal(starts, last, same) || std::ranges::none_of(starts, [](double s) { return s == s; }))
+            c.align(t, starts, parts);
+            if ((std::ranges::equal(starts, last, same) && parts == last_parts) || std::ranges::none_of(starts, [](double s) { return s == s; }))
                 return;
             last = starts;
-            c.run(starts, threshold);
+            last_parts = parts;
+            c.run(starts, parts, threshold);
             if (const double at = c.crossing(threshold); best != best || (late ? at > worst : at < worst))
             {
                 worst = at;
                 best = t;
                 out.starts = starts;
+                out.parts = parts;
             }
         };
         double part = (high - low) / tries;
@@ -389,7 +433,7 @@ namespace sta::si
         out.delay = late ? std::max(0.0, worst - quiet) : std::min(0.0, worst - quiet);
 
         // The slew of the waveform that gives that.
-        c.run(out.starts, victim.at.upper);
+        c.run(out.starts, out.parts, victim.at.upper);
         const double measured = (c.crossing(victim.at.upper) - c.crossing(victim.at.lower)) / (victim.at.upper - victim.at.lower) * victim.at.swing;
         const double before = (c.quiet_crossing(victim.at.upper) - c.quiet_crossing(victim.at.lower)) / (victim.at.upper - victim.at.lower) * victim.at.swing;
         out.slew = late ? std::max(0.0, measured - before) : std::clamp(measured - before, -before, 0.0);

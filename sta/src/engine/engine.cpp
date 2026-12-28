@@ -217,8 +217,6 @@ namespace sta
         // An option that isn't applied would leave the slacks wrong without a word.
         Result<void> check_applied(const le::StaAnalysisData &options)
         {
-            if (options.statistical_transitions)
-                return fail("STA-VAR-005", "slack isn't worked out: STA doesn't apply the option statistical_transitions yet; turn it off");
             if (options.aocv_enabled && options.statistical_timing == le::StaStatisticalTiming::ON)
                 return fail("STA-VAR-008", "slack isn't worked out: aocv_enabled and statistical_timing are both on, and each allows for the same variation; turn one off");
             return {};
@@ -264,7 +262,7 @@ namespace sta
 
         si::CrosstalkOptions crosstalk_options(const le::StaAnalysisData &options)
         {
-            return {.limits = {.min_ratio = options.crosstalk_min_share, .most = static_cast<int>(options.crosstalk_max_neighbours)},
+            return {.limits = {.min_ratio = options.crosstalk_min_share, .small_chance = options.crosstalk_small_chance},
                     .windows = {.infinite = options.crosstalk_any_time, .edge_limit = static_cast<int>(options.clock_lcm_limit)}};
         }
 
@@ -431,7 +429,18 @@ namespace sta
             }
         };
         const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
-        return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+        return CrosstalkDetails(std::shared_ptr<const si::CrosstalkCalculator>(behind, &behind->calculator));
+    }
+
+    Result<search::PathCrosstalk> Engine::path_crosstalk(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto details = crosstalk_details(view, scenario);
+        if (!details)
+            return std::unexpected(details.error());
+        if (!*details)
+            return search::PathCrosstalk();
+        const auto own = std::make_shared<si::PathCrosstalkCalculator>(details->calculator());
+        return [own](graph::EdgeId edge, int mm, int rf, const search::PathSwitching &at) { return (*own)(edge, mm, rf, at); };
     }
 
     Result<si::CoupledNets> Engine::coupled_nets(const le::ReadView &view, le::StaScenarioId scenario)
@@ -470,7 +479,7 @@ namespace sta
         // Crosstalk's own first pass reports what is wrong with them, if it is on.
         si::Exclusions exclusions(view.root(), scenario, (*data)->graph().netlist(), with_crosstalk(options, *s) ? nullptr : &messages_);
         return si::Glitches::run(view.root(), std::move(*data), std::move(*rc), std::move(exclusions),
-                                 {.neighbours = crosstalk_options(options), .min_height = options.glitch_min_height, .regions = regions}, &executor_);
+                                 {.neighbours = crosstalk_options(options), .min_height = options.glitch_min_height, .regions = regions, .follow = options.follow_glitches}, &executor_);
     }
 
     Result<std::shared_ptr<const delaycalc::DelayCalc>> Engine::delay_calc(const le::ReadView &view, le::StaScenarioId scenario, int pass)
@@ -567,6 +576,7 @@ namespace sta
         {
             in.options.variations = cell_variations(root, s->corner);
             in.options.moments = options.lvf_moments && has_moments(libs);
+            in.options.transitions = options.statistical_transitions;
         }
         std::uint64_t seen = 0;
         {
@@ -780,7 +790,7 @@ namespace sta
     {
         auto compiled = libraries(view.root());
         std::lock_guard lock(netlist_mutex_);
-        auto linked = netlist::FlatNetlist::link(view.root(), std::move(compiled), link_options(view), &messages_);
+        auto linked = netlist::FlatNetlist::link(view, std::move(compiled), link_options(view), &messages_);
         if (!linked)
             return std::unexpected(linked.error());
         netlist_ = *linked;
@@ -920,22 +930,31 @@ namespace sta
         const auto &graph = (*network)->graph_ptr();
         const le::StaAnalysisData analysis = model::options(view.root());
         const double sigmas = (*delays)->varies() ? analysis.statistical_sigmas : 0;
-        search::DepthOptions depth{.on = analysis.aocv_enabled, .default_distance = 0, .tables = {}, .libraries = {}};
+        search::DepthOptions depth{.on = analysis.aocv_enabled, .statistical = false, .default_distance = 0, .tables = {}, .libraries = {}};
         std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
         std::uint64_t places = 0;
-        if (depth.on)
+        if (depth.on || sigmas != 0)
         {
-            depth.default_distance = analysis.aocv_default_distance * 1e-6;
-            depth.tables = depth_tables(view.root(), corner);
-            depth_libraries = libraries(view.root());
+            auto all = libraries(view.root());
+            std::vector<const liberty::CompiledLibrary *> used;
             for (const bool late : {false, true})
-                if (const auto chosen = model::corner_libraries(*view.root().get_sta_corner(corner), *depth_libraries, late))
-                    depth.libraries.insert(depth.libraries.end(), chosen->begin(), chosen->end());
-            std::lock_guard lock(delay_mutex_);
-            places = places_seen_;
+                if (const auto chosen = model::corner_libraries(*view.root().get_sta_corner(corner), *all, late))
+                    used.insert(used.end(), chosen->begin(), chosen->end());
+            depth.statistical = !depth.on && std::ranges::any_of(used, [](const liberty::CompiledLibrary *l)
+                                                                 { return !l->ocv_derates().empty() && std::ranges::any_of(l->cells(), [](const auto &c) { return c.ocv_derate_distance >= 0; }); });
+            if (depth.used())
+            {
+                depth.default_distance = analysis.aocv_default_distance * 1e-6;
+                if (depth.on)
+                    depth.tables = depth_tables(view.root(), corner);
+                depth.libraries = std::move(used);
+                depth_libraries = std::move(all);
+                std::lock_guard lock(delay_mutex_);
+                places = places_seen_;
+            }
         }
         const auto same_depths = [&](const Timing &t)
-        { return t.depth_libraries == depth_libraries && t.depth == depth && (!depth.on || (t.depth_network == *network && t.depth_places == places)); };
+        { return t.depth_libraries == depth_libraries && t.depth == depth && (!t.derates || !t.derates->by_extents() || (t.depth_network == *network && t.depth_places == places)); };
         const auto same_derates = [&](const Timing &t)
         {
             return t.derates && t.derates_sdc == sdc && t.derates_graph == graph && t.derates->sigmas() == sigmas && same_depths(t) &&
@@ -961,11 +980,11 @@ namespace sta
                     drop(unseen->delays.edges, unseen->delays.graph.edges);
                 }
             };
-            const bool may_follow = timing.derates && timing.clocks && depth.on && timing.delays == *delays && !timing.for_clocks.delays.full;
+            const bool may_follow = timing.derates && timing.clocks && timing.derates->by_extents() && timing.delays == *delays && !timing.for_clocks.delays.full;
             std::shared_ptr<const search::Derates> derates;
             std::vector<graph::EdgeId> edges;
             // A resize seldom changes the depth or distance of any path.
-            if (depth.on && timing.derates && timing.derates_sdc == sdc && timing.derates_graph == graph && timing.derates->sigmas() == sigmas && same_depths(timing) &&
+            if (timing.derates && timing.derates->by_extents() && timing.derates_sdc == sdc && timing.derates_graph == graph && timing.derates->sigmas() == sigmas && same_depths(timing) &&
                 timing.derates_binding[0] && timing.derates_binding[1])
                 derates = search::Derates::rebound(timing.derates, timing.derates_binding, binding, edges);
             timing.worked.derates_full = !derates;
@@ -994,7 +1013,7 @@ namespace sta
             }
             timing.depth = std::move(depth);
             timing.depth_libraries = depth_libraries;
-            timing.depth_network = timing.depth.on ? *network : nullptr;
+            timing.depth_network = timing.derates->by_extents() ? *network : nullptr;
             timing.depth_places = places;
             timing.derates_sdc = sdc;
             timing.derates_graph = graph;

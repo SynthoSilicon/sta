@@ -285,7 +285,11 @@ namespace sta::spice
                 if (const double start = detail.delta.starts[i]; start == start)
                 {
                     const si::CaseAggressor &a = detail.aggressors[i];
-                    neighbours.push_back({.net = a.from.net, .couplings = a.from.couplings, .ramp = a.ramp, .start = start, .swing = a.swing, .rise = (out.rf == rise) != (mm_ == delaycalc::late)});
+                    // As much of the small ones' coupling as counts; the rest is to a net that stays still.
+                    std::vector<si::Injection> couplings = a.from.couplings;
+                    for (si::Injection &c : couplings)
+                        c.farads *= detail.delta.parts[i];
+                    neighbours.push_back({.net = a.from.net, .small = !a.small.empty(), .couplings = std::move(couplings), .ramp = a.ramp, .start = start, .swing = a.swing, .rise = (out.rf == rise) != (mm_ == delaycalc::late)});
                 }
             if (neighbours.empty())
                 return std::nullopt;
@@ -600,7 +604,8 @@ namespace sta::spice
         // A neighbour of the net a deck is about, that switches once.
         struct Disturbance
         {
-            Index net = netlist::none; // none: neighbours that an RC estimate doesn't know
+            Index net = netlist::none; // none: neighbours that an RC estimate doesn't know, or the small ones together
+            bool small = false;
             std::vector<si::Injection> couplings;
             double ramp = 0, start = 0;
             double swing = 0; // volts
@@ -680,7 +685,7 @@ namespace sta::spice
         {
             for (Disturbance &n : neighbours)
             {
-                const std::string name = n.net == netlist::none ? "unknown neighbours" : n_.nets()[n.net].name;
+                const std::string name = n.small ? "small neighbours" : n.net == netlist::none ? "unknown neighbours" : n_.nets()[n.net].name;
                 n.start += from;
                 n.node = bench_.circuit.name("neighbour_" + name);
                 bench_.circuit.comment(std::format("{}: {} at {} s", name, edge_name(n.rise), number(n.start)));

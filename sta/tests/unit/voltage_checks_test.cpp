@@ -294,3 +294,86 @@ TEST(VoltageChecks, InTheAudit)
     for (const char *row : {"\n4       level_shifter_missing", "\n3       level_shifter_wrong", "\n3       isolation_missing", "\n1       always_on_switched"})
         EXPECT_TRUE(text.contains(row)) << row << "\n" << text;
 }
+
+// Power pins connected in the netlist, against the power intent.
+TEST(VoltageChecks, SupplyMismatch)
+{
+    Ways f;
+    const auto mismatched = [&] { return f.see([](const Ways::Now &n) { return sta::power::mismatched_supplies(n.supplies); }, true); };
+    const auto wire = [&](const char *cell, const char *pin, const char *net)
+    {
+        le::ext::WriteView view = f.session.write("wire");
+        if (!view.root().get_net_by_name(f.schematic, net).valid())
+        {
+            ASSERT_TRUE(view.create_net({.schematic = f.schematic, .name = net}));
+        }
+        f.connect(view, cell, pin, net);
+    };
+    EXPECT_EQ(mismatched(), Found{});
+    // `from` is on VDD_S by a connection, `plain` on VDD_B as its domain.
+    wire("from", "VDD", "VDD_S");
+    wire("plain", "VDD", "VDD_B");
+    EXPECT_EQ(mismatched(), Found{});
+    wire("from", "VDD", "VDD_A");
+    wire("plain", "VDD", "VDD_A");
+    const Found both{{"from", "VDD has VDD_S from the power intent; the netlist connects VDD_A"}, {"plain", "VDD has VDD_A from the netlist; the primary supply of its domain PD is VDD_B"}};
+    EXPECT_EQ(mismatched(), both);
+    // Two pins of one cell are two findings; the audit has them in a row each.
+    wire("from", "VSS", "VDD_A");
+    {
+        const le::ext::ReadView view = f.session.read();
+        EXPECT_EQ(sta::power::mismatched_supplies(**f.engine->supplies(view)).size(), 3u);
+    }
+    EXPECT_TRUE(f.body(sta::report::audit, {"-only", "supply_mismatch"}).contains("\n3       supply_mismatch"));
+    f.undo();
+    EXPECT_EQ(mismatched(), both);
+    // A net that the power intent doesn't have.
+    wire("plain", "VDD", "other");
+    EXPECT_EQ(names(mismatched()), (Names{"from"}));
+    f.undo();
+    EXPECT_EQ(mismatched(), both);
+    // Pins that often are elsewhere: only where a connection names them.
+    wire("ao", "VDDB", "VDD_A");   // named
+    wire("one", "VDD", "VDD_A");   // a level shifter
+    wire("one_iso", "VDD", "VDD_A");
+    f.swap("after_ls", "AOBUF_X1");
+    wire("after_ls", "VDD", "VDD_A"); // always on, with one supply
+    EXPECT_EQ(names(mismatched()), (Names{"ao", "from", "plain"}));
+    // A cell with a backup pin has its other one as its domain.
+    wire("ao", "VDDB", "VDD_B");
+    wire("ao", "VDD", "VDD_A");
+    EXPECT_EQ(mismatched().at("ao"), "VDD has VDD_A from the netlist; the primary supply of its domain PD is VDD_B");
+}
+
+// Supplies are kept until something they depend on changes.
+TEST(VoltageChecks, SupplyMismatchFollowsEachDependency)
+{
+    Ways f;
+    const auto mismatched = [&] { return names(f.see([](const Ways::Now &n) { return sta::power::mismatched_supplies(n.supplies); }, true)); };
+    {
+        le::ext::WriteView view = f.session.write("wire");
+        ASSERT_TRUE(view.create_net({.schematic = f.schematic, .name = "VDD_A"}));
+    }
+    EXPECT_EQ(mismatched(), Names{});
+    // The netlist's connection.
+    {
+        le::ext::WriteView view = f.session.write("wire");
+        f.connect(view, "plain", "VDD", "VDD_A");
+    }
+    EXPECT_EQ(mismatched(), (Names{"plain"}));
+    // The leaf's cell: an always-on one, and back.
+    f.swap("plain", "AOBUF_X1");
+    EXPECT_EQ(mismatched(), Names{});
+    f.undo();
+    EXPECT_EQ(mismatched(), (Names{"plain"}));
+    // A connection of the power intent that agrees.
+    upf_lines(f, {"connect_supply_net VDD_A -pins {plain/VDD}"});
+    EXPECT_EQ(mismatched(), Names{});
+    f.undo();
+    EXPECT_EQ(mismatched(), (Names{"plain"}));
+    // Its domain.
+    upf_lines(f, {"create_power_domain PD_P -elements {plain}", "set_domain_supply_net PD_P -primary_power_net VDD_A -primary_ground_net VSS"});
+    EXPECT_EQ(mismatched(), Names{});
+    f.undo();
+    EXPECT_EQ(mismatched(), (Names{"plain"}));
+}

@@ -287,7 +287,8 @@ namespace sta::results
                                     .nworst = *per_endpoint,
                                     .unique_pins = out.snapshot.distinct_routes,
                                     .slack_lesser_than = out.snapshot.slack_below};
-                report::set_recalc(q, *recalc, options);
+                if (const auto set = report::set_recalc(q, *recalc, options, engine, view, (*ids)[i]); !set)
+                    return std::unexpected(set.error());
                 std::vector<search::TimingPath> found;
                 std::vector<const search::PulseCheck *> clock_checks;
                 if (paths && selection->narrow(q, slacks, data.mode))

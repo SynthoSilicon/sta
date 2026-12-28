@@ -55,6 +55,12 @@ namespace sta::search
             double total(Kind k, int mm, int rf, int use) const { return of(k, mm, rf, use) + increment[k][mm][rf][use]; }
         };
 
+        // Whether some leaf has a table by distance for statistical timing.
+        bool has_distance_tables(const graph::CornerBinding &binding)
+        {
+            return std::ranges::any_of(binding.cells, [](const liberty::CompiledCell *cell) { return cell && cell->ocv_derate_distance >= 0; });
+        }
+
         bool any_kind(const le::StaDerateData &d) { return d.cell_delay || d.net_delay || d.cell_check; }
 
         bool statistical(const le::StaDerateData &d) { return d.pocvm_guardband || d.pocvm_coefficient_scale_factor; }
@@ -111,18 +117,26 @@ namespace sta::search
         return arcs(net, net ? pin.net : pin.instance)[static_cast<std::size_t>(4 * mm + 2 * rf + static_cast<int>(use))];
     }
 
-    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double still) const
+    double Derates::derated(double delay, double crosstalk, graph::EdgeId e, int mm, int rf, PathUse use, double still) const
     {
         const double moving = factors(e).crosstalk[mm][rf][static_cast<int>(use)];
-        if (still != moving && graph_->edges()[e].kind == graph::EdgeKind::net)
-            if (const delaycalc::CrosstalkDelta *noise = delays.crosstalk(e))
-                return (delay - noise->delay[mm][rf]) * still + noise->delay[mm][rf] * moving;
+        if (still != moving && crosstalk != 0)
+            return (delay - crosstalk) * still + crosstalk * moving;
         return delay * still;
+    }
+
+    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        const delaycalc::CrosstalkDelta *noise = graph_->edges()[e].kind == graph::EdgeKind::net ? delays.crosstalk(e) : nullptr;
+        return derated(delay, noise ? noise->delay[mm][rf] : 0.0, e, mm, rf, use, arc_factor(e, mm, rf, use));
     }
 
     Spread Derates::varied(const delaycalc::Variation &v, graph::EdgeId e, int mm, int rf, PathUse use) const
     {
-        const double factor = plain_ ? 1.0 : factors(e).sigma[mm][rf][static_cast<int>(use)], sigma = v.sigma * factor;
+        double factor = plain_ ? 1.0 : factors(e).sigma[mm][rf][static_cast<int>(use)];
+        if (const graph::Edge &edge = graph_->edges()[e]; by_distance_ && edge.kind == graph::EdgeKind::cell)
+            factor *= distance_factor(graph_->netlist().pins()[graph_->vertices()[edge.to].pin].instance, mm, rf, use);
+        const double sigma = v.sigma * factor;
         return spread_of({.sigma = sigma, .third = v.third * factor * factor * factor}, mm);
     }
 
@@ -149,9 +163,11 @@ namespace sta::search
                 }
             return true;
         };
-        return !by_depth_ || (tables_ == other.tables_ && extents_->unit == other.extents_->unit && extents_->default_distance == other.extents_->default_distance &&
-                              graph::GraphChanges::same(extents_->places, other.extents_->places, changes.instances) && same(cells_, other.cells_, changes.instances) &&
-                              same(nets_, other.nets_, changes.nets));
+        if (!extents_ || !other.extents_)
+            return extents_ == other.extents_;
+        return extents_->unit == other.extents_->unit && extents_->default_distance == other.extents_->default_distance &&
+               graph::GraphChanges::same(extents_->places, other.extents_->places, changes.instances) &&
+               (!by_depth_ || (tables_ == other.tables_ && same(cells_, other.cells_, changes.instances) && same(nets_, other.nets_, changes.nets)));
     }
 
     bool Derates::same_as(const Derates &other, const graph::GraphChanges &changes) const
@@ -175,7 +191,7 @@ namespace sta::search
     std::optional<std::vector<graph::EdgeId>> Derates::changed_edges(const Derates &before, const graph::GraphChanges &changes) const
     {
         if (sigmas_ != before.sigmas_ || plain_ != before.plain_ || by_library_cell_ != before.by_library_cell_ || unsupported_ != before.unsupported_ ||
-            by_depth_ != before.by_depth_ || no_tables_ != before.no_tables_)
+            by_depth_ != before.by_depth_ || no_tables_ != before.no_tables_ || by_distance_ != before.by_distance_)
             return std::nullopt;
         // All but the arcs' own factors. (The sets may be numbered otherwise.)
         const auto rest = [](Factors f)
@@ -207,7 +223,7 @@ namespace sta::search
                 if (!same_sets || now[i] != then[i])
                     if (const Factors &x = sets_[now[i]], &y = before.sets_[then[i]]; !(x == y) && !(rest(x) == rest(y)))
                         return std::nullopt;
-                if (std::ranges::equal(arcs(net, i), before.arcs(net, i)))
+                if (std::ranges::equal(arcs(net, i), before.arcs(net, i)) && (net || !by_distance_ || by_distance_factors_[i] == before.by_distance_factors_[i]))
                     continue;
                 if (net)
                     for (const Index pin : n.nets()[i].pins)
@@ -227,7 +243,12 @@ namespace sta::search
     double Derates::crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const
     {
         const delaycalc::CrosstalkDelta *noise = graph_->edges()[e].kind == graph::EdgeKind::net ? delays.crosstalk(e) : nullptr;
-        return !noise ? 0.0 : noise->delay[mm][rf] * (plain_ ? 1.0 : factors(e).crosstalk[mm][rf][static_cast<int>(use)]);
+        return !noise ? 0.0 : crosstalk(noise->delay[mm][rf], e, mm, rf, use);
+    }
+
+    double Derates::crosstalk(double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        return delay * (plain_ ? 1.0 : factors(e).crosstalk[mm][rf][static_cast<int>(use)]);
     }
 
     class DerateBuilder
@@ -243,7 +264,7 @@ namespace sta::search
             for (const sdc::CompiledConstraint *c : sdc.of(le::ChangeKlass::StaDerate))
                 if (const auto *d = root_.get_sta_derate(le::StaDerateId{c->index, c->generation}))
                     read(*c, *d);
-            if (!out_.unsupported_.empty() || (!any_ && !out_.by_depth_))
+            if (!out_.unsupported_.empty() || (!any_ && !out_.by_depth_ && !out_.by_distance_))
                 return;
             out_.plain_ = false;
             hier_layers_.assign(n_.hier_instances().size(), graph::none);
@@ -338,6 +359,40 @@ namespace sta::search
             if (distance && out_.extents_->unplaced)
                 out_.notes_.emplace_back("STA-VAR-011", std::format("{} cell(s) have no location (first {}): depth derates take the distance of the cells that have one, "
                                                                      "and where none has the option aocv_default_distance",
+                                                                     out_.extents_->unplaced, n_.instances()[out_.extents_->first_unplaced].name));
+        }
+
+        bool any_by_distance() const
+        {
+            return has_distance_tables(*binding_[early]) || has_distance_tables(*binding_[late]);
+        }
+
+        // Those tables, once run() has settled the plain derates.
+        void run_distance(const le::Root &root, const DepthOptions &options, const ClockNetwork &network, util::Executor *executor)
+        {
+            // (Clock arrivals are worked out all the same, as without them.)
+            if (!out_.unsupported_.empty())
+            {
+                out_.by_distance_ = false;
+                return;
+            }
+            out_.extents_ = std::make_shared<const PathExtents>(path_extents(root, {network, {binding_[early].get(), binding_[late].get()}, options.default_distance, false}, executor));
+            const std::size_t count = n_.instances().size();
+            DepthTables tables(out_.tables_);
+            out_.by_distance_factors_.resize(count);
+            out_.own_cells_.resize(count);
+            for (Index i = 0; i < count; ++i)
+            {
+                const auto &choice = tables.cell({binding_[early]->cells[i], binding_[early]->libraries[i]}, {binding_[late]->cells[i], binding_[late]->libraries[i]}).first;
+                std::tie(out_.by_distance_factors_[i], out_.own_cells_[i]) = out_.with_distance(choice, i);
+                if (!std::ranges::all_of(out_.own_cells_[i], [](double f) { return f > 0; }) && non_positive_++ == 0)
+                    first_non_positive_ = n_.instances()[i].name;
+            }
+            if (non_positive_)
+                refuse(std::format("the libraries' derates by distance (those of {} object(s) come to 0 or less, first {})", non_positive_, first_non_positive_));
+            if (out_.extents_->unplaced)
+                out_.notes_.emplace_back("STA-VAR-011", std::format("{} cell(s) have no location (first {}): the libraries' derates by distance take the distance of the cells that have "
+                                                                     "one, and where none has the option aocv_default_distance",
                                                                      out_.extents_->unplaced, n_.instances()[out_.extents_->first_unplaced].name));
         }
 
@@ -557,11 +612,29 @@ namespace sta::search
         out->sigmas_ = sigmas;
         out->graph_ = std::move(graph);
         // Tables are of library cells, so the leaves' cells count.
-        out->by_depth_ = out->by_library_cell_ = depth.on;
+        out->by_depth_ = depth.on;
+        out->by_library_cell_ = depth.used();
         DerateBuilder builder(root, binding, messages, *out);
+        out->by_distance_ = depth.statistical && builder.any_by_distance();
         builder.run(sdc);
         if (depth.on)
             builder.run_depth(root, depth, *network, executor);
+        else if (out->by_distance_)
+            builder.run_distance(root, depth, *network, executor);
+        return out;
+    }
+
+    std::pair<Derates::Own, Derates::Own> Derates::with_distance(const DepthTables::Choice &choice, Index leaf) const
+    {
+        std::pair<Own, Own> out;
+        const Factors &plain = sets_[cells_[leaf]];
+        for (int k = 0; k < 8; ++k)
+        {
+            const int mm = k / 4, rf = k / 2 % 2, use = k % 2;
+            const std::size_t at = static_cast<std::size_t>(k);
+            out.first[at] = choice.statistical_factor(mm, rf, use, extents_->cells[use][leaf]);
+            out.second[at] = plain.arc[mm][rf][use] * out.first[at];
+        }
         return out;
     }
 
@@ -569,7 +642,7 @@ namespace sta::search
                                                     const std::shared_ptr<const graph::CornerBinding> (&now)[2], std::vector<graph::EdgeId> &edges)
     {
         const Derates &old = *previous;
-        if (!old.by_depth_ || old.named_library_cells_ || !old.unsupported_.empty() || !old.extents_)
+        if (!(old.by_depth_ || old.by_distance_) || old.named_library_cells_ || !old.unsupported_.empty() || !old.extents_)
             return nullptr;
         std::vector<Index> leaves;
         for (const int mm : {early, late})
@@ -599,7 +672,13 @@ namespace sta::search
         DepthTables tables(old.tables_);
         const auto choice = [&](const graph::CornerBinding *const (&binding)[2], Index i) -> const std::pair<DepthTables::Choice, std::uint16_t> &
         { return tables.cell({binding[early]->cells[i], binding[early]->libraries[i]}, {binding[late]->cells[i], binding[late]->libraries[i]}); };
-        std::vector<std::tuple<Index, Own, std::uint16_t>> other;
+        struct Other
+        {
+            Index leaf;
+            Own own, by_distance;
+            std::uint16_t sources;
+        };
+        std::vector<Other> other;
         std::vector<graph::EdgeId> differ;
         for (const Index i : leaves)
         {
@@ -608,26 +687,36 @@ namespace sta::search
             const DepthTables::Choice then = choice(was, i).first;
             const auto &[chosen, sources] = choice(is, i);
             // (What the warnings count: leaves without a table, and whether distances matter.)
-            if (!same_depth || then.any() != chosen.any() || (old.extents_->unplaced && then.distance != chosen.distance))
+            if (!same_depth || (old.by_depth_ && then.any() != chosen.any()) || (old.by_depth_ && old.extents_->unplaced && then.distance != chosen.distance))
                 return nullptr;
-            Own own;
-            for (int k = 0; k < 8; ++k)
-                own[static_cast<std::size_t>(k)] = old.parts_[old.cells_[i]].factor(k, chosen.factor(k / 4, k / 2 % 2, k % 2, old.extents_->cells[k % 2][i]));
-            if (!std::ranges::all_of(own, [](double f) { return f > 0; }))
+            Other one{i, {}, {}, sources};
+            if (old.by_distance_)
+                std::tie(one.by_distance, one.own) = old.with_distance(chosen, i);
+            else
+                for (int k = 0; k < 8; ++k)
+                    one.own[static_cast<std::size_t>(k)] = old.parts_[old.cells_[i]].factor(k, chosen.factor(k / 4, k / 2 % 2, k % 2, old.extents_->cells[k % 2][i]));
+            if (!std::ranges::all_of(one.own, [](double f) { return f > 0; }))
                 return nullptr;
-            if (own != old.own_cells_[i])
+            // (The plain factors stay, so with the one the other changes too.)
+            const bool same = one.own == old.own_cells_[i];
+            if (!same)
                 into(i, [&](graph::EdgeId e) { differ.push_back(e); });
-            if (own != old.own_cells_[i] || sources != old.sources_[i])
-                other.emplace_back(i, own, sources);
+            if (!same || (old.by_depth_ && sources != old.sources_[i]))
+                other.push_back(one);
         }
+        if (old.by_distance_ && !has_distance_tables(*is[early]) && !has_distance_tables(*is[late]))
+            return nullptr;
         edges.insert(edges.end(), differ.begin(), differ.end());
         if (other.empty())
             return previous;
         auto out = std::make_shared<Derates>(old);
-        for (const auto &[i, own, sources] : other)
+        for (const Other &one : other)
         {
-            out->own_cells_[i] = own;
-            out->sources_[i] = sources;
+            out->own_cells_[one.leaf] = one.own;
+            if (old.by_distance_)
+                out->by_distance_factors_[one.leaf] = one.by_distance;
+            else
+                out->sources_[one.leaf] = one.sources;
         }
         return out;
     }
