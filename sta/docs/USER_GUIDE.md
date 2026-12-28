@@ -209,6 +209,67 @@ It needs at least three libraries that differ only in voltage. With transistor n
 `sta_set_option voltage_scaling interpolate`, cells whose supplies are at a voltage in between are then interpolated, with
 margins for the error that was measured (`COMMANDS.md`, "sta_voltages").
 
+## Several supplies: power intent
+
+A design with more than one supply needs to say which cell has which, what can be switched off and what isolates it. That is
+its power intent, in UPF. These examples start a new session, with a design of two domains: `PD_AON` at 0.9 V, which is always on, and
+`PD_CORE` at 0.72 V, which can be switched off.
+
+| File | |
+|---|---|
+| `v90.lib`, `v72.lib` | The same cells at 0.9 V and at 0.72 V |
+| `chip.v`, `chip.sdc` | The netlist, module `chip`, and its constraints |
+| `chip.upf` | Its power intent |
+
+```tcl
+create_technology -database_units_microns 1000
+liberty_read v90.lib v72.lib
+create_library -name work
+read_verilog -netlist -library work cells.v chip.v
+current_schematic [get_schematics -of design:chip]
+read_upf chip.upf
+sta_bind -top design:chip
+sta_supplies
+sta_supplies -cells {u_core/* u_aon/*}
+```
+
+Read the netlist first: `read_upf` looks its names up in the design. `sta_supplies` shows each domain and supply, and
+with `-cells` which supply each power pin has and why. Check this before any timing.
+
+```tcl
+create_sta_corner -name typical -library_names {v90 v72}
+create_sta_mode -name run -power_state PD_CORE.RUN
+create_sta_mode -name sleep -power_state PD_CORE.SLEEP
+foreach mode {run sleep} {
+    sta_read_sdc -mode $mode chip.sdc
+    create_sta_scenario -name $mode -mode sta_mode:$mode -corner sta_corner:typical
+}
+sta_voltages
+sta_run
+sta_summary
+```
+
+- **The corner has the libraries of every voltage.** Each cell gets the one for its own supplies' voltages. A cell that none fits is
+  an error, unless it can be interpolated ("Voltages", above).
+- **A mode names its power state.** What is off in it has no paths and no checks, and isolation cells hold their output.
+  Without one, everything is on.
+- **The voltages** are the power state's. Those of a slow or a fast corner are usually others: give them with
+  `create_sta_supply_voltage -corner sta_corner:slow -name VDD_AON -voltage 0.81`.
+
+`sta_voltages` shows what is on and at which voltage, `sta_cut_arcs -reasons off` what isn't timed for that reason, and
+`sta_audit` what looks wrong: signals between voltages without a level shifter, outputs of a domain that can be off without isolation,
+and always-on cells on a supply that is switched.
+
+```tcl
+sta_voltages -scenarios sleep
+sta_cut_arcs -scenarios sleep -reasons off
+sta_audit
+sta_paths -scenarios run
+```
+
+Here `sta_audit` finds two pins of the core at 0.72 V that are driven at 0.9 V with no level shifter between.
+`write_db` saves the power intent with the design.
+
 ## Comparing with SPICE
 
 With the cells' transistor netlists and the foundry's device models, your own simulator can check the paths that
