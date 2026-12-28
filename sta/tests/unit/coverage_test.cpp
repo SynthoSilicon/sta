@@ -48,18 +48,18 @@ namespace
                 else if (rules == 1)
                 {
                     columns.clear();
-                    for (const char *name : {"Kind", "Set at", "Cause", "Against", "Pin"})
+                    for (const char *name : {"Kind", "Cause", "Against", "Pin", "Set at"})
                         columns.push_back(line.find(name));
                 }
-                else if (rules == 2 && columns[0] == 0 && columns[3] != std::string::npos)
+                else if (rules == 2 && columns[0] == 0 && columns[2] != std::string::npos)
                 {
                     const auto cell = [&](std::size_t k)
                     {
                         const std::string text = line.substr(columns[k], k + 1 < columns.size() ? columns[k + 1] - columns[k] : std::string::npos);
                         return text.substr(0, text.find_last_not_of(' ') + 1);
                     };
-                    const std::string check = cell(0) + " " + cell(4) + (cell(3) == "-" ? "" : " < " + cell(3));
-                    EXPECT_TRUE(out.emplace(check, reason + " " + cell(1) + " " + cell(2)).second) << check << " twice";
+                    const std::string check = cell(0) + " " + cell(3) + (cell(2) == "-" ? "" : " < " + cell(2));
+                    EXPECT_TRUE(out.emplace(check, reason + " " + cell(4) + " " + cell(1)).second) << check << " twice";
                 }
                 else if (rules >= 3 && !line.empty())
                 {
@@ -601,8 +601,8 @@ TEST(Coverage, PowerStates)
     ASSERT_GE(aon.size(), 6u);
     EXPECT_EQ(aon[4], "0");
     EXPECT_NE(text.find("Power states that no scenario is in: 5"), std::string::npos) << text;
-    EXPECT_NE(text.find("PD_CORE.RUN\n"), std::string::npos);
-    EXPECT_EQ(text.find("SS_CORE.ON\n"), std::string::npos) << "a part of the others";
+    EXPECT_NE(text.find("\nPD_CORE.RUN "), std::string::npos);
+    EXPECT_EQ(text.find("\nSS_CORE.ON "), std::string::npos) << "a part of the others";
     // A second mode with the supply on.
     f.second("run");
     f.sdc({"create_clock -name CLK -period 10 [get_ports clk]", "set_input_delay 0 -clock CLK [get_ports {d iso_en}]", "set_output_delay 0 -clock CLK [get_ports out]"});

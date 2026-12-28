@@ -204,10 +204,10 @@ namespace sta::report
                 return "";
             if (!most)
                 return std::format("Power states that no scenario is in: {}\n\n", left.size());
-            Table table({{.title = "Set at"}, {.title = "Power state"}});
+            Table table({{.title = "Power state"}, {.title = "Set at"}});
             table.section(std::format("Power states that no scenario is in: {}", left.size()));
             for (const auto &state : std::span(left).first(std::min(left.size(), most)))
-                table.row({state->source(), state->name()});
+                table.row({state->name(), state->source()});
             return table.text() + (left.size() > most ? std::format("{} more; -count shows more of them\n\n", left.size() - most) : "");
         }
     }
@@ -414,10 +414,10 @@ namespace sta::report
         if (!causes.empty())
         {
             const std::size_t shown = std::min(causes.size(), *most);
-            Table table({{.title = "Checks", .number = true, .min_width = 8}, {.title = "Reason"}, {.title = "Set at"}, {.title = "Cause"}});
+            Table table({{.title = "Checks", .number = true, .min_width = 8}, {.title = "Reason"}, {.title = "Cause"}, {.title = "Set at"}});
             table.section(std::format("Causes: {}", causes.size()));
             for (const std::uint32_t t : std::span(causes).first(shown))
-                table.row({std::to_string(by_text[t]), reason_names[texts[t].reason], texts[t].source.empty() ? "-" : texts[t].source, texts[t].what});
+                table.row({std::to_string(by_text[t]), reason_names[texts[t].reason], texts[t].what, texts[t].source.empty() ? "-" : texts[t].source});
             out += table.text() + more(causes.size() - shown);
         }
 
@@ -430,7 +430,7 @@ namespace sta::report
         {
             if (first[k].empty() || !listed(k))
                 continue;
-            Table table({{.title = "Kind"}, {.title = "Set at"}, {.title = "Cause"}, {.title = "Against"}, {.title = "Pin"}});
+            Table table({{.title = "Kind"}, {.title = "Cause"}, {.title = "Against"}, {.title = "Pin"}, {.title = "Set at"}});
             table.section(std::format("{}: {}", reason_names[k], by_reason[k]));
             for (const std::size_t i : first[k])
             {
@@ -446,8 +446,8 @@ namespace sta::report
                                 what += " (" + texts[t].what + (texts[t].source.empty() ? "" : " at " + texts[t].source) + ")";
                         }
                 }
-                table.row({search::cover_kinds[static_cast<std::size_t>(check.kind)], source.empty() ? "-" : source, what.empty() ? "-" : what,
-                           check.related == netlist::none ? "-" : n.pin_name(check.related), n.pin_name(check.pin)});
+                table.row({search::cover_kinds[static_cast<std::size_t>(check.kind)], what.empty() ? "-" : what,
+                           check.related == netlist::none ? "-" : n.pin_name(check.related), n.pin_name(check.pin), source.empty() ? "-" : source});
             }
             out += table.text() + more(by_reason[k] - first[k].size());
         }

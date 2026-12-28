@@ -63,11 +63,11 @@ if {1} {
 }}
 sta_read_sdc -mode run cuts.sdc
 set text [coverage]
-expect_match "a plain command" $text {\n *2 +false_path +cuts.sdc:5 +set_false_path to out\n}
-expect_match "in a proc" $text {\n *2 +false_path +procs.sdc:2 \(from cuts.sdc:7\) +set_false_path to u_core/r1/D\n}
-expect_match "in a proc's proc" $text {\n *2 +false_path +procs.sdc:2 \(from cuts.sdc:9\) +set_false_path to r_out/D\n}
-expect_match "the check" $text {\n *setup +cuts.sdc:5 +|\n *output_setup +cuts.sdc:5 +}
-expect_match "in a script of the shell" [sta_sdc_eval -mode run { set_case_analysis 0 [get_ports clk] }; coverage] {\n *[0-9]+ +constant +\S*coverage_test.tcl:[0-9]+ +set_case_analysis on clk\n}
+expect_match "a plain command" $text {\n *2 +false_path +set_false_path to out +cuts.sdc:5\n}
+expect_match "in a proc" $text {\n *2 +false_path +set_false_path to u_core/r1/D +procs.sdc:2 \(from cuts.sdc:7\)\n}
+expect_match "in a proc's proc" $text {\n *2 +false_path +set_false_path to r_out/D +procs.sdc:2 \(from cuts.sdc:9\)\n}
+expect_match "the check" $text {\noutput_setup +set_false_path to out +- +out +cuts.sdc:5\n}
+expect_match "in a script of the shell" [sta_sdc_eval -mode run { set_case_analysis 0 [get_ports clk] }; coverage] {\n *[0-9]+ +constant +set_case_analysis on clk +\S*coverage_test.tcl:[0-9]+\n}
 undo
 
 # --- Power intent: another mode, asleep. What the first times counts as timed.
@@ -79,7 +79,8 @@ create_sta_scenario -name sleep -mode sta_mode:sleep -corner sta_corner:typical
 create_sta_supply_voltage -corner sta_corner:typical -name VDD_AON -voltage 0.9
 create_sta_supply_voltage -corner sta_corner:typical -name VDD_SW -voltage 0.9
 set asleep [coverage -scenarios sleep]
-expect_match "off, and where it says so" $asleep {\n *[0-9]+ +off +mv.upf:4[0-9]+ +VDD_SW in PD_CORE.SLEEP\n}
+expect_match "off, and where it says so" $asleep {\n *[0-9]+ +off +VDD_SW in PD_CORE.SLEEP +mv.upf:4[0-9]+\n}
+expect_match "a state that isn't used" $asleep {\nPD_CORE.RUN +mv.upf:4[0-9]+\n}
 expect_match "the domain" $asleep {\n *[0-9]+ +0 +([0-9]+) +0.0 +\1 +PD_CORE\n}
 expect_match "one scenario times it" [coverage -kinds output_setup] {\n *1 +1 +0 +100.0 +all\n}
 

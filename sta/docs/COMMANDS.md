@@ -2110,7 +2110,7 @@ are several ways to a pin, what is missing on one goes before what is switched o
 Where the scenarios have the same reason from different commands, the list has all of them, with `;` between.
 
 `Causes` then lists what is behind the most checks, with the file and line of its command, and after that each reason has a list of its checks.
-`Set at` is the line of the SDC or UPF command. For a command in a proc it also has the line that called the proc, `procs.sdc:4 (from top.sdc:12)`,
+`Set at`, the last column as file names can be long, is the line of the SDC or UPF command. For a command in a proc it also has the line that called the proc, `procs.sdc:4 (from top.sdc:12)`,
 and an object that several UPF commands made has the lines of all of them. `-` is for what no file set: a command typed at the prompt, or something that is missing.
 
 - `-kinds` counts only these kinds of checks.
