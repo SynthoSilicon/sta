@@ -191,11 +191,9 @@ namespace sta::delaycalc
         /// @brief Edges with an effective capacitance that didn't settle.
         std::size_t unsettled_edges = 0;
         /// @brief With statistical timing: cell edges whose every delay has a
-        /// standard deviation, those with one that hasn't, and those whose cell
-        /// has a distance table for it (ocv_derate_distance_group), which isn't used.
+        /// standard deviation, and those with one that hasn't.
         std::size_t varied_edges = 0;
         std::size_t unvaried_edges = 0;
-        std::size_t distance_edges = 0;
         /// @brief With Options::moments: cell edges whose library gives moments, and those with a skewness
         /// of 1 or more either way, which counts as less.
         std::size_t moment_edges = 0;
@@ -234,7 +232,7 @@ namespace sta::delaycalc
         /// `messages`: extrapolation (STA-DLY-001), a driving cell that can't
         /// be used (STA-DLY-005); and the info message STA-DLY-002 for nets
         /// without RC; and STA-DLY-007 for effective capacitances that
-        /// didn't settle; with statistical timing STA-VAR-002 to STA-VAR-004,
+        /// didn't settle; with statistical timing STA-VAR-002 and STA-VAR-003,
         /// for what has no variation; with Options::currents STA-DLY-010 and STA-DLY-011, for how
         /// many cells have currents. Fails when a net's RC can't be timed: it
         /// doesn't connect a driver to every pin (STA-DLY-006), or its moments

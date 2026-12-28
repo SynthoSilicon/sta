@@ -46,6 +46,8 @@ namespace
         bool statistical = false;
         // Whether it changes depth derates and where cells are.
         bool depths = false;
+        // Whether cells have tables by distance for statistical timing, and it changes where cells are.
+        bool distances = false;
         // The Schematic of the block used twice, if there is one, for edit() to change.
         le::SchematicId block;
         std::vector<le::PlacementId> placements;
@@ -200,7 +202,8 @@ namespace
             same((*a)->arrivals().clocks().network(), (*b)->arrivals().clocks().network());
             const Derates &x = (*a)->arrivals().clocks().derates(), &y = (*b)->arrivals().clocks().derates();
             ASSERT_EQ(x.by_depth(), y.by_depth());
-            if (x.by_depth())
+            ASSERT_EQ(x.by_distance(), y.by_distance());
+            if (x.by_extents())
                 for (Index i = 0; i < (*a)->arrivals().graph().netlist().instances().size(); ++i)
                     for (const PathUse use : {PathUse::clock, PathUse::data})
                         ASSERT_TRUE(x.extent(i, use) == y.extent(i, use)) << i;
@@ -370,6 +373,21 @@ namespace
     {
         const std::vector<std::string> plain = sizes();
         return {with_moments(standard_library(), 0.15), with_moments(plain[0], 0.1), plain[1]};
+    }
+
+    // The usual sizes with tables by distance: two different ones, and one size without.
+    std::vector<std::string> distant_sizes()
+    {
+        const auto with_table = [](std::string text, const char *late, const char *early)
+        {
+            const std::size_t at = text.find("{\n") + 2;
+            return text.insert(at, std::format("  default_ocv_derate_distance_group : far;\n  ocv_table_template (by_distance) {{\n    variable_1 : path_distance;\n    index_1 (\"0, 40, 150\");\n  }}\n"
+                                               "  ocv_derate (far) {{\n    ocv_derate_factors (by_distance) {{\n      rf_type : rise_and_fall;\n      derate_type : late;\n      path_type : clock_and_data;\n      values (\"{}\");\n    }}\n"
+                                               "    ocv_derate_factors (by_distance) {{\n      rf_type : fall;\n      derate_type : early;\n      path_type : data;\n      values (\"{}\");\n    }}\n  }}\n",
+                                               late, early));
+        };
+        const std::vector<std::string> plain = sizes();
+        return {with_table(standard_library(), "1, 1.1, 1.4", "1, 0.95, 0.8"), with_table(plain[0], "1.02, 1.2, 1.3", "0.98, 0.9, 0.85"), plain[1]};
     }
 
     // Random logic between flops (and latches), with a buffered clock tree, a
@@ -636,12 +654,13 @@ namespace
             }
             return;
         }
-        // Where cells are, which changes nothing without depth derates.
-        if (!f.placements.empty() && pick(f.depths ? 5 : 12) == 0)
+        // Where cells are, which changes nothing without derates by distance.
+        const bool places = f.depths || f.distances;
+        if (!f.placements.empty() && pick(places ? 5 : 12) == 0)
         {
             le::ext::WriteView view = f.session.write("move");
             const le::PlacementId id = f.placements[pick(f.placements.size())];
-            if (f.depths && pick(6) == 0)
+            if (places && pick(6) == 0)
                 (void)view.delete_placement(id);
             else
                 (void)view.update_placement(id, {.location = f.anywhere(random)});
@@ -650,6 +669,11 @@ namespace
         if (f.depths && pick(8) == 0)
         {
             edit_depths(f, random);
+            return;
+        }
+        if (f.distances && pick(20) == 0)
+        {
+            f.option("aocv_default_distance", pick(2) ? "0" : "70");
             return;
         }
         // In the block, or in one place it is used at.
@@ -916,11 +940,16 @@ INSTANTIATE_TEST_SUITE_P(Depths, IncrementalEdits, testing::Combine(testing::Val
                          [](const auto &info)
                          { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
 
+// With statistical timing by the libraries' tables by distance, and every cell somewhere.
+INSTANTIATE_TEST_SUITE_P(Distances, IncrementalEdits, testing::Combine(testing::Values("RegistersDistances", "LatchesDistances", "BlocksDistances"), testing::Bool(), testing::Values(true)),
+                         [](const auto &info)
+                         { return std::get<0>(info.param) + (std::get<1>(info.param) ? "Crosstalk" : ""); });
+
 TEST_P(IncrementalEdits, SameAsAFullRun)
 {
     const auto &[design, crosstalk, statistical] = GetParam();
-    const bool currents = design.ends_with("Currents"), depths = design.ends_with("Depths"), moments = design.ends_with("Moments");
-    const std::string kind = design.substr(0, design.size() - (currents ? 8 : depths ? 6 : moments ? 7 : 0));
+    const bool currents = design.ends_with("Currents"), depths = design.ends_with("Depths"), moments = design.ends_with("Moments"), distances = design.ends_with("Distances");
+    const std::string kind = design.substr(0, design.size() - (currents ? 8 : depths ? 6 : moments ? 7 : distances ? 9 : 0));
     std::size_t errors = 0, updated[4] = {}, steps = 0, disturbed = 0;
     // STA_SEEDS=400 for a longer search.
     const char *seeds = std::getenv("STA_SEEDS");
@@ -930,7 +959,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
         std::mt19937 random(seed);
         constexpr int gates = 60, flops = 12;
         const std::string name = std::format("edits{}", seed);
-        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), moments ? varied_sizes() : sizes(currents));
+        Edited f(name, random_design(name, random, gates, flops, kind == "Latches", kind == "Blocks"), moments ? varied_sizes() : distances ? distant_sizes() : sizes(currents));
         const le::StaScenarioId first = f.scenario;
         le::StaScenarioId second;
         {
@@ -944,7 +973,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             const auto layout = view.create_layout(le::LayoutData{.design = f.top}).value();
             std::vector<le::InstanceId> placed;
             for (const le::InstanceId id : root.get_schematic_instances(f.schematic))
-                if (depths || (root.get_instance(id)->name[0] == 'g' && placed.size() < 4))
+                if (depths || distances || (root.get_instance(id)->name[0] == 'g' && placed.size() < 4))
                     placed.push_back(id);
             for (const le::InstanceId id : placed)
                 f.placements.push_back(view.create_placement({.layout = layout,
@@ -981,6 +1010,7 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
             for (int i = 0; i < 6; ++i)
                 edit_depths(f, random);
         }
+        f.distances = distances;
         f.same_as_new();
         std::shared_ptr<const Slacks> held;
         std::vector<double> held_values;
@@ -1005,7 +1035,9 @@ TEST_P(IncrementalEdits, SameAsAFullRun)
                 --undone;
             else
             {
-                if (currents && random() % 30 == 0)
+                if (distances && random() % 30 == 0)
+                    f.option("statistical_timing", random() % 3 ? "1" : "0");
+                else if (currents && random() % 30 == 0)
                     f.option("delay_calc_model", random() % 3 ? "ccs" : "nldm");
                 else if (moments && random() % 30 == 0)
                     f.option("lvf_moments", random() % 3 ? "true" : "false");

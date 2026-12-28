@@ -1463,7 +1463,6 @@ namespace sta::delaycalc
             unsettled = 2,
             varied = 4,
             unvaried = 8, // DelayCalc::lacks_variation() reads it
-            distance = 16,
             tabled = 32, // DelayCalc::lacks_currents() reads it
             by_currents = 64,
             moments = 128,
@@ -1474,7 +1473,7 @@ namespace sta::delaycalc
         {
             Stats &stats = out_.stats_;
             for (const auto &[bit, total] : {std::pair{extrapolated, &stats.extrapolated_edges}, {unsettled, &stats.unsettled_edges},
-                                             {varied, &stats.varied_edges}, {unvaried, &stats.unvaried_edges}, {distance, &stats.distance_edges},
+                                             {varied, &stats.varied_edges}, {unvaried, &stats.unvaried_edges},
                                              {tabled, &stats.table_edges}, {by_currents, &stats.current_edges},
                                              {moments, &stats.moment_edges}, {skewed, &stats.skewed_edges}})
                 if (poor & bit)
@@ -1482,13 +1481,13 @@ namespace sta::delaycalc
         }
 
         // What statistical timing knows of an edge: varied or unvaried, for a
-        // cell edge with a delay, distance, moments and skewed.
+        // cell edge with a delay, moments and skewed.
         std::uint16_t variation_bits(EdgeId e) const
         {
             if (!in_.options.statistical || graph_.edges()[e].kind != graph::EdgeKind::cell)
                 return 0;
             const EdgeTiming t = out_.edge(e);
-            bool timed = false, missing = false, by_distance = false, by_moments = false, beyond = false;
+            bool timed = false, missing = false, by_moments = false, beyond = false;
             for (int mm : {early, late})
             {
                 bool any = false;
@@ -1504,11 +1503,9 @@ namespace sta::delaycalc
                         }
                 if (any)
                     by_moments |= in_.options.moments && has_moments(*out_.arc(e, mm));
-                if (any)
-                    by_distance |= in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]->ocv_derate_distance >= 0;
                 timed |= any;
             }
-            return !timed ? 0 : static_cast<std::uint16_t>((missing ? unvaried : varied) | (by_distance ? distance : 0) | (by_moments ? moments : 0) | (beyond ? skewed : 0));
+            return !timed ? 0 : static_cast<std::uint16_t>((missing ? unvaried : varied) | (by_moments ? moments : 0) | (beyond ? skewed : 0));
         }
 
         // With currents asked for: whether a cell edge's delays all come from
@@ -1628,11 +1625,6 @@ namespace sta::delaycalc
             if (const auto &patterns = out_.ratios_.unmatched(); !patterns.empty())
                 messages_->report("STA-VAR-003", util::Severity::warning,
                                   std::format("{} name(s) in the corner's cell variations match no library cell (first {})", patterns.size(), patterns.front()));
-            if (stats.distance_edges)
-                messages_->report("STA-VAR-004", util::Severity::warning,
-                                  std::format("{} cell arc(s) have a library table that makes their variation grow with the path's distance (first {}): "
-                                              "STA doesn't use it yet, so their variation may be too small",
-                                              stats.distance_edges, first(distance)));
             if (stats.moment_edges)
                 messages_->report("STA-VAR-014", util::Severity::info,
                                   std::format("{} cell arc(s) have a mean shift, standard deviation or skewness in their library (LVF), which count in slack; "

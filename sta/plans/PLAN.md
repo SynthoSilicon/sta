@@ -1029,7 +1029,7 @@ Checked against the Liberty 2020.09 reference and user guide (RES-01):
   wins) is the logic depth an arc contributes to `path_depth` (§5.9.2).
 - **Distance derating of LVF sigma:** a cell's `ocv_derate_distance_group` (else the
   library's `default_ocv_derate_distance_group`) names an `ocv_derate` group whose
-  tables are indexed by `path_distance` only; it scales the cell's sigma (§5.9.3).
+  tables are indexed by `path_distance` only; it scales the cell's delay and its sigma (§5.9.3).
 
 How STA-014 builds it:
 - An LVF group keeps its base kind and gets a `statistic`: `ocv_sigma_cell_fall`
@@ -2384,10 +2384,11 @@ derates"):
   LVF tables win over a ratio for the same arc; a ratio naming the cell beats one for every
   cell; of several, the largest counts. `statistical_timing auto` (the default) makes timing
   statistical when either says anything of some cell; with `on`, neither for any cell is an
-  error (`STA-VAR-001`). Arcs and checks they leave out are exact, with a warning. Not done yet: when the
-  cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), σ is
-  multiplied by that table at the path distance (GBA: the bounding-box distance of
-  §5.9.2; PBA: the path's). Side-file POCV
+  error (`STA-VAR-001`). Arcs and checks they leave out are exact, with a warning. When the
+  cell's library gives it a distance group (`ocv_derate_distance_group`, §5.1.5), that table's factor at the path's
+  distance (GBA: the bounding-box distance of §5.9.2; PBA: the path's) multiplies the cell's delay and its σ, as `-pocvm_guardband`
+  does and on top of it: it stands for what varies from place to place, which moves the mean. (Public descriptions of the method
+  multiply the two; early factors below 1 make no sense for σ alone.) Checks and nets have none. Side-file POCV
   coefficient formats aren't read, for the reason in §5.9.2. σ is
   derated by `set_timing_derate -pocvm_coefficient_scale_factor` and
   `-pocvm_guardband`.
@@ -3508,7 +3509,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-03 (done; findings in §9.6) | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
 | RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
-| RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
+| RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of the delay and its σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 (done; findings in §9.8) | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
@@ -3541,7 +3542,7 @@ nothing copied. Each finding is written into the section it affects:
   with required `rf_type`, `derate_type`, `path_type`; library- or cell-level groups;
   `default_ocv_derate_group`. Found `ocv_arc_depth` (an arc's depth contribution),
   now used for path depth (§5.9.2), and `ocv_derate_distance_group`, a distance derate
-  of LVF sigma (§5.9.3; noted under RES-06).
+  for LVF (§5.9.3; noted under RES-06).
 - **Table variables.** `related_out_total_output_net_capacitance` added (§5.1.2).
 - **Side files.** The Liberty guide maps its AOCV syntax to another tool's AOCV file
   keywords, but gives no grammar for that file, so §5.9.2's decision stands.

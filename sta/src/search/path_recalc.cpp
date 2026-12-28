@@ -50,6 +50,14 @@ namespace sta::search
         return choice.any() ? derates_.factor_at(p.edge, mm, p.rf, PathUse::data, choice, extent) : p.derate;
     }
 
+    double PathRecalc::distance_factor(const PathPoint &p, int mm, const Extent &extent)
+    {
+        const netlist::Index leaf = graph_.netlist().pins()[graph_.vertices()[p.vertex].pin].instance;
+        const DepthTables::Choice &choice = tables_.cell({binding_[early]->cells[leaf], binding_[early]->libraries[leaf]}, {binding_[late]->cells[leaf], binding_[late]->libraries[leaf]}).first;
+        const double graph = derates_.distance_factor(leaf, mm, p.rf, PathUse::data);
+        return choice.statistical_factor(mm, p.rf, static_cast<int>(PathUse::data), extent) / graph;
+    }
+
     PathNoise PathRecalc::noise(const PathPoint &from, const PathPoint &p, int mm, const Tag &launch, PathSwitching &own) const
     {
         const delaycalc::CrosstalkDelta *all = delays_.crosstalk(p.edge);
@@ -73,7 +81,7 @@ namespace sta::search
     void PathRecalc::time(std::span<PathPoint> points, int mm, TagId launch)
     {
         const Tag tag = Arrivals::tag(launch);
-        const Extent whole = derates_.by_depth() ? extent(points) : Extent{};
+        const Extent whole = derates_.by_depth() || derates_.by_distance() ? extent(points) : Extent{};
         const bool currents = delays_.options().currents;
         double saved = 0;
         Spread saved_spread;
@@ -154,14 +162,22 @@ namespace sta::search
             wave = p.slew == slew && p.slew != graph_slew ? next : delaycalc::Wave{};
 
             double derated = derates_.delay_of(delays_, delay, noise.delay, p.edge, mm, p.rf, PathUse::data, p.derate);
-            if (derates_.by_depth())
+            const double by_distance = derates_.by_distance() && !net ? distance_factor(p, mm, whole) : 1;
+            bool scaled = false;
+            if (derates_.by_depth() || by_distance != 1)
             {
-                const double own_factor = factor(p, mm, whole);
+                const double own_factor = derates_.by_depth() ? factor(p, mm, whole) : p.derate * by_distance;
                 const double with_own = derates_.delay_of(delays_, delay, noise.delay, p.edge, mm, p.rf, PathUse::data, own_factor);
-                if (better(with_own, derated, mm) != derated)
+                // A factor by distance is for the deviation too, which grows where an early delay does: with it
+                // the cell mustn't come out worse.
+                const Spread own_spread{spread.variance * by_distance * by_distance, spread.third * by_distance * by_distance * by_distance};
+                const double sigmas = clocks_.sigmas();
+                if (better(with_own, derated, mm) != derated && margin(sigmas, own_spread) - margin(sigmas, spread) <= std::abs(with_own - derated))
                 {
                     derated = with_own;
                     p.derate = own_factor;
+                    spread = own_spread;
+                    scaled = by_distance != 1;
                 }
             }
             const double before = derates_.delay(delays_, p.edge, mm, from.rf, p.rf, PathUse::data);
@@ -169,7 +185,7 @@ namespace sta::search
             saved += gain;
             p.incr += mm == late ? -gain : gain;
             p.arrival += mm == late ? -saved : saved;
-            const Spread less{std::min(p.incr_spread.variance, std::max(0.0, graph_spread.variance - spread.variance)), std::max(0.0, graph_spread.third - spread.third)};
+            const Spread less = scaled ? graph_spread - spread : Spread{std::min(p.incr_spread.variance, std::max(0.0, graph_spread.variance - spread.variance)), std::max(0.0, graph_spread.third - spread.third)};
             saved_spread += less;
             p.incr_spread = p.incr_spread - less;
             p.spread = {std::max(0.0, p.spread.variance - saved_spread.variance), p.spread.third - saved_spread.third};

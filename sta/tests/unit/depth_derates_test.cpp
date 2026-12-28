@@ -156,7 +156,7 @@ namespace
             for (const EndpointSlack &e : timed->endpoints())
                 out.push_back(e.slack);
             const Derates &derates = timed->arrivals().clocks().derates();
-            if (derates.by_depth())
+            if (derates.by_extents())
                 for (Index i = 0; i < timed->arrivals().graph().netlist().instances().size(); ++i)
                     for (const PathUse use : {clock_use, data_use})
                         out.insert(out.end(), {derates.extent(i, use).depth, derates.extent(i, use).distance});
@@ -942,4 +942,314 @@ TEST(DepthDerates, Saved)
     for (const EndpointSlack &e : (*after)->endpoints())
         found.push_back(e.slack);
     EXPECT_TRUE(found == expected);
+}
+
+// Statistical timing with the library's own tables by distance (ocv_derate_distance_group, plan
+// §5.9.3): late 1, 1.02 and 1.2, early 1, 0.99 and 0.9 at 0, 100 and 1000 um.
+namespace
+{
+    struct Far : Deep
+    {
+        explicit Far(const std::vector<std::string> &more = {}, const char *text = deep) : Deep("deep", text, libraries(more))
+        {
+            sdc({clk2, propagated, "set_input_delay 0.1 -clock clk [get_ports d]", "set_output_delay 0.1 -clock clk [get_ports {q z}]"});
+            ocv();
+        }
+        static std::vector<std::string> libraries(std::vector<std::string> more)
+        {
+            more.push_back(ocv_library());
+            return more;
+        }
+        void far(const char *microns) { option("aocv_default_distance", microns); }
+        double deviation(const char *cell, int mm = late, PathUse use = data_use) { return arrivals()->derates().distance_factor(netlist->find_instance(cell), mm, rise, use); }
+    };
+
+    double root(double x) { return std::sqrt(std::max(0.0, x)); }
+
+    // Of a way's cells the sum of the delays and of the variances, and the nets' delays.
+    struct Sum
+    {
+        double cells = 0, variance = 0, nets = 0;
+    };
+    Sum sum(Far &f, const std::vector<PathPoint> &points)
+    {
+        Sum out;
+        const auto &graph = f.timed->arrivals().graph();
+        for (const PathPoint &p : points)
+            if (p.edge != sta::graph::none)
+            {
+                if (graph.edges()[p.edge].kind == sta::graph::EdgeKind::cell)
+                    out.cells += p.incr, out.variance += p.incr_spread.variance;
+                else
+                    out.nets += p.incr;
+            }
+        return out;
+    }
+    // The same library without the tables, or with others.
+    std::string edited(const std::string &from, const std::string &to)
+    {
+        std::string text = ocv_library();
+        const std::size_t at = text.find(from);
+        EXPECT_NE(at, std::string::npos) << from;
+        return text.replace(at, from.size(), to);
+    }
+    const char *const by_distance = "  default_ocv_derate_distance_group : lvf_distance;\n";
+}
+
+// Delays and deviations by the factor, checks and nets not; the clocks' shared part cancels.
+TEST(DistanceDerates, PathByHand)
+{
+    Far f;
+    f.option("statistical_transitions", "false");
+    for (const int mm : {early, late})
+    {
+        SCOPED_TRACE(mm);
+        f.far("0");
+        const TimingPath near = f.path("r2/D", mm);
+        ASSERT_GT(near.check.sigmas, 0);
+        const Sum launch = sum(f, near.launch_clock), data = sum(f, near.points), capture = sum(f, near.capture_clock);
+        ASSERT_GT(data.variance, 0);
+        f.far("1000");
+        const TimingPath far = f.path("r2/D", mm);
+        const double own = mm == late ? 1.2 : 0.9, other = mm == late ? 0.9 : 1.2, sign = mm == late ? -1 : 1;
+        const Sum moved = sum(f, far.points);
+        EXPECT_NEAR(moved.cells, data.cells * own, 1e-9 * data.cells);
+        EXPECT_NEAR(moved.nets, data.nets, 1e-9 * data.cells);
+        EXPECT_NEAR(moved.variance, data.variance * own * own, 1e-9 * data.variance);
+        EXPECT_NEAR(far.check.arrival_spread.variance, (launch.variance + data.variance) * own * own, 1e-9 * data.variance);
+        EXPECT_NEAR(far.check.clock_spread.variance, capture.variance * other * other, 1e-9 * data.variance);
+        EXPECT_EQ(far.check.value_spread.variance, near.check.value_spread.variance);
+        // Slack without the credit, from its parts.
+        f.option("shared_clock_credit", "false");
+        const double wide = f.path("r2/D", mm).slack();
+        f.undo();
+        f.undo();
+        f.option("shared_clock_credit", "false");
+        const double narrow = f.path("r2/D", mm).slack();
+        f.undo();
+        const double check = near.check.value_spread.variance;
+        const double means = sign * ((launch.cells + data.cells) * (own - 1) - capture.cells * (other - 1));
+        const double before = root(launch.variance + data.variance + capture.variance + check);
+        const double after = root((launch.variance + data.variance) * own * own + capture.variance * other * other + check);
+        EXPECT_NEAR(wide - narrow, means - 3 * (after - before), 1e-9 * near.points.back().arrival);
+    }
+}
+
+// The factor itself: from the cells' places, on top of the plain derates, and only in statistical timing.
+TEST(DistanceDerates, Factors)
+{
+    Far f;
+    f.place(places);
+    f.slacks();
+    EXPECT_NEAR(f.distance("u1"), 50, 1e-9);
+    expect_near(f.deviation("u1"), 1.01);
+    expect_near(f.deviation("u1", early), 0.995);
+    expect_near(f.deviation("c0", late, clock_use), 1 + 0.02 * std::hypot(21, 12) / 100);
+    expect_near(f.factor("u1/A", "u1/Z"), 1.01);
+    EXPECT_EQ(f.factor("u1/Z", "u2/A"), 1);
+    f.sdc({"set_timing_derate -late 1.1", "set_timing_derate -late -increment 0.1 [get_cells u1]", "set_timing_derate -late -pocvm_guardband 1.5 [get_cells u1]"});
+    expect_near(f.factor("u1/A", "u1/Z"), 1.2 * 1.5 * 1.01);
+    expect_near(f.factor("u2/A", "u2/Z"), 1.1 * 1.01);
+    expect_near(f.deviation("u1"), 1.01);
+    EXPECT_EQ(f.reported("STA-VAR-011"), 0u);
+    // The corner's own tables are for depth derates.
+    f.table({.depths = {1}, .values = {3}});
+    expect_near(f.factor("u2/A", "u2/Z"), 1.1 * 1.01);
+    f.undo();
+    f.undo(); // the guardband, which depth derates don't take
+    f.option("aocv_enabled", "true");
+    f.slacks();
+    EXPECT_FALSE(f.arrivals()->derates().by_distance());
+    f.undo();
+    f.option("statistical_timing", "off");
+    f.slacks();
+    EXPECT_FALSE(f.arrivals()->derates().by_distance());
+    EXPECT_EQ(f.factor("u2/A", "u2/Z"), 1.1);
+    f.undo();
+    {
+        const le::PlacementId id = f.placement("u1");
+        ASSERT_TRUE(f.session.write("lift").delete_placement(id));
+    }
+    EXPECT_NEAR(f.distance("u1"), std::hypot(20, 5), 1e-9);
+    EXPECT_TRUE(f.message("STA-VAR-011").contains("1 cell(s) have no location (first u1): the libraries' derates by distance"));
+}
+
+// A path timed again on its own has its own distance: here the short way from r1 to r2 goes around u1, which is far out.
+TEST(DistanceDerates, PathsOnTheirOwn)
+{
+    Far f;
+    f.option("statistical_transitions", "false");
+    std::vector<Place> wide = places;
+    wide[1] = {"u1", 600, 800};
+    f.place(wide);
+    constexpr std::size_t every = 1000000;
+    const auto all = [&](Recalc recalc) { return find_paths(f.slacks(), {.max_paths = every, .nworst = every, .recalc = recalc}); };
+    const auto graph = all(Recalc::off), own = all(Recalc::listed);
+    ASSERT_EQ(graph.size(), own.size());
+    std::size_t gained[2] = {};
+    for (const TimingPath &p : own)
+    {
+        const auto same = [&](const TimingPath &g)
+        { return g.check.mm == p.check.mm && g.check.launch == p.check.launch && g.check.clock_edge == p.check.clock_edge && g.check.kind == p.check.kind && std::ranges::equal(g.points, p.points, [](const PathPoint &a, const PathPoint &b) { return a.vertex == b.vertex && a.rf == b.rf; }); };
+        const auto g = std::ranges::find_if(graph, same);
+        ASSERT_NE(g, graph.end());
+        EXPECT_GE(p.slack(), g->slack() - 1e-18);
+        bool around = f.name(p.points.back().vertex) == "r2/D";
+        for (const PathPoint &x : p.points)
+            around &= f.name(x.vertex) != "u1/A";
+        if (!around)
+            continue;
+        // r1 (0, 0), x (10, 0) and r2 (20, 0).
+        const int mm = p.check.mm;
+        const double near = mm == late ? 1 + 0.02 * 0.2 : 1 - 0.01 * 0.2;
+        for (std::size_t i = 1; i < p.points.size(); ++i)
+            if (p.points[i].incr_spread.variance > 0)
+            {
+                const double ratio = near / f.deviation(f.name(p.points[i].vertex) == "x/Z" ? "x" : "r1", mm);
+                EXPECT_NE(ratio, 1);
+                expect_near(p.points[i].derate, near);
+                // Its transition is its own too, and the better of two deviations counts.
+                if (p.points[i].own.in_slew != p.points[i].own.in_slew || p.points[i].own.in_slew == 0)
+                {
+                    EXPECT_NEAR(p.points[i].incr_spread.variance, g->points[i].incr_spread.variance * ratio * ratio, 1e-9 * g->points[i].incr_spread.variance);
+                }
+            }
+        EXPECT_GT(p.slack(), g->slack());
+        ++gained[mm];
+    }
+    EXPECT_GT(gained[early], 0u);
+    EXPECT_GT(gained[late], 0u);
+}
+
+// Read, change one thing alone, read again, and undo: always as a new engine has it.
+TEST(DistanceDerates, FollowsEachDependency)
+{
+    std::string other = edited("values (\"1, 1.02, 1.2\");", "values (\"1, 1.05, 1.5\");"), bare = edited(by_distance, "");
+    const std::string name = "library (sta_tt_0p9v_ocv)";
+    ASSERT_NE(other.find(name), std::string::npos);
+    other.replace(other.find(name), name.size(), "library (other)");
+    bare.replace(bare.find(name), name.size(), "library (bare)");
+    Far f({other, bare});
+    f.place(places);
+    f.far("40");
+    const std::vector<double> base = f.see();
+    const auto fresh = [&]
+    {
+        const std::vector<double> kept = f.see();
+        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        EXPECT_TRUE(f.see() == kept);
+        f.engine = engine;
+        return kept;
+    };
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const std::vector<double> changed = fresh();
+        EXPECT_FALSE(changed == base);
+        f.undo();
+        EXPECT_TRUE(f.see() == base);
+        f.redo();
+        EXPECT_TRUE(f.see() == changed);
+        f.undo();
+        EXPECT_TRUE(f.see() == base);
+    };
+    const auto edit = [&](const std::function<void(le::ext::WriteView &)> &body)
+    {
+        return [&f, body]
+        {
+            le::ext::WriteView view = f.session.write("edit");
+            body(view);
+        };
+    };
+    const auto libraries = [&](const char *library)
+    { return edit([&f, library](auto &view) { ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = std::vector<std::string>{library}})); }); };
+    follows("a library with another table", libraries("other"));
+    follows("one with none", libraries("bare"));
+    follows("a location", edit([&, id = f.placement("u1")](auto &view) { ASSERT_TRUE(view.update_placement(id, {.location = Deep::at(60, 40)})); }));
+    follows("a deleted location", edit([&, id = f.placement("u1")](auto &view) { ASSERT_TRUE(view.delete_placement(id)); }));
+    follows("every location", edit([&](auto &view) { ASSERT_TRUE(view.delete_layout(f.layout)); }));
+    follows("a cell", [&] { f.swap("u1", "INV_X2"); });
+    follows("a connection", edit([&](auto &view) { f.connect(view, "x", "A", "b"); }));
+    follows("a connection in the clock", edit([&](auto &view) { f.connect(view, "r2", "CK", "k"); }));
+    follows("a plain derate", [&] { f.sdc({"set_timing_derate -late 1.1 [get_cells u2]"}); });
+    follows("a guardband", [&] { f.sdc({"set_timing_derate -late -pocvm_guardband 1.1 [get_cells u2]"}); });
+    follows("a factor of the deviation", [&] { f.sdc({"set_timing_derate -late -pocvm_coefficient_scale_factor 1.1 [get_cells u2]"}); });
+    follows("a disabled arc", [&] { f.sdc({"set_disable_timing -from A -to Z [get_cells x]"}); });
+    follows("a case value", [&] { f.sdc({"set_case_analysis 1 [get_pins x/B]"}); });
+    follows("aocv_enabled", [&] { f.option("aocv_enabled", "true"); });
+    follows("statistical_timing", [&] { f.option("statistical_timing", "off"); });
+    follows("statistical_sigmas", [&] { f.option("statistical_sigmas", "2"); });
+    // Without a location the default distance counts.
+    ASSERT_TRUE(f.session.write("lift").delete_layout(f.layout));
+    const std::vector<double> lifted = f.see();
+    f.far("80");
+    EXPECT_FALSE(fresh() == lifted);
+    f.undo();
+    EXPECT_TRUE(f.see() == lifted);
+    f.undo();
+    EXPECT_TRUE(f.see() == base);
+    {
+        le::ext::WriteView view = f.session.write("units");
+        ASSERT_TRUE(view.create_technology({.database_units_microns = 2000}));
+    }
+    EXPECT_FALSE(fresh() == base);
+}
+
+// A resize looks at the resized cell alone and a move at the paths through it.
+TEST(DistanceDerates, EditsLittle)
+{
+    // Only INV_X2 has a table, or every cell.
+    std::string one = edited(by_distance, "");
+    const std::string cell = "  cell (INV_X2) {\n";
+    ASSERT_NE(one.find(cell), std::string::npos);
+    one.insert(one.find(cell) + cell.size(), "    ocv_derate_distance_group : lvf_distance;\n");
+    for (const bool every : {true, false})
+    {
+        SCOPED_TRACE(every);
+        Deep f("deep", deep, {every ? ocv_library() : one});
+        f.sdc({clk2, propagated});
+        f.option("inc_full_threshold", "1");
+        f.place(places);
+        f.ocv();
+        const std::vector<double> before = f.see();
+        for (const bool back : {false, true, false, true})
+        {
+            if (back)
+                f.undo();
+            else
+                f.swap("u1", "INV_X2");
+            const std::vector<double> kept = f.see();
+            const auto worked = f.engine->worked(f.scenario);
+            EXPECT_EQ(worked.derates_full, !every);
+            EXPECT_FALSE(every && (worked.delays_full || worked.clocks_full || worked.arrivals_full || worked.slacks_full));
+            EXPECT_EQ(f.arrivals()->derates().by_distance(), every || !back);
+            const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+            EXPECT_TRUE(f.see() == kept);
+            f.engine = engine;
+            EXPECT_EQ(kept == before, back);
+        }
+        // Two cells with a table, then one.
+        f.swap("u1", "INV_X2");
+        f.swap("u2", "INV_X2");
+        f.see();
+        f.swap("u2", "INV_X1");
+        const std::vector<double> kept = f.see();
+        EXPECT_FALSE(f.engine->worked(f.scenario).derates_full);
+        f.engine = std::make_shared<sta::Engine>(f.ctx.other("liberty").value());
+        EXPECT_TRUE(f.see() == kept);
+    }
+}
+
+TEST(DistanceDerates, Refused)
+{
+    Deep f("deep", deep, {edited("values (\"1, 1.02, 1.2\");", "values (\"1, 1.02, -1.2\");")});
+    f.sdc({clk2, propagated});
+    f.ocv();
+    EXPECT_EQ(f.refused(), "");
+    f.option("aocv_default_distance", "1000");
+    const std::string text = f.refused();
+    EXPECT_TRUE(text.starts_with("STA-SRC-019") && text.contains("the libraries' derates by distance (those of 9 object(s) come to 0 or less, first c0)")) << text;
+    f.undo();
+    EXPECT_EQ(f.refused(), "");
 }
