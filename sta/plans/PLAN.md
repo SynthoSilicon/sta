@@ -2535,7 +2535,7 @@ derates"):
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
-  through cells with CCSN `propagated_noise` tables is RES-02.
+  through cells isn't done; how it could be is in §9.7 (issue 250).
 - `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
   neighbour, and with `-neighbours` what each neighbour adds.
   For scripts, `sta_run` stores the failing ones as `StaGlitch` objects with
@@ -3447,7 +3447,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | Id | Topic | Why we can't just implement it |
 |---|---|---|
 | RES-01 (done; findings in §9.1) | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
-| RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
+| RES-02 (done; findings in §9.7) | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
 | RES-03 (done; findings in §9.6) | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
 | RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
@@ -3727,13 +3727,58 @@ mean, and what 95 % of the stages are within:
 **What to do.** Nothing in the delay calculation for now. Carrying the points is cheap: with CCS they are already known
 at the far end of the wire. But nothing in a library says what a gate does with them, because its delay and current tables are both
 by transition time. That takes a model of the gate which follows any input, and the one
-Liberty has is the noise model's (`ccsn_first_stage` and its `dc_current`), whose use is RES-02. If that
+Liberty has is the noise model's (`ccsn_first_stage` and its `dc_current`), which does follow a tail (§9.7). If that
 model is built, waveforms can be carried with it, which is worth most at low supplies and behind long wires. Until then:
 
 - keep long resistive nets buffered, for which transition limits help;
 - at a low supply take some of the margin (`set_timing_derate`) for the tail if the library was characterised with ramps.
 
 Not measured: whole paths, crosstalk on the waveform, and other technologies.
+
+### 9.7 RES-02 findings: glitches through gates (December 2026)
+
+SKY130's two libraries with CCS noise data (-40 °C, fast at 1.95 V and slow at 1.60 V) against ngspice
+(`tools/research/res02_glitch_propagation.py`), for thirteen cells of one and two stages, three loads, triangular glitches of
+0.3 to 1 of the supply, and transitions.
+
+**The model.** Each stage has its current by input and output voltage (`dc_current`) and a Miller capacitance.
+Its output voltage follows from
+
+`(C_own + C_load + C_miller) · dV_out/dt = I(V_in, V_out) + C_miller · dV_in/dt`
+
+`C_own`, the stage's own output capacitance, isn't in the library. It is fitted to the `output_voltage_*` waveforms, one for each edge: 1 to
+20 fF here, and the waveforms are then met within 1 to 3 % of their length for most cells and 9 % for the worst (`nor4_1`,
+whose inner nodes one capacitance can't stand for). A cell of two stages is two of these, one after the other.
+
+| | Fast | Slow |
+|---|---|---|
+| Least input height that passes on 0.3 of the supply, model less SPICE: mean, 95 % within | 0.01, 0.07 | -0.01, 0.08 |
+| Output height at the `propagated_noise` tables' own points, model less table | 0.00, 0.05 | 0.03, 0.10 |
+| The same, table less SPICE | -0.01, 0.15 | 0.06, 0.37 |
+| Height after four gates, waveform handed on | -0.03 to -0.01, 0.10 | -0.01 to 0.01, 0.02 |
+| Height after four gates, height and width handed on as a triangle | -0.05, 0.36 | -0.04 to -0.01, 0.65 |
+
+(In parts of the supply. Heights and widths of the tables are of a triangle, and the width is that of its foot, not at half its height.
+The input transition times of `output_voltage_*` are the whole ramp's.)
+
+- **The model is good enough to say what gets through.** Near the height where a gate starts to switch, a little more input
+  makes much more output, so output heights there can be off by any amount; the input height at which that happens is right within 0.08.
+- **What is left is mostly the libraries against these cells' SPICE**, which the tables show as well as
+  the model does. Which netlist SKY130's cells were characterised with isn't known.
+- **`propagated_noise` tables aren't for looking up.** They have seven glitches for a stage, at two
+  loads. They are to check a model with, which is what they were used for here.
+- **Hand on the waveform.** After four gates a triangle of the same height and width gives the wrong answer several
+  times as often, since what a gate passes on isn't one.
+- **Glitches die or grow.** After four gates nearly all have either gone or become a full transition, so
+  following them to a flop gives a clear answer where a limit on the height at each gate doesn't.
+- **Waveforms of transitions** (§9.6): the model's delays are 3 % too long at the fast corner and right at the slow one on average, but
+  95 % are only within 10 to 14 %, so it can't replace the delay tables. It is off by the same with a tail as without, where a ramp in
+  the tail's place is 5 % (fast) and 11 % (slow) too early. So it can tell what a waveform adds to a table's delay.
+
+**What to do.** Glitch analysis keeps its limits, which need no such data. Following glitches to the endpoints with this
+model, where the library has it, is issue 250. What it costs in time wasn't measured.
+
+Not measured: glitches on two inputs at once, beyond the rails, or behind a wire, and storage cells, whose stages feed back.
 
 ## 10. Milestones and issue catalogue
 
