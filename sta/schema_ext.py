@@ -224,6 +224,8 @@ def _analysis():
         o("glitches", "bool", False, True, "Glitch analysis"),
         o("glitch_min_height", "double", 0.3, 0.4,
           "Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data"),
+        o("follow_glitches", "bool", True, False,
+          "Follow glitches through gates whose library has CCS noise data: one that dies out before a register or port doesn't fail"),
         # Multi-voltage (§5.11.4)
         o("voltage_scaling", "StaVoltageScaling", "EXACT", "INTERPOLATE",
           "Timing at voltages no library was characterized at"),
@@ -1336,6 +1338,7 @@ def _result_classes():
         volts("height", "Its height at the receiver, from the net's level"),
         volts("limit", "The highest one the receiver bears at that width"),
         Field(name="limit_from", description="Where the limit is from", type="StaGlitchLimit", example="LIBRARY_CURVE"),
+        text("reaches", "r1/D", "The first pin or port it gets to where it may do harm, or beyond which it can't be followed (empty: glitches weren't followed)"),
         time("width", "How long it is above half its height"),
         Field(name="holding_resistance", description="The resistance the net's driver holds it through", type="resistance", example=1200.0),
         _children("neighbours", "StaNeighbour", "The nets that make it, the one that adds most first"),

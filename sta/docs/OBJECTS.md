@@ -509,8 +509,8 @@ A net that disturbs a delay, read through its calculation: `get_properties $how 
 
 ### StaGlitch
 
-`get_sta_glitches`: a glitch that is higher than its receiver bears, as `sta_glitches` works it out
-(`COMMANDS.md`), in the scenarios with glitch analysis on. Each receiver has at most one of each type
+`get_sta_glitches`: a glitch that is higher than its receiver bears and doesn't die out in the gates behind it, as `sta_glitches`
+works it out (`COMMANDS.md`), in the scenarios with glitch analysis on. Each receiver has at most one of each type
 in a scenario. They are listed by scenario, the least slack first.
 
 | Field | Type | |
@@ -522,6 +522,7 @@ in a scenario. They are listed by scenario, the least slack first.
 | `slack` | voltage | `limit` less `height`: negative |
 | `height`, `limit` | voltage | Its height there, and the highest one the receiver bears |
 | `limit_from` | `StaGlitchLimit` (LIBRARY_TABLE, LIBRARY_CURVE, GLITCH_MIN_HEIGHT) | Where the limit is from |
+| `reaches` | string | The first pin or port it gets to where it may do harm, or beyond which it can't be followed: the receiver itself if that is one. Empty with `follow_glitches` off |
 | `width` | time | How long it is above half its height |
 | `holding_resistance` | resistance | What the net's driver holds it through |
 | `neighbours` | child list | The nets that make it, the one that adds most first |

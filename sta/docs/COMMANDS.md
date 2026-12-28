@@ -645,7 +645,7 @@ with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
   libraries'. `set_timing_derate`, depth derates and `create_sta_cell_variation` for a library cell are those of
   the library below.
 - CCS noise currents aren't interpolated: for glitches (`sta_glitches`), such a cell holds its output as strongly
-  as its steady-state resistances say, or else its transition tables.
+  as its steady-state resistances say, or else its transition tables, and a glitch isn't followed through it.
 - The two libraries have to model the cell alike: with other arcs, tables or thresholds in one, it is `STA-UPF-021`.
 
 `sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
@@ -1792,12 +1792,30 @@ nets have real ones (`Nets with coupling capacitances: 1234 of 5000`). When no n
 - `library curve`: its `hyperbolic_noise_...`. A glitch narrower than the curve's `width_coefficient` does nothing (`none`).
 - `glitch_min_height`: that option's share of the receiver's supply.
 
+**Through gates.** A `low_up` or `high_down` glitch that is higher than its limit is followed through the gates behind the receiver, where
+their library has CCS noise data (`ccsn_first_stage` and `ccsn_last_stage` with a `dc_current` in the timing arcs). Such
+data say what comes out of a gate, for the glitch's own waveform and the load. At each receiver further on, the net's
+own glitch is added, as if both were highest at once, and the sum is compared with that receiver's limit.
+
+- Where every branch gets under a limit, the glitch **dies out**: it doesn't fail, and `sta_run` doesn't store it. The report
+  says how many receivers have one, and `-with_passing` lists them.
+- It fails when it gets, higher than the limit there, to a pin of a register, latch, clock gate or
+  macro, or an output port. The column `Reaches` names the first one.
+- It also fails when it gets to a gate whose library doesn't have the data, or a net between two voltages: `Reaches` is
+  where it was lost, which may be the receiver itself. With no such libraries the report is as without following.
+- Constants and disabled arcs stop a glitch. Glitches on two inputs of a gate at once aren't combined.
+- The option `follow_glitches` turns it off: then every glitch over its receiver's limit fails.
+
+Near the height where a gate begins to switch, no model is certain. Against SPICE, of 1021 glitches that a SKY130
+gate passes on at 0.3 of its supply or more, 51 came out lower than that here, and 15 more came out higher.
+
 | Column | |
 |---|---|
-| `Slack` | `Limit` minus `Height`: negative fails. |
+| `Slack` | `Limit` minus `Height`: negative fails, unless the glitch dies out. |
 | `Height` | Volts from the level the net is held at. |
 | `Width` | How long it is above half its height. |
 | `Neighbours` | How many were counted; `Strongest neighbour` adds the most. |
+| `Reaches` | Where a followed glitch ends, or `dies out`. Only there when some glitch in the list got through a gate or died out. |
 
 | Option | |
 |---|---|
@@ -2258,6 +2276,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `crosstalk_any_time` | `false` | switch | Treat every neighbour as switching at any time |
 | `glitches` | `false` | switch | Glitch analysis in `sta_run`, in every scenario; a scenario's `noise` turns it on for that one. `sta_glitches` doesn't need it |
 | `glitch_min_height` | `0.3` | above 0, up to 1 | Glitch height, as a fraction of the supply, reported when a receiver has no noise immunity data |
+| `follow_glitches` | `true` | switch | Follow glitches through gates whose library has CCS noise data: one that dies out before a register or port doesn't fail |
 | `voltage_scaling` | `exact` | `exact`, `interpolate` | Timing at voltages no library was characterized at (`interpolate` needs voltage models) |
 | `inc_full_threshold` | `0.3` | 0 to 1 | Re-time everything when more than this fraction of the graph changed |
 | `report_digits` | `3` | 0 to 15 | Digits after the decimal point in reports |

@@ -131,7 +131,7 @@ namespace sta::spice
         for (const si::Glitch &g : (*all)->all())
         {
             const si::Glitch *&one = worst[{graph.vertices()[graph.edges()[g.edge].to].pin, si::glitch_type(g.region)}];
-            if (!one || std::pair(g.slack(), g.edge) < std::pair(one->slack(), one->edge))
+            if (!one || std::tuple(!g.fails(), g.slack(), g.edge) < std::tuple(!one->fails(), one->slack(), one->edge))
                 one = &g;
         }
         DeckWriter writer = sources->writer(root, data, options);

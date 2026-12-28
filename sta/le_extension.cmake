@@ -42,6 +42,7 @@ le_add_extension(sta
         src/si/net_reader.cpp
         src/si/delta.cpp
         src/si/exclusions.cpp
+        src/si/gate_glitch.cpp
         src/si/holding.cpp
         src/si/victim.cpp
         src/si/windows.cpp
@@ -153,6 +154,7 @@ le_add_extension(sta
         tests/unit/si_aggressors_test.cpp
         tests/unit/si_crosstalk_test.cpp
         tests/unit/si_glitch_test.cpp
+        tests/unit/gate_glitch_test.cpp
         tests/unit/glitches_test.cpp
         tests/unit/si_delta_test.cpp
         tests/unit/si_exclusions_test.cpp
