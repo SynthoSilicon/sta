@@ -3508,7 +3508,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-02 (done; findings in §9.7) | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
 | RES-03 (done; findings in §9.6) | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
 | RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
-| RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
+| RES-05 (done; findings in §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 (done; findings in §9.10) | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of the delay and its σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 (done; findings in §9.8) | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
@@ -3606,8 +3606,47 @@ the libraries' own too: five cells between ss 1.40 and 1.60 V are off by 10 % / 
 public models, but by 2 % / 3 % against the 1.44 V library, since that library is itself up to 37 % off
 those models. A model from SPICE is for models that the libraries were made with.
 
-**Still open in RES-05:** IR-drop-aware timing (per-instance voltage annotation) needs
-an IR-drop data source and SPICE validation.
+#### Cells with a supply of their own (IR drop, December 2026)
+
+**Method.** `tools/research/res05_supply_drop.py` simulates extracted SKY130 cells with ngspice at three corners: typical 1.80 V, fast 1.95 V,
+slow 1.28 V (the last near the thresholds). The estimates come from the same circuits at constant supplies, so no library's error is in them.
+
+*Chains:* ten gates, each with its own drop of 0 to 10 % of the supply, on the supply alone or shared with a bounce of the ground; 288 cases a corner.
+Error of the time through nine of them, mean and 95 % within, in %:
+
+| What is taken | Typical | Fast | Slow |
+|---|---|---|---|
+| No drop | -12, 19 | -9, 15 | -40, 55 |
+| Every cell at the lowest, 10 % down | +15, 22 | +12, 20 | +77, 138 |
+| Every cell at the chain's average | 0, 6 | 0, 5 | +1, 24 |
+| Each its own, between libraries 10 % apart | 0, 6 | +1, 5 | +6, 22 |
+| and where the driver's swing crosses its threshold | +1, 3 | +1, 2 | +6, 20 |
+| and libraries 5 % apart | 0, 3 | 0, 2 | +2, 18 |
+| and half of the driver's level in the cell's voltage | 0, 2 | 0, 2 | +1, 11 |
+
+*Dips:* one gate whose supply dips by a triangle of 0.5 to 10 times its switching. Error of its delay with a constant supply, 95 % within, in %:
+
+| Constant supply | Typical, 10 % deep | 20 % deep | Slow, 10 % deep |
+|---|---|---|---|
+| Lowest value | 38 (too slow) | 110 | 165 |
+| Average from its input's start to its output's end | 6 | 13 | 20 |
+| Average over ten times that | 18 (too fast) | 36 | 42 |
+| No drop | 25 | 47 | 55 |
+
+**Conclusions:**
+- **Each cell at its own voltage works.** With what multi-voltage timing has already, interpolation (§5.11.4) and the crossing on the driver's
+  swing, a path is within 3 % at normal voltages, where one voltage for all is off by 15 to 22 %.
+- **A gate's own supply isn't all of its voltage.** What turns its transistors on is its driver's high level against its own ground, or its own supply
+  against its driver's low level. Half of that and half of its own supply (a quarter and three quarters in a gate of two stages) takes away up to half of what error is left. The
+  half was chosen on these chains; it was the best or near it at each corner. It may serve cells between two voltages too, which wasn't looked at.
+- **Near the thresholds it stays rough:** 10 % less supply is 1.8 times the delay there.
+- **A drop that changes with time** has to come as each cell's average while it switches. The lowest value is far too slow and the average over a cycle too fast.
+  At 20 % and near the thresholds no constant stands for it (errors of 2 and more times).
+- **Where the voltages come from:** power-grid analysers write a voltage for each instance; OpenROAD's `analyze_power_grid` does with `-voltage_file`. That
+  one has no time in it. STA needs for each cell and corner a supply and a ground.
+- **Cost:** a cell with its own voltage has its own interpolated tables. Voltages in steps of a few millivolts let cells share them.
+
+Building it is issue 268. Not checked: other processes, wires between the gates, constraints of registers, a whole routed design with a real grid.
 
 ---
 
