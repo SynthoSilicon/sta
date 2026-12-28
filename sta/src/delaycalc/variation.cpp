@@ -133,12 +133,51 @@ namespace sta::delaycalc
     }
 
     Variation arc_variation(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
-                            const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments)
+                            const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments, bool transitions)
     {
         Variation out = table_variation(arc, out_rf == rise ? Kind::CELL_RISE : Kind::CELL_FALL, mm == late,
                                         {.input_transition = thresholds.to_table(in_slew, in_rf), .output_load = delay.ceff_delay}, moments);
-        if (out.sigma != out.sigma && ratios)
+        const bool by_ratio = out.sigma != out.sigma && ratios;
+        if (by_ratio)
             out.sigma = ratios->v[mm][out_rf] * std::abs(delay.delay);
+        if (!transitions || out.sigma != out.sigma)
+            return out;
+        if (by_ratio)
+            out.slew_sigma = ratios->v[mm][out_rf] * delay.slew;
+        else if (const double sigma = table_variation(arc, out_rf == rise ? Kind::RISE_TRANSITION : Kind::FALL_TRANSITION, mm == late,
+                                                      {.input_transition = thresholds.to_table(in_slew, in_rf), .output_load = delay.ceff_slew}, moments)
+                                          .sigma;
+                 sigma == sigma)
+            out.slew_sigma = thresholds.to_canonical(sigma, out_rf);
+        return out;
+    }
+
+    SlewVariation worst(const SlewVariation &a, const SlewVariation &b, int mm)
+    {
+        const auto longer = [mm](double x, double y) { return mm == late ? std::max(x, y) : std::min(x, y); };
+        return {std::max(a.variance, b.variance), std::max(a.common, b.common), longer(a.third, b.third), longer(a.slews, b.slews), longer(a.arrivals, b.arrivals)};
+    }
+
+    CarriedVariation carried(const Variation &own, const SlewVariation &in, const SlewSlopes &slopes)
+    {
+        // With A and S the arrival's and the input slew's deviations, the arrival after the stage deviates by
+        // A + g S + d and the slew there by m S + s, where the stage's own d and s are in step and independent of A and S.
+        const double d = own.sigma == own.sigma ? own.sigma : 0, s = own.slew_sigma;
+        const double g = std::max(0.0, slopes.delay), m = std::max(0.0, slopes.slew);
+        CarriedVariation out{.delay = own, .slew = {}};
+        out.delay.sigma = d;
+        if (const double more = 2 * g * in.common + g * g * in.variance; more > 0)
+        {
+            const double variance = d * d + more, most = variance * std::sqrt(variance);
+            out.delay.sigma = std::sqrt(variance);
+            out.delay.third = std::clamp(own.third + 3 * g * in.arrivals + 3 * g * g * in.slews + g * g * g * in.third, -most, most);
+        }
+        const double skewness = d > 0 ? own.third / (d * d * d) : 0;
+        out.slew = {.variance = m * m * in.variance + s * s,
+                    .common = m * (in.common + g * in.variance) + d * s,
+                    .third = m * m * m * in.third + s * s * s * skewness,
+                    .slews = m * m * (in.slews + g * in.third) + d * s * s * skewness,
+                    .arrivals = m * (in.arrivals + 2 * g * in.slews + g * g * in.third) + d * d * s * skewness};
         return out;
     }
 }

@@ -576,7 +576,7 @@ TEST(Latches, EveryPathOfRandomDesigns)
             nets = next;
         }
         Latched f(name, std::format("module {} (ck, c2, d0, d1, q);\n  input ck, c2, d0, d1;\n  output q;\n{}  BUF_X1 o (.A({}), .Z(q));\nendmodule\n", name, body, nets[0]),
-                  round >= 240 ? std::vector{with_moments(standard_library())} : std::vector<std::string>{});
+                  round >= 240 ? std::vector{with_moments(standard_library(), 0.15)} : std::vector<std::string>{});
         const double period = 0.2 + 0.05 * pick(6);
         f.sdc({std::format("create_clock -name a -period {} [get_ports ck]", period).c_str(),
                std::format("create_clock -name b -period {} -waveform {{{} {}}} [get_ports c2]", period * (1 + pick(2)), 0.1, 0.1 + period / 2).c_str(),

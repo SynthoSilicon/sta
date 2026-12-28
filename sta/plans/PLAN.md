@@ -2401,8 +2401,17 @@ derates"):
   fully correlated in the launch and capture paths, so its variance cancels (statistical
   CRPR). `σ_common²` is accumulated along the clock path to the common point.
 - **Constraint and transition sigma:** LVF constraint σ adds to the check's variance.
-  Transition σ is recorded and used only when `statistical_transitions` is on (default off).
-  Until that is applied, turning it on is an error (`STA-VAR-005`).
+- **Transitions** (`statistical_transitions`, on by default; `delaycalc/variation.hpp`, `carried()`): a stage's output slew
+  deviates in step with its delay, by the LVF transition tables, or by the ratio where the delay's σ is by ratio. At each
+  vertex the graph keeps, of the slew, its variance V and its covariance C with the arrival (with moments also the third
+  central moments that have the slew in them). A stage whose delay grows by g and whose output slew by m per unit of input slew, and
+  whose own deviations are d and s, adds d² + max(0, 2gC + g²V) to the arrival's variance and leaves V' = m²V + s² and
+  C' = m(C + gV) + ds. What it adds depends only on what comes into it, so σ² still adds up edge by edge and the
+  searches are unchanged; nets get a σ this way too. g and m are differences over one σ of the input slew towards less slack;
+  a negative one counts as 0. Where ways meet the larger of each is kept, which bounds every way; `path_recalc` follows
+  the path's own. Left out: checks' dependence on slews' variation, a mean shift of transitions, and
+  `-pocvm_coefficient_scale_factor` on the slew's part. Nor is what the clocks share exact: a transition that varies at their common point
+  counts in full after it in both, which is on the safe side. RES-08 found why it is needed.
 - **Reports:** `sta_paths -columns sigma`, and a line of the slack for its standard deviations.
 
 #### 5.9.4 LVF moments (STA-113)
@@ -3010,7 +3019,7 @@ generated commands make simple inputs and read everything.
   `time_unconstrained_data false`.
 - CRPR: `shared_clock_credit true`, `shared_clock_credit_edges same`, `shared_clock_credit_below 0`.
 - Variation: `aocv_enabled false`, `aocv_default_distance 0`, `statistical_timing auto`,
-  `statistical_sigmas 3.0`, `statistical_transitions false`, `lvf_moments true`, `path_recalc off`,
+  `statistical_sigmas 3.0`, `statistical_transitions true`, `lvf_moments true`, `path_recalc off`,
   `path_recalc_limit 10000`.
 - SI: `crosstalk false`, `crosstalk_passes 2`, `crosstalk_min_share 0.03`,
   `crosstalk_max_neighbours 10`, `crosstalk_any_time false`, `glitches false`,

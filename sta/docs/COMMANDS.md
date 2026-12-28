@@ -1133,9 +1133,18 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   give the corner: `create_sta_cell_variation -corner c -ratio 0.05`, for some cells with `-cells {INV_* LIB/BUF_X1}`,
   and with `-early_late` and `-rf` for some delays only. A variation that names the cell counts instead of those for
   every cell; of several, the largest ratio counts. Setup, hold, recovery and removal times vary where the library has
-  LVF tables for them. Nets don't vary, and neither do input and output delays;
+  LVF tables for them. Input and output delays don't vary, nor does a net but for the transition that comes into it;
   a port's `set_driving_cell` does. A delay or check you override keeps its deviation: that of the LVF table, or
   the ratio of the value you give. What an override adds doesn't vary.
+- **Transitions vary too.** A cell that is late also has a slower transition, which makes the next cells later. A cell's transition
+  has the deviation of the library's tables (`ocv_sigma_rise_transition` and `ocv_sigma_fall_transition`, or `ocv_std_dev`), or the cell's ratio
+  where its delay goes by a ratio, and deviates in step with the delay. The next delay, of a net or a cell, varies with it by as much as
+  that delay grows with the transition into it, and so on down the path. Compared with Monte-Carlo circuits of chains of cells,
+  a path's deviation comes out a tenth to a half too small without this. `sta_set_option statistical_transitions
+  false` leaves it out. Where a delay gets shorter with a slower transition, it is taken not to vary with it. A transition that is given
+  (`set_input_transition`, `set_ideal_transition`, an override), or whose library has a table for the delay but none for the transition,
+  doesn't vary. Setup, hold, recovery and removal times don't vary with the transitions at the check, and
+  `-pocvm_coefficient_scale_factor` scales a delay's whole deviation, not that of the transition after it.
 - **What nothing is said of is exact.** Cell arcs with neither a table nor a ratio, such as those of a memory whose library has no
   LVF tables, count as exact, with a warning (`STA-VAR-002`); so do setup, hold, recovery and removal times without LVF tables
   (`STA-VAR-013`), which no ratio is for. `sta_audit -only cell_without_variation` lists the cells. With `statistical_timing on`, there is no slack
@@ -1163,8 +1172,7 @@ nothing says how cells vary. SDC says nothing of this, so these are STA's choice
   counts from there. Where paths meet before the latch, that is the worst mean with the largest deviation.
 - **Pulse widths** lose the deviation of both their edges, and skews between clock pins grow by it. With crosstalk, nets may switch as early and as late as their
   drivers may.
-- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`), and transitions'
-  deviations: turning on `statistical_transitions` is an error (`STA-VAR-005`), not a slack without them.
+- **Not used yet:** a library's tables for the path's distance (`ocv_derate_distance_group`, `STA-VAR-004`).
 - **To look at it:** `sta_paths -columns sigma`; the slack's lines have the deviations, and the skewness on its own.
   `sta_explain_delay` shows the mean shift in a delay.
 
@@ -1475,7 +1483,7 @@ whole report.
 | `-with_clocks` | The two clock tables. A clock with no way to a pin, as an input or output delay's, has none. |
 | `-with_master_clocks` | The same, and a generated clock's way starts at its master's source, unless its source latency was set. |
 | `-split_nets` | A row for each net, with its fanout, its name in the last column and `RC` where its delay is over parasitics; the cells' rows have no `Wire` or `Fanout`. A net without a row, as after an ideal clock's source, has its fanout on its driver's row. |
-| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`; `sigma`, the standard deviation of the row's cell delay ("Statistical timing"), 0 without statistical timing. |
+| `-columns` | More columns before `Fanout`: `slew`, the transition time between the thresholds of `transition_lower_pct` and `transition_upper_pct` at the row's last pin; `load`, what that pin drives, wire and pins; `derate`, the factor in the row's delay (`set_timing_derate`); `crosstalk`, the part of the row's `Wire` that is crosstalk, with its own derate, already in `Wire` and `Total`; `sigma`, the standard deviation of the row's delay ("Statistical timing"), 0 without statistical timing. |
 | `-list` | One line per path instead: number, slack, check, path group, scenario (when there are several), start and end, with the transitions there. Not with the four options above. |
 | `-digits` | 0 to 15; by default the option `report_digits`. |
 
@@ -2076,7 +2084,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `aocv_default_distance` | `0` | ≥ 0 (microns) | The distance of a path none of whose cells is placed |
 | `statistical_timing` | `auto` | `auto`, `off`, `on` | Statistical timing: cells' delays vary ("Statistical timing"). `auto`: in corners whose libraries have LVF tables of cells' delays, or that have a `StaCellVariation`, unless `aocv_enabled` is on. `true` and `false` mean `on` and `off` |
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
-| `statistical_transitions` | `false` | switch | Use the variation of transitions as well as of delays; not applied yet (`STA-VAR-005`) |
+| `statistical_transitions` | `true` | switch | In statistical timing a transition varies in step with its delay, and slows or speeds the next stage |
 | `lvf_moments` | `true` | switch | In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF); `false` uses `ocv_sigma` tables only |
 | `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions ("Paths timed on their own") |
 | `path_recalc_limit` | `10000` | ≥ 1 | The most paths timed again at one endpoint with `path_recalc worst` |

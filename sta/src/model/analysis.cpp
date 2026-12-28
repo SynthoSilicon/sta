@@ -116,7 +116,7 @@ namespace sta::model
                 range(field<STA_FIELD(aocv_default_distance)>("aocv_default_distance", K::number, "0.0"), 0),
                 choice(field<STA_FIELD(statistical_timing)>("statistical_timing", K::choice, "\"AUTO\""), le::all_sta_statistical_timing_values),
                 range(field<STA_FIELD(statistical_sigmas)>("statistical_sigmas", K::number, "3.0"), 0, unbounded, true),
-                boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "False")),
+                boolean(field<STA_FIELD(statistical_transitions)>("statistical_transitions", K::boolean, "True")),
                 boolean(field<STA_FIELD(lvf_moments)>("lvf_moments", K::boolean, "True")),
                 choice(field<STA_FIELD(path_recalc)>("path_recalc", K::choice, "\"OFF\""), le::all_sta_path_recalc_values),
                 range(field<STA_FIELD(path_recalc_limit)>("path_recalc_limit", K::integer, "10000"), 1),

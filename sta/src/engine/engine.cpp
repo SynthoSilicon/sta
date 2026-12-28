@@ -210,8 +210,6 @@ namespace sta
         // An option that isn't applied would leave the slacks wrong without a word.
         Result<void> check_applied(const le::StaAnalysisData &options)
         {
-            if (options.statistical_transitions)
-                return fail("STA-VAR-005", "slack isn't worked out: STA doesn't apply the option statistical_transitions yet; turn it off");
             if (options.aocv_enabled && options.statistical_timing == le::StaStatisticalTiming::ON)
                 return fail("STA-VAR-008", "slack isn't worked out: aocv_enabled and statistical_timing are both on, and each allows for the same variation; turn one off");
             return {};
@@ -560,6 +558,7 @@ namespace sta
         {
             in.options.variations = cell_variations(root, s->corner);
             in.options.moments = options.lvf_moments && has_moments(libs);
+            in.options.transitions = options.statistical_transitions;
         }
         std::uint64_t seen = 0;
         {

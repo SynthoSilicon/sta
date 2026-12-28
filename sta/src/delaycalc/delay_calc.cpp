@@ -57,6 +57,7 @@ namespace sta::delaycalc
         {
             EdgeVariation variation = no_variation();
             EdgeSkew skew = {};
+            SlewVariation slew[2][2][2] = {}; // the output's
         };
 
         // The keys whose values differ, or that only one of the two has.
@@ -358,7 +359,7 @@ namespace sta::delaycalc
             const auto again = std::ranges::unique(latches);
             latches.erase(again.begin(), again.end());
             for (EdgeId e : latches)
-                if (EdgeTiming timing; passes_of(e) && retime(e, timing))
+                if (auto [timing, varied] = std::pair<EdgeTiming, Varied>{}; passes_of(e) && retime(e, timing, varied))
                     changes.edges.push_back(e);
             for (EdgeId e : changes.edges)
                 mark_poor(e);
@@ -406,7 +407,7 @@ namespace sta::delaycalc
         static bool same_drive(const PortDrive &a, const PortDrive &b)
         {
             return std::ranges::equal(std::span(&a.kind[0][0], 4), std::span(&b.kind[0][0], 4)) && util::same_bits(a.delay, b.delay) &&
-                   util::same_bits(a.sigma, b.sigma) && util::same_bits(a.third, b.third) && util::same_bits(a.slew, b.slew);
+                   util::same_bits(a.sigma, b.sigma) && util::same_bits(a.slew_sigma, b.slew_sigma) && util::same_bits(a.third, b.third) && util::same_bits(a.slew, b.slew);
         }
 
         // Those a cell of the design, or a driving cell, can be of.
@@ -450,6 +451,10 @@ namespace sta::delaycalc
                 graph::refit(out_.variation_, other.edges, edges, no_variation());
             if (in_.options.moments)
                 graph::refit(out_.skew_, other.edges, edges);
+            if (in_.options.transitions)
+                graph::refit(out_.slew_spreads_, other.vertices, vertices);
+            if (in_.options.transitions && in_.options.moments)
+                graph::refit(out_.slew_skews_, other.vertices, vertices);
             graph::refit(out_.poor_, other.edges, edges);
         }
 
@@ -970,16 +975,17 @@ namespace sta::delaycalc
             const std::optional<DrivingPin> found = driving_pin(d, in_.libraries);
             if (!found)
                 return false;
-            double sigma = 0, third = no_value;
+            double sigma = 0, slew_sigma = 0, third = no_value;
             const DrivingCellTiming t = driving_cell_timing(
                 out_, d, *found, graph_.vertex(port, true), mm, rf,
                 [&](const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
                 {
                     if (!in_.options.statistical)
                         return 0.0;
-                    const Variation v = arc_variation(arc, th, mm, in_rf, rf, input, r, out_.ratios_.of(found->cell), in_.options.moments);
+                    const Variation v = arc_variation(arc, th, mm, in_rf, rf, input, r, out_.ratios_.of(found->cell), in_.options.moments, in_.options.transitions);
                     if (v.sigma > sigma)
                         sigma = v.sigma;
+                    slew_sigma = std::max(slew_sigma, v.slew_sigma);
                     merge(third, v.third, mm);
                     return v.shift;
                 });
@@ -990,6 +996,7 @@ namespace sta::delaycalc
             drive.cell[mm][rf] = id;
             drive.delay[mm][rf] = t.delay;
             drive.sigma[mm][rf] = sigma;
+            drive.slew_sigma[mm][rf] = slew_sigma;
             drive.third[mm][rf] = third == third ? third : 0;
             drive.slew[mm][rf] = t.slew;
             return true;
@@ -1085,7 +1092,7 @@ namespace sta::delaycalc
                                 PortDrive &drive = drives[port];
                                 drive.kind[mm][rf] = DriveKind::resistance;
                                 drive.delay[mm][rf] = d->value * load;
-                                drive.sigma[mm][rf] = drive.third[mm][rf] = 0;
+                                drive.sigma[mm][rf] = drive.slew_sigma[mm][rf] = drive.third[mm][rf] = 0;
                                 drive.slew[mm][rf] = d->value * load * std::log((1 - l) / (1 - h)) / (h - l);
                             }
                     }
@@ -1101,7 +1108,7 @@ namespace sta::delaycalc
                                 {
                                     drive.kind[mm][rf] = DriveKind::input_transition;
                                     drive.delay[mm][rf] = 0;
-                                    drive.sigma[mm][rf] = drive.third[mm][rf] = 0;
+                                    drive.sigma[mm][rf] = drive.slew_sigma[mm][rf] = drive.third[mm][rf] = 0;
                                     drive.slew[mm][rf] = measure_.to_canonical(d->value, rf);
                                 }
                     }
@@ -1120,10 +1127,10 @@ namespace sta::delaycalc
 
         std::uint8_t passes_of(EdgeId e) const { return in_.passes ? (*in_.passes)[e] : std::uint8_t(0b1111); }
 
-        // Works an edge out again; whether it changed. `timing`: gets what it is now.
-        bool retime(EdgeId e, EdgeTiming &timing, EdgeWaves *waves = nullptr)
+        // Works an edge out again; whether it changed. `timing` and `varied`, which comes empty,
+        // get what it is now.
+        bool retime(EdgeId e, EdgeTiming &timing, Varied &varied, EdgeWaves *waves = nullptr)
         {
-            Varied varied;
             timing = edge_timing(e, varied, waves);
             PackedTiming now(timing);
             const bool same_variation = (out_.variation_.empty() || util::same_bits(varied.variation.sigma, out_.variation_[e].sigma)) &&
@@ -1144,10 +1151,9 @@ namespace sta::delaycalc
                 out_.skew_[e] = varied.skew;
         }
 
-        // Works an edge out for the first time.
-        EdgeTiming time(EdgeId e, EdgeWaves *waves = nullptr)
+        // Works an edge out for the first time. `varied` comes empty.
+        EdgeTiming time(EdgeId e, Varied &varied, EdgeWaves *waves = nullptr)
         {
-            Varied varied;
             const EdgeTiming out = edge_timing(e, varied, waves);
             out_.edges_[e] = out;
             keep(e, varied);
@@ -1161,14 +1167,37 @@ namespace sta::delaycalc
             if (in_.options.statistical && graph_.edges()[e].kind == graph::EdgeKind::cell)
                 for (int mm : {early, late})
                     ratios[mm] = out_.ratios_.of(in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]);
+            const bool transitions = in_.options.transitions;
+            const VertexId from = graph_.edges()[e].from;
             const auto vary = [&](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
             {
+                if (transitions)
+                {
+                    const Variation own = arc_variation(arc, th, mm, in_rf, out_rf, slew, r, ratios[mm], in_.options.moments, true);
+                    const SlewVariation in = out_.slew_variation(from, mm, in_rf);
+                    const CarriedVariation v = carried(own, in, out_.slew_slopes(e, mm, in_rf, out_rf, slew, &r, in));
+                    varied.variation.sigma[mm][in_rf][out_rf] = own.sigma == own.sigma ? v.delay.sigma : v.delay.sigma > 0 ? -v.delay.sigma : no_value;
+                    varied.skew.third[mm][in_rf][out_rf] = v.delay.third;
+                    varied.slew[mm][in_rf][out_rf] = v.slew;
+                    return own.shift;
+                }
                 const Variation v = arc_variation(arc, th, mm, in_rf, out_rf, slew, r, ratios[mm], in_.options.moments);
                 varied.variation.sigma[mm][in_rf][out_rf] = v.sigma;
                 varied.skew.third[mm][in_rf][out_rf] = v.third;
                 return v.shift;
             };
-            return delaycalc::edge_timing(out_, e, passes_of(e), in_.options.statistical ? &vary : nullptr, waves);
+            const EdgeTiming t = delaycalc::edge_timing(out_, e, passes_of(e), in_.options.statistical ? &vary : nullptr, waves);
+            if (transitions && graph_.edges()[e].kind == graph::EdgeKind::net)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                        if (const SlewVariation in = out_.slew_variation(from, mm, rf); in.any() && t.has(mm, rf, rf))
+                        {
+                            const CarriedVariation v = out_.carried_case(e, mm, rf, rf, out_.slew(from, mm, rf), nullptr, in);
+                            varied.variation.sigma[mm][rf][rf] = v.delay.sigma > 0 ? -v.delay.sigma : no_value;
+                            varied.skew.third[mm][rf][rf] = v.delay.third;
+                            varied.slew[mm][rf][rf] = v.slew;
+                        }
+            return t;
         }
 
         // `changed`: gets the edges into `v` whose timing changed.
@@ -1182,6 +1211,8 @@ namespace sta::delaycalc
             // From transitions that don't happen: used only for want of others.
             DelayCalc::Slews unlikely = s;
             bool fed = false;
+            // How the slews vary, from transitions that don't happen ([0]) and that do.
+            std::optional<SlewVariation> spreads[2][2][2];
             WaveChoice choice;
             // Only what a wire with resistance changes is worth a waveform.
             const bool waves = out_.currents_ && out_.driver_reduced_[v] != graph::none;
@@ -1196,10 +1227,20 @@ namespace sta::delaycalc
                                    if (waves)
                                        of_edge = {};
                                    EdgeTiming t;
+                                   Varied varied;
                                    if (!changed)
-                                       t = time(e, waves ? &of_edge : nullptr);
-                                   else if (retime(e, t, waves ? &of_edge : nullptr))
+                                       t = time(e, varied, waves ? &of_edge : nullptr);
+                                   else if (retime(e, t, varied, waves ? &of_edge : nullptr))
                                        changed->push_back(e);
+                                   if (in_.options.transitions)
+                                       for (int mm : {early, late})
+                                           for (int i : {rise, fall})
+                                               for (int o : {rise, fall})
+                                                   if (t.slew[mm][i][o] == t.slew[mm][i][o])
+                                                   {
+                                                       auto &into = spreads[happens_[edge.from] >> (2 * mm + i) & 1][mm][o];
+                                                       into = into ? worst(*into, varied.slew[mm][i][o], mm) : varied.slew[mm][i][o];
+                                                   }
                                    for (int mm : {early, late})
                                        for (int i : {rise, fall})
                                            for (int o : {rise, fall})
@@ -1243,6 +1284,25 @@ namespace sta::delaycalc
                     for (int rf : {rise, fall})
                         if (const double t = out_.overrides_->transition(v, mm, rf); t == t)
                             s.v[mm][rf] = measure_.to_canonical(t, rf);
+            if (in_.options.transitions)
+                for (int mm : {early, late})
+                    for (int rf : {rise, fall})
+                    {
+                        const double given = out_.overrides_ ? out_.overrides_->transition(v, mm, rf) : no_value;
+                        const bool exact = given == given || clock_slew_[v] != graph::none || (pin.net != netlist::none && out_.nets_[pin.net].ideal);
+                        const SlewVariation of = exact                          ? SlewVariation{}
+                                                 : pin.is_port() && vx.drives ? out_.port_slew_variation(vx.pin, mm, rf)
+                                                                              : spreads[happens >> (2 * mm + rf) & 1][mm][rf].value_or(SlewVariation{});
+                        out_.slew_spreads_[v].variance[mm][rf] = of.variance;
+                        out_.slew_spreads_[v].common[mm][rf] = of.common;
+                        if (!out_.slew_skews_.empty())
+                        {
+                            DelayCalc::SlewSkew &skew = out_.slew_skews_[v];
+                            skew.third[mm][rf] = of.third;
+                            skew.slews[mm][rf] = of.slews;
+                            skew.arrivals[mm][rf] = of.arrivals;
+                        }
+                    }
             if (waves)
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
@@ -1275,7 +1335,7 @@ namespace sta::delaycalc
                 struct Part
                 {
                     std::vector<EdgeId> edges;
-                    std::vector<VertexId> slews, others; // others: only their happens_ or waveforms did
+                    std::vector<VertexId> slews, others; // others: only their happens_, waveforms or variation did
                 };
                 std::vector<Part> parts(util::Executor::chunk_count(vs.size(), grain));
                 auto body = [&](std::size_t begin, std::size_t end)
@@ -1287,11 +1347,19 @@ namespace sta::delaycalc
                         const std::uint8_t happens = out_.happens_[v];
                         const DelayCalc::Waves *waves = out_.currents_ && out_.driver_reduced_[v] != graph::none ? &out_.waves_[out_.driver_reduced_[v]] : nullptr;
                         const DelayCalc::Waves old_waves = waves ? *waves : DelayCalc::Waves{};
+                        const DelayCalc::SlewSpread spread = in_.options.transitions ? out_.slew_spreads_[v] : DelayCalc::SlewSpread{};
+                        const DelayCalc::SlewSkew skew = out_.slew_skews_.empty() ? DelayCalc::SlewSkew{} : out_.slew_skews_[v];
+                        const auto varies_otherwise = [&]
+                        {
+                            return (in_.options.transitions && !(util::same_bits(spread.variance, out_.slew_spreads_[v].variance) && util::same_bits(spread.common, out_.slew_spreads_[v].common))) ||
+                                   (!out_.slew_skews_.empty() && !(util::same_bits(skew.third, out_.slew_skews_[v].third) && util::same_bits(skew.slews, out_.slew_skews_[v].slews) &&
+                                                                   util::same_bits(skew.arrivals, out_.slew_skews_[v].arrivals)));
+                        };
                         Part &part = parts[i / grain];
                         vertex(v, &part.edges);
                         if (!util::same_bits(slews.v, out_.slews_[v].v))
                             part.slews.push_back(v);
-                        else if (happens != out_.happens_[v] || (waves && !(old_waves == *waves)))
+                        else if (happens != out_.happens_[v] || (waves && !(old_waves == *waves)) || varies_otherwise())
                             part.others.push_back(v);
                     }
                 };
@@ -1329,6 +1397,10 @@ namespace sta::delaycalc
                 graph::fill(out_.variation_, graph_.edges().size(), no_variation(), executor);
             if (in_.options.moments)
                 graph::fill(out_.skew_, graph_.edges().size(), {}, executor);
+            if (in_.options.transitions)
+                graph::fill(out_.slew_spreads_, vertices, {}, executor);
+            if (in_.options.transitions && in_.options.moments)
+                graph::fill(out_.slew_skews_, vertices, {}, executor);
             std::vector<EdgeId> latch_edges;
             for (std::uint32_t level = 0; level < graph_.level_count(); ++level)
             {
@@ -1354,7 +1426,10 @@ namespace sta::delaycalc
                                    });
             for (EdgeId e : latch_edges)
                 if (passes_of(e))
-                    time(e);
+                {
+                    Varied varied;
+                    time(e, varied);
+                }
         }
 
         enum : std::uint16_t
@@ -1398,7 +1473,7 @@ namespace sta::delaycalc
                         {
                             any = true;
                             const double s = out_.variation_[e].sigma[mm][i][o];
-                            missing |= s != s;
+                            missing |= !(s >= 0);
                             if (in_.options.moments && s > 0)
                                 beyond |= std::abs(out_.skew_[e].third[mm][i][o]) >= s * s * s;
                         }
@@ -1647,10 +1722,79 @@ namespace sta::delaycalc
         if (!options_.statistical)
             return {};
         const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[graph_->edges()[e].from].pin].instance;
-        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]), options_.moments);
+        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]), options_.moments, options_.transitions);
         if (out.sigma != out.sigma)
             out.sigma = 0;
         return out;
+    }
+
+    SlewVariation DelayCalc::slew_variation(graph::VertexId v, int mm, int rf) const
+    {
+        if (slew_spreads_.empty())
+            return {};
+        SlewVariation out{.variance = slew_spreads_[v].variance[mm][rf], .common = slew_spreads_[v].common[mm][rf]};
+        if (!slew_skews_.empty())
+        {
+            const SlewSkew &skew = slew_skews_[v];
+            out.third = skew.third[mm][rf];
+            out.slews = skew.slews[mm][rf];
+            out.arrivals = skew.arrivals[mm][rf];
+        }
+        return out;
+    }
+
+    SlewSlopes DelayCalc::slew_slopes(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay *at, const SlewVariation &in) const
+    {
+        // Over one standard deviation towards less slack, as tables bend; early, at most half the slew.
+        const double step = mm == late ? std::sqrt(in.variance) : -std::min(std::sqrt(in.variance), slew / 2);
+        if (step == 0)
+            return {};
+        SlewSlopes out;
+        if (at)
+        {
+            if (const auto moved = cell_case(e, mm, in_rf, out_rf, slew + step))
+                out = {.delay = (moved->delay - at->delay) / step, .slew = (moved->slew - at->slew) / step};
+        }
+        else if (const netlist::Index net = graph_->netlist().pins()[graph_->vertices()[graph_->edges()[e].to].pin].net; net == netlist::none || !nets_[net].ideal)
+        {
+            // Of ramps, as a waveform has no other slew.
+            const WireTiming here = net_case(e, mm, out_rf, slew, nullptr), moved = net_case(e, mm, out_rf, slew + step, nullptr);
+            out = {.delay = (moved.delay - here.delay) / step, .slew = (moved.slew - here.slew) / step};
+        }
+        // A delay that is given doesn't depend on the slew.
+        if (const Overrides::Given *given = overrides_ ? overrides_->delay(e) : nullptr; given && given->value[mm][out_rf] == given->value[mm][out_rf])
+            out.delay = 0;
+        return out;
+    }
+
+    CarriedVariation DelayCalc::carried_case(graph::EdgeId e, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay *at, const SlewVariation &in) const
+    {
+        Variation own;
+        if (at)
+        {
+            // A ratio is of the delay given.
+            LoadedArcDelay with_given = *at;
+            if (const Overrides::Given *given = overrides_ ? overrides_->delay(e) : nullptr; given && given->value[mm][out_rf] == given->value[mm][out_rf])
+                with_given.delay = given->value[mm][out_rf];
+            own = case_variation(e, mm, in_rf, out_rf, slew, with_given);
+        }
+        return carried(own, in, slew_slopes(e, mm, in_rf, out_rf, slew, at, in));
+    }
+
+    SlewVariation DelayCalc::port_slew_variation(netlist::Index port, int mm, int rf) const
+    {
+        const auto of = [&](const PortDrive *drive)
+        { return drive ? carried({.sigma = drive->sigma[mm][rf], .third = drive->third[mm][rf], .slew_sigma = drive->slew_sigma[mm][rf]}, {}, {}).slew : SlewVariation{}; };
+        const auto launches = read_.launches.find(port);
+        if (launches == read_.launches.end() || launches->second.empty())
+            return of(drive(port));
+        std::optional<SlewVariation> out;
+        for (const auto &[clock, clock_fall] : launches->second)
+        {
+            const SlewVariation own = of(drive_for(port, clock, clock_fall, mm, rf));
+            out = out ? worst(*out, own, mm) : own;
+        }
+        return *out;
     }
 
     bool DelayCalc::slew_given(graph::VertexId v, int mm, int rf) const
