@@ -390,8 +390,8 @@ namespace sta::si
 
         // The slew of the waveform that gives that.
         c.run(out.starts, victim.at.upper);
-        const double measured = (c.crossing(victim.at.upper) - c.crossing(victim.at.lower)) / (victim.at.upper - victim.at.lower);
-        const double before = (c.quiet_crossing(victim.at.upper) - c.quiet_crossing(victim.at.lower)) / (victim.at.upper - victim.at.lower);
+        const double measured = (c.crossing(victim.at.upper) - c.crossing(victim.at.lower)) / (victim.at.upper - victim.at.lower) * victim.at.swing;
+        const double before = (c.quiet_crossing(victim.at.upper) - c.quiet_crossing(victim.at.lower)) / (victim.at.upper - victim.at.lower) * victim.at.swing;
         out.slew = late ? std::max(0.0, measured - before) : std::clamp(measured - before, -before, 0.0);
         return out;
     }

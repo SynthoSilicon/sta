@@ -99,6 +99,15 @@ namespace sta::spice
                 const int rf = rise ? delaycalc::rise : fall;
                 return {node, swing.at(first == rise ? thresholds->lower[rf] : thresholds->upper[rf]), rise};
             }
+            // Whether a driver with this swing takes it past both, not only close to its end.
+            bool transits(const Swing &driver) const
+            {
+                constexpr double end = 0.05;
+                if (driver.low.volts == swing.low.volts && driver.high.volts == swing.high.volts)
+                    return true;
+                const auto [least, most] = std::minmax({slew(true).volts, slew(false).volts});
+                return least >= driver.at(end) && most <= driver.at(1 - end);
+            }
             // A canonical slew between those two.
             double measured(double canonical) const
             {
@@ -247,7 +256,8 @@ namespace sta::spice
                     if (!at)
                         return std::unexpected(at.error());
                     measured.delay(Quantity::Kind::delay, ++n, probes.front(), *at, timing.back().delay + t.delay);
-                    measured.slew(n, *at, t.slew);
+                    if (at->transits(probes.back().swing))
+                        measured.slew(n, *at, t.slew);
                 }
             }
             else
@@ -256,7 +266,8 @@ namespace sta::spice
                     const int n = static_cast<int>(i);
                     measured.delay(Quantity::Kind::arrival, n, probes.front(), probes[i], timing[i].delay);
                     measured.delay(Quantity::Kind::delay, n, probes[i - 1], probes[i], timing[i].delay - timing[i - 1].delay);
-                    measured.slew(n, probes[i], timing[i].slew);
+                    if (is_cell(points[i]) || probes[i].transits(probes[i - 1].swing))
+                        measured.slew(n, probes[i], timing[i].slew);
                 }
             Quantity whole{.from = probes.front().pin, .to = probes.back().pin, .from_rise = probes.front().rise, .to_rise = probes.back().rise};
             const auto lines = title(type, whole, std::format("Scenario {}, {} delays", in_.scenario, mm_ == delaycalc::late ? "late" : "early"), measured.quantities);
@@ -321,7 +332,8 @@ namespace sta::spice
                 measured.delay(Quantity::Kind::delay, 1, still->front(), still->back(), timing[2].delay);
                 measured.start += first;
                 measured.crosstalk(1, still->back(), moving->back(), detail.delta.delay, late);
-                measured.slew(1, moving->back(), timing[2].slew + detail.delta.slew, late);
+                if (moving->back().transits(*swing))
+                    measured.slew(1, moving->back(), timing[2].slew + detail.delta.slew, late);
                 const Quantity whole{.from = still->front().pin, .to = still->back().pin, .from_rise = still->front().rise, .to_rise = still->back().rise};
                 const auto lines = title(DeckType::crosstalk, whole, std::format("Scenario {}, neighbours that make it {}; s_1 is with them", in_.scenario, late ? "later" : "earlier"),
                                          measured.quantities);
@@ -751,7 +763,34 @@ namespace sta::spice
             return p && cell ? static_cast<int>(p - cell->pins.data()) : -1;
         }
 
-        Result<Netlisted> netlisted_of(Index instance) const { return bench_.find(*cell_of(instance), *d_.binding(mm_).libraries[instance]); }
+        Result<Netlisted> netlisted_of(Index instance) const
+        {
+            auto out = bench_.find(*cell_of(instance), *d_.binding(mm_).libraries[instance]);
+            if (!out || !in_.supplies)
+                return out;
+            // Another library's cell may have its power pins in another order.
+            const CompiledCell *linked = in_.supplies->cells()->leaves[instance].cell;
+            for (const liberty::CompiledPgPin &pin : out->cell->pg_pins)
+            {
+                std::optional<Rail> rail;
+                for (std::size_t i = 0; linked && i < linked->pg_pins.size(); ++i)
+                    if (linked->pg_pins[i].name == pin.name)
+                        rail = rail_of(in_.supplies->pg_supply(instance, i));
+                out->rails.push_back(std::move(rail));
+            }
+            return out;
+        }
+        // A supply of the design; nothing where its voltage isn't known. One that is off has none.
+        std::optional<Rail> rail_of(Index supply) const
+        {
+            if (supply == netlist::none)
+                return std::nullopt;
+            const std::string name(in_.supplies->name(supply));
+            if (in_.state && in_.state->off(supply))
+                return Rail{name, 0};
+            const auto volts = in_.volts[supply].volts[mm_];
+            return volts ? std::optional(Rail{name, *volts}) : std::nullopt;
+        }
 
         // The case constants of an instance's inputs, by its cell's pins.
         std::vector<Bit> constants(Index instance) const
@@ -803,7 +842,7 @@ namespace sta::spice
             return Timing{.delay = t.delay, .slew = t.slew};
         }
 
-        // A port has the levels of the first cell pin on its net.
+        // A port has the levels of its own supplies, or of the first cell pin on its net.
         Result<Swing> swing_of(const PathPoint &p) const { return swing_of(pin_index(p)); }
         Result<Swing> swing_of(Index pin) const
         {
@@ -816,6 +855,12 @@ namespace sta::spice
             };
             if (cell_pin(pin) >= 0)
                 return of(pin);
+            if (in_.supplies && n_.pins()[pin].is_port())
+            {
+                const power::Rails rails = in_.supplies->rails(pin);
+                if (auto high = rail_of(rails.power), low = rail_of(rails.ground); high && low)
+                    return Swing{.low = std::move(*low), .high = std::move(*high)};
+            }
             if (n_.pins()[pin].net != netlist::none)
                 for (const Index other : n_.nets()[n_.pins()[pin].net].pins)
                     if (cell_pin(other) >= 0)
