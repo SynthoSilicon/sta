@@ -329,6 +329,8 @@ namespace sta::delaycalc
         {
             return instance == netlist::none ? port_thresholds_ : library_thresholds_[leaf_thresholds_[mm][instance]];
         }
+        /// @brief Where a net edge's load is in its driver's swing; null where they have the same voltages.
+        const graph::NetCrossing *crossing(graph::EdgeId e, int mm) const { return binding_[mm]->crossing(e); }
         /// @brief What given and reported transitions are measured between.
         const Thresholds &transition_measure() const { return port_thresholds_; }
         /// @brief The arc a cell edge has in the early or late binding, or null.

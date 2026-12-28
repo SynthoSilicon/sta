@@ -280,6 +280,16 @@ namespace sta::graph
         values.resize(size, fresh);
     }
 
+    /// @brief A net edge between two voltages (plan §5.11.4): where the load's rails are in the driver's
+    /// swing. A voltage that is the fraction x of the load's swing is `offset + ratio * x` of the driver's.
+    struct NetCrossing
+    {
+        EdgeId edge = none;
+        double offset = 0, ratio = 1;
+        bool operator==(const NetCrossing &) const = default;
+        double of(double fraction) const { return offset + ratio * fraction; }
+    };
+
     /// @brief One corner's binding (plan §5.3): each leaf's cell in the
     /// corner's libraries, and each cell edge's and check's arc in it
     /// (-1: disabled in this corner).
@@ -295,10 +305,20 @@ namespace sta::graph
         std::shared_ptr<const std::vector<int>> check_arcs;
         /// @brief Of `cells`, those that are no library's; null for none. Their library is the one below.
         std::shared_ptr<const delaycalc::InterpolatedCells> interpolated;
+        /// @brief The net edges between two voltages, by edge; null for none.
+        std::shared_ptr<const std::vector<NetCrossing>> crossings;
 
         int edge_arc(EdgeId edge) const { return (*edge_arcs)[edge]; }
         int check_arc(std::uint32_t check) const { return (*check_arcs)[check]; }
         bool enabled(EdgeId edge) const { return edge_arc(edge) >= 0; }
+        /// @brief Null for an edge whose ends have the same voltages, or where they aren't known.
+        const NetCrossing *crossing(EdgeId edge) const
+        {
+            if (!crossings)
+                return nullptr;
+            const auto at = std::ranges::lower_bound(*crossings, edge, {}, &NetCrossing::edge);
+            return at != crossings->end() && at->edge == edge ? &*at : nullptr;
+        }
         /// @brief A leaf's cell as its library has it: of an interpolated one, the cell below.
         const liberty::CompiledCell *library_cell(netlist::Index leaf) const;
     };

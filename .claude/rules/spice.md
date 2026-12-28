@@ -49,7 +49,8 @@ Groundwork (STA-080, plan §5.16.1), four parts that don't know each other but f
   source and of the cells' other inputs, and checks them with `CellLogic`.
 - `circuit.hpp`: `Circuit` writes a deck's text. Every node and instance name goes through
   `name()`, which makes it one SPICE takes and that no other has in any case.
-- `bench.hpp`: what every deck has: a circuit whose cells are on their corner's supplies
+- `bench.hpp`: what every deck has: a circuit whose cells are on the design's supplies
+  (`Netlisted::rails`, from `DeckInputs::supplies`) or else their corner's
   (`Bench`), and the waveforms that drive it. A simulation must end at `run_end()`:
   ngspice gives up when a run ends a whole or half step after a source's last corner.
 - `bisect.hpp`: `MarginSearch` finds the smallest margin that passes. A margin is how long

@@ -280,6 +280,11 @@ namespace sta::report
                     }
                     else
                         line("    Wire: {}, no resistance", cap(d_.wire_capacitance(net, mm_, rf)));
+                    if (const graph::NetCrossing *crossing = d_.crossing(e, mm_); crossing && !d_.ideal(net))
+                    {
+                        const Thresholds &load = d_.thresholds(mm_, n_.pins()[graph_.vertices()[edge.to].pin].instance);
+                        line("    The load's supply is {:g} times the driver's: its delay threshold is at {:.1f}% of the driver's swing", crossing->ratio, crossing->of(load.input[rf]) * 100);
+                    }
                     if (o_.crosstalk)
                         crosstalk(e, rf);
                     line("    Delay: {}", time(d_.edge(e).delay[mm_][rf][rf]));

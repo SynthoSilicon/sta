@@ -358,6 +358,10 @@ Found   What
 11      net_without_rc            nets without parasitics
  0      cell_without_currents     cells timed by their delay tables where others have output currents
  0      cell_without_variation    cells whose delays or checks count as exact in statistical timing
+ 0      level_shifter_missing     pins at another voltage than their driver, without a level shifter
+ 0      level_shifter_wrong       level shifters for another direction or other voltages
+ 0      isolation_missing         pins that are on while their driver is off, without isolation
+ 0      always_on_switched        always-on cells whose supply comes from a power switch
 ==================================
 
 clock_ideal: 1

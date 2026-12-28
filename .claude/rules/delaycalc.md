@@ -34,7 +34,8 @@ resistance (lumped, ideal, or with `set_load` on the net). Use `driver_load`, no
 to look an arc up. `ceff.hpp` is the cell side (`arc_delay` with a `PiModel`),
 `wire.hpp` the wire side (`WireModel`, `wire_timing`); both are plain values in.
 Voltages there are fractions of the transition done, so a falling edge's thresholds go
-through `progress`/`slew_start`/`slew_end` first. `run` fails, and nothing is kept, when a
+through `progress`/`slew_start`/`slew_end` first. On a net between two voltages they are fractions of the
+driver's swing: measure a load with `load_fractions(thresholds, rf, crossing(edge, mm))`, never without the crossing. `run` fails, and nothing is kept, when a
 net's RC doesn't join a driver to every pin (STA-DLY-006). A new input to the delays needs
 a case in `rc_delay_test.cpp`'s `FollowsEverythingItDependsOn`.
 `report::delay_calculation` works an arc out again with the same functions; keep it on

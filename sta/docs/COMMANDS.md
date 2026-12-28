@@ -158,6 +158,13 @@ doesn't have either, but for the decks below. A deck that can't be made doesn't 
 why (`STA-SPC-020`). `manifest.tcl` and `results.tcl` of an earlier call are deleted; its decks
 stay unless one has the same name.
 
+With power intent a deck has a source for each of the design's supplies (`v_VDD_AON`...), at its voltage in
+the scenario for the path's early or late analysis; one that the mode's power state has off is at 0 V. A cell's power
+pin without a known supply or voltage has what the corner or else its library says. Each pin is measured at its own
+supply's levels, also on a net between two voltages; there the transition time isn't measured where the
+driver's voltage is too low, or its ground too high, to get past both of its thresholds. For a cell that is interpolated between two libraries STA's
+values have the voltage model's margins in them, which the simulation doesn't have.
+
 #### Crosstalk and glitches
 
 A `crosstalk` deck is of a cell and its net where a neighbour may switch while the net does, in a
@@ -642,6 +649,22 @@ with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
 - The two libraries have to model the cell alike: with other arcs, tables or thresholds in one, it is `STA-UPF-021`.
 
 `sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
+
+**A net between two voltages**, from a driver at 0.9 V to a load at 0.72 V for example, is measured where the
+load's thresholds are: it passes half of 0.72 V at 40 % of the driver's swing, so a rising edge arrives earlier
+there than at a load of 0.9 V, and a falling one later. This goes for the delay, the transition time, crosstalk's
+part of both, and the capacitance the receiver's tables give (CCS). `sta_explain_delay` says where the
+threshold is, and `sta_voltages` counts such connections.
+
+- Both supplies' voltages have to be known. Grounds count too, and are 0 V where nothing says.
+- A level shifter whose input has the same supply as its output takes its input's swing as it comes: its library
+  was made with it.
+- Where the driver's swing ends before the load's upper transition threshold, the transition is measured
+  up to 95 % of the swing.
+- A driver that never takes its load past the delay threshold, such as 0.72 V into half of 1.8 V, is an error
+  (`STA-UPF-025`): the scenario isn't timed. A level shifter is missing there. A net delay that you give
+  for the connection, or an ideal net, is used as it is.
+- `sta_glitches` compares a glitch with what the load's library or its supply allows, in volts, as before.
 
 ## SDC
 
@@ -1957,8 +1980,17 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `net_without_rc` | Nets without parasitics in the scenario's corner. Not ideal nets |
 | `cell_without_currents` | Where some library has output currents (CCS): cells with an arc that is timed by its delay tables, because the library has no output currents for it that can be used |
 | `cell_without_variation` | In statistical timing: cells with a delay, or a setup, hold, recovery or removal time, that neither a library (LVF) nor a `StaCellVariation` says the variation of, so it counts as exact |
+| `level_shifter_missing` | Pins on a supply with another voltage than their driver's, where no level shifter is between. How much is allowed, and which way, is what `set_level_shifter_threshold` and `set_level_shifter_strategy` say: a difference has to be above both `-voltage` and `-percent` (of the driver's voltage), and above 1 mV |
+| `level_shifter_wrong` | Level shifters that are made for the other direction (`level_shifter_type`), outside their library's `input_voltage_range` or `output_voltage_range`, or whose input is on a supply with another voltage than its driver's |
+| `isolation_missing` | Pins that are on in a power state where what drives them is off, and that aren't the data pin of an isolation cell or of a level shifter with an enable. A level shifter without one passes on whether its own driver is off |
+| `always_on_switched` | Always-on cells, and cells with a backup supply, whose supply that has to stay on comes from a power switch. Not isolation cells |
 
-Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out. Each thing is listed
+The last four need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
+Where a supply or its voltage isn't known, nothing is found. `isolation_missing` looks at every power state of the design, not only the mode's.
+States that say whether both supplies are on or off decide, such as a row of a power state table; where there are none, any state that says the driver's
+supply is off does. What UPF strategies ask for (`set_isolation`, `set_level_shifter`) isn't compared with the design's cells.
+
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these four. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
 
 When a scenario can't be timed, the report says why and still looks for what doesn't need

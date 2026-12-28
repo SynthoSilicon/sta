@@ -73,6 +73,8 @@ namespace sta::delaycalc
         WireModel wire_model(graph::EdgeId e, int mm, int rf) const;
         double load(graph::VertexId driver, int mm, int rf) const { return wires_.contains(driver) ? driver_load(driver, mm, rf).total() : base_->load(driver, mm, rf); }
         const WireMoments *wire(graph::EdgeId e, int mm, int rf) const;
+        /// @brief A cell in another's place has the same supplies.
+        const graph::NetCrossing *crossing(graph::EdgeId e, int mm) const { return base_->crossing(e, mm); }
         const Wave *wave(graph::VertexId driver, int mm, int rf) const;
         const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
         const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const
