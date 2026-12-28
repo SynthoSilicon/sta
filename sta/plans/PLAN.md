@@ -810,6 +810,7 @@ time, within its target, and sharing needs the same corner, transitions and case
   never a new command.
 - What an SDC query returns is a Tcl list of tokens, which Tcl's own list commands and
   LE's `get_properties` take. Very large ones cost about a second for each million objects (§9.3).
+  Work that needs fast answers uses the C++ API (§5.14).
 - Outside SDC, names, options and report layouts are STA's own, never another timing
   tool's.
 
@@ -2420,7 +2421,7 @@ derates"):
   both clocks and the check add up, and the shared clock part is taken away, as for κ2.
 - `lvf_moments` is on by default: what a library has counts once read. `ocv_std_dev` is used instead of `ocv_sigma`;
   the mean shift is in the delay itself. An overridden delay or check gets no shift.
-- Validation against Monte-Carlo SPICE is RES-08.
+- Against Monte-Carlo SPICE: §9.8.
 
 #### 5.9.5 Paths timed on their own (STA-114)
 
@@ -3406,7 +3407,7 @@ models are Verilog-A, which OpenVAF has to compile first.
 | IHP SG13G2 (`IHP-GmbH/IHP-Open-PDK`) | `sg13g2_stdcell` | **complete NLDM libraries** (fast, slow, typ at 1.2 V and 1.5 V nominal) | ngspice models with corner, **statistical and mismatch** libraries | the quickest real Liberty input (no assembly); Monte-Carlo studies |
 
 None ships LVF, CCS timing or AOCV data, so those stay covered by the synthetic
-libraries (§7.1) until a study characterises them (RES-08).
+libraries (§7.1). How much some of SKY130's cells vary is in §9.8.
 
 ### 7.4 Reference comparison (optional)
 
@@ -3453,7 +3454,7 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
-| RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
+| RES-08 (done; findings in §9.8) | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
 | RES-11 (done; findings in §9.5) | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
@@ -3595,7 +3596,8 @@ constraint file names all pins of a design rarely, and seconds are little beside
 such a design. What made real files slow was many commands of one object each: 16,000
 exceptions took 57 s at a million cells, and 6.6 s now (issue 234). If a user's constraints do spend their time in
 large queries, the first thing to try is to let an SDC command take what a query nested in
-it found, without making the tokens: that changes no script.
+it found, without making the tokens: that changes no script. Work that needs fast answers, such as an
+optimizer's, uses the C++ API (§5.14), not Tcl.
 
 ### 9.4 RES-04 findings: several inputs switching together (December 2026)
 
@@ -3779,6 +3781,56 @@ The input transition times of `output_voltage_*` are the whole ramp's.)
 model, where the library has it, is issue 250. What it costs in time wasn't measured.
 
 Not measured: glitches on two inputs at once, beyond the rails, or behind a wire, and storage cells, whose stages feed back.
+
+### 9.8 RES-08 findings: statistical timing against Monte-Carlo (December 2026)
+
+Chains of ten SKY130 cells with the transistors' mismatch models, in ngspice (`tools/research/res08_monte_carlo.py`):
+inverters with little load ("small") and with 50 fF ("loaded"), strong cells with 40 fF, and ten different
+cells ("mixed"). Each path ran 1000 to 2000 times as a whole, and each of its stages 250 to 500 times alone. Typical is
+25 °C and 1.80 V, slow -40 °C and 1.28 V. A deviation from 1000 runs is itself uncertain by 2 %, one from 250 by 4.5 %.
+
+How far a path's deviation is from Monte-Carlo's, from its stages' own deviations in SPICE:
+
+| Path, output edge | Typical: deviation | stages alone | with transitions | Slow: deviation | stages alone | with transitions |
+|---|---|---|---|---|---|---|
+| Loaded, fall | 45.7 ps | -27 % | -4 % | 1567 ps | -48 % | -5 % |
+| Loaded, rise | 45.3 ps | -31 % | -6 % | 1440 ps | -46 % | 1 % |
+| Strong, fall | 9.3 ps | -8 % | 0 % | 316 ps | -26 % | -1 % |
+| Strong, rise | 6.8 ps | -22 % | -5 % | 194 ps | -46 % | -2 % |
+| Mixed, rise | 14.1 ps | -10 % | -2 % | 494 ps | -18 % | -3 % |
+| Small, fall | 7.8 ps | -27 % | -10 % | 273 ps | -49 % | -6 % |
+| Small, rise | 8.2 ps | -26 % | -11 % | 248 ps | -41 % | -6 % |
+
+- **Transitions have to vary too.** "Stages alone" is the root of the sum of the stages' variances, which takes them as
+  independent. They aren't: a cell that is late also has a slower output, which makes the next one late. At
+  the slow corner half of the deviation is missing without that. "With transitions" lets each
+  stage's transition deviate in step with its delay, which is what issue 241 (`statistical_transitions`) builds.
+- **STA itself**, with one ratio of deviation to delay for the inverter and each edge, on the paths of inverters, in % of the arrival:
+
+  | | Loaded, fall | Loaded, rise | Small, fall | Small, rise |
+  |---|---|---|---|---|
+  | Typical: Monte-Carlo | 1.15 | 1.19 | 1.04 | 1.11 |
+  | STA with transitions | 1.08 | 1.10 | 1.02 | 1.01 |
+  | STA without | 0.79 | 0.79 | 0.77 | 0.78 |
+  | Slow: Monte-Carlo | 4.9 | 5.0 | 4.9 | 4.6 |
+  | STA with transitions | 4.3 | 4.5 | 4.2 | 4.2 |
+  | STA without | 2.7 | 2.7 | 2.6 | 2.9 |
+
+- **A ratio is a fair stand-in for LVF tables, but by edge.** At the typical corner it is 2.0 to 2.8 % for the cells of
+  strength 1 on average, and 1.8 to 3.6 % at all but the slowest transition, and half of that for `inv_4`, which has four times the transistor
+  width. At the slow corner rising outputs of inverting cells vary by 9 to 11 % and falling ones by 4 %: the p-channel
+  transistors have little voltage left above their threshold. So give `create_sta_cell_variation` an `-rf` there, and bigger cells
+  smaller ratios with `-cells`. At the library's slowest transitions a ratio means nothing, since the delay there can be near zero.
+- **Skewness matters at the slow corner only.** It is at most 0.11 at the typical one, and 0.18 to 0.48 at the slow one, where the
+  99.87 % point is 3.1 to 3.8 deviations from the mean instead of 3. The expansion of §5.9.4 gives 3.2 to 3.6
+  for those, up to 0.2 off either way. It takes LVF moments; a ratio has none, so at a low supply `statistical_sigmas` 3.5 is
+  the safer choice with ratios.
+- **The libraries' delays** are another matter. At the slow corner SPICE's mean for the paths of inverters is 60 to 70 % later than STA's, since
+  its rising inverter delays are 1.5 to 1.8 times the library's. Hence the percentages above: in ps STA's deviation there is
+  about half of Monte-Carlo's.
+
+Not measured: variation that a die's cells share (the models vary each transistor alone), checks, clock trees, and IHP's models. Only
+paths of inverters were compared with STA itself; for the others the stages' deviations stand in for it.
 
 ## 10. Milestones and issue catalogue
 
