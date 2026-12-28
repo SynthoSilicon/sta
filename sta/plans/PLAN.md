@@ -1903,7 +1903,7 @@ As built:
 
 Arcs without CCS data fall back to NLDM, counted in STA-DLY-010 and listed by
 `sta_audit -only cell_without_currents`. Full waveform propagation (non-ramp waveforms carried
-between stages) is RES-03.
+between stages) isn't done; what that costs is in §9.6.
 
 #### 5.7.6 Clock network delays
 
@@ -2534,11 +2534,11 @@ derates"):
   only: before routing it would fail many nets for noise nobody can place.
 - **Threshold** per receiver pin: the Liberty `noise_immunity_*` table at the bump's
   width (and load), if present; else `hyperbolic_noise_*`; else a fraction of the
-  receiver's rail, `glitch_min_height` (default 0.3·V; RES-11).
+  receiver's rail, `glitch_min_height` (default 0.3·V; §9.5).
   `noise slack = threshold − height`.
 - **Scope:** every receiver by default; `-endpoints` restricts to sequential data,
   async and clock pins (where a glitch is a functional failure). Propagation of a glitch
-  through cells with CCSN `propagated_noise` tables is RES-02.
+  through cells isn't done; how it could be is in §9.7 (issue 250).
 - `sta_glitches` reports net, receiver, type, height, width, limit, slack and the strongest
   neighbour, and with `-neighbours` what each neighbour adds.
   For scripts, `sta_run` stores the failing ones as `StaGlitch` objects with
@@ -3493,16 +3493,16 @@ matters, and what "done" means (a decision recorded in this plan plus follow-up 
 | Id | Topic | Why we can't just implement it |
 |---|---|---|
 | RES-01 (done; findings in §9.1) | Verify vendor formats and tool semantics: exact SDC 2.1 option list (the published SDC specification), tool-defined SDC behaviours (driving-cell delay, `set_drive` slew, exception priorities across tools), Liberty AOCV (`ocv_derate`) and LVF attribute spellings (the published Liberty reference, which covers both). AOCV/POCV side files are out of scope (§5.9.2) unless a public description, or samples that may legally be shared, turn up; then propose a reader as a new issue. **Public sources only, per §0 "Sources for formats"**: no NDA- or licence-gated material, no copied spec text or examples; each source and its terms recorded | The formats are owned by vendors; some details are documented only in licence-gated material we may not use, so they have to be settled from public sources and user-shared samples |
-| RES-02 | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
-| RES-03 | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
-| RES-04 | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
+| RES-02 (done; findings in §9.7) | CCSN-based glitch propagation through cells and functional noise failure | Needs CCSN-characterized libraries and a validated propagation algorithm. SKY130 ships two CCS-noise libraries with matching SPICE (§7.3a), so a study can start once STA-015 reads them |
+| RES-03 (done; findings in §9.6) | Full CCS waveform propagation (non-ramp waveforms between stages) | Accuracy vs cost unknown; needs SPICE studies on advanced nodes |
+| RES-04 (done; findings in §9.4) | Multi-input switching (MIS) delay effects | No standard Liberty model; vendor-specific approaches |
 | RES-05 (interpolation half done; §9.2) | IR-drop-aware timing (per-instance voltage annotation) and the accuracy of voltage interpolation between libraries | Needs IR-drop data sources and SPICE validation across voltages. The voltage-interpolation half can start now: SKY130 has several libraries per corner at nearby voltages (§7.3a), so interpolating between two and comparing with a third needs only the Liberty parser |
 | RES-06 | Spatially correlated POCV (distance-based sigma correlation) | Liberty's `ocv_derate_distance_group` gives a per-cell distance derate of σ (§5.9.3), but not correlation between cells; no public standard data format for that; needs foundry-style data |
 | RES-07 | Commercial simulator validation (HSPICE, Spectre, Xyce) of the deck dialect and measurement parsing | HSPICE and Spectre need licensed simulators (the user's site). Xyce is open source and can be validated on the open PDKs (§7.3a) |
 | RES-08 | Statistical correlation: Monte-Carlo SPICE vs POCV/LVF sigma | SKY130 and IHP SG13G2 ship mismatch and statistical models (§7.3a), but no LVF libraries: the study characterises σ for a few cells with ngspice Monte-Carlo and compares STA's POCV/LVF path σ with Monte-Carlo path σ |
 | RES-09 | Correlation acceptance tolerances and constraint criteria (pushout %, glitch %) per technology | Determined from first correlation runs (STA-085) and user libraries. First arc decks (STA-082, ngspice 42, every 14th or 6th arc of the `_1` cells, typical corner): median error of STA against SPICE at a large load 9 % (delay) and 3 % (slew) on SKY130, 7 % and 2 % on GF180MCU; at a small load 25 % to 32 % and 13 % to 15 %, STA nearly always the slower. Both PDKs' cell netlists have no wire capacitance and no junction areas, so STA-085 extracts SKY130's from the layouts. With those (every 14th arc of the `_1` cells, tt, ngspice 42): median error 4 % for delays and slews at both loads, mean under 1 %; 95 % of the delays within 16 %, the most 36 % (`mux4_1`). STA-085's design, all 32 paths: arrivals mean 4.0 % (0.5 % without the clock tree, where STA is 3 to 10 % slower), most 9.9 %; delays mean 1.4 %, most 28.6 % (13 ps); slews mean 0.4 %, most 19.9 %; setup, hold, recovery and removal within 49 ps. Limits in CI: mean 5 % for all three, most 15 % (arrivals), 35 % (delays) and 30 % (slews) where the error is over 5 ps, and 75 ps for constraints. The plan's 10 % for any stage isn't met by the library itself. At a slow corner (ss, 1.60 V, 100 °C, `ss_100C_1v60`) and a fast one (ff, 1.95 V, -40 °C, `ff_n40C_1v95`), models and library alike: median error of the arcs 4 to 6 % for delays and slews; the slow library's delays are 3 to 4 % shorter than SPICE's on average. The design's arrivals: mean 0.3 % (slow) and 5.8 % (fast), most 9.9 % and 12.3 %; its delays: mean -1.0 % and 2.6 %, most 23 % and 28 %; its slews: mean -2.0 % and 1.2 %, most 26 % and 19 %, where an error of a value under 40 ps is taken as a part of 40 ps (typical delays then have a mean of 2.2 %). Its constraints: within 123 ps (slow; the library's hold times are the longer ones, but its setup times up to 64 ps shorter than SPICE's) and 25 ps (fast). Limits there as at the typical corner, but 8 % for the mean of the fast arrivals, 35 % for the largest of the slow slews and 150 ps for the slow constraints. The typical library's `inv_1`, `nand2_1` and `dfxtp_1` on their own at the corners and diagonal of their tables (STA-086): delays off by up to 40 % and slews by 21 %, falling outputs slower than SPICE's at large loads and rising ones faster by up to 20 %, which cancel in the mean; constraints within 120 ps, the most for the hold time of data with a 1.5 ns ramp, where the library asks for more than SPICE. So the 75 ps of the design's paths aren't met at the ends of the constraint tables. Limits: mean 5 %, most 40 % (delays) and 30 % (slews), where an error of a delay is taken as a part of a fifth of the input's transition time when the delay is shorter; 150 ps. Open: corners with other wires, the mixed corners (sf, fs), GF180MCU with extracted cells, and what the default `-tolerance` should be on a user's libraries |
 | RES-10 | Advanced SI: path-specific windows in PBA, logical correlation of aggressors, statistical combination of small aggressors, SI on clock nets | Algorithms with accuracy/runtime trade-offs to evaluate against SPICE |
-| RES-11 | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
+| RES-11 (done; findings in §9.5) | Glitch threshold defaults and noise immunity when libraries lack noise data | Needs SPICE studies on target libraries; the open PDKs' libraries (most without noise data) and models are the first targets (§7.3a) |
 | RES-12 (done; findings in §9.3) | Scale: collection handles vs token lists for very large SDC queries; memory with LE's netlist (#401) on 5M+ instance designs | Needs measurements on large designs |
 
 ### 9.1 RES-01 findings (December 2026)
@@ -3642,6 +3642,189 @@ such a design. What made real files slow was many commands of one object each: 1
 exceptions took 57 s at a million cells, and 6.6 s now (issue 234). If a user's constraints do spend their time in
 large queries, the first thing to try is to let an SDC command take what a query nested in
 it found, without making the tokens: that changes no script.
+
+### 9.4 RES-04 findings: several inputs switching together (December 2026)
+
+A library's arc is measured with one input switching. When two switch at nearly the same
+time a gate is faster or slower than that, and Liberty has nothing to say so. Measured on twelve
+SKY130 cells with ngspice (`tools/research/res04_multi_input.py`), at a typical, a fast (-40 °C, 1.95 V) and a
+slow (-40 °C, 1.28 V) corner, three transition times and three loads; against the cell's
+own delays with one input, so no library's error is in it.
+
+- **Transistors in parallel** (a NAND's falling inputs, a NOR's rising ones): both together
+  switch the output sooner than either alone, so STA's *early* arrival is too late and a
+  hold slack too good.
+- **Transistors in series** (a NAND's rising inputs, a NOR's falling ones): the output comes
+  later than after the last input alone, so STA's *late* arrival is too early and a setup
+  slack too good.
+
+How far the output is from STA's time for it, for two inputs at once, in % of the gate's
+delay (mean over cells and loads):
+
+| | Typical | Fast | Slow |
+|---|---|---|---|
+| Parallel, quick inputs | -34 | -34 | -26 |
+| Parallel, middle inputs | -28 | -33 | -16 |
+| Series, quick inputs | 2 | 2 | 3 |
+| Series, middle inputs | 5 | 10 | 5 |
+| Series, slow inputs | 14 | 31 | 6 |
+
+("Quick", "middle" and "slow" are 0.02, 0.1 and 0.3 ns from 20 to 80 %, twelve times that at the slow corner.)
+
+- **The parallel case is the large one**: from -20 to -50 % for two inputs of a NAND or NOR
+  at the typical corner, and to -70 % when all four of a cell switch. Its output transition is
+  half as long too, which makes the next cell faster.
+- **The series case is small but for slow inputs into light loads**, where it is up to 40 %
+  at the typical corner, and there the delay itself is short.
+- **It needs the inputs close together.** With middle and slow inputs half of it is gone when they are 0.2
+  of the ramp (the transition time from 0 to 100 %) apart, and all of it at 0.5 to 1. With quick inputs the
+  gate's own delay takes the place of the ramp.
+
+**How often it may happen** (`tools/research/res04_multi_input.tcl`, the 1000 worst paths each of four
+ISPD22 designs, no RC). It says how many of a path's cells are gates with another input
+whose worst arrival is that close to the path's. Nothing checks that it switches in the same cycle
+or the same way, so this is the most there can be:
+
+| | Setup: cells of a path | within 0.1 ramp | within 0.3 | Hold: cells of a path | within 0.1 ramp | within 0.3 |
+|---|---|---|---|---|---|---|
+| AES_1 | 26 | 14 % | 28 % | 1 | 0 % | 1 % |
+| openMSP430_1 | 18 | 2 % | 6 % | 4 | 8 % | 14 % |
+| SPARX | 16 | 1 % | 9 % | 2 | 0 % | 46 % |
+| Camellia | 30 | 4 % | 8 % | 3 | 19 % | 40 % |
+
+The two tables multiplied, not simulated:
+
+- **Setup** paths lose at most about one or two percent: few gates, a small part each.
+- **Hold** paths are short, so one gate counts: 30 % of one cell's delay in a path of three is
+  some 10 % of the path.
+
+**What to do.** Nothing by default: it isn't in the libraries, so STA would have to be told
+how much. For now an early derate on the gates concerned covers it
+(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`), on all of them, whether their inputs come
+together or not. The better way is a factor the user gives a corner for each cell and transition, as
+`create_sta_cell_variation` does, which counts only where the early arrivals' windows of
+two inputs overlap. STA has those windows for crosstalk already. Issue 246 has it, for hold first.
+
+### 9.5 RES-11 findings: glitch limits without noise data (December 2026)
+
+How high a glitch must be to do harm at SKY130 cells, with ngspice
+(`tools/research/res11_glitch_limits.py`): ten gates, two flops and a latch, triangular bumps on a low and on a
+high input, six widths, at a typical, a fast (100 °C, 1.95 V) and a slow (-40 °C, 1.28 V)
+corner. "Passed on" is when a gate's output moves by 0.3 of the supply, so that the next net has a
+glitch of the limit's size; "changed" is when a flop or latch stores another value because of a bump on its clock
+or reset. The least height for any of the cells, in parts of the supply, by the width at half the height:
+
+| | 0.02 ns | 0.05 ns | 0.1 ns | 0.2 ns | 0.5 ns | 2 ns |
+|---|---|---|---|---|---|---|
+| Passed on, typical | 0.72 | 0.59 | 0.53 | 0.50 | 0.47 | 0.44 |
+| Passed on, fast | 0.59 | 0.50 | 0.46 | 0.44 | 0.42 | 0.40 |
+| Passed on, slow (widths × 12) | 0.79 | 0.73 | 0.70 | 0.67 | 0.63 | 0.58 |
+| Changed, typical | none | none | 0.99 | 0.76 | 0.61 | 0.51 |
+| Changed, fast | none | none | 0.81 | 0.64 | 0.54 | 0.49 |
+
+- **The default of 0.3 stays.** At every corner and width it is below what any of the cells passes on, by at
+  least a quarter, and a gate's output has then moved by less than a tenth. A technology with lower
+  thresholds has less to spare, so it isn't raised for what SKY130 bears.
+- **A low input is the weaker one**: 0.40 to 0.44 against 0.55 or more for a high one with wide glitches. One
+  limit for both is therefore strict for `high_down`. That is this technology's p-channel
+  transistors having the higher threshold, not a rule.
+- **Narrow glitches do much less.** At 0.05 ns and the fast corner the strongest inverter needs 0.5 and the usual gates 0.64 to
+  over 1. One limit for all widths reports many that do no harm, which only a library's
+  `noise_immunity_*` tables, by width, can tell. Where those are missing and
+  the list is too long, a higher `glitch_min_height` is right for a slow corner, and
+  `sta_glitches -endpoints` shows where one is stored.
+- **Clocks and resets** bear more than gates do, since the bump goes through an inverter or two in the
+  cell first. They need no lower limit of their own.
+- Not measured: glitches beyond the rails, bumps on both inputs at once, data inputs at the clock edge, and other
+  technologies.
+
+### 9.6 RES-03 findings: waveforms between stages (December 2026)
+
+STA hands the next stage a time and a transition time, not the waveform. What that loses was measured with
+ngspice (`tools/research/res03_waveforms.py`): three SKY130 drivers, six wires (0 to 15 kΩ, 5 to 120 fF), seven
+receivers with their loads and both edges, at a typical, a fast (100 °C, 1.95 V) and a slow (-40 °C, 1.28 V) corner,
+756 stages in all. The receiver got the real waveform, then simpler ones that pass half of the supply at the same
+time. Its real waveform given again as points is within 0.1 % on average, which is the method's own error.
+
+Error of the receiver's delay, in % of its input's transition time plus its delay (negative: too early), as the
+mean, and what 95 % of the stages are within:
+
+| Input | Typical | Fast | Slow |
+|---|---|---|---|
+| Ramp with the real 20 to 80 % time | -1.6, 6.6 | -0.7, 3.0 | -8.2, 23.7 |
+| Ramp with the real 10 to 90 % time | -0.1, 3.6 | 0.1, 2.9 | -4.9, 18.0 |
+| Ramp to the middle, then an exponential tail, with the real 20 to 80 % time | 0.7, 5.8 | 0.6, 4.4 | 1.1, 14.5 |
+| Straight lines between the times of 11 levels | 0.2, 0.6 | 0.2, 0.5 | 0.4, 2.5 |
+
+- **What is lost is the tail.** Behind a wire a waveform takes 1.6 to 2.7 times as long from 50 to 90 % as from 10 to
+  50 %. A ramp has no tail, so the receiver switches too early and its output is too steep: 5 % on average at the
+  typical corner, 19 % at the slow one. Both errors are optimistic for setup.
+- **It depends on what the library was characterised with**, since STA looks its tables up by the transition time
+  alone. With ramps it is the first row. With a shape that has a tail it is the third, whose mean is
+  about 1 % and to the safe side for setup.
+- **Short wires lose little.** Without wire resistance a ramp's delay is 3 ps off on average at the typical corner, and with 1 kΩ and
+  40 fF 6 ps of 151. The worst stage is a small inverter with 20 fF behind 4 kΩ and 120 fF, at 64 ps.
+- **The slow corner is worse for falling inputs**, five to fifteen times behind a wire: at 1.28 V the p-channel transistors
+  conduct only at the end of the input's fall, so the delay is that of the tail. Its wires had twelve times the
+  resistance, to be as slow beside the gates as at the other corners. Real wires don't slow down like that, so its
+  results without wire resistance (-2 to -3 % for the ramp) and with the least (-11 %) are nearest to what a design has.
+- **Eleven points are enough** to carry a waveform, at every corner.
+
+**What to do.** Nothing in the delay calculation for now. Carrying the points is cheap: with CCS they are already known
+at the far end of the wire. But nothing in a library says what a gate does with them, because its delay and current tables are both
+by transition time. That takes a model of the gate which follows any input, and the one
+Liberty has is the noise model's (`ccsn_first_stage` and its `dc_current`), which does follow a tail (§9.7). If that
+model is built, waveforms can be carried with it, which is worth most at low supplies and behind long wires. Until then:
+
+- keep long resistive nets buffered, for which transition limits help;
+- at a low supply take some of the margin (`set_timing_derate`) for the tail if the library was characterised with ramps.
+
+Not measured: whole paths, crosstalk on the waveform, and other technologies.
+
+### 9.7 RES-02 findings: glitches through gates (December 2026)
+
+SKY130's two libraries with CCS noise data (-40 °C, fast at 1.95 V and slow at 1.60 V) against ngspice
+(`tools/research/res02_glitch_propagation.py`), for thirteen cells of one and two stages, three loads, triangular glitches of
+0.3 to 1 of the supply, and transitions.
+
+**The model.** Each stage has its current by input and output voltage (`dc_current`) and a Miller capacitance.
+Its output voltage follows from
+
+`(C_own + C_load + C_miller) · dV_out/dt = I(V_in, V_out) + C_miller · dV_in/dt`
+
+`C_own`, the stage's own output capacitance, isn't in the library. It is fitted to the `output_voltage_*` waveforms, one for each edge: 1 to
+20 fF here, and the waveforms are then met within 1 to 3 % of their length for most cells and 9 % for the worst (`nor4_1`,
+whose inner nodes one capacitance can't stand for). A cell of two stages is two of these, one after the other.
+
+| | Fast | Slow |
+|---|---|---|
+| Least input height that passes on 0.3 of the supply, model less SPICE: mean, 95 % within | 0.01, 0.07 | -0.01, 0.08 |
+| Output height at the `propagated_noise` tables' own points, model less table | 0.00, 0.05 | 0.03, 0.10 |
+| The same, table less SPICE | -0.01, 0.15 | 0.06, 0.37 |
+| Height after four gates, waveform handed on | -0.03 to -0.01, 0.10 | -0.01 to 0.01, 0.02 |
+| Height after four gates, height and width handed on as a triangle | -0.05, 0.36 | -0.04 to -0.01, 0.65 |
+
+(In parts of the supply. Heights and widths of the tables are of a triangle, and the width is that of its foot, not at half its height.
+The input transition times of `output_voltage_*` are the whole ramp's.)
+
+- **The model is good enough to say what gets through.** Near the height where a gate starts to switch, a little more input
+  makes much more output, so output heights there can be off by any amount; the input height at which that happens is right within 0.08.
+- **What is left is mostly the libraries against these cells' SPICE**, which the tables show as well as
+  the model does. Which netlist SKY130's cells were characterised with isn't known.
+- **`propagated_noise` tables aren't for looking up.** They have seven glitches for a stage, at two
+  loads. They are to check a model with, which is what they were used for here.
+- **Hand on the waveform.** After four gates a triangle of the same height and width gives the wrong answer several
+  times as often, since what a gate passes on isn't one.
+- **Glitches die or grow.** After four gates nearly all have either gone or become a full transition, so
+  following them to a flop gives a clear answer where a limit on the height at each gate doesn't.
+- **Waveforms of transitions** (§9.6): the model's delays are 3 % too long at the fast corner and right at the slow one on average, but
+  95 % are only within 10 to 14 %, so it can't replace the delay tables. It is off by the same with a tail as without, where a ramp in
+  the tail's place is 5 % (fast) and 11 % (slow) too early. So it can tell what a waveform adds to a table's delay.
+
+**What to do.** Glitch analysis keeps its limits, which need no such data. Following glitches to the endpoints with this
+model, where the library has it, is issue 250. What it costs in time wasn't measured.
+
+Not measured: glitches on two inputs at once, beyond the rails, or behind a wire, and storage cells, whose stages feed back.
 
 ## 10. Milestones and issue catalogue
 
