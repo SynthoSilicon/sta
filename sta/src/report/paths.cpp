@@ -922,7 +922,8 @@ namespace sta::report
                                 .unique_pins = s->distinct_routes,
                                 .slack_lesser_than = s->below,
                                 .slack_greater_than = s->above};
-            set_recalc(q, s->recalc, options);
+            if (const auto set = set_recalc(q, s->recalc, options, engine, view, scenario.id); !set)
+                return std::unexpected(set.error());
             if (!selection->narrow(q, slacks, scenario.mode))
                 continue;
             const auto names_here = std::make_shared<const LiveNames>(slacks);

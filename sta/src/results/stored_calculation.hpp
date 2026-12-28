@@ -31,7 +31,7 @@ namespace sta::results
     public:
         /// @brief `crosstalk`: Engine::crosstalk_details() of the paths' scenario; null without any.
         static Result<Calculations> of(std::span<const search::TimingPath> paths, const delaycalc::DelayCalc &delays,
-                                       const std::function<Result<si::CaseDetail>(graph::EdgeId edge, int mm, int rf)> &crosstalk, util::Executor &executor);
+                                       const si::CaseDetails &crosstalk, util::Executor &executor);
 
         /// @brief That of the delay to `points[i]` from the point before, or null where
         /// there is none (a way's first point, an ideal clock network).

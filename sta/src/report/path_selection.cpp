@@ -237,10 +237,17 @@ namespace sta::report
         return fail("STA-RPT-001", std::format("-path_recalc {}: expected one of off, listed, worst", word));
     }
 
-    void set_recalc(search::PathQuery &query, le::StaPathRecalc recalc, const le::StaAnalysisData &options)
+    Result<void> set_recalc(search::PathQuery &query, le::StaPathRecalc recalc, const le::StaAnalysisData &options, Engine &engine, const le::ReadView &view, le::StaScenarioId scenario)
     {
         query.recalc = recalc == le::StaPathRecalc::OFF ? search::Recalc::off : recalc == le::StaPathRecalc::LISTED ? search::Recalc::listed : search::Recalc::worst;
         query.recalc_limit = static_cast<std::size_t>(options.path_recalc_limit);
+        if (query.recalc == search::Recalc::off)
+            return {};
+        auto crosstalk = engine.path_crosstalk(view, scenario);
+        if (!crosstalk)
+            return fail(crosstalk.error().id, std::format("scenario {}: {}", view.root().get_sta_scenario(scenario)->name, crosstalk.error().text));
+        query.crosstalk = std::move(*crosstalk);
+        return {};
     }
 
     Result<Named> name_objects(const le::ext::ReadView &view, const FlatNetlist &netlist, std::span<const le::StaScenarioId> scenarios, std::string_view flag,

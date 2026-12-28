@@ -44,7 +44,7 @@ namespace sta::search
                   waits_(sigmas_ != 0 || query.recalc == Recalc::worst), executor_(executor)
             {
                 if (query.recalc != Recalc::off)
-                    recalc_.emplace(slacks);
+                    recalc_.emplace(slacks, query.crosstalk);
                 if (filtered_)
                     filter(executor);
             }
@@ -1147,7 +1147,7 @@ namespace sta::search
                 if (again)
                 {
                     out.slack_before = out.check.slack();
-                    recalc_->time(out.points, first.mm);
+                    recalc_->time(out.points, first.mm, root.launch);
                     const PathPoint &end = out.points.back();
                     out.check = tightest(from, start, end.arrival, sigmas_ == 0 ? Spread{} : end.spread, &end);
                 }

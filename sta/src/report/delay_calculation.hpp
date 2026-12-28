@@ -22,7 +22,7 @@ namespace sta::report
         int digits = 6;
         /// @brief What is behind the crosstalk in `delays` (Engine::crosstalk_details());
         /// null without any.
-        std::function<Result<si::CaseDetail>(graph::EdgeId edge, int mm, int rf)> crosstalk;
+        si::CaseDetails crosstalk;
     };
 
     /// @brief The report for every arc from flat pin `from` to flat pin `to`:

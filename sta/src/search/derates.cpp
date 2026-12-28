@@ -111,13 +111,18 @@ namespace sta::search
         return arcs(net, net ? pin.net : pin.instance)[static_cast<std::size_t>(4 * mm + 2 * rf + static_cast<int>(use))];
     }
 
-    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use, double still) const
+    double Derates::derated(double delay, double crosstalk, graph::EdgeId e, int mm, int rf, PathUse use, double still) const
     {
         const double moving = factors(e).crosstalk[mm][rf][static_cast<int>(use)];
-        if (still != moving && graph_->edges()[e].kind == graph::EdgeKind::net)
-            if (const delaycalc::CrosstalkDelta *noise = delays.crosstalk(e))
-                return (delay - noise->delay[mm][rf]) * still + noise->delay[mm][rf] * moving;
+        if (still != moving && crosstalk != 0)
+            return (delay - crosstalk) * still + crosstalk * moving;
         return delay * still;
+    }
+
+    double Derates::derated(const delaycalc::DelayCalc &delays, double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        const delaycalc::CrosstalkDelta *noise = graph_->edges()[e].kind == graph::EdgeKind::net ? delays.crosstalk(e) : nullptr;
+        return derated(delay, noise ? noise->delay[mm][rf] : 0.0, e, mm, rf, use, arc_factor(e, mm, rf, use));
     }
 
     Spread Derates::varied(const delaycalc::Variation &v, graph::EdgeId e, int mm, int rf, PathUse use) const
@@ -227,7 +232,12 @@ namespace sta::search
     double Derates::crosstalk(const delaycalc::DelayCalc &delays, graph::EdgeId e, int mm, int rf, PathUse use) const
     {
         const delaycalc::CrosstalkDelta *noise = graph_->edges()[e].kind == graph::EdgeKind::net ? delays.crosstalk(e) : nullptr;
-        return !noise ? 0.0 : noise->delay[mm][rf] * (plain_ ? 1.0 : factors(e).crosstalk[mm][rf][static_cast<int>(use)]);
+        return !noise ? 0.0 : crosstalk(noise->delay[mm][rf], e, mm, rf, use);
+    }
+
+    double Derates::crosstalk(double delay, graph::EdgeId e, int mm, int rf, PathUse use) const
+    {
+        return delay * (plain_ ? 1.0 : factors(e).crosstalk[mm][rf][static_cast<int>(use)]);
     }
 
     class DerateBuilder

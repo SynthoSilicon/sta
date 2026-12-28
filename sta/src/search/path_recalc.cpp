@@ -19,8 +19,8 @@ namespace sta::search
         Spread least(const Spread &a, const Spread &b) { return {std::min(a.variance, b.variance), std::min(a.third, b.third)}; }
     }
 
-    PathRecalc::PathRecalc(const Slacks &slacks)
-        : slacks_(slacks), clocks_(slacks.arrivals().clocks()), derates_(clocks_.derates()), delays_(*clocks_.delays_ptr()), graph_(slacks.arrivals().graph()),
+    PathRecalc::PathRecalc(const Slacks &slacks, const PathCrosstalk &crosstalk)
+        : slacks_(slacks), crosstalk_(crosstalk), clocks_(slacks.arrivals().clocks()), derates_(clocks_.derates()), delays_(*clocks_.delays_ptr()), graph_(slacks.arrivals().graph()),
           binding_{slacks.inputs().binding[early].get(), slacks.inputs().binding[late].get()}, tables_(derates_.depth_tables()), nets_(tables_.net())
     {
     }
@@ -50,8 +50,29 @@ namespace sta::search
         return choice.any() ? derates_.factor_at(p.edge, mm, p.rf, PathUse::data, choice, extent) : p.derate;
     }
 
-    void PathRecalc::time(std::span<PathPoint> points, int mm)
+    PathNoise PathRecalc::noise(const PathPoint &from, const PathPoint &p, int mm, const Tag &launch, PathSwitching &own) const
     {
+        const delaycalc::CrosstalkDelta *all = delays_.crosstalk(p.edge);
+        if (!all)
+            return {};
+        const PathNoise graph{all->delay[mm][p.rf], all->slew[mm][p.rf]};
+        // (Without its clock's latency an arrival isn't a time others can be compared with.)
+        if (!crosstalk_ || launch.clock < 0 || launch.no_latency || (graph.delay == 0 && graph.slew == 0))
+            return graph;
+        const double sigmas = clocks_.sigmas(), varies = sigmas != 0 ? margin(sigmas, from.spread) : 0;
+        const PathSwitching at{.clock = launch.clock, .clock_edge = launch.edge, .first = from.arrival - varies, .last = from.arrival + varies, .slew = from.slew};
+        const std::optional<PathNoise> alone = crosstalk_(p.edge, mm, p.rf, at);
+        if (!alone)
+            return graph;
+        const PathNoise out{better(alone->delay, graph.delay, mm), better(alone->slew, graph.slew, mm)};
+        if (out.delay != graph.delay || out.slew != graph.slew)
+            own = at;
+        return out;
+    }
+
+    void PathRecalc::time(std::span<PathPoint> points, int mm, TagId launch)
+    {
+        const Tag tag = Arrivals::tag(launch);
         const Extent whole = derates_.by_depth() ? extent(points) : Extent{};
         const bool currents = delays_.options().currents;
         double saved = 0;
@@ -78,22 +99,29 @@ namespace sta::search
             const bool net = graph_.edges()[p.edge].kind == graph::EdgeKind::net;
             const bool ideal = net && delays_.ideal(graph_.netlist().pins()[graph_.vertices()[p.vertex].pin].net);
             const bool same_slew = from.slew == delays_.slew(from.vertex, mm, from.rf);
+            const delaycalc::Overrides::Given *given = delays_.overrides() ? delays_.overrides()->delay(p.edge) : nullptr;
+            const bool given_delay = given && is_set(given->value[mm][p.rf]);
+            const delaycalc::CrosstalkDelta *all_noise = net ? delays_.crosstalk(p.edge) : nullptr;
+            const PathNoise graph_noise = all_noise ? PathNoise{all_noise->delay[mm][p.rf], all_noise->slew[mm][p.rf]} : PathNoise{};
+            PathSwitching switching;
+            PathNoise noise = net && !ideal ? this->noise(from, p, mm, tag, switching) : graph_noise;
+            const bool same_noise = switching.clock < 0;
             double delay = graph_delay, slew = graph_timing.slew[mm][from.rf][p.rf];
             const Spread graph_spread = derates_.spread(delays_, p.edge, mm, from.rf, p.rf, PathUse::data);
             Spread spread = graph_spread;
             delaycalc::Wave next;
             // (With the graph's slew at its input an edge has the graph's delay; only its
             // waveform isn't kept unless it is the pin's.)
-            if (!ideal && (!same_slew || (!net && currents && slew != graph_slew)))
+            if (!ideal && (!same_slew || !same_noise || (!net && currents && slew != graph_slew)))
             {
                 std::optional<double> own;
                 if (net)
                 {
                     const delaycalc::Wave *shape = wave.given ? &wave : same_slew ? delays_.wave(from.vertex, mm, from.rf) : nullptr;
                     const delaycalc::WireTiming w = delays_.net_case(p.edge, mm, p.rf, from.slew, delays_.wire(p.edge, mm, p.rf) ? shape : nullptr);
-                    const delaycalc::CrosstalkDelta *noise = delays_.crosstalk(p.edge);
-                    own = w.delay + (noise ? noise->delay[mm][p.rf] : 0.0);
-                    slew = std::max(0.0, w.slew + (noise ? noise->slew[mm][p.rf] : 0.0));
+                    // Crosstalk comes on top of a delay that is given.
+                    own = given_delay ? graph_delay - graph_noise.delay + noise.delay : w.delay + noise.delay;
+                    slew = std::max(0.0, w.slew + noise.slew);
                 }
                 else if (const auto cell = delays_.cell_case(p.edge, mm, from.rf, p.rf, from.slew, currents ? &next : nullptr))
                 {
@@ -103,11 +131,15 @@ namespace sta::search
                     if (!same_slew && !transitions)
                         spread = least(spread, derates_.spread_of(variation, p.edge, mm, p.rf, PathUse::data));
                 }
-                const delaycalc::Overrides::Given *given = delays_.overrides() ? delays_.overrides()->delay(p.edge) : nullptr;
-                if (own && !same_slew && !(given && is_set(given->value[mm][p.rf])))
+                if (own && (given_delay ? !same_noise : !same_slew || !same_noise))
                 {
                     delay = better(*own, graph_delay, mm);
-                    p.own = {.in_slew = from.slew, .delay = delay, .slew = slew};
+                    // (A net that would be slower with its own transition has the graph's delay, crosstalk included.)
+                    if (delay == graph_delay)
+                        noise.delay = graph_noise.delay;
+                    p.own = {.in_slew = from.slew, .delay = delay, .slew = slew, .switching = switching};
+                    if (!same_noise)
+                        p.crosstalk = derates_.crosstalk(noise.delay, p.edge, mm, p.rf, PathUse::data);
                 }
             }
             if (transitions)
@@ -121,11 +153,11 @@ namespace sta::search
             p.slew = delays_.slew_given(p.vertex, mm, p.rf) ? graph_slew : better(slew, graph_slew, mm);
             wave = p.slew == slew && p.slew != graph_slew ? next : delaycalc::Wave{};
 
-            double derated = derates_.delay_of(delays_, delay, p.edge, mm, p.rf, PathUse::data, p.derate);
+            double derated = derates_.delay_of(delays_, delay, noise.delay, p.edge, mm, p.rf, PathUse::data, p.derate);
             if (derates_.by_depth())
             {
                 const double own_factor = factor(p, mm, whole);
-                const double with_own = derates_.delay_of(delays_, delay, p.edge, mm, p.rf, PathUse::data, own_factor);
+                const double with_own = derates_.delay_of(delays_, delay, noise.delay, p.edge, mm, p.rf, PathUse::data, own_factor);
                 if (better(with_own, derated, mm) != derated)
                 {
                     derated = with_own;

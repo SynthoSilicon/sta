@@ -17,6 +17,7 @@
 // same way: none of them gets worse by it, so the graph's slack is their bound.
 
 #include "search/point_set.hpp"
+#include "search/path_switching.hpp"
 #include "search/pulses.hpp"
 #include "search/slacks.hpp"
 #include "util/messages.hpp"
@@ -86,6 +87,9 @@ namespace sta::search
         std::size_t skip_limit = 10000;
         /// @brief Slacks, and the limits on them, are then the paths' own.
         Recalc recalc = Recalc::off;
+        /// @brief With `recalc`: the crosstalk at the path's own switching times
+        /// (Engine::path_crosstalk()); null keeps the graph's.
+        PathCrosstalk crosstalk;
         /// @brief The most paths Recalc::worst times again at one endpoint before giving up on
         /// surer ones (STA-SRC-034).
         std::size_t recalc_limit = 10000;
@@ -122,14 +126,17 @@ namespace sta::search
         bool ideal = false;
         /// @brief Which of the edge's delays and the pin's slews it has: early or late.
         int mm = 0;
-        /// @brief Timed again: what the path's own slew at the edge's input makes of the edge, before
-        /// derates. Not set where it has the graph's.
+        /// @brief Timed again: what the path's own slew at the edge's input, and its own crosstalk, make of the
+        /// edge, before derates. Not set where it has the graph's.
         struct Own
         {
             double in_slew = -1;
             double delay = 0;
             double slew = 0;
+            /// @brief A net edge whose crosstalk is that of this switching (a clock of -1: the graph's).
+            PathSwitching switching;
             bool given() const { return in_slew >= 0; }
+            const PathSwitching *alone() const { return switching.clock >= 0 ? &switching : nullptr; }
             auto operator<=>(const Own &) const = default;
         };
         Own own;
