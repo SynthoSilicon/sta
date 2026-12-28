@@ -3750,12 +3750,10 @@ The two tables multiplied, not simulated:
 - **Hold** paths are short, so one gate counts: 30 % of one cell's delay in a path of three is
   some 10 % of the path.
 
-**What to do.** Nothing by default: it isn't in the libraries, so STA would have to be told
-how much. For now an early derate on the gates concerned covers it
-(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`), on all of them, whether their inputs come
-together or not. The better way is a factor the user gives a corner for each cell and transition, as
-`create_sta_cell_variation` does, which counts only where the early arrivals' windows of
-two inputs overlap. STA has those windows for crosstalk already. Issue 246 has it, for hold first.
+**What to do.** Nothing. John decided on 28 December 2026 that STA takes a library's characterization as
+it is and adds no pessimism of its own, so there will be no factor for inputs that switch together
+(issue 246, closed). Who wants to cover it can give the gates concerned an early derate
+(`set_timing_derate -early -cell_delay`, "Timing derates" in `COMMANDS.md`).
 
 ### 9.5 RES-11 findings: glitch limits without noise data (December 2026)
 
