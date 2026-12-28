@@ -3639,7 +3639,7 @@ Error of the time through nine of them, mean and 95 % within, in %:
 - **A gate's own supply isn't all of its voltage.** What turns its transistors on is its driver's high level against its own ground, or its own supply
   against its driver's low level. Half of that and half of its own supply (a quarter and three quarters in a gate of two stages) takes away up to half of what error is left. The
   half was chosen on these chains; it was the best or near it at each corner. It may serve cells between two voltages too, which wasn't looked at.
-- **Near the thresholds it stays rough:** 10 % less supply is 1.8 times the delay there.
+- **Near the thresholds it stays rough:** with 10 % less supply the delay is three times as long there.
 - **A drop that changes with time** has to come as each cell's average while it switches. The lowest value is far too slow and the average over a cycle too fast.
   At 20 % and near the thresholds no constant stands for it (errors of 2 and more times).
 - **Where the voltages come from:** power-grid analysers write a voltage for each instance; OpenROAD's `analyze_power_grid` does with `-voltage_file`. That
