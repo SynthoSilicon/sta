@@ -18,6 +18,7 @@
 #include "search/clock_network.hpp"
 #include "search/mode_arcs.hpp"
 #include "search/slacks.hpp"
+#include "upf/supplies.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
 
@@ -80,6 +81,9 @@ namespace sta
         Result<std::shared_ptr<const netlist::FlatNetlist>> netlist(const le::ReadView &view);
         /// @brief The cell each leaf of netlist(view) has.
         Result<std::shared_ptr<const netlist::LeafCells>> leaf_cells(const le::ReadView &view);
+        /// @brief Which supply each pin of netlist(view) has (plan §5.11.2): worked
+        /// out again when the netlist, its leaves' cells or the power intent changed.
+        Result<std::shared_ptr<const power::Supplies>> supplies(const le::ReadView &view);
         /// @brief Links now, even if nothing changed.
         Result<std::shared_ptr<const netlist::FlatNetlist>> link(const le::ReadView &view);
         /// @brief The last netlist linked, if any; never links.
@@ -202,6 +206,11 @@ namespace sta
         std::shared_ptr<const netlist::LeafCells> leaf_cells_;
         std::vector<le::ChangeLogEntry> netlist_log_;
         bool netlist_everything_ = true;
+        // The supplies, which hold the netlist and cells they are of, and whether
+        // the power intent changed since.
+        std::mutex supplies_mutex_;
+        std::shared_ptr<const power::Supplies> supplies_;
+        bool power_intent_changed_ = false;
         std::mutex graph_mutex_;
         std::shared_ptr<graph::TimingGraph> graph_;
         // Constraint changes since the oldest compiled mode last caught up,
