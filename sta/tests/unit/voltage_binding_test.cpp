@@ -496,6 +496,8 @@ TEST(VoltageBinding, InterpolatedCellsVaryAsTheOneBelow)
     f.option("voltage_scaling", "interpolate");
     f.corner_volts("VDD_CORE", 0.76);
     f.option("statistical_timing", "on");
+    // Only what the cell itself brings.
+    f.option("statistical_transitions", "false");
     {
         le::ext::WriteView view = f.session.write("vary");
         const le::StaCornerId corner = view.root().get_sta_scenario(f.scenario)->corner;

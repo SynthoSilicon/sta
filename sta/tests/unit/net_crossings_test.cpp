@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -197,6 +198,42 @@ TEST(NetCrossings, FollowEachThingTheyDependOn)
             f.undo();
             EXPECT_EQ(f.see(), crossed);
         }
+}
+
+// The load sees the driver's transition over its own swing, and so how it varies too.
+TEST(NetCrossings, TransitionsVaryOverTheLoadsSwing)
+{
+    TwoSupplies f;
+    f.option("statistical_timing", "on");
+    {
+        le::ext::WriteView view = f.session.write("vary");
+        ASSERT_TRUE(view.create_sta_cell_variation({.corner = view.root().get_sta_scenario(f.scenario)->corner, .ratio = 0.1}));
+    }
+    const auto spread = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        Engine fresh(f.ctx.other("liberty").value());
+        std::array<double, 2> out{};
+        const auto kept = f.engine->delay_calc(view, f.scenario), anew = fresh.delay_calc(view, f.scenario);
+        EXPECT_TRUE(kept && anew);
+        if (!kept || !anew)
+            return out;
+        const auto &graph = (*kept)->graph();
+        const auto at = [&](const DelayCalc &d, const char *pin, bool drives) { return std::sqrt(d.slew_variation(graph.vertex(graph.netlist().find_pin(pin), drives), late, rise).variance); };
+        out = {at(**kept, "u1/Z", true), at(**kept, "u2/A", false)};
+        EXPECT_EQ(out[0], at(**anew, "u1/Z", true));
+        EXPECT_EQ(out[1], at(**anew, "u2/A", false));
+        return out;
+    };
+    const auto plain = spread();
+    EXPECT_GT(plain[0], 0);
+    EXPECT_GT(plain[1], 0);
+    f.volts("VDD_B", 1.2);
+    const auto crossed = spread();
+    EXPECT_EQ(crossed[0], plain[0]);
+    EXPECT_GT(crossed[1], 1.1 * plain[1]);
+    f.undo();
+    EXPECT_EQ(spread(), plain);
 }
 
 // A resize's estimate has the crossing too.
