@@ -110,6 +110,10 @@ the case. `create_sta_spice_pin_map` is for a pin the netlist names otherwise, a
 `create_sta_spice_supply` for the supply ports of a library whose cells have no
 pg_pins.
 
+Transistor models are written for a simulator. For Xyce give the PDK's own Xyce models,
+where it has them; where they name the devices otherwise, the cells' netlist needs those
+names too.
+
 ngspice and Xyce are started from `PATH`. For HSPICE and Spectre, or a wrapper that
 sends the work elsewhere, give the command:
 
