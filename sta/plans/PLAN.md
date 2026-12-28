@@ -3904,13 +3904,13 @@ branch of the clock, with a shared part of correlation exp(-distance / reach). T
 - **In a small region the shared part moves every cell alike.** Launch and capture clock cancel, so hold hardly notices. Setup
   does (the first number of row three), but that is what a slow corner is for: taken from the shared part at the launching register, little is left (row four).
 - **What nothing covers grows with the distance**, most for deep clocks whose branches are far apart, and for long data paths.
-- **It depends on both cells of a pair, but a factor on each cell's σ that grows with the path's size can stand for it.** That is Liberty's
-  `ocv_derate_distance_group`, which a foundry's library has when its process needs it.
+- **It depends on both cells of a pair, but a factor for each cell that grows with the path's size can stand for it.** That is what Liberty's
+  `ocv_derate_distance_group` gives, which a foundry's library has when its process needs it. By the public descriptions found it multiplies the
+  delay itself as well as its σ, as it stands for differences from place to place, not for chance.
 
 **So:** no model of correlation between cells. It would need a covariance for each pair of cells on a path (or tens of shared variables per
 arrival), a reach and a share that no library or file gives, and by the measurements above there is little to model. STA should
-use the libraries' distance tables, which it reads but doesn't use yet (issue 60, §5.9.3, `STA-VAR-004`). Until then
-`set_timing_derate -pocvm_coefficient_scale_factor` can be set from the table above.
+use the libraries' distance tables, which it reads but doesn't use yet (issue 60, §5.9.3, `STA-VAR-004`).
 
 Not checked: any foundry's data, and correlation between nets' variation (wires aren't varied at all).
 
