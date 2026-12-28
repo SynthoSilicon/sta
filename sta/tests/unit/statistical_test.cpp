@@ -12,6 +12,8 @@
 #include "search/pulses.hpp"
 #include "si/windows.hpp"
 
+#include <le/parasitics.hpp>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -20,9 +22,11 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <string>
 #include <unistd.h>
@@ -43,8 +47,10 @@ namespace
     struct Varied : Checks
     {
         // With the library that has LVF tables too, the scenario's corner uses the usual one: it can't have both.
+        // Transitions don't vary, so that each arc's deviation is its own (see Carried).
         explicit Varied(const std::string &design, const std::string &text = {}, const std::vector<std::string> &libs = {}) : Checks(design, text, libs)
         {
+            option("statistical_transitions", "false");
             if (std::ranges::find(libs, ocv_library()) != libs.end())
                 use({"sta_tt_0p9v"});
         }
@@ -790,11 +796,6 @@ TEST(Statistical, Refused)
     EXPECT_TRUE(f.refused().starts_with("STA-VAR-001"));
     f.undo(2);
     EXPECT_EQ(f.refused(), "");
-    // An option nothing applies yet.
-    f.option("statistical_transitions", "true");
-    EXPECT_TRUE(f.refused().starts_with("STA-VAR-005") && f.refused().contains("statistical_transitions")) << f.refused();
-    f.undo();
-    EXPECT_EQ(f.refused(), "");
     le::ext::WriteView view = f.session.write("bad");
     const auto corner = view.root().get_sta_scenario(f.scenario)->corner;
     for (const le::StaCellVariationData &bad : {le::StaCellVariationData{.corner = corner, .ratio = -0.1}, le::StaCellVariationData{.corner = corner, .ratio = 1.1},
@@ -1271,4 +1272,386 @@ TEST(Statistical, Saved)
     for (const EndpointSlack &e : (*after)->endpoints())
         found.push_back(e.slack);
     EXPECT_TRUE(found == expected);
+}
+
+namespace
+{
+    // Slews that vary too, and carry over into the next stage.
+    struct Carried : Varied
+    {
+        le::RcCornerId rc;
+
+        explicit Carried(const std::string &design, const std::string &text = {}, const std::vector<std::string> &libs = {}) : Varied(design, text, libs)
+        {
+            option("statistical_transitions", "true");
+        }
+        void wire(const char *net, std::initializer_list<const char *> pins, double ohms, double farads)
+        {
+            le::ext::WriteView view = session.write("extract");
+            if (!rc.valid())
+                rc = *view.create_rc_corner({.name = "typ"});
+            le::ext::ParasiticsBuilder builder;
+            std::uint32_t before = 0;
+            for (const char *name : pins)
+            {
+                const std::uint32_t node = builder.add_node();
+                const Index pin = netlist->find_pin(name);
+                if (netlist->pins()[pin].is_port())
+                    builder.add_port(node, {netlist->pins()[pin].port, {}});
+                else
+                    builder.add_pin(node, netlist->pin_occurrence(pin));
+                builder.add_capacitor(node, farads);
+                if (name != *pins.begin())
+                    builder.add_resistor(before, node, ohms);
+                before = node;
+            }
+            ASSERT_TRUE(builder.create(view, rc, netlist->net_occurrence(netlist->find_net(net)), "mock"));
+        }
+        const DelayCalc &delays() { return *slacks().arrivals().clocks().delays_ptr(); }
+        // How much a point's delay, and its slew, grow with the slew before, over a step of it.
+        SlewSlopes slopes(const PathPoint &before, const PathPoint &p, int mm, double step)
+        {
+            const DelayCalc &d = delays();
+            const double moved = mm == late ? before.slew + step : before.slew - std::min(step, before.slew / 2);
+            if (moved == before.slew)
+                return {};
+            double delay, slew;
+            if (d.graph().edges()[p.edge].kind == sta::graph::EdgeKind::net)
+            {
+                const auto a = d.net_case(p.edge, mm, p.rf, before.slew, nullptr), b = d.net_case(p.edge, mm, p.rf, moved, nullptr);
+                delay = b.delay - a.delay, slew = b.slew - a.slew;
+            }
+            else
+            {
+                const auto a = d.cell_case(p.edge, mm, before.rf, p.rf, before.slew), b = d.cell_case(p.edge, mm, before.rf, p.rf, moved);
+                delay = b->delay - a->delay, slew = b->slew - a->slew;
+            }
+            return {.delay = delay / (moved - before.slew), .slew = slew / (moved - before.slew)};
+        }
+
+        // What a stage adds: its delay and slew deviate by these, in step, with this skewness.
+        struct Stage
+        {
+            double delay = 0, slew = 0, skewness = 0;
+        };
+        // A way's spread, from how far each stage's own deviation moves the arrival at its end: each is
+        // followed on its own down the way, so nothing is said of covariances.
+        Spread hand(const std::vector<PathPoint> &points, const std::function<Stage(std::size_t)> &own, const std::function<SlewSlopes(std::size_t, double)> &slopes_of)
+        {
+            struct Source
+            {
+                double arrival, slew, skewness;
+            };
+            std::vector<Source> sources;
+            for (std::size_t i = 1; i < points.size(); ++i)
+            {
+                double variance = 0;
+                for (const Source &s : sources)
+                    variance += square(s.slew);
+                const SlewSlopes of = slopes_of(i, std::sqrt(variance));
+                for (Source &s : sources)
+                {
+                    s.arrival += of.delay * s.slew;
+                    s.slew *= of.slew;
+                }
+                const Stage stage = own(i);
+                sources.push_back({stage.delay, stage.slew, stage.skewness});
+            }
+            Spread out;
+            for (const Source &s : sources)
+                out += {square(s.arrival), std::pow(s.arrival, 3) * s.skewness};
+            return out;
+        }
+        // Where every cell varies by a ratio.
+        Spread hand(const std::vector<PathPoint> &points, int mm, double ratio)
+        {
+            const auto cell = [&](std::size_t i) { return delays().graph().edges()[points[i].edge].kind != sta::graph::EdgeKind::net; };
+            return hand(points, [&](std::size_t i) { return cell(i) ? Stage{ratio * points[i].incr, ratio * points[i].slew} : Stage{}; },
+                        [&](std::size_t i, double step) { return slopes(points[i - 1], points[i], mm, step); });
+        }
+    };
+
+    const char *const chain = R"(
+module chain (clk, a, q);
+  input clk, a;
+  output q;
+  wire n1, n2, n3, n4, n5;
+  INV_X1 u1 (.A(a), .Z(n1));
+  INV_X1 u2 (.A(n1), .Z(n2));
+  INV_X1 u3 (.A(n2), .Z(n3));
+  INV_X1 u4 (.A(n3), .Z(n4));
+  INV_X1 u5 (.A(n4), .Z(n5));
+  DFF_X1 r (.D(n5), .CK(clk), .Q(q));
+endmodule
+)";
+    const std::initializer_list<const char *> chain_sdc{"create_clock -name clk -period 2 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports a]", "set_input_transition 0.1 [get_ports a]"};
+}
+
+// The library's tables of delays and transitions, from the comments in it.
+TEST(Statistical, TransitionsByHand)
+{
+    Carried f("chain", chain, {ocv_library()});
+    f.sdc(chain_sdc);
+    f.lvf();
+    f.statistical();
+    for (int mm : {early, late})
+        for (const char *from : {"rise", "fall"})
+        {
+            SCOPED_TRACE(std::format("{} {}", mm, from));
+            const int first = std::string_view(from) == "rise" ? rise : fall;
+            std::optional<TimingPath> found;
+            const Slacks &here = f.slacks();
+            for (const TimingPath &x : find_paths(here, {.to = f.set({"r/D"}), .setup = mm == late, .hold = mm == early, .max_paths = 9, .nworst = 9}))
+                if (x.points.front().rf == first)
+                    found = x;
+            ASSERT_TRUE(found);
+            const TimingPath &p = *found;
+            const auto &delays = f.delays();
+            // The library's slews are from 20 to 80 % of the ramp.
+            const Linear sigma[2] = {{0.00115, 0.0105, 0.105}, mm == late ? Linear{0.00126, 0.0096, 0.102} : Linear{0.00084, 0.0064, 0.068}};
+            const Linear sigma_t[2] = {{0.00036, 0.00315, 0.126}, {0.0003, 0.00255, 0.096}};
+            const auto cell = [&](std::size_t i) { return f.name(p.points[i].vertex).ends_with("/Z"); };
+            const Spread expected = f.hand(
+                p.points,
+                [&](std::size_t i)
+                {
+                    if (!cell(i))
+                        return Carried::Stage{};
+                    const int rf = p.points[i].rf;
+                    const double slew = 0.6 * p.points[i - 1].slew, load = delays.load(p.points[i].vertex, mm, rf);
+                    return Carried::Stage{sigma[rf](slew, load), sigma_t[rf](slew, load) / 0.6};
+                },
+                [&](std::size_t i, double) { return !cell(i) ? SlewSlopes{0, 1} : p.points[i].rf == rise ? SlewSlopes{0.6 * 0.21, 0.105} : SlewSlopes{0.6 * 0.16, 0.085}; });
+            EXPECT_NEAR(p.check.arrival_spread.variance, expected.variance, 1e-6 * expected.variance);
+            // Each stage's alone is less.
+            f.option("statistical_transitions", "false");
+            const Slacks &s = f.slacks();
+            double alone = 0;
+            for (std::size_t i = 1; i < p.points.size(); ++i)
+                alone += square(s.arrivals().clocks().delays_ptr()->sigma(p.points[i].edge, mm, p.points[i - 1].rf, p.points[i].rf));
+            EXPECT_GT(expected.variance, 1.02 * alone);
+            f.undo();
+        }
+}
+
+// Ratios, with wires that slow the transitions and add to what varies.
+TEST(Statistical, TransitionsThroughWires)
+{
+    Carried f("chain", chain);
+    f.sdc(chain_sdc);
+    f.wire("n1", {"u1/Z", "u2/A"}, 2000, 0.02 * pf);
+    f.wire("n3", {"u3/Z", "u4/A"}, 4000, 0.03 * pf);
+    f.statistical();
+    f.vary(0.1);
+    for (int mm : {early, late})
+    {
+        SCOPED_TRACE(mm);
+        const TimingPath p = f.path("r/D", mm);
+        const Spread expected = f.hand(p.points, mm, 0.1);
+        EXPECT_NEAR(p.check.arrival_spread.variance, expected.variance, 1e-9 * expected.variance);
+        // The wire's own delay depends on the transition into it.
+        ASSERT_EQ(f.name(p.points[3].vertex), "u2/A");
+        EXPECT_GT(p.points[3].incr_spread.variance, 0);
+        expect_near(f.endpoint("r/D", mm), p.slack());
+        double sum = 0;
+        for (const PathPoint &x : p.points)
+            sum += x.incr_spread.variance;
+        expect_moment(sum, p.check.arrival_spread.variance);
+    }
+    // The report's column has the wire's part: with its cell's, or of its own.
+    const TimingPath p = f.path("r/D");
+    const std::string joined = f.report({"-to", "r/D", "-columns", "sigma", "-digits", "6"}), split = f.report({"-to", "r/D", "-columns", "sigma", "-split_nets", "-digits", "6"});
+    const auto shown = [](double variance) { return std::format(" {:.6f}", std::sqrt(variance) / ns); };
+    EXPECT_TRUE(joined.contains(shown(p.points[3].incr_spread.variance + p.points[4].incr_spread.variance))) << joined;
+    EXPECT_TRUE(split.contains(shown(p.points[3].incr_spread.variance)) && split.contains(shown(p.points[4].incr_spread.variance))) << split;
+}
+
+// The third moments too, along a way whose stages lean.
+TEST(Statistical, TransitionsWithMoments)
+{
+    // (An inverter leans further than counts.)
+    std::string buffers = chain;
+    for (std::size_t at; (at = buffers.find("INV_X1")) != std::string::npos;)
+        buffers.replace(at, 6, "BUF_X1");
+    Carried f("chain", buffers, {with_moments(standard_library(), 0.15)});
+    f.sdc(chain_sdc);
+    f.wire("n2", {"u2/Z", "u3/A"}, 2000, 0.02 * pf);
+    f.statistical();
+    for (int mm : {early, late})
+    {
+        SCOPED_TRACE(mm);
+        const TimingPath p = f.path("r/D", mm);
+        const Spread expected = f.hand(
+            p.points,
+            [&](std::size_t i)
+            {
+                if (!f.name(p.points[i].vertex).ends_with("/Z"))
+                    return Carried::Stage{};
+                const Moments m = moments_of("BUF_X1", p.points[i].rf == fall, mm == late);
+                // Of the time without the shift.
+                return Carried::Stage{m.deviation * p.points[i].incr / (1 + m.shift), 0.15 * p.points[i].slew, (mm == late ? 1 : -1) * std::pow(m.skew, 3)};
+            },
+            [&](std::size_t i, double step) { return f.slopes(p.points[i - 1], p.points[i], mm, step); });
+        EXPECT_NE(expected.third, 0);
+        EXPECT_NEAR(p.check.arrival_spread.variance, expected.variance, 1e-9 * expected.variance);
+        EXPECT_NEAR(p.check.arrival_spread.third, expected.third, 1e-9 * std::pow(expected.variance, 1.5));
+    }
+}
+
+// What is given doesn't vary, nor does what comes after it for it.
+TEST(Statistical, TransitionsGiven)
+{
+    Carried f("chain", chain);
+    f.sdc(chain_sdc);
+    f.statistical();
+    f.vary(0.1);
+    const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+    const auto sigma_of = [&](const TimingPath &p, std::size_t i) { return std::sqrt(p.points[i].incr_spread.variance); };
+    // a u1/A u1/Z u2/A u2/Z u3/A u3/Z
+    TimingPath p = f.path("r/D");
+    ASSERT_EQ(f.name(p.points[6].vertex), "u3/Z");
+    EXPECT_GT(sigma_of(p, 6), 0.1001 * p.points[6].incr);
+    expect_near(sigma_of(p, 2), 0.1 * p.points[2].incr); // what a port's transition is given as
+    // A given transition: only its own ratio is left of the next stage's.
+    EXPECT_TRUE(f.session.write("override").create_sta_transition_override({.scenario = f.scenario, .pin = pin("u2/Z"), .value = 0.2 * ns}));
+    p = f.path("r/D");
+    expect_near(sigma_of(p, 6), 0.1 * p.points[6].incr);
+    EXPECT_GT(sigma_of(p, 8), 0.1001 * p.points[8].incr);
+    f.undo();
+    // A given delay varies by its ratio; the transition into it changes nothing of it.
+    EXPECT_TRUE(f.session.write("override").create_sta_delay_override(
+        {.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin("u3/A"), .to = pin("u3/Z"), .add = false, .value = 0.2 * ns}));
+    p = f.path("r/D");
+    EXPECT_LT(sigma_of(p, 6), 0.0201 * ns * 1.2);
+    EXPECT_EQ(f.delays().sigma(p.points[6].edge, late, p.points[5].rf, p.points[6].rf) >= 0.02 * ns * (1 - 1e-12), true);
+    f.undo();
+    // A cell that nothing is said of adds nothing of its own, but passes on what comes in.
+    f.undo();
+    f.vary(0.1, {"NAND2_X1", "DFF_X1"});
+    f.sdc({"set_driving_cell -lib_cell NAND2_X1 -pin Z [get_ports a]"});
+    p = f.path("r/D");
+    EXPECT_GT(sigma_of(p, 2), 0);
+    EXPECT_GT(sigma_of(p, 4), 0);
+    EXPECT_GT(f.reported("STA-VAR-002"), 0u);
+    const Spread driven = p.points.front().spread;
+    EXPECT_GT(p.check.arrival_spread.variance, driven.variance);
+}
+
+// A stage's sums, where a table falls with the input's slew, and where ways meet.
+TEST(Statistical, TransitionsOfOneStage)
+{
+    const Variation own{.sigma = 2, .third = 4, .slew_sigma = 3};
+    const SlewVariation in{.variance = 4, .common = 5, .third = 1, .slews = 2, .arrivals = 3};
+    // Nothing comes in.
+    CarriedVariation v = carried(own, {}, {.delay = 0.5, .slew = 0.5});
+    EXPECT_EQ(v.delay.sigma, 2);
+    EXPECT_EQ(v.delay.third, 4);
+    EXPECT_EQ(v.slew, (SlewVariation{.variance = 9, .common = 6, .third = 13.5, .slews = 9, .arrivals = 6}));
+    // A delay and a slew that get smaller with it: no less varies for it.
+    v = carried(own, in, {.delay = -0.5, .slew = -0.5});
+    EXPECT_EQ(v.delay.sigma, 2);
+    EXPECT_EQ(v.slew.variance, 9);
+    v = carried(own, in, {.delay = 0.5, .slew = 0.25});
+    EXPECT_DOUBLE_EQ(v.delay.sigma, std::sqrt(4 + 5 + 1.0));
+    EXPECT_DOUBLE_EQ(v.delay.third, 4 + 1.5 * 3 + 0.75 * 2 + 0.125);
+    EXPECT_DOUBLE_EQ(v.slew.variance, 0.0625 * 4 + 9);
+    EXPECT_DOUBLE_EQ(v.slew.common, 0.25 * (5 + 2.0) + 6);
+    // A stage nothing is said of is exact.
+    v = carried({.sigma = std::numeric_limits<double>::quiet_NaN()}, in, {.delay = 0.5, .slew = 0.25});
+    EXPECT_DOUBLE_EQ(v.delay.sigma, std::sqrt(6.0));
+    EXPECT_DOUBLE_EQ(v.slew.variance, 0.25);
+    const SlewVariation other{.variance = 3, .common = 6, .third = 2, .slews = 1, .arrivals = 4};
+    EXPECT_EQ(worst(in, other, late), (SlewVariation{4, 6, 2, 2, 4}));
+    EXPECT_EQ(worst(in, other, early), (SlewVariation{4, 6, 1, 1, 3}));
+}
+
+// A path timed again has its own transitions' variation, not the worst of the ways that meet.
+TEST(Statistical, TransitionsTimedAgain)
+{
+    Carried f("ways", R"(
+module ways (clk, a, b, q);
+  input clk, a, b;
+  output q;
+  wire s, t, n, m;
+  INV_X1 u1 (.A(a), .Z(s));
+  INV_X1 u2 (.A(b), .Z(t));
+  NAND2_X1 g (.A(s), .B(t), .Z(n));
+  INV_X1 u3 (.A(n), .Z(m));
+  DFF_X1 r (.D(m), .CK(clk), .Q(q));
+endmodule
+)");
+    f.sdc({"create_clock -name clk -period 2 [get_ports clk]", "set_input_delay 0.1 -clock clk [get_ports {a b}]", "set_load 0.05 [get_nets s]"});
+    f.statistical();
+    f.vary(0.1);
+    std::size_t less = 0;
+    for (const TimingPath &p : find_paths(f.slacks(), {.max_paths = Varied::every, .nworst = Varied::every, .recalc = Recalc::listed}))
+    {
+        if (p.check.mm != late)
+            continue;
+        const Spread expected = f.hand(p.points, late, 0.1);
+        EXPECT_NEAR(p.check.arrival_spread.variance, expected.variance, 1e-9 * expected.variance) << f.name(p.points.front().vertex) << " " << p.points.front().rf;
+        less += p.slack() > *p.slack_before + 1e-15;
+    }
+    EXPECT_GT(less, 0u);
+}
+
+// Read, change one thing the kept variation of transitions depends on, read again; then undo it, redo it and undo it.
+TEST(Statistical, TransitionsFollowEachDependency)
+{
+    Carried f("chain", chain, {with_moments(standard_library(), 0.15), with_moments(sized_library("other", "X8", 1), 0.3), sized_library("plain", "X9", 1)});
+    f.sdc(chain_sdc);
+    f.sdc({"set_driving_cell -lib_cell BUF_X1 [get_ports a]"});
+    f.wire("n2", {"u2/Z", "u3/A"}, 2000, 0.02 * pf);
+    const auto ratio = f.vary(0.1);
+    // The path's end alone, which everything has to reach.
+    const auto see = [&] { const Check c = f.path("r/D").check; return std::vector{c.slack(), c.arrival_spread.variance, c.arrival_spread.third}; };
+    const std::vector<double> base = see();
+    const auto follows = [&](const char *what, const std::function<void()> &change)
+    {
+        SCOPED_TRACE(what);
+        change();
+        const std::vector<double> changed = see();
+        EXPECT_FALSE(changed == base);
+        f.undo();
+        EXPECT_TRUE(see() == base);
+        f.redo();
+        EXPECT_TRUE(see() == changed);
+        f.undo();
+        EXPECT_TRUE(see() == base);
+    };
+    const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+    follows("statistical_transitions", [&] { f.option("statistical_transitions", "false"); });
+    follows("statistical_timing", [&] { f.option("statistical_timing", "off"); });
+    follows("lvf_moments", [&] { f.option("lvf_moments", "false"); });
+    // The same delays and slews, of which only the transition's variation differs.
+    const double arrival = f.path("r/D").check.arrival;
+    follows("a transition's table",
+            [&]
+            {
+                f.swap("u1", "INV_X8");
+                EXPECT_EQ(f.path("r/D").check.arrival, arrival);
+            });
+    follows("a cell without tables", [&] { f.swap("u1", "INV_X9"); });
+    follows("the driving cell", [&] { f.sdc({"set_driving_cell -lib_cell INV_X1 [get_ports a]"}); });
+    follows("the driving cell's own variation", [&] { f.sdc({"set_driving_cell -lib_cell INV_X8 [get_ports a]"}); });
+    follows("an input transition", [&] { f.sdc({"set_input_transition 0.3 [get_ports a]"}); });
+    follows("a load", [&] { f.sdc({"set_load 0.05 [get_nets n1]"}); });
+    follows("a wire", [&] { f.wire("n1", {"u1/Z", "u2/A"}, 1000, 0.01 * pf); });
+    follows("a given transition", [&] { ASSERT_TRUE(f.session.write("override").create_sta_transition_override({.scenario = f.scenario, .pin = pin("u2/A"), .value = 0.2 * ns})); });
+    follows("a given delay",
+            [&]
+            {
+                ASSERT_TRUE(f.session.write("override").create_sta_delay_override(
+                    {.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin("u3/A"), .to = pin("u3/Z"), .add = false, .value = 0.2 * ns}));
+            });
+    // A ratio, of a cell without tables.
+    f.swap("u1", "INV_X9");
+    const std::vector<double> before = see();
+    {
+        le::ext::WriteView view = f.session.write("ratio");
+        ASSERT_TRUE(view.update_sta_cell_variation(ratio, {.ratio = 0.2}));
+    }
+    EXPECT_FALSE(see() == before);
+    f.undo();
+    EXPECT_TRUE(see() == before);
 }

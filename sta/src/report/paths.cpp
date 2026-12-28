@@ -446,7 +446,7 @@ namespace sta::report
 
             struct Row
             {
-                std::optional<double> cell, wire, derate, sigma, crosstalk, slew, load; // sigma: the cell delay's
+                std::optional<double> cell, wire, derate, sigma, crosstalk, slew, load; // sigma: the cell delay's, with its wire's
                 std::optional<std::uint32_t> fanout;
                 double total;
                 std::string properties, reference, name;
@@ -493,9 +493,12 @@ namespace sta::report
                     return t.drives(points[i].vertex) && !net_row ? std::optional(points[i].fanout) : std::nullopt;
                 }
 
+                // A wire's, which only the transition into it gives it.
+                static std::optional<double> own_sigma(const PathPoint &p) { return p.incr_spread.variance > 0 ? std::optional(std::sqrt(p.incr_spread.variance)) : std::nullopt; }
+
                 void pin(const PathPoint &p, std::optional<std::uint32_t> fanout, std::optional<double> cell, std::optional<double> wire, const std::string &more = {}) const
                 {
-                    printer.add(table, {.cell = cell, .wire = wire, .sigma = cell ? std::optional(std::sqrt(p.spread.variance)) : std::nullopt, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
+                    printer.add(table, {.cell = cell, .wire = wire, .sigma = cell ? std::optional(std::sqrt(p.spread.variance)) : wire ? own_sigma(p) : std::nullopt, .crosstalk = wire ? std::optional(p.crosstalk) : std::nullopt, .slew = p.slew,
                                         .load = load(p), .fanout = fanout, .total = p.arrival - zero,
                                         .properties = std::string(edge_name(p.rf)) + more, .reference = t.reference(p.vertex), .name = t.name(p.vertex)});
                 }
@@ -505,6 +508,7 @@ namespace sta::report
                     const bool split = printer.s_.split_nets;
                     // The wire to the pin before, for that pin's cell's row, and its crosstalk.
                     std::optional<double> wire, crosstalk;
+                    double wire_variance = 0; // with statistical_transitions
                     bool wire_overridden = false;
                     const auto overridden = [](bool is) { return is ? ", override" : ""; };
                     for (std::size_t i = 0; i < points.size(); ++i)
@@ -524,12 +528,13 @@ namespace sta::report
                         }
                         else if (t.through_cell(p))
                         {
-                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .sigma = std::sqrt(p.incr_spread.variance), .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
+                            printer.add(table, {.cell = p.incr, .wire = wire, .derate = p.derate, .sigma = std::sqrt(p.incr_spread.variance + wire_variance), .crosstalk = crosstalk, .slew = p.slew, .load = load(p),
                                                 .fanout = fanout(points, i), .total = p.arrival - zero,
                                                 .properties = std::string(edge_name(p.rf)) + (i < shared ? ", shared" : "") + overridden(p.overridden || wire_overridden), .reference = t.reference(p.vertex),
                                                 .name = t.arc(points[i - 1].vertex, p.vertex)});
                             wire.reset();
                             crosstalk.reset();
+                            wire_variance = 0;
                             wire_overridden = false;
                         }
                         else
@@ -537,7 +542,7 @@ namespace sta::report
                             const bool ideal = some(p.network_latency);
                             const double delay = p.incr - p.network_latency;
                             if (split)
-                                printer.add(table, {.wire = delay, .derate = p.derate, .crosstalk = p.crosstalk, .slew = p.slew,
+                                printer.add(table, {.wire = delay, .derate = p.derate, .sigma = own_sigma(p), .crosstalk = p.crosstalk, .slew = p.slew,
                                                     .fanout = points[i - 1].fanout, .total = p.arrival - p.network_latency - zero,
                                                     .properties = std::string(edge_name(p.rf)) + (p.rc ? ", RC" : "") + overridden(p.overridden),
                                                     .name = t.net(points[i - 1].vertex)});
@@ -547,6 +552,7 @@ namespace sta::report
                             {
                                 wire = delay;
                                 crosstalk = p.crosstalk;
+                                wire_variance = p.incr_spread.variance;
                                 wire_overridden = p.overridden;
                             }
                         }

@@ -210,7 +210,7 @@ def _analysis():
           "The distance in microns of a path none of whose cells is placed"),
         o("statistical_timing", "StaStatisticalTiming", "AUTO", "OFF", "Statistical timing: cells' delays vary, by their libraries' LVF tables or by a StaCellVariation"),
         o("statistical_sigmas", "double", 3.0, 4.0, "How many standard deviations worse than its mean statistical timing takes a path"),
-        o("statistical_transitions", "bool", False, True, "Use the variation of transitions as well as of delays"),
+        o("statistical_transitions", "bool", True, False, "In statistical timing a transition varies in step with its delay, and slows or speeds the next stage"),
         o("lvf_moments", "bool", True, False, "In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF)"),
         o("path_recalc", "StaPathRecalc", "OFF", "LISTED", "Time paths again on their own, with the transitions and derates they really have"),
         o("path_recalc_limit", "int", 10000, 100, "The most paths timed again at one endpoint with path_recalc worst"),

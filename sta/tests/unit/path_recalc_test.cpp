@@ -237,7 +237,7 @@ TEST(PathRecalc, WorstIsTheWorstOfAll)
         for (const bool currents : {false, true})
         {
             SCOPED_TRACE(what + (currents ? ", currents" : ""));
-            const std::string library = what == "moments" ? with_moments(standard_library()) : standard_library();
+            const std::string library = what == "moments" ? with_moments(standard_library(), 0.15) : standard_library();
             Again f("web", web, {currents ? with_currents(library) : library});
             constrain(f);
             if (currents)

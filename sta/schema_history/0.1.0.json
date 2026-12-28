@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "3849b08150b7c2fa",
+  "fingerprint": "d66ac0a7c77511fd",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -261,7 +261,7 @@
             "name": "statistical_transitions",
             "kind": "scalar",
             "type": "bool",
-            "default": false
+            "default": true
           },
           {
             "name": "lvf_moments",
