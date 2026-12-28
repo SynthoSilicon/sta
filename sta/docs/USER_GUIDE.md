@@ -194,9 +194,8 @@ sta_run
 
 ## Voltages
 
-A library is made for one voltage, and `sta_run` times each corner with its libraries as they are: it doesn't work out
-delays for a voltage in between yet. What can be measured already is how far off that would be with the libraries you
-have. `sta_analyze_voltage_scaling` does so, and stores the answer as an object:
+A library is made for one voltage. Delays for a voltage in between can be interpolated, once it is measured how far off
+that is with the libraries you have. `sta_analyze_voltage_scaling` does so, and stores the answer as an object:
 
 ```
 liberty_read cells_0v72.lib cells_0v80.lib cells_0v88.lib
@@ -205,7 +204,9 @@ sta_show_voltage_models
 ```
 
 It needs at least three libraries that differ only in voltage. With transistor netlists,
-`sta_run_spice_library_check -voltages` measures the same against SPICE (`COMMANDS.md`, "Voltage models").
+`sta_run_spice_library_check -voltages` measures the same against SPICE (`COMMANDS.md`, "Voltage models"). With
+`sta_set_option voltage_scaling interpolate`, cells whose supplies are at a voltage in between are then interpolated, with
+margins for the error that was measured (`COMMANDS.md`, "sta_voltages").
 
 ## Comparing with SPICE
 

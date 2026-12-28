@@ -20,6 +20,7 @@
 #include "delaycalc/overrides.hpp"
 #include "delaycalc/ceff.hpp"
 #include "delaycalc/current_source.hpp"
+#include "delaycalc/interpolated_cell.hpp"
 #include "delaycalc/nldm.hpp"
 #include "delaycalc/packed_timing.hpp"
 #include "delaycalc/variation.hpp"
@@ -294,7 +295,16 @@ namespace sta::delaycalc
         /// currents, on a net with RC. Null otherwise: it is a ramp.
         const Wave *wave(graph::VertexId driver, int mm, int rf) const;
         /// @brief An arc's output currents, or null: it is timed by its tables.
-        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const { return currents_ ? currents_->find(arc, out_rf) : nullptr; }
+        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const
+        {
+            if (!currents_)
+                return nullptr;
+            const CurrentTable *found = currents_->find(arc, out_rf);
+            for (int mm = 0; !found && mm < 2; ++mm)
+                if (const auto &made = binding_[mm]->interpolated)
+                    found = made->currents(arc, out_rf);
+            return found;
+        }
         /// @brief Whether an edge has a delay that comes from a table though currents were asked for.
         bool lacks_currents(graph::EdgeId e) const { return (poor_[e] & 1 << 5) != 0; }
         /// @brief Whether timing with these delays is statistical: it is asked for, or something says how some cell varies.
@@ -319,6 +329,8 @@ namespace sta::delaycalc
         {
             return instance == netlist::none ? port_thresholds_ : library_thresholds_[leaf_thresholds_[mm][instance]];
         }
+        /// @brief Where a net edge's load is in its driver's swing; null where they have the same voltages.
+        const graph::NetCrossing *crossing(graph::EdgeId e, int mm) const { return binding_[mm]->crossing(e); }
         /// @brief What given and reported transitions are measured between.
         const Thresholds &transition_measure() const { return port_thresholds_; }
         /// @brief The arc a cell edge has in the early or late binding, or null.

@@ -173,6 +173,24 @@ namespace sta::power
         return out;
     }
 
+    std::vector<std::shared_ptr<const PowerState>> PowerState::all(const le::Root &root, const std::shared_ptr<const Supplies> &supplies)
+    {
+        const auto intent = ::upf::find_intent(root);
+        if (!intent)
+            return {};
+        std::vector<std::string> names;
+        for (const le::UpfPstId pst : root.get_upf_power_intent_psts(*intent))
+            for (const le::UpfPstStateId row : root.get_upf_pst_states(pst))
+                names.push_back(root.get_upf_pst_state(row)->name);
+        for (const le::UpfPowerStateId id : root.get_upf_power_intent_power_states(*intent))
+            names.push_back(root.get_upf_power_state(id)->name);
+        std::vector<std::shared_ptr<const PowerState>> out;
+        for (const std::string &name : names)
+            if (auto state = build(root, supplies, name))
+                out.push_back(std::move(*state));
+        return out;
+    }
+
     namespace
     {
         // Those that a power pin which isn't a ground is on, or that are a domain's.

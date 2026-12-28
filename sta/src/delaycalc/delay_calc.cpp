@@ -7,6 +7,7 @@
 #include "util/same_bits.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -96,6 +97,8 @@ namespace sta::delaycalc
             : root_(root), in_(in), messages_(messages), out_(out), graph_(*in.graph), n_(graph_.netlist()), measure_(out.port_thresholds_)
         {
             out_.graph_ = in_.graph;
+            for (int mm : {early, late})
+                previous_crossings_[mm] = out_.binding_[mm] ? out_.binding_[mm]->crossings : nullptr;
             out_.binding_[early] = in_.binding[early];
             out_.binding_[late] = in_.binding[late];
             out_.library_owner_ = in_.library_owner;
@@ -125,6 +128,8 @@ namespace sta::delaycalc
             count();
             if (auto varied = check_variation(); !varied)
                 return varied;
+            if (auto switched = check_crossings(); !switched)
+                return switched;
             report();
             return {};
         }
@@ -178,6 +183,21 @@ namespace sta::delaycalc
             };
             for (Index leaf : swapped)
                 each_pin(leaf, net_of);
+            // Loads that are elsewhere in their driver's swing.
+            std::vector<EdgeId> crossed;
+            for (int mm : {early, late})
+                if (const auto &a = previous_crossings_[mm], &b = in_.binding[mm]->crossings; a != b)
+                {
+                    static const std::vector<graph::NetCrossing> none;
+                    each_difference(a ? *a : none, b ? *b : none, &graph::NetCrossing::edge, std::equal_to(),
+                                    [&](EdgeId e)
+                                    {
+                                        if (e < other.edges)
+                                            crossed.push_back(e);
+                                    });
+                }
+            for (EdgeId e : crossed)
+                net_of(graph_.vertices()[graph_.edges()[e].to].pin);
             std::ranges::sort(nets);
             const auto repeated = std::ranges::unique(nets);
             nets.erase(repeated.begin(), repeated.end());
@@ -222,6 +242,8 @@ namespace sta::delaycalc
                 driver_changed(v);
             }
             for (EdgeId e : other.other_edges)
+                queue(graph_.edges()[e].to);
+            for (EdgeId e : crossed)
                 queue(graph_.edges()[e].to);
             for (Index pin : other.moved_pins)
                 each_vertex(pin,
@@ -364,6 +386,8 @@ namespace sta::delaycalc
                 mark_poor(e);
             if (auto varied = check_variation(); !varied)
                 return std::unexpected(varied.error());
+            if (auto switched = check_crossings(); !switched)
+                return std::unexpected(switched.error());
             report();
             return true;
         }
@@ -382,6 +406,7 @@ namespace sta::delaycalc
         std::size_t unsettled_drives_ = 0;
         std::shared_ptr<const std::vector<CrosstalkDelta>> previous_crosstalk_; // of update()
         std::shared_ptr<const Overrides> previous_overrides_;
+        std::shared_ptr<const std::vector<graph::NetCrossing>> previous_crossings_[2];
 
         static Thresholds transition_measure(const Options &options)
         {
@@ -1160,7 +1185,7 @@ namespace sta::delaycalc
             const CellRatios::Ratios *ratios[2] = {};
             if (in_.options.statistical && graph_.edges()[e].kind == graph::EdgeKind::cell)
                 for (int mm : {early, late})
-                    ratios[mm] = out_.ratios_.of(in_.binding[mm]->cells[n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance]);
+                    ratios[mm] = out_.ratios_.of(in_.binding[mm]->library_cell(n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance));
             const auto vary = [&](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
             {
                 const Variation v = arc_variation(arc, th, mm, in_rf, out_rf, slew, r, ratios[mm], in_.options.moments);
@@ -1444,6 +1469,33 @@ namespace sta::delaycalc
 
         // Statistical timing with nothing that varies would be the plain one
         // under another name.
+        // A net's driver has to take each of its loads past the threshold.
+        Result<void> check_crossings() const
+        {
+            const graph::NetCrossing *first = nullptr;
+            std::set<EdgeId> all;
+            for (int mm : {early, late})
+                if (const auto &crossings = in_.binding[mm]->crossings)
+                    for (const graph::NetCrossing &one : *crossings)
+                    {
+                        const netlist::FlatPin &load = n_.pins()[graph_.vertices()[graph_.edges()[one.edge].to].pin];
+                        const Overrides::Given *given = out_.overrides_ ? out_.overrides_->delay(one.edge) : nullptr;
+                        const bool never = std::ranges::any_of(std::array{rise, fall},
+                                                               [&](int rf)
+                                                               {
+                                                                   return out_.edge(one.edge).has(mm, rf, rf) && !out_.ideal(load.net) && !(given && given->value[mm][rf] == given->value[mm][rf]) &&
+                                                                          !switches(out_.thresholds(mm, load.instance), rf, one);
+                                                               });
+                        if (never && all.insert(one.edge).second && !first)
+                            first = &one;
+                    }
+            if (!first)
+                return {};
+            const graph::Edge &edge = graph_.edges()[first->edge];
+            return fail("STA-UPF-025", std::format("{} never switches {}, whose supply has {:g} times its voltage{}: a level shifter is missing between them", n_.pin_name(graph_.vertices()[edge.from].pin),
+                                                   n_.pin_name(graph_.vertices()[edge.to].pin), first->ratio, all.size() > 1 ? std::format(" (the first of {} such connections)", all.size()) : ""));
+        }
+
         Result<void> check_variation() const
         {
             const Stats &stats = out_.stats_;
@@ -1647,7 +1699,7 @@ namespace sta::delaycalc
         if (!options_.statistical)
             return {};
         const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[graph_->edges()[e].from].pin].instance;
-        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->cells[instance]), options_.moments);
+        Variation out = arc_variation(*arc(e, mm), thresholds(mm, instance), mm, in_rf, out_rf, slew, delay, ratios_.of(binding_[mm]->library_cell(instance)), options_.moments);
         if (out.sigma != out.sigma)
             out.sigma = 0;
         return out;

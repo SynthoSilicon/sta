@@ -104,6 +104,8 @@ namespace sta::delaycalc
                                    const double l = slew_start(th, rf), h = slew_end(th, rf), own = std::log((1 - l) / (1 - h)) / (h - l);
                                    here = std::sqrt(slew * slew + own * own * std::max(0.0, 2 * wire->m2 - wire->m1 * wire->m1));
                                }
+                               if (const graph::NetCrossing *crossing = s.crossing(e, mm))
+                                   here *= crossing->ratio;
                                const auto farads = receiver_capacitance(s, to, *pin, mm, rf, here);
                                for (int part : {0, 1})
                                {
@@ -148,8 +150,8 @@ namespace sta::delaycalc
     template <typename Source>
     WireTiming net_timing(const Source &s, graph::EdgeId e, int mm, int rf, double slew, const Wave *wave, const Thresholds &driver, const Thresholds &load)
     {
-        return wave ? wire_timing(s.wire_model(e, mm, rf), *wave, load_fractions(load, rf))
-                    : wire_timing(s.wire_model(e, mm, rf), slew, progress(driver.output[rf], rf), load_fractions(load, rf));
+        const LoadFractions at = load_fractions(load, rf, s.crossing(e, mm));
+        return wave ? wire_timing(s.wire_model(e, mm, rf), *wave, at) : wire_timing(s.wire_model(e, mm, rf), slew, progress(driver.output[rf], rf), at);
     }
 
     /// @brief The output waveforms of a cell edge's cases.

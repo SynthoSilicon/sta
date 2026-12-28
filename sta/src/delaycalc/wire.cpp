@@ -160,10 +160,10 @@ namespace sta::delaycalc
     WireTiming wire_timing(const WireModel &model, double ramp, double driver_fraction, const LoadFractions &load)
     {
         if (model.fit == WireFit::none)
-            return {.delay = (load.delay - driver_fraction) * ramp, .slew = ramp};
+            return {.delay = (load.delay - driver_fraction) * ramp, .slew = ramp * load.swing};
         const RampResponse at(model, ramp);
         return {.delay = at.crossing(load.delay) - driver_fraction * ramp,
-                .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower)};
+                .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower) * load.swing};
     }
 
     namespace
@@ -240,8 +240,8 @@ namespace sta::delaycalc
     {
         const WaveTimes times = driver.times();
         if (model.fit == WireFit::none)
-            return {.delay = time_at(times, load.delay), .slew = (time_at(times, load.upper) - time_at(times, load.lower)) / (load.upper - load.lower)};
+            return {.delay = time_at(times, load.delay), .slew = (time_at(times, load.upper) - time_at(times, load.lower)) / (load.upper - load.lower) * load.swing};
         const WaveResponse at(model, times);
-        return {.delay = at.crossing(load.delay), .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower)};
+        return {.delay = at.crossing(load.delay), .slew = (at.crossing(load.upper) - at.crossing(load.lower)) / (load.upper - load.lower) * load.swing};
     }
 }

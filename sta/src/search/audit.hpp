@@ -7,11 +7,14 @@
 #include "graph/timing_graph.hpp"
 #include "search/clock_network.hpp"
 #include "search/slacks.hpp"
+#include "upf/voltage_checks.hpp"
 
 #include <le/extension.hpp>
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -34,6 +37,10 @@ namespace sta::search
         net_without_rc,
         cell_without_currents,
         cell_without_variation,
+        level_shifter_missing,
+        level_shifter_wrong,
+        isolation_missing,
+        always_on_switched,
     };
     struct AuditInfo
     {
@@ -41,7 +48,7 @@ namespace sta::search
         const char *finds;
     };
     /// @brief By AuditKind.
-    inline constexpr std::array<AuditInfo, 15> audit_kinds{{
+    inline constexpr std::array<AuditInfo, 19> audit_kinds{{
         {"clock_missing", "clock pins of registers and latches that no clock gets to"},
         {"several_clocks", "such pins with clocks that set_clock_groups doesn't keep apart"},
         {"clock_ideal", "clocks whose network has no computed delay"},
@@ -57,6 +64,10 @@ namespace sta::search
         {"net_without_rc", "nets without parasitics"},
         {"cell_without_currents", "cells timed by their delay tables where others have output currents"},
         {"cell_without_variation", "cells whose delays or checks count as exact in statistical timing"},
+        {"level_shifter_missing", "pins at another voltage than their driver, without a level shifter"},
+        {"level_shifter_wrong", "level shifters for another direction or other voltages"},
+        {"isolation_missing", "pins that are on while their driver is off, without isolation"},
+        {"always_on_switched", "always-on cells whose supply comes from a power switch"},
     }};
 
     /// @brief One thing found.
@@ -87,6 +98,12 @@ namespace sta::search
         const Slacks *slacks = nullptr;
         /// @brief The corner's early and late bindings.
         std::shared_ptr<const graph::CornerBinding> binding[2];
+        /// @brief Which supply each pin has (null: what needs it isn't looked for), the supplies'
+        /// voltages in the scenario, the mode's rule for level shifters, and all power states of the design.
+        std::shared_ptr<const power::Supplies> supplies;
+        std::vector<power::SupplyVoltage> volts;
+        power::ShiftRule shift;
+        std::span<const std::shared_ptr<const power::PowerState>> states;
         /// @brief The scenario's analyses.
         bool setup = true;
         bool hold = true;

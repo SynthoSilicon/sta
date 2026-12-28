@@ -127,7 +127,7 @@ namespace sta::incremental
 
     bool is_input_class(le::ChangeKlass klass)
     {
-        return klass == le::ChangeKlass::StaAnalysis || is_netlist_class(klass) || is_place_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
+        return klass == le::ChangeKlass::StaAnalysis || klass == le::ChangeKlass::StaVoltageModel || is_netlist_class(klass) || is_place_class(klass) || is_constraint_class(klass) || is_scenario_class(klass) || is_library_class(klass) ||
                is_parasitics_class(klass) || is_power_intent_class(klass);
     }
 

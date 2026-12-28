@@ -1,5 +1,7 @@
 #include "graph/timing_graph.hpp"
 
+#include "delaycalc/interpolated_cell.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <format>
@@ -757,6 +759,9 @@ namespace sta::graph
                 return {nullptr, nullptr};
             }
 
+            // Another leaf that has `here`.
+            void count(const netlist::LeafCells::Leaf &leaf, const liberty::CompiledCell *here) { ++maps_[{leaf.cell, here}].instances; }
+
             // Arc `index` of a leaf's own cell in the one it has here, or -1.
             int arc(const liberty::CompiledCell *own, const liberty::CompiledCell *here, int index)
             {
@@ -836,6 +841,60 @@ namespace sta::graph
         };
     }
 
+    namespace
+    {
+        // A binding's arcs, copied when one's place in its cell differs or for another size.
+        class ArcPatch
+        {
+        public:
+            explicit ArcPatch(std::shared_ptr<const std::vector<int>> &shared) : shared_(shared) {}
+
+            void resize(std::uint32_t kept, std::size_t size)
+            {
+                if (kept >= size && shared_->size() == size)
+                    return;
+                refit(copy(), kept, size, -1);
+            }
+            void put(std::uint32_t at, int arc)
+            {
+                if ((*shared_)[at] != arc)
+                    copy()[at] = arc;
+            }
+
+        private:
+            std::shared_ptr<const std::vector<int>> &shared_;
+            std::shared_ptr<std::vector<int>> own_;
+
+            std::vector<int> &copy()
+            {
+                if (!own_)
+                    shared_ = own_ = std::make_shared<std::vector<int>>(*shared_);
+                return *own_;
+            }
+        };
+
+        // The arcs of a leaf whose cell is `here`.
+        void bind_arcs(const TimingGraph &graph, netlist::Index leaf, const liberty::CompiledCell *own, const liberty::CompiledCell *here, Binder &binder, ArcPatch &edges, ArcPatch &checks)
+        {
+            const netlist::FlatInstance &instance = graph.netlist().instances()[leaf];
+            for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
+            {
+                const VertexId load = graph.vertex(p, false), driver = graph.vertex(p, true);
+                for (VertexId v = load; v <= driver; ++v)
+                {
+                    graph.for_each_in(v,
+                                      [&](EdgeId e)
+                                      {
+                                          if (graph.edges()[e].kind == EdgeKind::cell)
+                                              edges.put(e, binder.arc(own, here, graph.edges()[e].arc));
+                                      });
+                    for (const std::uint32_t c : graph.checks_at(v))
+                        checks.put(c, binder.arc(own, here, graph.checks()[c].arc));
+                }
+            }
+        }
+    }
+
     std::vector<CornerBinding> bind_corners(const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
                                             const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages)
@@ -874,55 +933,50 @@ namespace sta::graph
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
                          const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages, const GraphChanges &changes)
     {
-        const netlist::FlatNetlist &n = graph.netlist();
         CornerBinding out = previous;
         Binder binder(libraries);
-        // Copied when an arc's place in its cell differs, or for another graph.
-        std::shared_ptr<std::vector<int>> edges, checks;
-        const auto resize = [](std::shared_ptr<std::vector<int>> &own, std::shared_ptr<const std::vector<int>> &shared, std::uint32_t kept, std::size_t size)
-        {
-            if (kept >= size && shared->size() == size)
-                return;
-            shared = own = std::make_shared<std::vector<int>>(*shared);
-            refit(*own, kept, size, -1);
-        };
-        resize(edges, out.edge_arcs, changes.edges, graph.edges().size());
-        resize(checks, out.check_arcs, changes.checks, graph.checks().size());
+        ArcPatch edges(out.edge_arcs), checks(out.check_arcs);
+        edges.resize(changes.edges, graph.edges().size());
+        checks.resize(changes.checks, graph.checks().size());
         const std::size_t size = leaves->leaves.size();
         refit(out.cells, changes.instances, size);
         refit(out.libraries, changes.instances, size);
-        const auto put = [](std::shared_ptr<std::vector<int>> &own, std::shared_ptr<const std::vector<int>> &shared, std::uint32_t at, int arc)
-        {
-            if ((*shared)[at] == arc)
-                return;
-            if (!own)
-                shared = own = std::make_shared<std::vector<int>>(*shared);
-            (*own)[at] = arc;
-        };
         for (netlist::Index i = 0; i < size; ++i)
         {
             const netlist::LeafCells::Leaf &leaf = leaves->leaves[i];
             if (i < changes.instances && leaf.cell == previous.leaves->leaves[i].cell)
                 continue;
             std::tie(out.cells[i], out.libraries[i]) = binder.cell(leaf);
-            const netlist::FlatInstance &instance = n.instances()[i];
-            for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
-            {
-                const VertexId load = graph.vertex(p, false), driver = graph.vertex(p, true);
-                for (VertexId v = load; v <= driver; ++v)
-                {
-                    graph.for_each_in(v,
-                                      [&](EdgeId e)
-                                      {
-                                          if (graph.edges()[e].kind == EdgeKind::cell)
-                                              put(edges, out.edge_arcs, e, binder.arc(leaf.cell, out.cells[i], graph.edges()[e].arc));
-                                      });
-                    for (const std::uint32_t c : graph.checks_at(v))
-                        put(checks, out.check_arcs, c, binder.arc(leaf.cell, out.cells[i], graph.checks()[c].arc));
-                }
-            }
+            bind_arcs(graph, i, leaf.cell, out.cells[i], binder, edges, checks);
         }
         out.leaves = std::move(leaves);
+        if (messages)
+            binder.report(0, *messages);
+        return out;
+    }
+
+    const liberty::CompiledCell *CornerBinding::library_cell(netlist::Index leaf) const
+    {
+        const delaycalc::InterpolatedCell *made = interpolated ? interpolated->find(cells[leaf]) : nullptr;
+        return made ? &made->below() : cells[leaf];
+    }
+
+    CornerBinding with_cells(const CornerBinding &corner, const TimingGraph &graph, std::span<const BoundCell> cells, util::MessageLog *messages)
+    {
+        CornerBinding out = corner;
+        const std::vector<const liberty::CompiledLibrary *> none;
+        Binder binder(none);
+        ArcPatch edges(out.edge_arcs), checks(out.check_arcs);
+        for (netlist::Index i = 0; i < cells.size(); ++i)
+        {
+            if (!cells[i].cell || cells[i].cell == corner.cells[i])
+                continue;
+            const netlist::LeafCells::Leaf &leaf = corner.leaves->leaves[i];
+            binder.count(leaf, cells[i].cell);
+            out.cells[i] = cells[i].cell;
+            out.libraries[i] = cells[i].library;
+            bind_arcs(graph, i, leaf.cell, out.cells[i], binder, edges, checks);
+        }
         if (messages)
             binder.report(0, *messages);
         return out;

@@ -1,12 +1,17 @@
 #include "report/supplies.hpp"
 
+#include "delaycalc/interpolated_cell.hpp"
 #include "report/common.hpp"
 #include "report/request.hpp"
 #include "report/table.hpp"
 #include "util/match.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <map>
+#include <optional>
+#include <tuple>
 #include <vector>
 
 namespace sta::report
@@ -30,6 +35,55 @@ namespace sta::report
             case power::Origin::unknown: break;
             }
             return "-";
+        }
+
+        // Which cells are timed between two libraries, and how far to the safe side; empty without any.
+        std::string interpolated(const graph::CornerBinding &early, const graph::CornerBinding &late, const Request &r)
+        {
+            struct Row
+            {
+                le::StaVoltageMethod method{};
+                std::size_t cells = 0, checked = 0;
+                std::optional<double> margin[2];
+            };
+            std::map<std::tuple<std::string, std::string, double>, Row> rows;
+            const graph::CornerBinding *const bindings[2] = {&early, &late};
+            for (std::size_t i = 0; i < early.cells.size(); ++i)
+            {
+                Row *counted = nullptr;
+                for (const int mm : {delaycalc::early, delaycalc::late})
+                {
+                    const graph::CornerBinding &binding = *bindings[mm];
+                    const delaycalc::InterpolatedCell *made = binding.interpolated ? binding.interpolated->find(binding.cells[i]) : nullptr;
+                    if (!made)
+                        continue;
+                    const delaycalc::VoltagePlace &place = made->place();
+                    Row &row = rows[{place.below->name(), place.above->name(), place.volts}];
+                    row.method = place.method;
+                    row.margin[mm] = std::abs(place.margin);
+                    if (counted == &row)
+                        continue;
+                    counted = &row;
+                    ++row.cells;
+                    row.checked += std::ranges::any_of(made->cell().arcs, [](const liberty::CompiledArc &arc) { return graph::is_check(arc.timing_type); });
+                }
+            }
+            if (rows.empty())
+                return {};
+            Table table({{"Voltage", true}, {"Library below"}, {"Library above"}, {"Method"}, {"Early margin", true}, {"Late margin", true}, {"Cells", true}});
+            table.section("Cells interpolated between libraries");
+            std::size_t checked = 0;
+            for (const auto &[at, row] : rows)
+            {
+                const auto margin = [&](int mm) { return row.margin[mm] ? std::format("{:.1f} %", *row.margin[mm] * 100) : std::string("-"); };
+                table.row({r.value(std::get<2>(at), util::Quantity::voltage), std::get<0>(at), std::get<1>(at), row.method == le::StaVoltageMethod::LOG ? "log" : "linear", margin(delaycalc::early),
+                           margin(delaycalc::late), std::to_string(row.cells)});
+                checked += row.checked;
+            }
+            std::string out = table.text();
+            if (checked > 0)
+                out += std::format("{} of them {} checks, such as setup and hold, whose times are interpolated without a margin.\n", checked, checked == 1 ? "has" : "have");
+            return out;
         }
     }
 
@@ -165,6 +219,16 @@ namespace sta::report
                 table.row({std::string((*supplies)->name(s)), status == Status::on ? "on" : status == Status::off ? "off" : "-", shown_volts(false), shown_volts(true), std::move(by)});
             }
             out += volts.empty() ? "No supplies: there is no power intent (read_upf), and the netlist connects no power pins.\n" : table.text();
+            const auto early = engine.scenario_binding(view, r->scenarios[i], false), late = engine.scenario_binding(view, r->scenarios[i], true);
+            if (early && late)
+            {
+                out += interpolated(**early, **late, *r);
+                const auto &a = (*early)->crossings, &b = (*late)->crossings;
+                if (const std::size_t most = std::max(a ? a->size() : 0, b ? b->size() : 0); most > 0)
+                    out += std::format("{} from a driver to a load {} between two voltages.\n", most == 1 ? std::string("1 connection") : std::format("{} connections", most), most == 1 ? "is" : "are");
+            }
+            else if (const Error &error = early ? late.error() : early.error(); error.id == "STA-UPF-021")
+                out += std::format("It can't be timed: [{}] {}\n", error.id, error.text);
         }
         return r->header("sta_voltages", args, date, "voltages in " + r->units.name(util::Quantity::voltage)) + out;
     }

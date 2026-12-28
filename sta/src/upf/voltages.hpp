@@ -43,6 +43,9 @@ namespace sta::power
         /// itself. A power switch's output without a state of its own is as its inputs are.
         static Result<std::shared_ptr<const PowerState>> build(const le::Root &root, std::shared_ptr<const Supplies> supplies, const std::string &name);
 
+        /// @brief Every state there is; not those that build() refuses.
+        static std::vector<std::shared_ptr<const PowerState>> all(const le::Root &root, const std::shared_ptr<const Supplies> &supplies);
+
         const std::string &name() const { return name_; }
         const std::shared_ptr<const Supplies> &supplies() const { return supplies_; }
         const SupplyState &of(Index supply) const { return states_[supply]; }
