@@ -157,10 +157,13 @@ namespace sta
         Result<std::shared_ptr<const search::Slacks>> slacks(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief What is behind the crosstalk in one net edge's delays, early or
         /// late, for the transition `rf`: si::CrosstalkCalculator::detail().
-        using CrosstalkDetails = std::function<Result<si::CaseDetail>(graph::EdgeId edge, int mm, int rf)>;
+        using CrosstalkDetails = si::CaseDetails;
         /// @brief That for the deltas in delay_calc(view, scenario); null when the
         /// scenario has no crosstalk. To call only while `view` is there.
         Result<CrosstalkDetails> crosstalk_details(const le::ReadView &view, le::StaScenarioId scenario);
+        /// @brief The crosstalk of a single path in slacks(view, scenario), for one search::PathQuery; null when
+        /// the scenario has no crosstalk. To call only while `view` is there, and not by several threads at once.
+        Result<search::PathCrosstalk> path_crosstalk(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief How many nets have neighbours for glitches(): works no timing out.
         Result<si::CoupledNets> coupled_nets(const le::ReadView &view, le::StaScenarioId scenario);
         /// @brief The glitches on a scenario's nets (plan §5.10.4), from

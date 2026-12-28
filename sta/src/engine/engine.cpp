@@ -429,7 +429,18 @@ namespace sta
             }
         };
         const auto behind = std::make_shared<const Behind>(view, scenario, std::move(*data), std::move(*rc));
-        return [behind](graph::EdgeId edge, int mm, int rf) { return behind->calculator.detail(edge, mm, rf); };
+        return CrosstalkDetails(std::shared_ptr<const si::CrosstalkCalculator>(behind, &behind->calculator));
+    }
+
+    Result<search::PathCrosstalk> Engine::path_crosstalk(const le::ReadView &view, le::StaScenarioId scenario)
+    {
+        auto details = crosstalk_details(view, scenario);
+        if (!details)
+            return std::unexpected(details.error());
+        if (!*details)
+            return search::PathCrosstalk();
+        const auto own = std::make_shared<si::PathCrosstalkCalculator>(details->calculator());
+        return [own](graph::EdgeId edge, int mm, int rf, const search::PathSwitching &at) { return (*own)(edge, mm, rf, at); };
     }
 
     Result<si::CoupledNets> Engine::coupled_nets(const le::ReadView &view, le::StaScenarioId scenario)

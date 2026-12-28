@@ -2441,8 +2441,10 @@ derates"):
   `search/path_recalc.hpp`.
 - **listed:** time each reported path again. Slews follow the path (not worst-merged), so
   each stage's delay and slew are worked out again, and so is the check at its end. AOCV uses the path's depth and distance; POCV is
-  summed along the path; CRPR is exact; clocks' ways, borrowed time, overrides and SI deltas are kept from the graph (§9.9:
-  a path's own time would take away 30 to 51 % of the crosstalk, issue 255).
+  summed along the path; CRPR is exact; clocks' ways, borrowed time and overrides are kept from the graph.
+- **Crosstalk at the path's own time** (issue 255, from §9.9): `Engine::path_crosstalk()` gives a net's delta when the path alone
+  switches it, at its latest arrival for setup and its earliest for hold, with its own transition; the neighbours keep the windows that the
+  graph's last deltas had. A net's neighbours and their noise are solved once for a search, and the same switching isn't worked out twice.
 - **worst:** per endpoint, enumerate paths by their graph slack until the next one's ≥ the best
   own slack found (own slack ≥ graph slack), with a cap `path_recalc_limit`
   (default 10 000; `STA-SRC-034` reports endpoints that hit it).

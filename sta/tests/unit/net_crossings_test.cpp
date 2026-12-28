@@ -200,6 +200,26 @@ TEST(NetCrossings, FollowEachThingTheyDependOn)
         }
 }
 
+// What a neighbour adds is measured at the load's threshold too, wherever that is in the driver's swing.
+TEST(NetCrossings, CrosstalkAtTheLoadsThreshold)
+{
+    TwoSupplies f;
+    f.option("crosstalk", "1");
+    const auto noise = [&](int rf)
+    {
+        const auto delays = f.delays();
+        const CrosstalkDelta *found = delays->crosstalk(Rows::edge(*delays, "u2/A"));
+        EXPECT_TRUE(found);
+        return found ? found->delay[late][rf] : 0;
+    };
+    const double rises = noise(rise), falls = noise(fall);
+    EXPECT_GT(rises, 0);
+    EXPECT_GT(falls, 0);
+    f.volts("VDD_B", 1.2);
+    EXPECT_GT(std::abs(noise(rise) - rises), 0.01 * rises);
+    EXPECT_GT(std::abs(noise(fall) - falls), 0.01 * falls);
+}
+
 // The load sees the driver's transition over its own swing, and so how it varies too.
 TEST(NetCrossings, TransitionsVaryOverTheLoadsSwing)
 {

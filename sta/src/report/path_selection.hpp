@@ -2,6 +2,7 @@
 // Which paths a command is asked for: the options that sta_paths and
 // sta_run share.
 
+#include "engine/engine.hpp"
 #include "netlist/flat_netlist.hpp"
 #include "sdc/args.hpp"
 #include "sdc/compiled.hpp"
@@ -47,8 +48,9 @@ namespace sta::report
 
     /// @brief -path_recalc, or the option path_recalc without it.
     Result<le::StaPathRecalc> path_recalc(const sdc::ParsedArgs &args, const le::StaAnalysisData &options);
-    /// @brief Which paths a query is to time again.
-    void set_recalc(search::PathQuery &query, le::StaPathRecalc recalc, const le::StaAnalysisData &options);
+    /// @brief Which of a scenario's paths a query is to time again, with their own crosstalk where it has any. To
+    /// use the query only while `view` is there.
+    Result<void> set_recalc(search::PathQuery &query, le::StaPathRecalc recalc, const le::StaAnalysisData &options, Engine &engine, const le::ReadView &view, le::StaScenarioId scenario);
 
     /// @brief What a -from, -through or -to names, in any mode.
     struct Named

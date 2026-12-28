@@ -1031,6 +1031,7 @@ coupling capacitances (`read_spef`, `create_net_parasitics`, or an estimate befo
   works them out again from each result, until no net's delay changes by 1 ps or more, or `crosstalk_passes` times.
 - **Shared clock paths.** Neighbours may do something else in the next cycle, so crosstalk on the
   shared part of two clock paths is given back only when launch and capture are the very same edge.
+- **A single path** switches each net at one time only. `path_recalc` takes that into account ("Paths timed on their own").
 - **To look at it:** `sta_crosstalk_nets`, `sta_paths -columns crosstalk`, and `sta_explain_delay` for one net.
 
 #### Constants and disabled arcs
@@ -1333,7 +1334,8 @@ sta_paths -columns sigma
 ### Paths timed on their own
 
 Where paths meet, STA goes on with the worst transition of them all, so a path that comes there fast gets the delays of
-a slow one. Its slack is safe but may be worse than it really is. With `path_recalc`, an option and a flag of
+a slow one, and a net's crosstalk is that of the worst time any of them switches it. Its slack is safe but may be worse than it
+really is. With `path_recalc`, an option and a flag of
 `sta_paths` and `sta_run`, paths are timed again with what they have on their own:
 
 | `path_recalc` | |
@@ -1345,7 +1347,10 @@ a slow one. Its slack is safe but may be worse than it really is. With `path_rec
 - **What changes:** each cell and wire of the data path has the transition that comes down this path, and the check at the end the
   path's own transition too. With `aocv_enabled` the cells' derates are for the path's own depth and distance, and in statistical
   timing the deviations are those at its own transitions.
-- **What stays:** the clocks' paths, what was borrowed before an open latch, crosstalk, overridden delays and transitions, and
+- **Crosstalk** is that of the time this path switches each of its nets, and of its own transition there. The neighbours may switch
+  at any time they do in the whole design. This often takes away a third to a half of a path's crosstalk, and more paths then come close
+  together, so `worst` takes longer than without crosstalk.
+- **What stays:** the clocks' paths with their crosstalk, what was borrowed before an open latch, overridden delays and transitions, and
   ideal nets. With CCS, a cell's current starts from a ramp with the path's transition.
 - **No path gets worse by it.** Where a delay of its own would be worse, as in a table that falls while the transition grows, the path
   keeps the one it had.
@@ -2244,7 +2249,7 @@ error `STA-API-004`, a bad value `STA-API-005`.
 | `statistical_sigmas` | `3.0` | > 0 | Standard deviations statistical slack is taken at |
 | `statistical_transitions` | `true` | switch | In statistical timing a transition varies in step with its delay, and slows or speeds the next stage |
 | `lvf_moments` | `true` | switch | In statistical timing, use the libraries' mean shift, standard deviation and skewness tables (LVF); `false` uses `ocv_sigma` tables only |
-| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions ("Paths timed on their own") |
+| `path_recalc` | `off` | `off`, `listed`, `worst` | Time paths again on their own, with their own transitions and crosstalk ("Paths timed on their own") |
 | `path_recalc_limit` | `10000` | ≥ 1 | The most paths timed again at one endpoint with `path_recalc worst` |
 | `crosstalk` | `false` | switch | Crosstalk delta delay and slew in every scenario ("Crosstalk") |
 | `crosstalk_passes` | `2` | ≥ 1 | Most passes of timing windows and crosstalk deltas |
