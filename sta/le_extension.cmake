@@ -130,6 +130,7 @@ le_add_extension(sta
         src/upf/supplies.cpp
         src/upf/library_choice.cpp
         src/upf/net_crossings.cpp
+        src/upf/voltage_exceptions.cpp
         src/upf/voltage_checks.cpp
         src/upf/voltages.cpp
         src/util/intern.cpp

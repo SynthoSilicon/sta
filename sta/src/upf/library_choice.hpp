@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,11 @@ namespace sta::power
     /// where it isn't known, which any library fits.
     using PinVolts = std::vector<std::optional<double>>;
 
+    /// @brief Whether two voltages are the same: to within a millivolt.
+    bool same_voltage(double a, double b);
+    /// @brief The voltage that a library cell is for at its power pin called `pin`; none where it says none.
+    std::optional<double> characterized(const liberty::CompiledCell &cell, const std::string &pin);
+
     struct LibraryChoice
     {
         /// @brief The library, or the one below; null: none has the cell.
@@ -30,6 +36,8 @@ namespace sta::power
         std::optional<delaycalc::VoltagePlace> place;
         /// @brief The voltage model that allows it.
         le::StaVoltageModelId model;
+        /// @brief Whether `library` is only the nearest: it is for other voltages.
+        bool nearest = false;
         bool operator==(const LibraryChoice &) const = default;
     };
 
@@ -44,8 +52,10 @@ namespace sta::power
         /// @brief The first library whose voltages for the cell's power pins are `volts`, to
         /// within a millivolt. Else, when interpolating, the two next to it of a voltage model
         /// that has them in its range and no further apart than it was measured for. Without
-        /// either STA-UPF-021, which says why.
-        const Result<LibraryChoice> &choose(const liberty::CompiledCell &cell, const PinVolts &volts);
+        /// either STA-UPF-021, which says why. `nearest` (a voltage exception): the library whose
+        /// largest difference at one of the pins is the smallest instead, then whose differences
+        /// add up to the least, then the first; nothing is interpolated.
+        const Result<LibraryChoice> &choose(const liberty::CompiledCell &cell, const PinVolts &volts, bool nearest = false);
 
     private:
         struct Model
@@ -59,9 +69,9 @@ namespace sta::power
         std::vector<const liberty::CompiledLibrary *> libraries_;
         const bool late_, interpolate_;
         std::vector<Model> models_;
-        std::map<std::pair<std::string, PinVolts>, Result<LibraryChoice>> chosen_;
+        std::map<std::tuple<std::string, PinVolts, bool>, Result<LibraryChoice>> chosen_;
 
-        Result<LibraryChoice> work_out(const liberty::CompiledCell &cell, const PinVolts &volts) const;
+        Result<LibraryChoice> work_out(const liberty::CompiledCell &cell, const PinVolts &volts, bool nearest) const;
         // Nullopt where the model says nothing of the cell at these voltages; `why` then has the reason, if any.
         std::optional<LibraryChoice> between(const Model &model, const liberty::CompiledCell &cell, const PinVolts &volts, std::string &why) const;
     };

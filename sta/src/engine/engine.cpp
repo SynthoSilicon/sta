@@ -1202,64 +1202,79 @@ namespace sta
             return std::unexpected(state.error());
         util::MessageLog said;
         const std::vector<power::SupplyVoltage> volts = power::voltages(root, **supplies, state->get(), data->mode, data->corner, &said);
-        auto warnings = said.take_output();
         const auto libs = libraries(root);
         auto among = model::corner_libraries(*root.get_sta_corner(data->corner), *libs, late);
         if (!among)
             return std::unexpected(among.error());
         power::LibraryChooser chooser(root, *libs, std::move(*among), late, model::options(root).voltage_scaling == le::StaVoltageScaling::INTERPOLATE);
         const auto &leaves = (*corner)->leaves->leaves;
+        const power::VoltageExceptions exceptions(root, data->corner, *(*supplies)->netlist(), *(*corner)->leaves, &said);
+        auto warnings = said.take_output();
+        std::vector<netlist::Index> other_voltage;
         std::vector<graph::BoundCell> chosen(leaves.size());
         auto interpolated = std::make_shared<delaycalc::InterpolatedCells>();
-        // By cell and its supplies, of which there are few.
-        std::map<std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>>, graph::BoundCell> known;
-        std::pair<const liberty::CompiledCell *, std::vector<netlist::Index>> key;
+        // By cell, its supplies and whether an exception names it, of which there are few; with whether the library is for other voltages.
+        using Kind = std::tuple<const liberty::CompiledCell *, std::vector<netlist::Index>, bool>;
+        std::map<Kind, std::pair<graph::BoundCell, bool>> known;
+        Kind key;
+        auto &[cell_of, supplies_of, excepted] = key;
         for (netlist::Index i = 0; i < leaves.size(); ++i)
         {
             const liberty::CompiledCell *cell = leaves[i].cell;
             if (!cell || cell->pg_pins.empty())
                 continue;
-            key.first = cell;
-            key.second.clear();
+            cell_of = cell;
+            excepted = exceptions.covers(i);
+            supplies_of.clear();
             for (std::size_t pg = 0; pg < cell->pg_pins.size(); ++pg)
-                key.second.push_back((*supplies)->pg_supply(i, pg));
+                supplies_of.push_back((*supplies)->pg_supply(i, pg));
             auto at = known.find(key);
             if (at == known.end())
             {
                 power::PinVolts pins;
-                for (const netlist::Index s : key.second)
+                for (const netlist::Index s : supplies_of)
                     pins.push_back(s == netlist::none ? std::nullopt : volts[s].volts[late]);
-                const auto &choice = chooser.choose(*cell, pins);
+                const auto &choice = chooser.choose(*cell, pins, excepted);
                 const auto made = choice ? timed_cell(libs, cell->name, *choice) : std::unexpected(choice.error());
                 if (!made)
-                    return fail(made.error().id, std::format("scenario {}, {} analysis, cell {}: {}", data->name, late ? "late" : "early",
-                                                             (*supplies)->netlist()->instances()[i].name, made.error().text));
+                {
+                    std::string text = std::format("scenario {}, {} analysis, cell {}: {}", data->name, late ? "late" : "early", (*supplies)->netlist()->instances()[i].name, made.error().text);
+                    // Perhaps an exception was meant for it.
+                    for (const std::string &one : exceptions.unused())
+                        text += "; a voltage exception's " + one;
+                    return fail(made.error().id, std::move(text));
+                }
                 if (made->interpolated)
                     interpolated->add(made->interpolated);
-                at = known.emplace(key, made->bound).first;
+                at = known.emplace(key, std::pair(made->bound, choice->nearest)).first;
             }
-            chosen[i] = at->second;
+            chosen[i] = at->second.first;
+            if (at->second.second)
+                other_voltage.push_back(i);
         }
         const auto timing = graph(view);
         if (!timing)
             return std::unexpected(timing.error());
         // (Before the lock: this may run other work.)
-        std::vector<graph::NetCrossing> crossings = power::net_crossings(**timing, **supplies, volts, late, executor_);
+        std::vector<graph::NetCrossing> crossings = power::net_crossings(**timing, **supplies, volts, late, exceptions, executor_);
         std::lock_guard lock(binding_mutex_);
         VoltageBinding &cache = voltage_bindings_[{scenario.index, late}];
         // Cells are only compared while the corner's binding is of the same libraries, and the cached one holds the interpolated.
         if (!cache.binding || cache.corner != *corner || cache.cells != chosen ||
-            !std::ranges::equal(crossings, cache.binding->crossings ? std::span(*cache.binding->crossings) : std::span<const graph::NetCrossing>()))
+            !std::ranges::equal(crossings, cache.binding->crossings ? std::span(*cache.binding->crossings) : std::span<const graph::NetCrossing>()) ||
+            !std::ranges::equal(other_voltage, cache.binding->other_voltage ? std::span(*cache.binding->other_voltage) : std::span<const netlist::Index>()))
         {
             const bool others = std::ranges::any_of(std::views::iota(std::size_t{0}, chosen.size()), [&](std::size_t i) { return chosen[i].cell && chosen[i].cell != (*corner)->cells[i]; });
             cache.binding = *corner;
-            if (others || !crossings.empty())
+            if (others || !crossings.empty() || !other_voltage.empty())
             {
                 graph::CornerBinding own = graph::with_cells(**corner, **timing, chosen, &messages_);
                 if (!interpolated->empty())
                     own.interpolated = std::move(interpolated);
                 if (!crossings.empty())
                     own.crossings = std::make_shared<const std::vector<graph::NetCrossing>>(std::move(crossings));
+                if (!other_voltage.empty())
+                    own.other_voltage = std::make_shared<const std::vector<netlist::Index>>(std::move(other_voltage));
                 cache.binding = std::make_shared<const graph::CornerBinding>(std::move(own));
             }
         }
@@ -1267,6 +1282,7 @@ namespace sta
         if (late && cache.warnings != warnings)
         {
             power::voltages(root, **supplies, state->get(), data->mode, data->corner, &messages_);
+            power::VoltageExceptions(root, data->corner, *(*supplies)->netlist(), *(*corner)->leaves, &messages_);
             cache.warnings = std::move(warnings);
         }
         cache.generation = scenario.generation;

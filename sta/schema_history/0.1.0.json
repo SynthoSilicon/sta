@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "fingerprint": "b8c65f05ce637cfe",
+  "fingerprint": "736371d56229af41",
   "descriptor": {
     "format": 1,
     "name": "sta",
@@ -3424,6 +3424,12 @@
             "list": true
           },
           {
+            "name": "voltage_exceptions",
+            "kind": "child",
+            "type": "StaVoltageException",
+            "list": true
+          },
+          {
             "name": "cell_variations",
             "kind": "child",
             "type": "StaCellVariation",
@@ -3458,6 +3464,30 @@
             "name": "voltage",
             "kind": "scalar",
             "type": "voltage"
+          }
+        ]
+      },
+      {
+        "name": "StaVoltageException",
+        "kind": "pooled",
+        "fields": [
+          {
+            "name": "corner",
+            "kind": "parent",
+            "type": "StaCorner",
+            "parent_field": "voltage_exceptions"
+          },
+          {
+            "name": "cells",
+            "kind": "scalar",
+            "type": "str",
+            "list": true
+          },
+          {
+            "name": "instances",
+            "kind": "occurrence",
+            "type": "Instance",
+            "list": true
           }
         ]
       },
@@ -4235,5 +4265,5 @@
       }
     ]
   },
-  "core_version": "0.60.0"
+  "core_version": "0.63.0"
 }

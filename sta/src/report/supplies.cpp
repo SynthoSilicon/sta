@@ -4,6 +4,7 @@
 #include "report/common.hpp"
 #include "report/request.hpp"
 #include "report/table.hpp"
+#include "upf/voltage_exceptions.hpp"
 #include "util/match.hpp"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -84,6 +86,38 @@ namespace sta::report
             if (checked > 0)
                 out += std::format("{} of them {} checks, such as setup and hold, whose times are interpolated without a margin.\n", checked, checked == 1 ? "has" : "have");
             return out;
+        }
+
+        // Which cells a voltage exception gives a library for other voltages; empty without any.
+        std::string excepted(const power::Supplies &supplies, std::span<const power::SupplyVoltage> volts, const graph::CornerBinding &early, const graph::CornerBinding &late, const Request &r)
+        {
+            struct Row
+            {
+                std::set<Index> cells;
+                bool analyses[2] = {};
+            };
+            // By library cell, power pin, supply, its voltage, the library's and the library.
+            std::map<std::tuple<std::string, std::string, Index, double, double, std::string>, Row> rows;
+            const graph::CornerBinding *const bindings[2] = {&early, &late};
+            for (const int mm : {delaycalc::early, delaycalc::late})
+                for (const power::OtherVoltage &one : power::other_voltages(supplies, volts, *bindings[mm], mm == delaycalc::late))
+                {
+                    Row &row = rows[{bindings[mm]->cells[one.leaf]->name, one.pin, one.supply, one.volts, one.library_volts, one.library->name()}];
+                    row.cells.insert(one.leaf);
+                    row.analyses[mm] = true;
+                }
+            if (rows.empty())
+                return {};
+            Table table({{"Library cell"}, {"Power pin"}, {"Supply"}, {"Voltage", true}, {"Library's", true}, {"Analysis"}, {"Cells", true}, {"Library"}, {"First cell"}});
+            table.section("Cells with a library for another voltage, by voltage exceptions");
+            for (const auto &[at, row] : rows)
+            {
+                const auto &[cell, pin, supply, have, theirs, library] = at;
+                table.row({cell, pin, shown(supplies, supply), r.value(have, util::Quantity::voltage), r.value(theirs, util::Quantity::voltage),
+                           row.analyses[0] && row.analyses[1] ? "both" : row.analyses[delaycalc::late] ? "late" : "early", std::to_string(row.cells.size()), library,
+                           supplies.netlist()->instances()[*row.cells.begin()].name});
+            }
+            return table.text();
         }
     }
 
@@ -223,6 +257,7 @@ namespace sta::report
             if (early && late)
             {
                 out += interpolated(**early, **late, *r);
+                out += excepted(**supplies, volts, **early, **late, *r);
                 const auto &a = (*early)->crossings, &b = (*late)->crossings;
                 if (const std::size_t most = std::max(a ? a->size() : 0, b ? b->size() : 0); most > 0)
                     out += std::format("{} from a driver to a load {} between two voltages.\n", most == 1 ? std::string("1 connection") : std::format("{} connections", most), most == 1 ? "is" : "are");

@@ -25,7 +25,8 @@ namespace sta::power
         }
     }
 
-    std::vector<graph::NetCrossing> net_crossings(const graph::TimingGraph &graph, const Supplies &supplies, std::span<const SupplyVoltage> volts, bool late, util::Executor &executor)
+    std::vector<graph::NetCrossing> net_crossings(const graph::TimingGraph &graph, const Supplies &supplies, std::span<const SupplyVoltage> volts, bool late,
+                                                  const VoltageExceptions &exceptions, util::Executor &executor)
     {
         const auto of = [&](Index supply) { return supply == none ? std::optional<double>() : volts[supply].volts[late]; };
         // With a ground and one other voltage nothing can cross.
@@ -53,7 +54,12 @@ namespace sta::power
                 return std::nullopt;
             if (takes_any_swing(supplies, graph.vertices()[edge.to].pin))
                 return std::nullopt;
-            return graph::NetCrossing{.edge = e, .offset = (from - low) / (*high - low), .ratio = (*theirs - from) / (*high - low)};
+            const auto named = [&](graph::VertexId v)
+            {
+                const netlist::FlatPin &pin = supplies.netlist()->pins()[graph.vertices()[v].pin];
+                return !pin.is_port() && exceptions.covers(pin.instance);
+            };
+            return graph::NetCrossing{.edge = e, .offset = (from - low) / (*high - low), .ratio = (*theirs - from) / (*high - low), .excepted = named(edge.from) || named(edge.to)};
         };
         return executor.reduce(
             graph.edges().size(), 1 << 16, std::vector<graph::NetCrossing>(),

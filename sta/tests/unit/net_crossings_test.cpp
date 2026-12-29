@@ -314,3 +314,62 @@ TEST(NetCrossings, NeverSwitches)
     }
     EXPECT_EQ(refused(), "");
 }
+
+// At a cell that a voltage exception names, a driver that never takes its load past the threshold
+// doesn't stop timing. Its other nets are measured as before.
+TEST(NetCrossings, NeverSwitchesAtAnException)
+{
+    TwoSupplies f;
+    const auto refused = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto delays = f.engine->delay_calc(view, f.scenario);
+        return delays ? std::string() : delays.error().id;
+    };
+    const auto except = [&](const std::string &cell)
+    {
+        le::ext::WriteView view = f.session.write("except");
+        ASSERT_TRUE(view.create_sta_voltage_exception({.corner = view.root().get_sta_scenario(f.scenario)->corner, .cells = {cell}}));
+    };
+    f.volts("VDD_B", 1.2);
+    const auto plain = f.see();
+    except("INV_X5"); // which has a library for 1.2 V
+    EXPECT_EQ(f.see(), plain);
+    f.volts("VDD_B", 2);
+    for (const double x : f.see())
+        EXPECT_TRUE(std::isfinite(x));
+    // The same voltages and libraries, and it is an error again.
+    f.undo();
+    f.undo();
+    except("INV_X9");
+    f.volts("VDD_B", 2);
+    EXPECT_EQ(refused(), "STA-UPF-021");
+    f.undo();
+    EXPECT_EQ(f.see(), plain);
+}
+
+// The same where the library is for the cell's voltage, so that only the exception itself changes.
+TEST(NetCrossings, AnExceptionThatOnlyAllowsTheNet)
+{
+    TwoSupplies f(true, [](const std::string &text)
+                  {
+                      std::string out = text;
+                      const std::string supply = "voltage_map (VDD, 1.2)";
+                      return out.replace(out.find(supply), supply.size(), "voltage_map (VDD, 2)"); });
+    f.volts("VDD_B", 2);
+    const auto refused = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto delays = f.engine->delay_calc(view, f.scenario);
+        return delays ? std::string() : delays.error().id;
+    };
+    ASSERT_EQ(refused(), "STA-UPF-025");
+    {
+        le::ext::WriteView view = f.session.write("except");
+        ASSERT_TRUE(view.create_sta_voltage_exception({.corner = view.root().get_sta_scenario(f.scenario)->corner, .cells = {"INV_X5"}}));
+    }
+    EXPECT_EQ(refused(), "");
+    f.see();
+    f.undo();
+    EXPECT_EQ(refused(), "STA-UPF-025");
+}

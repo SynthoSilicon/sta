@@ -1550,6 +1550,8 @@ namespace sta::delaycalc
                 if (const auto &crossings = in_.binding[mm]->crossings)
                     for (const graph::NetCrossing &one : *crossings)
                     {
+                        if (one.excepted) // measured where the driver's swing ends
+                            continue;
                         const netlist::FlatPin &load = n_.pins()[graph_.vertices()[graph_.edges()[one.edge].to].pin];
                         const Overrides::Given *given = out_.overrides_ ? out_.overrides_->delay(one.edge) : nullptr;
                         const bool never = std::ranges::any_of(std::array{rise, fall},

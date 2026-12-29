@@ -150,6 +150,8 @@ namespace sta::report
                         line("  Interpolated between libraries {} and {} to {:g} V, with {:+.1f} % on delays and transitions", place.below->name(), place.above->name(), place.volts,
                              place.margin * 100);
                     }
+                if (const auto &others = d_.binding(mm_).other_voltage; others && std::ranges::binary_search(*others, inst))
+                    line("  By a voltage exception: library {} is for another voltage than the cell's supply", d_.binding(mm_).libraries[inst]->name());
                 const Thresholds &th = d_.thresholds(mm_, inst);
                 bool any = false;
                 for (int out_rf : {rise, fall})

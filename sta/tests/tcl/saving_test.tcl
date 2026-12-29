@@ -193,6 +193,7 @@ sta_read_sdc -mode all all.sdc
 create_sta_corner -name slow -library_names sta_tt_0p9v -temperature 125 -rc_corner typical
 create_sta_corner -name fast -library_names sta_tt_0p9v -temperature -40 -rc_corner typical
 create_sta_supply_voltage -corner sta_corner:slow -name VDD -voltage 0.9
+create_sta_voltage_exception -corner sta_corner:slow -cells {IP_* BUF_X1} -instances {instance:u_out instance:u_mid1/u_leaf}
 create_sta_cell_variation -corner sta_corner:slow -ratio 0.05
 foreach corner {slow fast} { create_sta_depth_derate -corner sta_corner:$corner -early_late LATE -depths {1 4} -values {1.1 1.05} }
 create_sta_scenario -name func_slow -mode sta_mode:func -corner sta_corner:slow -crosstalk true -noise true

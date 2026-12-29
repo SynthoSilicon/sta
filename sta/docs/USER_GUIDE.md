@@ -250,7 +250,8 @@ sta_summary
 ```
 
 - **The corner has the libraries of every voltage.** Each cell gets the one for its own supplies' voltages. A cell that none fits is
-  an error, unless it can be interpolated ("Voltages", above).
+  an error, unless it can be interpolated ("Voltages", above). For IP that has no such library, and whose timing doesn't
+  matter, `create_sta_voltage_exception -corner sta_corner:typical -cells {IP_*}` takes the nearest one; `sta_audit` lists those cells.
 - **A mode names its power state.** What is off in it has no paths and no checks, and isolation cells hold their output.
   Without one, everything is on.
 - **The voltages** are the power state's. Those of a slow or a fast corner are usually others: give them with

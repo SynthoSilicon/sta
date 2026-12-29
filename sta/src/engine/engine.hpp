@@ -20,6 +20,7 @@
 #include "search/slacks.hpp"
 #include "upf/library_choice.hpp"
 #include "upf/supplies.hpp"
+#include "upf/voltage_exceptions.hpp"
 #include "upf/voltages.hpp"
 #include "util/messages.hpp"
 #include "util/parallel.hpp"
@@ -119,7 +120,7 @@ namespace sta
         /// @brief The corner's binding, with each cell from the library of its supplies' voltages
         /// in the scenario's mode (plan §5.11.4). corner_binding() itself when nothing gives a
         /// supply a voltage. STA-UPF-021 for a cell that no library of the corner has at its voltages,
-        /// and that can't be interpolated between two (voltage_scaling).
+        /// and that can't be interpolated between two (voltage_scaling), unless a voltage exception of the corner names it.
         Result<std::shared_ptr<const graph::CornerBinding>> scenario_binding(const le::ReadView &view, le::StaScenarioId scenario, bool late);
         /// @brief What times a cell where a LibraryChooser of `libraries` says.
         struct TimedCell
@@ -267,7 +268,7 @@ namespace sta
             std::shared_ptr<const graph::CornerBinding> corner;
             std::vector<graph::BoundCell> cells; // by leaf; null: the corner's
             std::shared_ptr<const graph::CornerBinding> binding;
-            std::vector<std::string> warnings; // of voltages(), reported
+            std::vector<std::string> warnings; // of voltages() and VoltageExceptions, reported
         };
         std::map<std::pair<std::uint32_t, bool>, VoltageBinding> voltage_bindings_;
         // The interpolated cells that something has, of these libraries, so that the same cell at

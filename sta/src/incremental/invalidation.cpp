@@ -81,6 +81,7 @@ namespace sta::incremental
             return Scope::none;
         case K::StaCorner:
         case K::StaSupplyVoltage:
+        case K::StaVoltageException:
         case K::LibertyLibrary:
         case K::LibertyVoltage:
         case K::LibertyOperatingConditions:

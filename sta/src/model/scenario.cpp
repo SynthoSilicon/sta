@@ -269,6 +269,16 @@ namespace sta::model
             return std::nullopt;
         }
 
+        std::optional<std::string> check_voltage_exception(const le::StaVoltageExceptionData &d)
+        {
+            if (d.cells.empty() && d.instances.empty())
+                return message("STA-SCN-016", "a voltage exception needs the cells it is for: -cells, -instances or both");
+            for (const std::string &pattern : d.cells)
+                if (pattern.empty())
+                    return message("STA-SCN-016", "a voltage exception's -cells has an empty name; for every cell, give *");
+            return std::nullopt;
+        }
+
         std::optional<std::string> check_depth_derate(const le::StaDepthDerateData &d)
         {
             const auto wrong = [](std::string why) { return message("STA-SCN-015", "a depth derate " + why); };
@@ -348,6 +358,14 @@ namespace sta::model
                 if (x.voltage.value_or(d.voltage) < 0)
                     return message("STA-SCN-002", std::format("supply {}: the voltage can't be negative", d.name));
                 return std::nullopt;
+            });
+        registry.add_create_check<le::StaVoltageExceptionData>([](const le::Root &, const le::StaVoltageExceptionData &d) { return check_voltage_exception(d); });
+        registry.add_update_check<le::StaVoltageExceptionData, le::StaVoltageExceptionChanges>(
+            [](const le::Root &, const le::StaVoltageExceptionData &d, const le::StaVoltageExceptionChanges &x) {
+                le::StaVoltageExceptionData n = d;
+                set(n.cells, x.cells);
+                set(n.instances, x.instances);
+                return check_voltage_exception(n);
             });
         registry.add_create_check<le::StaCellVariationData>([](const le::Root &, const le::StaCellVariationData &d) { return check_variation(d); });
         registry.add_update_check<le::StaCellVariationData, le::StaCellVariationChanges>(

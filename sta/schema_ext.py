@@ -788,6 +788,7 @@ def _scenario_classes():
         Field(name="rc_corner_late", description="The RcCorner for late analysis, by name (unset: rc_corner_early)", type="str",
               example="cworst", is_optional=True),
         _children("supply_voltages", "StaSupplyVoltage", "Its supply-net voltage overrides"),
+        _children("voltage_exceptions", "StaVoltageException", "Cells that may have a library for another voltage than their supplies'"),
         _children("cell_variations", "StaCellVariation", "How much cells' delays vary, where their libraries don't say"),
         _children("depth_derates", "StaDepthDerate", "Derates by the depth and distance of a path, instead of the libraries'"),
     ])
@@ -796,6 +797,12 @@ def _scenario_classes():
         Field(name="name", description="The supply net, by name", type="str", example="VDDL", index=True, unique_per_parent=True,
               read_only=True),
         Field(name="voltage", description="Its voltage", type="voltage", example=0.72),
+    ])
+    exception = input_class("StaVoltageException", "Cells that a corner times with the library nearest to their supplies' voltages where none is "
+                            "for them, such as third-party IP. Without one such a cell is an error", [
+        Field(name="corner", description="The corner", type="StaCorner", parent="voltage_exceptions"),
+        Field(name="cells", description="The library cells, by name, as Tcl globs", type="str", example="IP_*", is_list=True),
+        Field(name="instances", description="The instances: cells, or blocks for every cell in them", type="Instance", is_list=True, occurrence=True),
     ])
     variation = input_class("StaCellVariation", "How much library cells' delays vary at a corner, for statistical timing: the standard "
                             "deviation as a fraction of the delay. A library's own LVF tables count instead where it has them", [
@@ -842,7 +849,7 @@ def _scenario_classes():
         Field(name="nets", description="The nets not disturbed", type="Net", is_list=True, occurrence=True),
         Field(name="neighbours", description="The nets that don't disturb them", type="Net", is_list=True, occurrence=True),
     ])
-    return [corner, supply, variation, depth_derate, scenario, exclusion]
+    return [corner, supply, exception, variation, depth_derate, scenario, exclusion]
 
 
 # ---------------------------------------------------------------------------
