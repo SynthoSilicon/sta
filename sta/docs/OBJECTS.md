@@ -265,7 +265,7 @@ scenario's mode can't be deleted (`STA-SCN-003`). Each constraint class (STA-032
 | `last_sequence` | int | The sequence number of its newest constraint |
 
 Every constraint class has `mode` (its StaMode), `source` (`file:line` of the
-command that made it) and `sequence` (its order in the mode), and no generated
+command that made it; in a proc, also the line that called it: `procs.sdc:4 (from top.sdc:12)`) and `sequence` (its order in the mode), and no generated
 create command: its SDC command makes it.
 
 ### Clock constraints

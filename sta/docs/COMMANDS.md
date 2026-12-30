@@ -2057,6 +2057,73 @@ sta_audit -skip {clock_ideal net_without_rc}
 sta_audit -only endpoint_unchecked -count 1000 -file unchecked.rpt
 ```
 
+### sta_coverage
+
+```
+sta_coverage [-help] [-kinds list] [-reasons list] [-scenarios list] [-count n] [-file name [-append]]
+```
+
+Prints how many of the design's timing checks at least one scenario times, and why the others are never timed.
+A check that any of the scenarios times counts as timed, met or not.
+
+A check is a constraint that a library has for a pin, the check of a clock gate, or that of an output port. Rising and
+falling data, and a library's conditions (`when`), are one check. They are counted by kind:
+
+| Kind | |
+|---|---|
+| `setup`, `hold`, `recovery`, `removal` | Those of registers, latches and memories |
+| `gate_setup`, `gate_hold` | The enable of a clock gate, integrated or made of plain cells |
+| `data_setup`, `data_hold` | One data pin against another: a library's, or `set_data_check` |
+| `nochange_setup`, `nochange_hold` | Data that must not change while a clock is active |
+| `output_setup`, `output_hold` | Output ports |
+| `pulse_high`, `pulse_low`, `period`, `skew` | The pulse widths, periods and skews of `sta_clock_pulses`. A library's width for a pin that isn't a clock pin, such as a reset, counts only where a clock gets to it: a pulse of data isn't timed |
+
+With power intent (`read_upf`), a second table has the same counts by power domain, with how many checks are always off, and a third
+the power states that none of the scenarios' modes is in.
+
+Each check that is never timed has one of these reasons, the first that is found going back from the check. Where there
+are several ways to a pin, what is missing on one goes before what is switched off on another:
+
+| Reason | |
+|---|---|
+| `off` | A supply is off in the mode's power state |
+| `disabled` | `set_disable_timing` |
+| `constant` | A pin is constant: `set_case_analysis`, `set_logic`, a tie cell, or isolation in the power state |
+| `condition` | Constants at the cell's other pins leave nothing to pass |
+| `false_path` | Every path to it is false: `set_false_path` |
+| `clocks_apart` | Only between clocks that `set_clock_groups` keeps apart |
+| `stopped` | `set_sense -stop_propagation` |
+| `no_clock` | No clock gets to the check's clock pin, or to where its data starts |
+| `no_delay` | A port has no `set_input_delay` or `set_output_delay`, or not the `-min` or `-max` that this check needs |
+| `delay_without_clock` | The port's delay has no clock |
+| `not_connected` | Nothing drives a pin |
+| `black_box` | Data comes from a cell that no library has, or that has no timing |
+| `loop` | A combinational loop is cut on the way |
+| `preset_clear` | Data comes only through preset and clear, which needs the option `async_pin_to_output_paths` |
+| `no_library_time` | The corner's libraries don't have the check, or a delay on the way |
+| `gate_unclear` | A plain cell gates the clock, but nothing says at which level it is open. `set_clock_gating_check -high` or `-low` says it |
+| `pulse_unknown` | The clocks there make no known pulse, or share none with the other pin of a skew |
+| `analysis_off` | No scenario does this analysis (`setup`, `hold` or `drv` of the scenario) |
+| `other` | Something else |
+| `differs` | The scenarios have different reasons. The list says each one's |
+
+Where the scenarios have the same reason from different commands, the list has all of them, with `;` between.
+
+`Causes` then lists what is behind the most checks, with the file and line of its command, and after that each reason has a list of its checks.
+`Set at`, the last column as file names can be long, is the line of the SDC or UPF command. For a command in a proc it also has the line that called the proc, `procs.sdc:4 (from top.sdc:12)`,
+and an object that several UPF commands made has the lines of all of them. `-` is for what no file set: a command typed at the prompt, or something that is missing.
+
+- `-kinds` counts only these kinds of checks.
+- `-reasons` lists only checks with these reasons. It doesn't change the counts.
+- `-count` is the most causes, power states and checks per reason to list (default 10; 0 gives only the summary).
+- `-scenarios`, `-file` and `-append` are as in `sta_paths`. A scenario that can't be timed is named and not counted.
+
+```tcl
+sta_coverage
+sta_coverage -kinds {setup hold} -count 0
+sta_coverage -reasons {false_path constant} -count 1000 -file untimed.rpt
+```
+
 ### sta_failures
 
 ```

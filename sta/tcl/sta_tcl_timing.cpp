@@ -9,6 +9,7 @@
 #include "report/audit.hpp"
 #include "report/clocks.hpp"
 #include "report/constraints.hpp"
+#include "report/coverage.hpp"
 #include "report/crosstalk.hpp"
 #include "report/failures.hpp"
 #include "report/glitches.hpp"
@@ -97,6 +98,7 @@ int sta_limits_cmd(const char *args, const char *date) { return text_report("sta
 int sta_depth_derates_cmd(const char *args, const char *date) { return text_report("sta_depth_derates", sta::report::depth_derates, args, date); }
 int sta_clock_pulses_cmd(const char *args, const char *date) { return text_report("sta_clock_pulses", sta::report::pulses, args, date); }
 int sta_audit_cmd(const char *args, const char *date) { return text_report("sta_audit", sta::report::audit, args, date); }
+int sta_coverage_cmd(const char *args, const char *date) { return text_report("sta_coverage", sta::report::coverage, args, date); }
 int sta_failures_cmd(const char *args, const char *date) { return text_report("sta_failures", sta::report::failures, args, date); }
 int sta_summary_cmd(const char *args, const char *date) { return text_report("sta_summary", sta::report::summary, args, date); }
 int sta_clocks_cmd(const char *args, const char *date) { return text_report("sta_clocks", sta::report::clocks, args, date); }

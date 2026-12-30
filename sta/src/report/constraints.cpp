@@ -32,21 +32,20 @@ namespace sta::report
 
         std::string transitions(le::StaRiseFall rf) { return rf == le::StaRiseFall::BOTH ? "" : rf == le::StaRiseFall::RISE ? " rise" : " fall"; }
 
-        // "from a, b through n1 to c": the paths an exception names.
-        std::string paths_of(const le::Root &root, le::StaExceptionId id)
-        {
-            std::string out;
-            for (const le::StaExceptionPointData *p : sdc::exception_points(root, id))
-            {
-                const char *role = p->role == le::StaPointRole::FROM ? "from " : p->role == le::StaPointRole::TO ? "to " : "through ";
-                out += (out.empty() ? "" : " ") + std::string(role) + few(p->objects) + transitions(p->rf);
-            }
-            const le::StaRiseFall rf = root.get_sta_exception(id)->rf;
-            return (out.empty() ? "all" : out) + (rf == le::StaRiseFall::BOTH ? "" : "," + transitions(rf) + " at the end");
-        }
-
         // "3 more; -count shows more of them".
         std::string rest(std::size_t all, std::size_t shown) { return shown < all ? std::format("{} more; -count shows more of them\n\n", all - shown) : ""; }
+    }
+
+    std::string paths_of(const le::Root &root, le::StaExceptionId id)
+    {
+        std::string out;
+        for (const le::StaExceptionPointData *p : sdc::exception_points(root, id))
+        {
+            const char *role = p->role == le::StaPointRole::FROM ? "from " : p->role == le::StaPointRole::TO ? "to " : "through ";
+            out += (out.empty() ? "" : " ") + std::string(role) + few(p->objects) + transitions(p->rf);
+        }
+        const le::StaRiseFall rf = root.get_sta_exception(id)->rf;
+        return (out.empty() ? "all" : out) + (rf == le::StaRiseFall::BOTH ? "" : "," + transitions(rf) + " at the end");
     }
 
     Result<std::string> exceptions(Engine &engine, const le::ext::ReadView &view, std::span<const std::string> args, const std::string &date)

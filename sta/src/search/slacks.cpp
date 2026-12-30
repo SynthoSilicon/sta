@@ -593,6 +593,45 @@ namespace sta::search
         return out;
     }
 
+    void Slacks::for_each_left_out(VertexId v, const std::function<void(const LeftOut &)> &fn) const
+    {
+        const Exceptions &exceptions = in_.arrivals->exceptions();
+        const auto arrivals = in_.arrivals->at(v);
+        if (arrivals.empty())
+            return;
+        each_capture(v,
+                     [&](const Capture &c)
+                     {
+                         for (const Arrival &a : arrivals)
+                         {
+                             const Tag tag = Arrivals::tag(a.tag);
+                             if (tag.clock < 0 || c.clock < 0)
+                                 continue;
+                             LeftOut out{.kind = c.kind, .mm = c.mm, .clock_vertex = c.vertex, .against = c.against, .launch = tag.clock, .capture = c.clock};
+                             const bool timed = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, c.edge)]].timed;
+                             const int to_edge = c.still_from >= 0 ? c.still_from : c.edge;
+                             const Pair &opening = pairs_[pair_of_[pair_index(tag.clock, tag.edge, c.clock, to_edge)]];
+                             for (int rf : {rise, fall})
+                             {
+                                 if (!is_set(a.v[c.mm][rf]) || !is_set(c.value[rf]))
+                                     continue;
+                                 if (!timed)
+                                 {
+                                     fn(out);
+                                     continue;
+                                 }
+                                 Matches matches;
+                                 if (exceptions.empty() ||
+                                     exceptions.effect(in_.arrivals->state(a.tag), opening.exceptions, tag.clock, tag.edge, c.clock, to_edge, v, rf, c.mm, &matches).timed)
+                                     continue;
+                                 // (There is always one that decides it.)
+                                 out.false_path = &exceptions.all()[matches.deciding.front()];
+                                 fn(out);
+                             }
+                         }
+                     });
+    }
+
     class SlackBuilder
     {
     public:

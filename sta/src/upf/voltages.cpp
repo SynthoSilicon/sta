@@ -41,6 +41,8 @@ namespace sta::power
                 return fail("STA-UPF-010", std::format("{} power states are called {}: give the full name, such as {}", rows.size() + states.size(), name, first));
             }
             out_.name_ = rows.empty() ? root_.get_upf_power_state(states.front())->name : root_.get_upf_pst_state(rows.front())->name;
+            out_.source_ = rows.empty() ? root_.get_upf_power_state(states.front())->source : root_.get_upf_pst_state(rows.front())->source;
+            out_.of_supply_set_ = rows.empty() && root_.get_upf_supply_set(root_.get_upf_power_state(states.front())->supply_set);
             const Result<void> done = rows.empty() ? read(states.front()) : read(rows.front());
             if (!done)
                 return done;
@@ -56,7 +58,7 @@ namespace sta::power
         PowerState &out_;
         std::set<le::UpfPowerStateId> entered_;
 
-        Result<void> say(const std::string &supply, const SupplyState &state)
+        Result<void> say(const std::string &supply, const SupplyState &state, const std::string &source)
         {
             const Index at = supplies_.find(supply);
             if (at == none)
@@ -65,6 +67,8 @@ namespace sta::power
             const bool same_volts = !now.voltage || !state.voltage || *now.voltage == *state.voltage;
             if (now.status != Status::unknown && (now.status != state.status || !same_volts))
                 return fail("STA-UPF-011", std::format("power state {} gives supply {} two states: {} and {}", out_.name_, supplies_.name(at), shown(now), shown(state)));
+            if (now.status == Status::unknown)
+                out_.sources_[at] = source;
             now.status = state.status;
             if (state.voltage)
                 now.voltage = state.voltage;
@@ -100,7 +104,7 @@ namespace sta::power
                     }
                 if (!found)
                     return fail("STA-UPF-010", std::format("power state {}: supply {} has no state {} (add_port_state)", row.name, pst->supplies[i], row.supply_states[i]));
-                if (auto done = say(pst->supplies[i], {.status = found->is_off ? Status::off : Status::on, .voltage = found->voltage, .min = found->voltage_min, .max = found->voltage_max}); !done)
+                if (auto done = say(pst->supplies[i], {.status = found->is_off ? Status::off : Status::on, .voltage = found->voltage, .min = found->voltage_min, .max = found->voltage_max}, row.source); !done)
                     return done;
             }
             return {};
@@ -121,7 +125,7 @@ namespace sta::power
                     SupplyState state{.status = off != d.negated ? Status::off : Status::on, .voltage = {}, .min = {}, .max = {}};
                     if (!d.negated && !off)
                         state = {.status = Status::on, .voltage = d.voltage, .min = d.voltage_min, .max = d.voltage_max};
-                    if (auto done = say(d.object_name, state); !done)
+                    if (auto done = say(d.object_name, state, root_.get_upf_power_state(id)->source); !done)
                         return done;
                     continue;
                 }
@@ -151,6 +155,8 @@ namespace sta::power
                     if (std::ranges::all_of(supplies_.supplies()[one.output].switches, dead))
                     {
                         out_.states_[one.output].status = Status::off;
+                        if (const auto from = std::ranges::find_if(one.inputs, [&](Index in) { return out_.off(in); }); from != one.inputs.end())
+                            out_.sources_[one.output] = out_.sources_[*from];
                         learnt = true;
                     }
                 }
@@ -168,6 +174,7 @@ namespace sta::power
         auto out = std::make_shared<PowerState>();
         out->supplies_ = std::move(supplies);
         out->states_.resize(out->supplies_->supplies().size());
+        out->sources_.resize(out->states_.size());
         if (auto done = StateReader(root, *out->supplies_, *intent, *out).run(name); !done)
             return std::unexpected(done.error());
         return out;

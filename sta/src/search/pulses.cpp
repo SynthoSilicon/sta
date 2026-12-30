@@ -53,6 +53,7 @@ namespace sta::search
                   graph_(network_.graph()), n_(graph_.netlist()), kinds_(kinds), passing_(passing), executor_(executor)
             {
                 read_libraries();
+                read_clock_pins();
                 read_constraints(messages);
                 // The two edges of a pulse are never the same transition, at any pin
                 // they share, so there is only what `any_transition` gives back.
@@ -69,6 +70,7 @@ namespace sta::search
                 const std::size_t pins = n_.pins().size(), grain = 2048;
                 out.checked.assign(pins, 0);
                 out.unchecked.assign(pins, 0);
+                out.limited.assign(pins, 0);
                 out.worst.fill(std::numeric_limits<double>::infinity());
                 struct Part
                 {
@@ -86,7 +88,7 @@ namespace sta::search
                         for (std::size_t pin = k * grain; pin < std::min(pins, (k + 1) * grain); ++pin)
                         {
                             here.clear();
-                            check(static_cast<Index>(pin), out.checked[pin], out.unchecked[pin], here, opens, closes);
+                            check(static_cast<Index>(pin), out.checked[pin], out.unchecked[pin], out.limited[pin], here, opens, closes);
                             for (const PulseCheck &c : here)
                             {
                                 double &worst = parts[k].worst[at(c.kind)];
@@ -135,6 +137,29 @@ namespace sta::search
             };
             std::vector<Jitter> jitter_;
 
+            // By pin: whether its cell uses it as a clock.
+            std::vector<std::uint8_t> clock_pins_;
+
+            void read_clock_pins()
+            {
+                clock_pins_.assign(n_.pins().size(), 0);
+                for (const graph::CheckArc &check : graph_.checks())
+                {
+                    if (check.related == graph::none || check.related == check.constrained)
+                        continue;
+                    using T = le::LibertyTimingType;
+                    const T type = n_.instances()[check.instance].shape->arcs[static_cast<std::size_t>(check.arc)].timing_type;
+                    if (type != T::NON_SEQ_SETUP_RISING && type != T::NON_SEQ_SETUP_FALLING && type != T::NON_SEQ_HOLD_RISING && type != T::NON_SEQ_HOLD_FALLING)
+                        clock_pins_[graph_.vertices()[check.related].pin] = 1;
+                }
+            }
+            bool clock_pin(Index pin) const
+            {
+                const netlist::FlatPin &p = n_.pins()[pin];
+                const liberty::CompiledCell *cell = p.is_port() ? nullptr : n_.instances()[p.instance].shape;
+                return clock_pins_[pin] || (cell && p.lib_pin >= 0 && cell->pins[static_cast<std::size_t>(p.lib_pin)].is_clock);
+            }
+
             void read_libraries()
             {
                 for (int mm : {early, late})
@@ -154,7 +179,7 @@ namespace sta::search
                             const le::LibertyPinData *data = root_.get_liberty_pin(pin);
                             if (!data)
                                 return;
-                            const Minimums own = {data->min_pulse_width_high.value_or(unset), data->min_pulse_width_low.value_or(unset), data->min_period.value_or(unset)};
+                            const Minimums own = {data->min_pulse_width_high.value_or(unset), data->min_pulse_width_low.value_or(unset), data->min_period.value_or(unset), unset};
                             for (std::size_t k = 0; k < own.size(); ++k)
                                 if (is_set(own[k]) && !(into[k] >= own[k]))
                                     into[k] = own[k];
@@ -265,6 +290,47 @@ namespace sta::search
                                 add(!width ? PulseKind::period : rf == rise ? PulseKind::high : PulseKind::low,
                                     delaycalc::lookup(*table, {.related_transition = slew, .constrained_transition = slew}).value);
                             }
+                    }
+                }
+                return out;
+            }
+
+            // The kinds a pin's cell has a limit for, whatever the mode switches off. The widths
+            // and periods of other pins than clocks, such as a reset, count only where a clock gets there.
+            std::uint8_t library_kinds(Index pin, VertexId v) const
+            {
+                std::uint8_t out = 0;
+                const bool clock = clock_pin(pin);
+                const netlist::FlatPin &p = n_.pins()[pin];
+                for (int mm : {early, late})
+                {
+                    if (p.is_port())
+                        break;
+                    const graph::CornerBinding &binding = *in_.binding[mm];
+                    const liberty::CompiledCell *cell = binding.cells[p.instance];
+                    if (!cell)
+                        continue;
+                    if (const std::vector<Minimums> &pins = cells_.at(cell); clock && !pins.empty())
+                        if (const int index = cell == n_.instances()[p.instance].shape ? p.lib_pin : cell->pin(p.name); index >= 0)
+                            for (std::size_t k = 0; k < pulse_kinds; ++k)
+                                if (is_set(pins[static_cast<std::size_t>(index)][k]))
+                                    out |= pulse_bit(static_cast<PulseKind>(k));
+                    for (const std::uint32_t c : graph_.checks_at(v))
+                    {
+                        if (binding.check_arc(c) < 0)
+                            continue;
+                        const liberty::CompiledArc &arc = cell->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                        if (clock && arc.timing_type == le::LibertyTimingType::MINIMUM_PERIOD)
+                            out |= pulse_bit(PulseKind::period);
+                        if (clock && arc.timing_type == le::LibertyTimingType::MIN_PULSE_WIDTH)
+                        {
+                            if (arc.table(le::LibertyTableKind::RISE_CONSTRAINT))
+                                out |= pulse_bit(PulseKind::high);
+                            if (arc.table(le::LibertyTableKind::FALL_CONSTRAINT))
+                                out |= pulse_bit(PulseKind::low);
+                        }
+                        if (skew_from(arc.timing_type) >= 0 && graph_.checks()[c].related != graph::none)
+                            out |= pulse_bit(PulseKind::skew);
                     }
                 }
                 return out;
@@ -442,13 +508,18 @@ namespace sta::search
                 return met;
             }
 
-            void check(Index pin, std::uint8_t &checked, std::uint8_t &unchecked, std::vector<PulseCheck> &out, Crpr::Way &opens, Crpr::Way &closes) const
+            void check(Index pin, std::uint8_t &checked, std::uint8_t &unchecked, std::uint8_t &limited, std::vector<PulseCheck> &out, Crpr::Way &opens, Crpr::Way &closes) const
             {
                 const VertexId v = graph_.vertex(pin, false);
+                const auto on_pin = on_pins_.find(pin);
+                limited = library_kinds(pin, v);
+                for (std::size_t k = 0; k < pulse_kinds; ++k)
+                    if (on_pin != on_pins_.end() && is_set(on_pin->second[k]))
+                        limited |= pulse_bit(static_cast<PulseKind>(k));
+                limited &= kinds_;
                 if (network_.arcs_ptr()->value(v))
                     return;
                 const Minimums own = library(pin, v);
-                const auto on_pin = on_pins_.find(pin);
                 const auto on_cell = on_cells_.find(n_.pins()[pin].instance);
                 std::array<std::optional<PulseCheck>, pulse_kinds> worst;
                 // A bidirectional pin's two sides may have other clocks.
@@ -477,6 +548,7 @@ namespace sta::search
                                 t.add(on_pin->second[at(kind)], PulseSource::pin, pin);
                             if (!is_set(t.limit))
                                 continue;
+                            limited |= pulse_bit(kind);
                             auto c = kind == PulseKind::period ? period(here) : width(here, kind, opens, closes);
                             if (!c)
                             {

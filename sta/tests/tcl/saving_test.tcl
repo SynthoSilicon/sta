@@ -55,7 +55,7 @@ proc set_up {} {
 proc reports {} {
     set out ""
     foreach report {sta_summary sta_failures {sta_paths -count 20 -columns {slew load derate crosstalk sigma}}
-            sta_glitches sta_crosstalk_nets sta_clocks sta_exceptions sta_audit sta_show_scenarios sta_show_voltage_models} {
+            sta_glitches sta_crosstalk_nets sta_clocks sta_exceptions sta_audit sta_coverage sta_show_scenarios sta_show_voltage_models} {
         {*}$report
         append out "== $report\n[sta_last_result_cmd]\n"
     }

@@ -217,15 +217,25 @@ proc ::sta::_sdc_interp {mode} {
 }
 
 # file:line of the command running in `child`: its innermost frame from a file.
+# Inside a proc, also the line outside any proc that led to it:
+# "procs.sdc:4 (from top.sdc:12)".
 proc ::sta::_sdc_source {child} {
     set depth [interp eval $child {info frame}]
+    set source ""
     for {set level $depth} {$level > 0} {incr level -1} {
         set frame [interp eval $child [list info frame $level]]
-        if {[dict exists $frame file] && [dict exists $frame line]} {
-            return "[dict get $frame file]:[dict get $frame line]"
+        if {![dict exists $frame file] || ![dict exists $frame line]} {
+            continue
+        }
+        set line "[dict get $frame file]:[dict get $frame line]"
+        if {![dict exists $frame proc]} {
+            return [expr {$source eq "" ? $line : "$source (from $line)"}]
+        }
+        if {$source eq ""} {
+            set source $line
         }
     }
-    return ""
+    return $source
 }
 
 proc ::sta::_sdc_dispatch {mode child name args} {
@@ -914,6 +924,26 @@ register_command_help sta_audit \
         {-skip {type str required 0 description {Look for everything but these}}}
         {-scenarios {type str required 0 description {Only these active scenarios}}}
         {-count {type int required 0 description {The most to list of each (default 10; 0: only the summary)}}}
+        {-file {type str required 0 description {Write the report to this file instead of printing it}}}
+        {-append {type flag required 0 description {With -file: add to the file}}}
+        {-help {type flag required 0 description {Show this usage message and return immediately}}}
+    }
+
+proc sta_coverage {args} {
+    if {[lsearch -exact $args "-help"] >= 0} {
+        return "sta_coverage \[-help\] \[options\] - Prints which timing checks no scenario times, and why"
+    }
+    sta::_text_report sta_coverage sta_coverage_cmd $args
+    return
+}
+register_command_help sta_coverage \
+    "sta_coverage \[-help\] \[-kinds list\] \[-reasons list\] \[-scenarios list\] \[-count n\] \[-file value\] \[-append\]" \
+    "Brings timing up to date and prints how many of the design's timing checks at least one scenario times, by kind and by power domain, and why the others are never timed: a supply that is always off, set_false_path, set_case_analysis, set_disable_timing, set_clock_groups, a missing clock or port delay and so on, with the file and line of the command. Docs: COMMANDS.md lists the kinds and reasons." \
+    {
+        {-kinds {type str required 0 description {Count only these kinds of checks}}}
+        {-reasons {type str required 0 description {List only checks that aren't timed for these reasons, by their names in the report}}}
+        {-scenarios {type str required 0 description {Only these active scenarios}}}
+        {-count {type int required 0 description {The most causes, and checks for each reason, to list (default 10; 0: only the summary)}}}
         {-file {type str required 0 description {Write the report to this file instead of printing it}}}
         {-append {type flag required 0 description {With -file: add to the file}}}
         {-help {type flag required 0 description {Show this usage message and return immediately}}}

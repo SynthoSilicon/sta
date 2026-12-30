@@ -267,12 +267,34 @@ namespace sta::search
         int async_group() const { return clock_count(); }
         /// @brief Whether a pin's data gates a clock in a plain cell, and is checked for it.
         bool gates_clock(graph::VertexId v) const { return std::ranges::binary_search(gate_checks_, v, {}, &GateCheck::enable); }
+        /// @brief Whether it is checked against that clock pin of the cell.
+        bool gates_clock(graph::VertexId v, graph::VertexId clock_pin) const
+        {
+            const auto here = std::ranges::equal_range(gate_checks_, v, {}, &GateCheck::enable);
+            return std::ranges::contains(here, clock_pin, &GateCheck::clock_pin);
+        }
         int clock_gating_group() const { return clock_count() + 1; }
         int default_group() const { return clock_count() + 2; }
         std::string group_name(int group) const;
 
         /// @brief Every check of a vertex's arrivals, in a fixed order.
         void for_each_check(graph::VertexId v, const std::function<void(const Check &)> &fn) const;
+
+        /// @brief An arrival that a check at the same pin leaves out.
+        struct LeftOut
+        {
+            /// @brief The check, as in Check.
+            CheckKind kind{};
+            int mm = delaycalc::late;
+            graph::VertexId clock_vertex = graph::none, against = graph::none;
+            /// @brief The clocks that launch and capture.
+            int launch = -1, capture = -1;
+            /// @brief The false path; null: set_clock_groups keeps the clocks apart.
+            const Exception *false_path = nullptr;
+        };
+        /// @brief Those at a vertex, in a fixed order, maybe repeated. False paths only with
+        /// ArrivalOptions::every_exception: without it most of them end on the way.
+        void for_each_left_out(graph::VertexId v, const std::function<void(const LeftOut &)> &fn) const;
 
         /// @brief With statistical timing, whether the library doesn't say how one of the graph's
         /// setup, hold, recovery, removal or other data checks varies: it counts as exact.

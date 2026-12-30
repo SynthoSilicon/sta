@@ -2244,7 +2244,11 @@ reconvergence pessimism"):
 - **Audit** (`search/audit.hpp`, `sta_audit`): what is missing from the constraints or stands in the way of timing.
   `search::audit_kinds` lists the kinds. It still works, for the kinds that don't need slacks or delays,
   when a scenario can't be timed.
-- Both work everything out when asked and save nothing.
+- **Coverage** (`search/coverage.hpp`, `sta_coverage`): the design's checks that no scenario times, each with one
+  reason and the constraint behind it. What the graph has decides which checks there are, so they are the same in
+  every scenario, also where a constant or a power state switches them off. The reason is found by going back from the check to the first pin that data or a clock
+  gets to; exceptions are told from missing arrivals by working the arrivals out once more with every exception kept apart.
+- All three work everything out when asked and save nothing.
 - The multi-voltage kinds are in §5.11.5; drivers and receivers at different levels are among them.
 
 #### 5.8.10 Path enumeration (STA-067)
@@ -2956,7 +2960,7 @@ Each command is named after what it shows (§4.9):
 |---|---|
 | `sta_failures` | Everything that fails, by kind of check |
 | `sta_summary` | Per scenario and path group: worst slack, the sum of the negative ones, violating endpoints, worst hold; limits broken; glitches |
-| `sta_limits`, `sta_audit` | §5.8.9, done; nets without RC and unchecked endpoints are kinds of the audit |
+| `sta_limits`, `sta_audit`, `sta_coverage` | §5.8.9, done; nets without RC and unchecked endpoints are kinds of the audit |
 | `sta_clock_pulses` | §5.8.7, done |
 | `sta_clocks` | The clocks: period, edges, sources, and what they were generated from |
 | `sta_clock_skew` | Each clock's latencies and the skew between its registers |
