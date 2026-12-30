@@ -363,6 +363,7 @@ Found   What
  0      isolation_missing         pins that are on while their driver is off, without isolation
  0      always_on_switched        always-on cells whose supply comes from a power switch
  0      supply_mismatch           power pins on another supply in the netlist than in the power intent
+ 0      other_voltage             cells timed with a library for another voltage, by a voltage exception
 ==================================
 
 clock_ideal: 1

@@ -629,7 +629,8 @@ create_sta_supply_voltage -corner sta_corner:slow -name VDD_CORE -voltage 0.72
 
 - A power pin whose voltage isn't known, or that the library gives none, fits any library. A cell
   with none known has the corner's first library with it, as without voltages.
-- A cell that no library has at its voltages is an error (`STA-UPF-021`): the scenario isn't timed.
+- A cell that no library has at its voltages is an error (`STA-UPF-021`): the scenario isn't timed, unless a voltage exception
+  names the cell (below).
 - A power state's voltages are nominal. Where the corner's libraries are for others, such as 0.81 V
   for a slow corner of a 0.9 V supply, give the corner its own with `create_sta_supply_voltage`.
 - `set_driving_cell` has the first library with the cell, or its `-library`, whatever the voltages.
@@ -660,6 +661,27 @@ with. Otherwise it is still `STA-UPF-021`, and the message says what is missing.
 
 `sta_voltages` counts the cells timed this way, by their voltage and libraries, with the margins.
 
+**Third-party IP** often has libraries for few voltages, and its timing may not matter. A voltage exception lets a corner
+time such cells with a library for another voltage:
+
+```tcl
+create_sta_voltage_exception -corner sta_corner:slow -cells {IP_*}
+create_sta_voltage_exception -corner sta_corner:slow -instances {instance:u_ip}
+```
+
+- `-cells` has names of library cells, as globs. `-instances` has cells, or blocks for every cell in them.
+- Such a cell has the library for its voltages where there is one, and otherwise the nearest, as it is: nothing is
+  interpolated or scaled. Nearest is where the largest difference at one of its power pins is the smallest, then where the
+  differences add up to the least, then the first of the corner's libraries.
+- It keeps its supply, and is off when that is.
+- Every other cell without a library for its voltages is still an error.
+- Paths into and out of the cell are still timed, with the wrong voltage's delays and checks. `set_false_path` takes them out.
+- `sta_voltages` counts the cells timed this way, with their supply's voltage and the library's, and
+  `sta_audit -only other_voltage` lists them. `sta_explain_delay` says it of a cell. SPICE decks have the supply's voltage, so a
+  comparison with SPICE has the difference between the two in it.
+- A name that matches nothing in the design is a warning (`STA-UPF-028`).
+- A missing level shifter at the cell doesn't stop timing (`STA-UPF-025`, below); `sta_audit` still lists it.
+
 **A net between two voltages**, from a driver at 0.9 V to a load at 0.72 V for example, is measured where the
 load's thresholds are: it passes half of 0.72 V at 40 % of the driver's swing, so a rising edge arrives earlier
 there than at a load of 0.9 V, and a falling one later. This goes for the delay, the transition time, crosstalk's
@@ -673,7 +695,8 @@ threshold is, and `sta_voltages` counts such connections.
   up to 95 % of the swing.
 - A driver that never takes its load past the delay threshold, such as 0.72 V into half of 1.8 V, is an error
   (`STA-UPF-025`): the scenario isn't timed. A level shifter is missing there. A net delay that you give
-  for the connection, or an ideal net, is used as it is.
+  for the connection, or an ideal net, is used as it is. At a cell that a voltage exception names it is no error: the net is
+  measured where the driver's swing ends.
 - `sta_glitches` compares a glitch with what the load's library or its supply allows, in volts, as before.
 
 ## SDC
@@ -2034,16 +2057,17 @@ of each kind there are and lists the first `-count` (default 10; 0 gives only th
 | `isolation_missing` | Pins that are on in a power state where what drives them is off, and that aren't the data pin of an isolation cell or of a level shifter with an enable. A level shifter without one passes on whether its own driver is off |
 | `always_on_switched` | Always-on cells, and cells with a backup supply, whose supply that has to stay on comes from a power switch. Not isolation cells |
 | `supply_mismatch` | Power pins that the netlist connects to another supply than the power intent, with both supplies and which one the pin has in timing. That is the power intent's where a connection (`connect_supply_net`, `connect_supply_set`) names it. Where only the primary supply of the cell's domain says otherwise it is the netlist's, and the difference may be meant |
+| `other_voltage` | Cells that a voltage exception (`create_sta_voltage_exception`) gives a library for another voltage than their supply's, with both voltages. Not looked for where the scenario's cells can't have their libraries (`STA-UPF-021`) |
 
 `supply_mismatch` leaves out pins that often have another supply than their domain, unless a connection names them: backup pins, those of isolation cells, level
 shifters and power switches, and those of always-on cells without a backup pin. A netlist net that the power intent doesn't have isn't compared (`STA-UPF-005`).
 
-The last five need power intent (`read_upf`), and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
+The last six need power intent (`read_upf`), and `other_voltage` and those about level shifters also the supplies' voltages (`sta_voltages` shows both).
 Where a supply or its voltage isn't known, nothing is found. `isolation_missing` looks at every power state of the design, not only the mode's.
 States that say whether both supplies are on or off decide, such as a row of a power state table; where there are none, any state that says the driver's
 supply is off does. What UPF strategies ask for (`set_isolation`, `set_level_shifter`) isn't compared with the design's cells.
 
-Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these five. Each thing is listed
+Constant pins, and arcs that `set_disable_timing` or a constant switches off, are left out, but not by these six. Each thing is listed
 once for all scenarios; `Scenarios` says which have it when not all do.
 
 When a scenario can't be timed, the report says why and still looks for what doesn't need

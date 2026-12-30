@@ -79,6 +79,27 @@ namespace
             add(view, "b_new", "BUF_X1", {{"A", "out"}, {"Z", "n_new"}});
             add(view, "r_new", "DFF_X1", {{"D", "n_new"}, {"CK", "clk"}});
         }
+        // The instance called `name`: a cell or a block.
+        le::OccurrenceOf<le::InstanceId> instance(const std::string &name)
+        {
+            const le::ext::ReadView view = session.read();
+            const auto n = *engine->netlist(view);
+            if (const Index leaf = n->find_instance(name); leaf != sta::netlist::none)
+                return n->occurrence(leaf);
+            const auto &block = n->hier_instances()[n->find_hier_instance(name)];
+            return {block.instance, n->path(block.parent)};
+        }
+        le::StaVoltageExceptionId except(const std::vector<std::string> &cells, const std::vector<std::string> &instances = {})
+        {
+            le::StaVoltageExceptionData d{.cells = cells};
+            for (const std::string &name : instances)
+                d.instances.push_back(instance(name));
+            le::ext::WriteView view = session.write("except");
+            d.corner = view.root().get_sta_scenario(scenario)->corner;
+            const auto made = view.create_sta_voltage_exception(d);
+            EXPECT_TRUE(made) << (made ? "" : made.error());
+            return made.value_or(le::StaVoltageExceptionId{});
+        }
         // The library that times a cell, or the error's id.
         std::string of(const std::string &cell, bool late = true, le::StaScenarioId in = {})
         {
@@ -604,4 +625,339 @@ TEST(VoltageBinding, ReportCountsInterpolatedCells)
     }
     f.corner_volts("VDD_CORE", 0.8);
     EXPECT_EQ(f.text(sta::report::voltages).find("interpolated"), std::string::npos);
+}
+
+// The core's two cells, and what else can be told apart by them.
+TEST(VoltageException, TheNearestLibraryForTheCellsNamed)
+{
+    Volts f;
+    const auto plain = f.checked();
+    f.corner_volts("VDD_CORE", 0.65);
+    ASSERT_EQ(f.of("u_core/b1"), "STA-UPF-021");
+    f.except({"BUF_*"});
+    EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021") << "the register has none";
+    f.except({"NAND*", "DFF_X1"});
+    EXPECT_EQ(f.of("u_core/b1"), "v72");
+    EXPECT_EQ(f.of("u_core/r1"), "v72");
+    EXPECT_EQ(f.of("r_out"), "sta_tt_0p9v") << "its supply has no voltage";
+    const auto low = f.checked();
+    f.corner_volts("VDD_CORE", 0.72);
+    EXPECT_EQ(f.checked(), low) << "the library as it is";
+    f.undo();
+    f.undo();
+    EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021");
+    ASSERT_TRUE(f.session.write().redo());
+    EXPECT_EQ(f.checked(), low);
+    f.undo(3);
+    EXPECT_EQ(f.checked(), plain);
+}
+
+TEST(VoltageException, ByInstance)
+{
+    Volts f;
+    f.corner_volts("VDD_CORE", 0.65);
+    const auto one = f.except({}, {"u_core/b1"});
+    EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021") << "the register has none";
+    f.except({}, {"u_core/r1"});
+    EXPECT_EQ(f.of("u_core/b1"), "v72");
+    f.checked();
+    f.undo();
+    // A block is every cell in it.
+    {
+        const std::vector instances{f.instance("u_core")};
+        ASSERT_TRUE(f.session.write("block").update_sta_voltage_exception(one, {.instances = instances}));
+    }
+    EXPECT_EQ(f.of("u_core/b1"), "v72");
+    EXPECT_EQ(f.of("u_core/r1"), "v72");
+    f.checked();
+    {
+        const std::vector instances{f.instance("u_aon")};
+        ASSERT_TRUE(f.session.write("block").update_sta_voltage_exception(one, {.instances = instances}));
+    }
+    EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021");
+}
+
+TEST(VoltageException, FollowsEachThingItDependsOn)
+{
+    Volts f;
+    f.corner_volts("VDD_CORE", 0.75);
+    const auto id = f.except({"BUF_X1", "DFF_X1"});
+    EXPECT_EQ(f.of("u_core/b1"), "v72");
+    const auto at72 = f.checked();
+    // The supply's voltage.
+    f.corner_volts("VDD_CORE", 0.77);
+    EXPECT_EQ(f.of("u_core/b1"), "v80");
+    EXPECT_NE(f.checked(), at72);
+    f.corner_volts("VDD_CORE", 0.76);
+    EXPECT_EQ(f.of("u_core/b1"), "v72") << "as near: the corner's first";
+    EXPECT_EQ(f.checked(), at72);
+    // The corner's libraries.
+    const auto libraries = [&](std::vector<std::string> names)
+    {
+        le::ext::WriteView view = f.session.write("libraries");
+        ASSERT_TRUE(view.update_sta_corner(view.root().get_sta_scenario(f.scenario)->corner, {.library_names = std::move(names)}));
+    };
+    libraries({"v80", "sta_tt_0p9v"});
+    EXPECT_EQ(f.of("u_core/b1"), "v80");
+    f.checked();
+    f.undo();
+    libraries({"sta_tt_0p9v", "v80", "v72"});
+    EXPECT_EQ(f.of("u_core/b1"), "v80");
+    f.checked();
+    f.undo();
+    EXPECT_EQ(f.checked(), at72);
+    // Its names.
+    ASSERT_TRUE(f.session.write("names").update_sta_voltage_exception(id, {.cells = std::vector<std::string>{"DFF_X1"}}));
+    EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021");
+    f.undo();
+    EXPECT_EQ(f.checked(), at72);
+    // Which supply a cell has.
+    sta::test::upf_lines(f, {"connect_supply_net VDD_AON -pins {u_core/b1/VDD}"});
+    f.corner_volts("VDD_AON", 0.8);
+    EXPECT_EQ(f.of("u_core/b1"), "v80");
+    EXPECT_EQ(f.of("u_core/r1"), "v72");
+    f.checked();
+    f.undo(2);
+    EXPECT_EQ(f.checked(), at72);
+    // The cell itself.
+    f.corner_volts("VDD_AON", 0.72);
+    f.add_path();
+    f.corner_volts("VDD_AON", 0.71);
+    EXPECT_EQ(f.of("b_new"), "STA-UPF-021") << "u_aon";
+    f.except({}, {"u_aon"});
+    EXPECT_EQ(f.of("b_new"), "v72");
+    f.checked();
+    f.swap("b_new", "BUF_X2");
+    EXPECT_EQ(f.of("b_new"), "STA-UPF-021") << "it was named by its cell";
+    f.undo();
+    f.checked();
+    ASSERT_TRUE(f.session.write("gone").delete_sta_voltage_exception(id));
+    EXPECT_EQ(f.of("b_new"), "STA-UPF-021");
+}
+
+TEST(VoltageException, OnlyInItsCorner)
+{
+    Volts f;
+    f.corner_volts("VDD_CORE", 0.65);
+    le::StaScenarioId other;
+    {
+        le::ext::WriteView view = f.session.write("corner");
+        const auto corner = view.create_sta_corner(sta::model::default_corner("other"));
+        ASSERT_TRUE(corner);
+        ASSERT_TRUE(view.create_sta_supply_voltage({.corner = *corner, .name = "VDD_CORE", .voltage = 0.65}));
+        other = view.create_sta_scenario(sta::model::default_scenario("other", f.mode, *corner)).value();
+    }
+    f.except({"*"});
+    EXPECT_EQ(f.of("u_core/b1"), "v72");
+    EXPECT_EQ(f.of("u_core/b1", true, other), "STA-UPF-021");
+}
+
+// Early and late analysis each have their own voltage, and so their own library.
+TEST(VoltageException, EarlyAndLate)
+{
+    Volts f;
+    f.sdc({"set_voltage 0.7 -min 0.82 -object_list VDD_CORE"});
+    f.except({"*"});
+    EXPECT_EQ(f.of("u_core/b1"), "v72");
+    EXPECT_EQ(f.of("u_core/b1", false), "v80");
+    f.checked();
+    const std::string report = f.text(sta::report::voltages);
+    EXPECT_TRUE(report.contains("late ") && report.contains("early ")) << report;
+    const std::string audit = f.text(sta::report::audit);
+    EXPECT_TRUE(audit.contains("VDD is at 0.7 V (VDD_SW), and library v72 is for 0.72 V; VDD is at 0.82 V (VDD_SW), and library v80 is for 0.8 V")) << audit;
+}
+
+TEST(VoltageException, NothingIsInterpolated)
+{
+    Volts f;
+    f.model(0.02, 0.05);
+    f.corner_volts("VDD_CORE", 0.77);
+    f.option("voltage_scaling", "interpolate");
+    const auto between = f.checked();
+    f.except({"*"});
+    const auto nearest = f.checked();
+    EXPECT_NE(nearest, between);
+    EXPECT_EQ(f.text(sta::report::voltages).find("interpolated"), std::string::npos);
+    f.corner_volts("VDD_CORE", 0.8);
+    EXPECT_EQ(f.checked(), nearest);
+}
+
+TEST(VoltageException, InTheReports)
+{
+    Volts f;
+    const std::vector<std::string> only{"-only", "other_voltage"};
+    f.corner_volts("VDD_CORE", 0.7);
+    // Without the scenario's cells it can't be looked for.
+    EXPECT_TRUE(f.text(sta::report::audit, only).contains("other_voltage wasn't looked for without timing")) << f.text(sta::report::audit, only);
+    f.except({"*"});
+    const std::string audit = f.text(sta::report::audit, only);
+    EXPECT_TRUE(audit.contains("other_voltage: 2")) << audit;
+    EXPECT_TRUE(audit.contains("VDD is at 0.7 V (VDD_SW), and library v72 is for 0.72 V") && audit.contains("u_core/b1") && audit.contains("u_core/r1")) << audit;
+    std::string report = f.text(sta::report::voltages);
+    EXPECT_TRUE(report.contains("Cells with a library for another voltage, by voltage exceptions") && report.contains("BUF_X1") && report.contains("both") && report.contains("u_core/b1")) << report;
+    const auto calculation = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto delays = f.engine->delay_calc(view, f.scenario);
+        const auto &n = (*delays)->graph().netlist();
+        return *sta::report::delay_calculation(**delays, n.find_pin("u_core/b1/A"), n.find_pin("u_core/b1/Z"), {});
+    };
+    EXPECT_TRUE(calculation().contains("By a voltage exception: library v72 is for another voltage than the cell's supply")) << calculation();
+    // Another voltage with the same library: the reports have the new one.
+    f.corner_volts("VDD_CORE", 0.69);
+    EXPECT_TRUE(f.text(sta::report::audit, only).contains("VDD is at 0.69 V")) << f.text(sta::report::audit, only);
+    EXPECT_TRUE(f.text(sta::report::voltages).contains("0.690")) << f.text(sta::report::voltages);
+    // One that the library is for: there is nothing to say, though the cells have the same library.
+    f.corner_volts("VDD_CORE", 0.72);
+    EXPECT_TRUE(f.text(sta::report::audit, only).contains("\n0       other_voltage"));
+    EXPECT_FALSE(f.text(sta::report::voltages).contains("voltage exceptions"));
+    EXPECT_FALSE(calculation().contains("voltage exception"));
+}
+
+// The nearest may be the library the corner gives the cell anyway.
+TEST(VoltageException, TheCornersOwnLibraryIsListedToo)
+{
+    Volts f;
+    const auto plain = f.checked();
+    f.corner_volts("VDD_CORE", 0.95);
+    f.except({"*"});
+    EXPECT_EQ(f.of("u_core/b1"), "sta_tt_0p9v");
+    EXPECT_EQ(f.checked(), plain);
+    EXPECT_TRUE(f.text(sta::report::audit, {"-only", "other_voltage"}).contains("other_voltage: 2"));
+}
+
+TEST(VoltageException, OffCellsNeedNone)
+{
+    Volts f;
+    f.except({"*"});
+    {
+        le::ext::WriteView view = f.session.write("state");
+        ASSERT_TRUE(view.update_sta_mode(f.mode, {.power_state = "PD_CORE.SLEEP"}));
+    }
+    f.corner_volts("VDD_CORE", 0.65);
+    EXPECT_TRUE(f.text(sta::report::audit, {"-only", "other_voltage"}).contains("\n0       other_voltage"));
+    EXPECT_FALSE(f.all_slacks().contains("u_core/r1/D setup"));
+}
+
+// An estimate gives a cell the library that the resize would.
+TEST(VoltageException, InAnEstimate)
+{
+    Volts f({library_at("v72", 0.72, 2), library_at("v80", 0.8, 1.5)});
+    f.add_path();
+    f.corner_volts("VDD_AON", 0.75);
+    f.except({"*"});
+    ASSERT_EQ(f.of("b_new"), "v72");
+    sta::Timing timing = sta::Timing::of(f.session.handle());
+    const auto then = [&]() -> double
+    {
+        const auto results = timing.update();
+        EXPECT_TRUE(results) << (results ? "" : results.error().text);
+        const le::ext::ReadView view = f.session.read();
+        const auto estimate = timing.estimate_resize(*results, view, *results->pin("b_new/A"), "BUF_X2", f.scenario);
+        EXPECT_TRUE(estimate) << (estimate ? "" : estimate.error().text);
+        return estimate ? estimate->setup.resized.value_or(0) : 0;
+    };
+    const auto worst = [&]
+    {
+        const auto all = f.all_slacks();
+        return std::min(all.at("r_new/D setup"), all.at("out setup"));
+    };
+    for (const double volts : {0.75, 0.77})
+    {
+        f.corner_volts("VDD_AON", volts);
+        const double estimated = then();
+        f.swap("b_new", "BUF_X2");
+        EXPECT_NEAR(estimated, worst(), 1e-15) << volts;
+        f.undo();
+    }
+}
+
+// The cell it would become isn't named, and has no library for the voltage; its library's voltage
+// isn't its supply's, which would hide that.
+TEST(VoltageException, AnEstimateOfACellThatIsntNamed)
+{
+    Volts f;
+    f.add_path();
+    f.corner_volts("VDD_AON", 0.75);
+    f.except({"BUF_X1", "DFF_X1", "LSLH_X1", "ISO_X1", "AOBUF_X1"});
+    ASSERT_EQ(f.of("b_new"), "v72");
+    sta::Timing timing = sta::Timing::of(f.session.handle());
+    const auto results = timing.update();
+    ASSERT_TRUE(results) << results.error().text;
+    const auto estimate = [&](const char *pin)
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto made = timing.estimate_resize(*results, view, *results->pin(pin), "BUF_X2", f.scenario);
+        return made ? std::string() : made.error().id;
+    };
+    EXPECT_EQ(estimate("b_new/A"), "STA-UPF-021");
+    f.swap("b_new", "BUF_X2");
+    EXPECT_EQ(f.of("b_new"), "STA-UPF-021");
+}
+
+TEST(VoltageException, WarnsOnceOfNamesThatArentThere)
+{
+    Volts f;
+    const auto said = [&]
+    {
+        const auto count = f.engine->messages().count("STA-UPF-028");
+        return count ? count->count : 0u;
+    };
+    f.corner_volts("VDD_CORE", 0.72);
+    f.add_path();
+    f.except({"BUF_X1"});
+    f.all_slacks();
+    EXPECT_EQ(said(), 0u);
+    f.except({"IP_*"});
+    f.all_slacks();
+    EXPECT_EQ(said(), 1u);
+    f.sdc({"set_load 0.01 [get_ports out]"});
+    f.all_slacks();
+    EXPECT_EQ(said(), 1u);
+    // An instance that is deleted. It stands for nothing then, not for every cell.
+    f.undo(2);
+    f.except({}, {"b_new"});
+    f.all_slacks();
+    const auto before = said();
+    {
+        le::ext::WriteView view = f.session.write("delete");
+        ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "b_new")));
+    }
+    f.all_slacks();
+    EXPECT_EQ(said(), before + 1);
+    f.corner_volts("VDD_CORE", 0.65);
+    EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021");
+}
+
+// A misspelt name leaves the error it was to prevent, which then says so.
+TEST(VoltageException, TheErrorSaysWhichNamesMatchNothing)
+{
+    Volts f;
+    f.corner_volts("VDD_CORE", 0.65);
+    const auto refused = [&]
+    {
+        const le::ext::ReadView view = f.session.read();
+        const auto made = f.engine->slacks(view, f.scenario);
+        return made ? std::string() : made.error().text;
+    };
+    EXPECT_FALSE(refused().contains("voltage exception's"));
+    f.except({"BUFX_*"});
+    EXPECT_TRUE(refused().contains("; a voltage exception's -cells BUFX_* matches no library cell in the design")) << refused();
+    f.except({"*"});
+    EXPECT_EQ(refused(), "");
+}
+
+TEST(VoltageException, Refused)
+{
+    Volts f;
+    le::ext::WriteView view = f.session.write("wrong");
+    const le::StaCornerId corner = view.root().get_sta_scenario(f.scenario)->corner;
+    const auto none = view.create_sta_voltage_exception({.corner = corner});
+    ASSERT_FALSE(none);
+    EXPECT_TRUE(none.error().contains("STA-SCN-016")) << none.error();
+    EXPECT_FALSE(view.create_sta_voltage_exception({.corner = corner, .cells = {"A", ""}}));
+    const auto good = view.create_sta_voltage_exception({.corner = corner, .cells = {"A"}});
+    ASSERT_TRUE(good);
+    EXPECT_FALSE(view.update_sta_voltage_exception(*good, {.cells = std::vector<std::string>{}}));
+    EXPECT_FALSE(view.update_sta_voltage_exception(*good, {.cells = std::vector<std::string>{""}}));
 }

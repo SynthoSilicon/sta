@@ -14,7 +14,7 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 
 | Kind | Saved by `write_db` | Undo | Classes |
 |---|---|---|---|
-| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaCellVariation`, `StaDepthDerate`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children, `StaVoltageModel` |
+| Inputs | yes | yes | `StaAnalysis`, `StaMode` and the constraint classes, `StaCorner`, `StaSupplyVoltage`, `StaVoltageException`, `StaCellVariation`, `StaDepthDerate`, `StaScenario`, `StaCrosstalkIgnore`, `StaDelayOverride`, `StaTransitionOverride`, `StaCheckOverride`, `StaSpiceSetup` and its children, `StaVoltageModel` |
 | Results | no: made by `sta_run` | no | `StaSnapshot`, `StaSummary`, `StaPath`, `StaClockCheck`, `StaPathStep`, `StaDelayCalculation`, `StaDelayNeighbour`, `StaGlitch`, `StaNeighbour`, `StaViolation` |
 | Messages | no: counted anew in each session | no | `StaMessage` |
 | SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
@@ -70,6 +70,7 @@ makes the `default` corner and scenario.
 | `rc_corner` | string | The core `RcCorner` it reads parasitics from, by name (STA-041), for early and late analysis. Unset, with no `rc_corner_early` either: the only one; with several, timing fails (`STA-SCN-010`) |
 | `rc_corner_early`, `rc_corner_late` | string | One for each instead, when they differ; late unset: the early one. Not with `rc_corner` (`STA-SCN-011`) |
 | `supply_voltages` | StaSupplyVoltage list | Its per-supply voltages |
+| `voltage_exceptions` | StaVoltageException list | Cells that may have a library for another voltage than their supplies' |
 | `cell_variations` | StaCellVariation list | How much cells' delays vary, where their libraries don't say |
 | `depth_derates` | StaDepthDerate list | Derates by the depth and distance of a path, instead of the libraries' |
 
@@ -80,6 +81,17 @@ a scenario uses can't be deleted (`STA-SCN-003`).
 
 A corner's voltage for one supply net: `name` (the supply net, unique in the corner:
 `sta_supply_voltage:CORNER/NAME`) and `voltage`.
+
+### StaVoltageException
+
+Cells that a corner times with the library nearest to their supplies' voltages where it has none for them, instead of
+the error `STA-UPF-021` (`COMMANDS.md`, "sta_voltages"). Made by `create_sta_voltage_exception -corner c -cells {IP_*}`.
+It needs `cells`, `instances` or both (`STA-SCN-016`).
+
+| Property | Type | Meaning |
+|---|---|---|
+| `cells` | string list | The library cells, by name, as Tcl globs |
+| `instances` | Instance list | Cells, or blocks for every cell in them |
 
 ### StaCellVariation
 

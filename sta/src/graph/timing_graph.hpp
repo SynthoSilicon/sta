@@ -286,6 +286,9 @@ namespace sta::graph
     {
         EdgeId edge = none;
         double offset = 0, ratio = 1;
+        /// @brief Whether a voltage exception names a cell at either end: that the driver never takes
+        /// the load past its threshold isn't an error then.
+        bool excepted = false;
         bool operator==(const NetCrossing &) const = default;
         double of(double fraction) const { return offset + ratio * fraction; }
     };
@@ -307,6 +310,8 @@ namespace sta::graph
         std::shared_ptr<const delaycalc::InterpolatedCells> interpolated;
         /// @brief The net edges between two voltages, by edge; null for none.
         std::shared_ptr<const std::vector<NetCrossing>> crossings;
+        /// @brief The leaves that a voltage exception gives a library for other voltages than their supplies', ascending; null for none.
+        std::shared_ptr<const std::vector<netlist::Index>> other_voltage;
 
         int edge_arc(EdgeId edge) const { return (*edge_arcs)[edge]; }
         int check_arc(std::uint32_t check) const { return (*check_arcs)[check]; }

@@ -49,7 +49,7 @@ namespace
             ASSERT_TRUE(done) << done.error().text;
         }
         // The library, or both and the voltage, or the error.
-        std::string choose(const std::string &cell, const power::PinVolts &volts, bool interpolate = true, bool late = true)
+        std::string choose(const std::string &cell, const power::PinVolts &volts, bool interpolate = true, bool late = true, bool nearest = false)
         {
             const le::ext::ReadView view = session.read();
             const auto loaded = engine(ctx)->libraries(view.root());
@@ -57,8 +57,8 @@ namespace
             for (const std::string &name : names)
                 libraries.push_back(loaded->library(name));
             LibraryChooser chooser(view.root(), *loaded, libraries, late, interpolate);
-            const auto &made = chooser.choose(*loaded->library("low")->cell(cell), volts);
-            EXPECT_EQ(&made, &chooser.choose(*loaded->library("low")->cell(cell), volts));
+            const auto &made = chooser.choose(*loaded->library("low")->cell(cell), volts, nearest);
+            EXPECT_EQ(&made, &chooser.choose(*loaded->library("low")->cell(cell), volts, nearest));
             if (!made)
                 return made.error().id + " " + made.error().text;
             if (!made->place)
@@ -127,4 +127,29 @@ TEST(LibraryChoice, ModelsThatCantBeUsed)
     f.load({.name = "mid", .volts = 0.9, .delay = 71}); // other contents
     const std::string changed = f.choose("INV", {0.85, 0.85, 0.0});
     EXPECT_NE(changed.find("SHA-256"), std::string::npos) << changed;
+}
+
+TEST(LibraryChoice, TheNearestForAnException)
+{
+    Fixture f;
+    f.analyze();
+    const auto nearest = [&](const std::string &cell, const power::PinVolts &volts) { return f.choose(cell, volts, true, true, true); };
+    EXPECT_EQ(nearest("INV", {0.9, 0.9, 0.0}), "mid");
+    EXPECT_EQ(nearest("INV", {0.86, 0.86, 0.0}), "mid") << "not interpolated";
+    EXPECT_EQ(nearest("INV", {0.85, 0.85, 0.0}), "low") << "as near: the first";
+    EXPECT_EQ(nearest("INV", {3, 3, 0.0}), "high");
+    EXPECT_EQ(nearest("INV", {std::nullopt, 0.97, 0.0}), "high");
+    // The largest difference counts: 0.1 V twice is nearer than 0 and 0.2 V.
+    EXPECT_EQ(nearest("INV", {1.0, 0.8, 0.0}), "mid");
+    // Its second supply is as far off in all: then the sum.
+    EXPECT_EQ(nearest("DFF", {0.98, 1.2, 0.0}), "high");
+    // An exact one that is later goes first, and the chooser keeps the two kinds of answer apart.
+    const le::ext::ReadView view = f.session.read();
+    const auto loaded = engine(f.ctx)->libraries(view.root());
+    LibraryChooser chooser(view.root(), *loaded, {loaded->library("low"), loaded->library("mid")}, true, false);
+    const liberty::CompiledCell &inv = *loaded->library("low")->cell("INV");
+    ASSERT_TRUE(chooser.choose(inv, {0.86, 0.86, 0.0}, true));
+    EXPECT_TRUE(chooser.choose(inv, {0.86, 0.86, 0.0}, true)->nearest);
+    EXPECT_FALSE(chooser.choose(inv, {0.86, 0.86, 0.0}));
+    EXPECT_FALSE(chooser.choose(inv, {0.9, 0.9, 0.0}, true)->nearest);
 }

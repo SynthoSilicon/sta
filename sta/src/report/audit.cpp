@@ -159,7 +159,10 @@ namespace sta::report
             {
                 auto binding = engine.scenario_binding(view, id, late);
                 if (!binding) // `failures` says why the cells' voltages can't be used
+                {
                     binding = engine.corner_binding(view, data.corner, late);
+                    in.at_voltages = false;
+                }
                 if (!binding)
                     return failed(binding.error());
                 in.binding[late] = *binding;

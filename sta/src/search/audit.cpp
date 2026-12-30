@@ -3,6 +3,7 @@
 #include "search/clock_groups.hpp"
 #include "search/latches.hpp"
 #include "search/relations.hpp"
+#include "upf/voltage_exceptions.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -96,6 +97,9 @@ namespace sta::search
                 case AuditKind::supply_mismatch:
                     supply_problems(Object::cell, power::mismatched_supplies(*in_.supplies));
                     break;
+                case AuditKind::other_voltage:
+                    other_voltages();
+                    break;
                 }
                 return std::move(out_);
             }
@@ -117,6 +121,25 @@ namespace sta::search
             {
                 for (power::SupplyProblem &one : problems)
                     found(object, one.index, std::move(one.why));
+            }
+            // A cell once, with what early and late analysis have.
+            void other_voltages()
+            {
+                std::map<Index, std::vector<std::string>> cells;
+                for (const int mm : {late, early})
+                    for (const power::OtherVoltage &one : power::other_voltages(*in_.supplies, in_.volts, *in_.binding[mm], mm == late))
+                    {
+                        std::string why = std::format("{} is at {:g} V ({}), and library {} is for {:g} V", one.pin, one.volts, in_.supplies->name(one.supply), one.library->name(), one.library_volts);
+                        if (auto &all = cells[one.leaf]; std::ranges::find(all, why) == all.end())
+                            all.push_back(std::move(why));
+                    }
+                for (const auto &[cell, all] : cells)
+                {
+                    std::string why;
+                    for (const std::string &one : all)
+                        why += (why.empty() ? "" : "; ") + one;
+                    found(Object::cell, cell, std::move(why));
+                }
             }
             const Clock &clock(int c) const { return network_.clocks()[static_cast<std::size_t>(c)]; }
             Index pin_of(VertexId v) const { return graph_.vertices()[v].pin; }
@@ -540,6 +563,8 @@ namespace sta::search
         case AuditKind::always_on_switched:
         case AuditKind::supply_mismatch:
             return in.supplies != nullptr;
+        case AuditKind::other_voltage:
+            return in.supplies != nullptr && in.at_voltages;
         default:
             return true;
         }

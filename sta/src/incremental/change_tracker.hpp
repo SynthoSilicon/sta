@@ -32,7 +32,7 @@ namespace sta::incremental
     bool is_library_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class can change where cells are.
     bool is_place_class(le::ChangeKlass klass);
-    /// @brief StaCorner, StaSupplyVoltage, StaCellVariation, StaDepthDerate, StaScenario or one of a scenario's children.
+    /// @brief StaCorner, StaSupplyVoltage, StaVoltageException, StaCellVariation, StaDepthDerate, StaScenario or one of a scenario's children.
     bool is_scenario_class(le::ChangeKlass klass);
     /// @brief Whether a change of this class is a change of a mode's
     /// constraints: StaMode and every constraint class (plan §5.4.4). Each

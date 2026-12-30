@@ -42,6 +42,7 @@ namespace sta::search
         isolation_missing,
         always_on_switched,
         supply_mismatch,
+        other_voltage,
     };
     struct AuditInfo
     {
@@ -49,7 +50,7 @@ namespace sta::search
         const char *finds;
     };
     /// @brief By AuditKind.
-    inline constexpr std::array<AuditInfo, 20> audit_kinds{{
+    inline constexpr std::array<AuditInfo, 21> audit_kinds{{
         {"clock_missing", "clock pins of registers and latches that no clock gets to"},
         {"several_clocks", "such pins with clocks that set_clock_groups doesn't keep apart"},
         {"clock_ideal", "clocks whose network has no computed delay"},
@@ -70,6 +71,7 @@ namespace sta::search
         {"isolation_missing", "pins that are on while their driver is off, without isolation"},
         {"always_on_switched", "always-on cells whose supply comes from a power switch"},
         {"supply_mismatch", "power pins on another supply in the netlist than in the power intent"},
+        {"other_voltage", "cells timed with a library for another voltage, by a voltage exception"},
     }};
 
     /// @brief One thing found.
@@ -100,6 +102,8 @@ namespace sta::search
         const Slacks *slacks = nullptr;
         /// @brief The corner's early and late bindings.
         std::shared_ptr<const graph::CornerBinding> binding[2];
+        /// @brief Whether they are the scenario's, with each cell from the library of its voltages.
+        bool at_voltages = true;
         /// @brief Which supply each pin has (null: what needs it isn't looked for), the supplies'
         /// voltages in the scenario, the mode's rule for level shifters, and all power states of the design.
         std::shared_ptr<const power::Supplies> supplies;

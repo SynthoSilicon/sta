@@ -2672,6 +2672,10 @@ How it is built:
   `power::LibraryChooser` (`src/upf/library_choice.*`) chooses; `Engine::scenario_binding`
   gives each scenario the corner's binding with the chosen cells (`graph::with_libraries`),
   or the corner's own object when no supply has a voltage or none changes a library.
+- **Voltage exceptions.** A corner's `StaVoltageException` names library cells or instances that have the
+  nearest of the corner's libraries where none is for their voltages, for IP whose timing doesn't matter
+  (`power::VoltageExceptions`). `CornerBinding::other_voltage` has the leaves that got one, for the reports. They keep
+  their supplies, so power states, level shifter checks and net crossings are as without; only `STA-UPF-025` isn't an error there.
 - **Between library voltages only after analysis.** An instance whose rail voltage has
   no exact library is timed by interpolating between two bracketing libraries (same
   cell, all other rails equal) only when `voltage_scaling interpolate` is set **and**

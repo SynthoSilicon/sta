@@ -7,6 +7,7 @@
 #include "results/snapshot.hpp"
 #include "search/what_if.hpp"
 #include "upf/library_choice.hpp"
+#include "upf/voltage_exceptions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -412,15 +413,41 @@ namespace sta
             const auto of_corner_alone = engine->corner_binding(view, root.get_sta_scenario(scenario)->corner, mm == delaycalc::late);
             if (own && of_corner_alone && of_corner_alone->get() != &binding)
             {
-                // Cells are timed at their voltages: it has those of the one whose place it takes.
+                // Cells are timed at their voltages: it has those of the one whose place it takes. That
+                // one's library says them, unless a voltage exception gave it one for others.
+                const le::StaScenarioData &data = *root.get_sta_scenario(scenario);
+                const bool elsewhere = binding.other_voltage && std::ranges::binary_search(*binding.other_voltage, instance);
+                std::shared_ptr<const power::Supplies> supplies;
+                std::vector<power::SupplyVoltage> at;
+                if (elsewhere)
+                {
+                    const auto found = engine->supplies(view);
+                    if (!found)
+                        return std::unexpected(found.error());
+                    const auto state = engine->power_state(view, data.mode);
+                    if (!state)
+                        return std::unexpected(state.error());
+                    supplies = *found;
+                    at = power::voltages(root, *supplies, state->get(), data.mode, data.corner);
+                }
                 power::PinVolts volts;
                 for (const liberty::CompiledPgPin &pin : other.cell[mm]->pg_pins)
                 {
                     const auto same = std::ranges::find(own->pg_pins, pin.name, &liberty::CompiledPgPin::name);
-                    volts.push_back(same == own->pg_pins.end() ? std::nullopt : same->voltage);
+                    if (same == own->pg_pins.end())
+                        volts.push_back(std::nullopt);
+                    else if (!elsewhere)
+                        volts.push_back(same->voltage);
+                    else
+                    {
+                        const auto &linked = binding.leaves->leaves[instance].cell->pg_pins;
+                        const auto pg = std::ranges::find(linked, pin.name, &liberty::CompiledPgPin::name);
+                        const netlist::Index supply = pg == linked.end() ? netlist::none : supplies->pg_supply(instance, static_cast<std::size_t>(pg - linked.begin()));
+                        volts.push_back(supply == netlist::none ? std::nullopt : at[supply].volts[mm]);
+                    }
                 }
                 power::LibraryChooser chooser(root, *libraries, *of_corner, mm == delaycalc::late, model::options(root).voltage_scaling == le::StaVoltageScaling::INTERPOLATE);
-                const auto &chosen = chooser.choose(*other.cell[mm], volts);
+                const auto &chosen = chooser.choose(*other.cell[mm], volts, power::VoltageExceptions::cover(root, data.corner, netlist, instance, lib_cell));
                 const auto timed = chosen ? engine->timed_cell(libraries, std::string(lib_cell), *chosen) : std::unexpected(chosen.error());
                 if (!timed)
                     return std::unexpected(timed.error());
