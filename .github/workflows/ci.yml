@@ -191,9 +191,13 @@ jobs:
       - name: Install le
         run: pipx install "$LE_WHEEL"
 
+      # With full debug information, linking sta_tests takes 19 GB and the runner
+      # has 16. These flags leave out variables and most types, but keep the
+      # functions and line numbers that the sanitizers report. (Not -g1:
+      # LE_SANITIZER adds -g after it, which undoes it.)
       - name: Set the project to build with the sanitizer
         run: |
-          sed -i 's|^type = "Release"$|type = "RelWithDebInfo"\ncmake_args = ["-DLE_SANITIZER=${{ matrix.sanitizer }}"]|' le_project.toml
+          sed -i 's|^type = "Release"$|type = "RelWithDebInfo"\ncmake_args = ["-DLE_SANITIZER=${{ matrix.sanitizer }}", "-DCMAKE_CXX_FLAGS=-fno-var-tracking -femit-struct-debug-baseonly"]|' le_project.toml
           grep -q LE_SANITIZER le_project.toml
 
       - name: Install the project
