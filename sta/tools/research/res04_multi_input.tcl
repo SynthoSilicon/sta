@@ -9,7 +9,7 @@
 
 set data $env(STA_BENCH_DATA)
 set design $env(RES04_DESIGN)
-liberty_read [file join $data __Nangate NangateOpenCellLibrary_typical_ccs.lib]
+read_liberty [file join $data __Nangate NangateOpenCellLibrary_typical_ccs.lib]
 set stubs [file tempfile stubs_file]
 foreach cell [get_liberty_cells -of [get_liberty_libraries]] {
     set ports {}

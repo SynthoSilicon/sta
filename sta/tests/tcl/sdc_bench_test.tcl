@@ -13,7 +13,7 @@ if {![file exists $lib]} {
     puts "sdc_bench_test: no Nangate45 library; skipped"
     return
 }
-liberty_read $lib
+read_liberty $lib
 
 # Verilog stubs of the library's cells, so the netlists read.
 set stubs [file join [pwd] "sta_sdc_bench_[pid]_stubs.v"]

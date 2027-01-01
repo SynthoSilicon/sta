@@ -376,7 +376,7 @@ namespace sta::search
         const Index leaf = graph.netlist().pins()[graph.vertices()[edge.to].pin].instance;
         double out = never;
         for (const graph::CornerBinding *b : binding)
-            if (const liberty::CompiledCell *cell = b->cells[leaf]; cell && b->enabled(e))
+            if (const le::liberty::CompiledCell *cell = b->cells[leaf]; cell && b->enabled(e))
                 out = std::min(out, cell->arcs[static_cast<std::size_t>(b->edge_arc(e))].ocv_arc_depth);
         return out == never ? 1 : out;
     }

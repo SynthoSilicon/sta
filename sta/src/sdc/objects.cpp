@@ -1,6 +1,6 @@
 #include "sdc/objects.hpp"
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "sdc/compiled.hpp"
 #include "search/clock_network.hpp"
 #include "util/match.hpp"
@@ -88,10 +88,10 @@ namespace sta::sdc
             return context.netlist();
         }
 
-        Result<const liberty::CompiledLibraries *> need_libraries(const SdcContext &context, std::string_view command)
+        Result<const le::liberty::CompiledLibraries *> need_libraries(const SdcContext &context, std::string_view command)
         {
             if (!context.libraries())
-                return fail("STA-SDC-021", std::format("{}: no library is loaded (liberty_read)", command));
+                return fail("STA-SDC-021", std::format("{}: no library is loaded (read_liberty)", command));
             return context.libraries();
         }
 
@@ -169,8 +169,8 @@ namespace sta::sdc
             return kind != ObjectKind::lib && kind != ObjectKind::lib_cell && kind != ObjectKind::lib_pin && kind != ObjectKind::clock;
         }
 
-        bool is_register(const liberty::CompiledCell &cell) { return cell.register_class != le::LibertyRegisterClass::NONE && !cell.is_clock_gate; }
-        bool is_latch(const liberty::CompiledCell &cell)
+        bool is_register(const le::liberty::CompiledCell &cell) { return cell.register_class != le::LibertyRegisterClass::NONE && !cell.is_clock_gate; }
+        bool is_latch(const le::liberty::CompiledCell &cell)
         {
             return cell.register_class == le::LibertyRegisterClass::LATCH || cell.register_class == le::LibertyRegisterClass::LATCH_BANK;
         }
@@ -181,7 +181,7 @@ namespace sta::sdc
             std::vector<bool> clock, data, async, output;
         };
 
-        PinRoles pin_roles(const liberty::CompiledCell &cell)
+        PinRoles pin_roles(const le::liberty::CompiledCell &cell)
         {
             using T = le::LibertyTimingType;
             PinRoles roles;
@@ -197,7 +197,7 @@ namespace sta::sdc
             for (std::size_t i = 0; i < n; ++i)
                 if (cell.pins[i].is_clock)
                     roles.clock[i] = true;
-            for (const liberty::CompiledArc &arc : cell.arcs)
+            for (const le::liberty::CompiledArc &arc : cell.arcs)
                 switch (arc.timing_type)
                 {
                 case T::RISING_EDGE:
@@ -457,7 +457,7 @@ namespace sta::sdc
                         found.push_back({ObjectKind::net, net, segment});
                     }
             }
-            if (const liberty::CompiledLibraries *libs = context.libraries())
+            if (const le::liberty::CompiledLibraries *libs = context.libraries())
             {
                 // lib, lib/cell, lib/cell/pin; a cell without its library is searched in load order.
                 const auto &list = libs->libraries();
@@ -473,7 +473,7 @@ namespace sta::sdc
                         rest = text.substr(first + 1);
                     const std::size_t slash = rest.find('/');
                     const std::string cell_name = rest.substr(0, slash);
-                    const liberty::CompiledCell *cell = lib.cell(cell_name);
+                    const le::liberty::CompiledCell *cell = lib.cell(cell_name);
                     if (!cell)
                         continue;
                     const auto j = static_cast<std::uint32_t>(cell - lib.cells().data());
@@ -1067,7 +1067,7 @@ namespace sta::sdc
                     if (flag == "-clock")
                         out[pin.instance] = true;
                     else
-                        for (const liberty::CompiledArc &arc : n.instances()[pin.instance].shape->arcs)
+                        for (const le::liberty::CompiledArc &arc : n.instances()[pin.instance].shape->arcs)
                             if (arc.from_pin == pin.lib_pin && (arc.timing_type == T::RISING_EDGE || arc.timing_type == T::FALLING_EDGE) &&
                                 p.reaches(flag == "-rise_clock" ? delaycalc::rise : delaycalc::fall,
                                           arc.timing_type == T::RISING_EDGE ? delaycalc::rise : delaycalc::fall))
@@ -1131,10 +1131,10 @@ namespace sta::sdc
                     return std::unexpected(found.error());
                 clocked = std::move(*found);
             }
-            std::map<const liberty::CompiledCell *, PinRoles> roles;
+            std::map<const le::liberty::CompiledCell *, PinRoles> roles;
             for (std::size_t i = 0; i < n.instances().size(); ++i)
             {
-                const liberty::CompiledCell *cell = n.instances()[i].shape;
+                const le::liberty::CompiledCell *cell = n.instances()[i].shape;
                 if (!cell || !is_register(*cell) || (by_clock && !clocked[i]))
                     continue;
                 if (args.has("-level_sensitive") && !is_latch(*cell))

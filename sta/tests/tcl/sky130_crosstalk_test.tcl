@@ -66,7 +66,7 @@ for {set line 0} {$line < 5} {incr line} {
 }
 put beside.spef $spef
 
-liberty_read $liberty
+read_liberty $liberty
 create_library -name work
 read_verilog -netlist -library work [file join $dir beside.v]
 current_schematic [get_schematics -of design:beside]

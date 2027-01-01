@@ -771,9 +771,9 @@ TEST(Arrivals, FollowsEachDependency)
     expect_near(out(), 5 * ns);
     {
         le::ext::WriteView view = f.session.write("library");
-        std::vector<liberty::Result<liberty::BuildResult>> builds;
-        builds.push_back(liberty::build_text(other("2.0"), "extra0.lib"));
-        ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), {"extra0.lib"}));
+        std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
+        builds.push_back(le::liberty::build_text(other("2.0"), "extra0.lib"));
+        ASSERT_TRUE(le::liberty::load_libraries(view, std::move(builds), {"extra0.lib"}));
     }
     expect_near(out(), 9 * ns);
 
@@ -958,7 +958,7 @@ TEST(Arrivals, SavedAndReopened)
         std::filesystem::remove(path);
         ASSERT_TRUE(read) << read.error();
         const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(libs), libs));
         const le::Root &root = view.root();
         ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_branch"), "branch"))));
         scenario = (*sta::model::ensure_scenarios(view)).front();

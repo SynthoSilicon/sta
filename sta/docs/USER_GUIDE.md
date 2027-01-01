@@ -18,7 +18,7 @@ The examples run in one `le_shell` session, in order, on a small design:
 
 ```tcl
 create_technology -database_units_microns 1000   ;# without LEF, which has it; editing needs it
-liberty_read slow.lib
+read_liberty slow.lib
 create_library -name work
 read_verilog -netlist -library work cells.v top.v
 current_schematic [get_schematics -of design:top]
@@ -129,7 +129,7 @@ A **mode** is a set of constraints, a **corner** says which libraries, wires, vo
 **scenario** is a mode timed at a corner. Scenarios are timed together, on one graph.
 
 ```tcl
-liberty_read fast.lib
+read_liberty fast.lib
 create_sta_corner -name slow -library_names slow -temperature 125 -rc_corner typical
 create_sta_corner -name fast -library_names fast -temperature -40 -rc_corner typical
 
@@ -206,7 +206,7 @@ A library is made for one voltage. Delays for a voltage in between can be interp
 that is with the libraries you have. `sta_analyze_voltage_scaling` does so, and stores the answer as an object:
 
 ```
-liberty_read cells_0v72.lib cells_0v80.lib cells_0v88.lib
+read_liberty cells_0v72.lib cells_0v80.lib cells_0v88.lib
 sta_analyze_voltage_scaling -libraries {cells_0v72 cells_0v80 cells_0v88}
 sta_show_voltage_models
 ```
@@ -230,7 +230,7 @@ its power intent, in UPF. These examples start a new session, with a design of t
 
 ```tcl
 create_technology -database_units_microns 1000
-liberty_read v90.lib v72.lib
+read_liberty v90.lib v72.lib
 create_library -name work
 read_verilog -netlist -library work cells.v chip.v
 current_schematic [get_schematics -of design:chip]
@@ -313,7 +313,7 @@ It has no libraries, no RC and no results. So in a new session, read the librari
 
 ```
 read_db top.led
-liberty_read slow.lib fast.lib
+read_liberty slow.lib fast.lib
 create_rc_corner -name typical
 read_spef -rc_corner typical top.spef
 sta_run

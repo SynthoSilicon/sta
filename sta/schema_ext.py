@@ -11,7 +11,7 @@ which decide whether it is saved in .led files and recorded for undo:
                   Saved, undoable.
 - imported_class: data read from files that are read again in each session.
                   Session-only, never in undo history. (Liberty libraries are
-                  the liberty extension's.)
+                  Layout Engine's.)
 - result_class:   what STA computes (snapshots, paths, violations, messages).
                   Session-only, never in undo history, never made by hand.
 

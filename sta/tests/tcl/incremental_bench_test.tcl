@@ -13,7 +13,7 @@ if {![file exists $lib]} {
     return
 }
 create_technology -database_units_microns 1000 ;# which editing instances needs
-liberty_read $lib
+read_liberty $lib
 
 # Verilog stubs of the library's cells, so the netlists read.
 set stubs [file join [pwd] "sta_inc_bench_[pid]_stubs.v"]

@@ -144,15 +144,15 @@ namespace sta::search
                     return 0;
                 const graph::CornerBinding &binding = *slacks_.inputs().binding[c.mm];
                 const netlist::Index instance = graph_.checks()[c.check].instance;
-                const auto value = [&](const liberty::CompiledArc &arc, const delaycalc::Thresholds &thresholds, double slew)
+                const auto value = [&](const le::liberty::CompiledArc &arc, const delaycalc::Thresholds &thresholds, double slew)
                 {
-                    const liberty::CompiledTable *table = arc.table(c.rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT);
+                    const le::liberty::CompiledTable *table = arc.table(c.rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT);
                     const double clock_slew = base.slew(c.clock_vertex, 1 - c.mm, c.clock_rf);
                     return !table ? delaycalc::no_value
                                   : delaycalc::lookup(*table, {.related_transition = thresholds.to_table(clock_slew, c.clock_rf), .constrained_transition = thresholds.to_table(slew, c.rf)}).value;
                 };
                 const int own = binding.check_arc(c.check);
-                const liberty::CompiledArc *arc = delays_.check_arc(c.check, c.mm);
+                const le::liberty::CompiledArc *arc = delays_.check_arc(c.check, c.mm);
                 if (own < 0 || !arc)
                     return 0;
                 const double more = value(*arc, delays_.thresholds(c.mm, instance), delays_.slew(v, c.mm, c.rf)) -

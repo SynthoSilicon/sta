@@ -31,7 +31,7 @@ switch $pdk {
     default { error "RES09_LIBRARY is sky130:<corner> or gf180mcu:<corner>" }
 }
 set library ${prefix}__$corner
-liberty_read $libs/lib/$library.lib
+read_liberty $libs/lib/$library.lib
 create_sta_spice_setup -name study -simulator NGSPICE -cell_netlists [list $netlist] -pushout [setting PUSHOUT 0.1] -glitch_threshold [setting GLITCH 0.1]
 foreach {file of} $models {
     if {$of eq ""} { create_sta_spice_model -setup sta_spice_setup:study -file $file } else { create_sta_spice_model -setup sta_spice_setup:study -file $file -section $of }

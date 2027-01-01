@@ -3,7 +3,7 @@
 // ngspice where it is installed.
 
 #include "graph/timing_graph.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "spice/bisect.hpp"
 #include "spice/constraint.hpp"
 
@@ -35,7 +35,7 @@ namespace
     struct Cells
     {
         le::Session session;
-        std::shared_ptr<const liberty::CompiledLibraries> compiled;
+        std::shared_ptr<const le::liberty::CompiledLibraries> compiled;
         le::StaCornerId corner;
         sta::spice::Setup setup;
         std::optional<CellNetlists> netlists;
@@ -49,9 +49,9 @@ namespace
             {
                 le::ext::WriteView view = session.write("read");
                 const std::vector files{library};
-                EXPECT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
+                EXPECT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(files), files));
                 corner = view.create_sta_corner({.name = "tt"}).value();
-                compiled = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+                compiled = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
             }
             setup.data.simulator = le::StaSpiceSimulator::NGSPICE;
             setup.data.time_limit = 600;
@@ -64,10 +64,10 @@ namespace
         }
         ~Cells() { std::filesystem::remove_all(directory); }
 
-        const liberty::CompiledLibrary &library() const { return *compiled->libraries().front(); }
+        const le::liberty::CompiledLibrary &library() const { return *compiled->libraries().front(); }
 
         // Slews in the library's terms.
-        sta::Result<ConstraintDeck> deck(const liberty::CompiledCell &cell, const liberty::CompiledArc &arc, bool related_rise, bool constrained_rise, double related_slew,
+        sta::Result<ConstraintDeck> deck(const le::liberty::CompiledCell &cell, const le::liberty::CompiledArc &arc, bool related_rise, bool constrained_rise, double related_slew,
                                          double constrained_slew, double load)
         {
             const Thresholds t = Thresholds::of(&library());

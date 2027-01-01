@@ -207,10 +207,10 @@ TEST(EffectiveCapacitance, LimitsAndCharge)
 TEST(EffectiveCapacitance, CellArcs)
 {
     SdcFixture f("chain");
-    const liberty::CompiledLibrary *lib = f.libraries->library("sta_tt_0p9v");
+    const le::liberty::CompiledLibrary *lib = f.libraries->library("sta_tt_0p9v");
     ASSERT_TRUE(lib);
     const Thresholds th = Thresholds::of(lib);
-    const liberty::CompiledArc &arc = lib->cell("INV_X1")->arcs.front();
+    const le::liberty::CompiledArc &arc = lib->cell("INV_X1")->arcs.front();
     const double in = 0.1 * ns;
     const auto at = [&](double r) { return *arc_delay(arc, th, fall, rise, in, PiModel{5 * ff, r, 40 * ff}); };
     const auto lumped = [&](double c) { return *arc_delay(arc, th, fall, rise, in, c); };
@@ -250,10 +250,10 @@ TEST(EffectiveCapacitance, CellArcs)
 TEST(EffectiveCapacitance, SettlesWithAResistiveWire)
 {
     SdcFixture f("chain");
-    const liberty::CompiledLibrary *lib = f.libraries->library("sta_tt_0p9v");
+    const le::liberty::CompiledLibrary *lib = f.libraries->library("sta_tt_0p9v");
     ASSERT_TRUE(lib);
     const Thresholds th = Thresholds::of(lib);
-    const liberty::CompiledArc &arc = lib->cell("INV_X1")->arcs.front();
+    const le::liberty::CompiledArc &arc = lib->cell("INV_X1")->arcs.front();
     for (const double r : {1000.0, 1750.0, 3500.0, 7000.0})
         for (const double far : {20 * ff, 100 * ff, 1 * pf})
         {

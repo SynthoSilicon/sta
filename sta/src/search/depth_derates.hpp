@@ -7,7 +7,7 @@
 
 #include "search/path_extents.hpp"
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <cstdint>
 #include <map>
@@ -48,7 +48,7 @@ namespace sta::search
         double default_distance = 0;
         std::vector<DepthTable> tables;
         /// @brief The corner's libraries, for names that match nothing in them.
-        std::vector<const liberty::CompiledLibrary *> libraries;
+        std::vector<const le::liberty::CompiledLibrary *> libraries;
         bool operator==(const DepthOptions &) const = default;
     };
 
@@ -69,10 +69,10 @@ namespace sta::search
         struct Choice
         {
             const DepthTable *own[2][2][2] = {}; // [early/late][transition][PathUse]
-            const liberty::CompiledOcvDerate *library[2] = {};
+            const le::liberty::CompiledOcvDerate *library[2] = {};
             bool distance = false; // one of them depends on it
             /// @brief Those for statistical timing (ocv_derate_distance_group). They have no part in the rest here.
-            const liberty::CompiledOcvDerate *statistical[2] = {};
+            const le::liberty::CompiledOcvDerate *statistical[2] = {};
 
             bool any() const;
             /// @brief A DerateSource for each case in turn, two bits each, the last case highest.
@@ -83,17 +83,17 @@ namespace sta::search
         };
         struct Bound
         {
-            const liberty::CompiledCell *cell = nullptr;
-            const liberty::CompiledLibrary *library = nullptr;
+            const le::liberty::CompiledCell *cell = nullptr;
+            const le::liberty::CompiledLibrary *library = nullptr;
         };
         /// @brief With the choice's sources().
         const std::pair<Choice, std::uint16_t> &cell(const Bound &early, const Bound &late);
         Choice net() const;
         /// @brief Names no cell of the libraries matches.
-        std::vector<std::string> unmatched(const std::vector<const liberty::CompiledLibrary *> &libraries) const;
+        std::vector<std::string> unmatched(const std::vector<const le::liberty::CompiledLibrary *> &libraries) const;
 
     private:
         const std::vector<DepthTable> &tables_;
-        std::map<std::pair<const liberty::CompiledCell *, const liberty::CompiledCell *>, std::pair<Choice, std::uint16_t>> known_;
+        std::map<std::pair<const le::liberty::CompiledCell *, const le::liberty::CompiledCell *>, std::pair<Choice, std::uint16_t>> known_;
     };
 }

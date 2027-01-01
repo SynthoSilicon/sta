@@ -436,9 +436,9 @@ namespace sta::delaycalc
         }
 
         // Those a cell of the design, or a driving cell, can be of.
-        std::vector<const liberty::CompiledLibrary *> all_libraries() const
+        std::vector<const le::liberty::CompiledLibrary *> all_libraries() const
         {
-            std::vector<const liberty::CompiledLibrary *> out = in_.libraries;
+            std::vector<const le::liberty::CompiledLibrary *> out = in_.libraries;
             if (in_.library_owner)
                 for (const auto &library : in_.library_owner->libraries())
                     if (std::ranges::find(out, library.get()) == out.end())
@@ -552,7 +552,7 @@ namespace sta::delaycalc
             for (int mm : {early, late})
             {
                 // (A design's leaves are of few libraries.)
-                const liberty::CompiledLibrary *library = in_.binding[mm]->libraries[leaf];
+                const le::liberty::CompiledLibrary *library = in_.binding[mm]->libraries[leaf];
                 auto &known = out_.threshold_libraries_;
                 const auto at = static_cast<std::uint32_t>(std::ranges::find(known, library) - known.begin());
                 if (at == known.size())
@@ -747,7 +747,7 @@ namespace sta::delaycalc
                                             if (edge.kind != graph::EdgeKind::cell)
                                                 return;
                                             const Index inst = n_.pins()[pin].instance;
-                                            const liberty::CompiledCell *cell = n_.instances()[inst].shape;
+                                            const le::liberty::CompiledCell *cell = n_.instances()[inst].shape;
                                             if (cell && edge.arc >= 0 && is_combinational(cell->arcs[edge.arc].timing_type))
                                                 mark(n_.pins()[graph_.vertices()[edge.to].pin].net, true);
                                         });
@@ -1003,7 +1003,7 @@ namespace sta::delaycalc
             double sigma = 0, slew_sigma = 0, third = no_value;
             const DrivingCellTiming t = driving_cell_timing(
                 out_, d, *found, graph_.vertex(port, true), mm, rf,
-                [&](const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
+                [&](const le::liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
                 {
                     if (!in_.options.statistical)
                         return 0.0;
@@ -1194,7 +1194,7 @@ namespace sta::delaycalc
                     ratios[mm] = out_.ratios_.of(in_.binding[mm]->library_cell(n_.pins()[graph_.vertices()[graph_.edges()[e].from].pin].instance));
             const bool transitions = in_.options.transitions;
             const VertexId from = graph_.edges()[e].from;
-            const auto vary = [&](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
+            const auto vary = [&](const le::liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
             {
                 if (transitions)
                 {
@@ -1678,11 +1678,11 @@ namespace sta::delaycalc
             }
     }
 
-    std::optional<DrivingPin> driving_pin(const le::StaDrivingCellData &data, std::span<const liberty::CompiledLibrary *const> libraries)
+    std::optional<DrivingPin> driving_pin(const le::StaDrivingCellData &data, std::span<const le::liberty::CompiledLibrary *const> libraries)
     {
-        for (const liberty::CompiledLibrary *library : libraries)
+        for (const le::liberty::CompiledLibrary *library : libraries)
         {
-            const liberty::CompiledCell *cell = data.library.empty() || library->name() == data.library ? library->cell(data.lib_cell) : nullptr;
+            const le::liberty::CompiledCell *cell = data.library.empty() || library->name() == data.library ? library->cell(data.lib_cell) : nullptr;
             if (!cell)
                 continue;
             int to = -1;
@@ -1707,16 +1707,16 @@ namespace sta::delaycalc
         return net == netlist::none ? 0.0 : std::max(0.0, nets_[net].total[mm][rf] - own_cap_[driver].v[mm][rf]);
     }
 
-    const liberty::CompiledPin *DelayCalc::lib_pin(netlist::Index pin, int mm) const
+    const le::liberty::CompiledPin *DelayCalc::lib_pin(netlist::Index pin, int mm) const
     {
         const netlist::FlatNetlist &n = graph_->netlist();
         const netlist::FlatPin &p = n.pins()[pin];
         if (p.is_port())
             return nullptr;
-        const liberty::CompiledCell *cell = binding_[mm]->cells[p.instance];
+        const le::liberty::CompiledCell *cell = binding_[mm]->cells[p.instance];
         if (!cell)
             return nullptr;
-        const liberty::CompiledCell *base = binding_[mm]->leaves->leaves[p.instance].cell;
+        const le::liberty::CompiledCell *base = binding_[mm]->leaves->leaves[p.instance].cell;
         const int index = cell == base ? p.lib_pin : cell->pin(p.name);
         return index >= 0 && static_cast<std::size_t>(index) < cell->pins.size() ? &cell->pins[static_cast<std::size_t>(index)] : nullptr;
     }
@@ -1728,7 +1728,7 @@ namespace sta::delaycalc
             const auto it = read_.port_loads.find(pin);
             return it == read_.port_loads.end() ? 0.0 : it->second.pin[mm][rf];
         }
-        const liberty::CompiledPin *lp = lib_pin(pin, mm);
+        const le::liberty::CompiledPin *lp = lib_pin(pin, mm);
         return lp ? (rf == rise ? lp->rise_capacitance : lp->fall_capacitance) : 0.0;
     }
 
@@ -1888,7 +1888,7 @@ namespace sta::delaycalc
                                  : WireModel::of(*moments);
     }
 
-    const liberty::CompiledArc *DelayCalc::arc(graph::EdgeId e, int mm) const
+    const le::liberty::CompiledArc *DelayCalc::arc(graph::EdgeId e, int mm) const
     {
         const graph::Edge &edge = graph_->edges()[e];
         const netlist::Index instance = graph_->netlist().pins()[graph_->vertices()[edge.from].pin].instance;

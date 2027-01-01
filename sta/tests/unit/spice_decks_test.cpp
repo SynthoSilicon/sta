@@ -445,7 +445,7 @@ namespace
     struct Small
     {
         le::Session session;
-        std::shared_ptr<const liberty::CompiledLibraries> compiled;
+        std::shared_ptr<const le::liberty::CompiledLibraries> compiled;
         le::StaCornerId corner;
         sta::spice::Setup setup;
         std::string file;
@@ -456,12 +456,12 @@ namespace
             le::ext::register_all();
             {
                 le::ext::WriteView view = session.write("read");
-                std::vector<decltype(liberty::build_files({}))::value_type> builds;
-                builds.push_back(liberty::build_text("library (t) { time_unit : \"1ns\"; capacitive_load_unit (1, pf);\n" + cells + "\n}", "t.lib"));
-                EXPECT_TRUE(liberty::load_libraries(view, std::move(builds), {"t.lib"}));
+                std::vector<decltype(le::liberty::build_files({}))::value_type> builds;
+                builds.push_back(le::liberty::build_text("library (t) { time_unit : \"1ns\"; capacitive_load_unit (1, pf);\n" + cells + "\n}", "t.lib"));
+                EXPECT_TRUE(le::liberty::load_libraries(view, std::move(builds), {"t.lib"}));
                 corner = view.create_sta_corner({.name = "tt"}).value();
             }
-            compiled = liberty::CompiledLibraries::compile(session.read().root(), nullptr, true);
+            compiled = le::liberty::CompiledLibraries::compile(session.read().root(), nullptr, true);
             file = (std::filesystem::temp_directory_path() / std::format("sta_spice_small_{}.sp", getpid())).string();
             std::ofstream(file) << subckts;
             setup.data.simulator = le::StaSpiceSimulator::NGSPICE;
@@ -473,7 +473,7 @@ namespace
         }
         ~Small() { std::filesystem::remove(file); }
 
-        const liberty::CompiledLibrary &library() const { return *compiled->libraries().front(); }
+        const le::liberty::CompiledLibrary &library() const { return *compiled->libraries().front(); }
         // The first arc's deck, for a slew in the library's terms.
         sta::Result<Deck> deck(const char *cell_name, bool from_rise, bool to_rise, double slew) const
         {
@@ -960,13 +960,13 @@ TEST(SpiceDecks, TheOpenPdksArcsInNgspice)
         le::Session session;
         le::ext::register_all();
         le::StaCornerId corner;
-        std::shared_ptr<const liberty::CompiledLibraries> compiled;
+        std::shared_ptr<const le::liberty::CompiledLibraries> compiled;
         {
             le::ext::WriteView view = session.write("read");
             const std::vector files{pdk.library};
-            ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
+            ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(files), files));
             corner = view.create_sta_corner({.name = "tt"}).value();
-            compiled = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+            compiled = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         }
         const auto &library = *compiled->libraries().front();
         sta::spice::Setup setup;

@@ -137,7 +137,7 @@ namespace sta::search
         // While the clock is high, or while it is low, a change of the enable changes a
         // gate's output: which of them, of the ways the other inputs let the
         // clock through. `constant` has the inputs that never change.
-        ClockGate::Active gate_type(const liberty::Function *function, std::string_view clock, std::string_view enable,
+        ClockGate::Active gate_type(const le::liberty::Function *function, std::string_view clock, std::string_view enable,
                                     const std::function<std::optional<bool>(const std::string &)> &constant)
         {
             using A = ClockGate::Active;
@@ -179,7 +179,7 @@ namespace sta::search
         if (edge.kind == graph::EdgeKind::net)
             return ClockEdge::combinational;
         const netlist::FlatNetlist &n = graph.netlist();
-        const liberty::CompiledCell *cell = n.instances()[n.pins()[graph.vertices()[edge.from].pin].instance].shape;
+        const le::liberty::CompiledCell *cell = n.instances()[n.pins()[graph.vertices()[edge.from].pin].instance].shape;
         if (!cell || edge.arc < 0)
             return ClockEdge::none;
         using T = le::LibertyTimingType;
@@ -378,7 +378,7 @@ namespace sta::search
             {
                 const netlist::FlatPin &p = n_.pins()[graph_.vertices()[v].pin];
                 if (!p.is_port() && p.lib_pin >= 0 && graph_.vertices()[v].loads)
-                    if (const liberty::CompiledCell *cell = n_.instances()[p.instance].shape; cell && cell->pins[static_cast<std::size_t>(p.lib_pin)].is_clock)
+                    if (const le::liberty::CompiledCell *cell = n_.instances()[p.instance].shape; cell && cell->pins[static_cast<std::size_t>(p.lib_pin)].is_clock)
                         sink_[v] = 1;
             }
         }
@@ -1002,7 +1002,7 @@ namespace sta::search
                     const netlist::FlatPin &pin = n_.pins()[graph_.vertices()[p.vertex].pin];
                     if (!p.clock_path || pin.is_port())
                         continue;
-                    const liberty::CompiledCell *cell = n_.instances()[pin.instance].shape;
+                    const le::liberty::CompiledCell *cell = n_.instances()[pin.instance].shape;
                     if (!cell || cell->is_clock_gate)
                         continue;
                     graph_.for_each_out(p.vertex,
@@ -1020,7 +1020,7 @@ namespace sta::search
             std::ranges::sort(out_.gates_, {}, [](const ClockGate &g) { return std::tuple(g.enable_pin, g.clock_pin, g.output); });
         }
 
-        void add_gate(const netlist::FlatPin &clock_pin, const liberty::CompiledCell &cell, VertexId clock, EdgeId in,
+        void add_gate(const netlist::FlatPin &clock_pin, const le::liberty::CompiledCell &cell, VertexId clock, EdgeId in,
                       std::set<std::tuple<VertexId, VertexId, VertexId>> &seen)
         {
             const graph::Edge &edge = graph_.edges()[in];
@@ -1029,7 +1029,7 @@ namespace sta::search
                 return;
             const netlist::FlatPin &output = n_.pins()[graph_.vertices()[edge.to].pin];
             const netlist::FlatPin &enable = n_.pins()[graph_.vertices()[edge.from].pin];
-            const liberty::Function *function = output.lib_pin >= 0 ? cell.pins[static_cast<std::size_t>(output.lib_pin)].function.get() : nullptr;
+            const le::liberty::Function *function = output.lib_pin >= 0 ? cell.pins[static_cast<std::size_t>(output.lib_pin)].function.get() : nullptr;
             const auto constant = [&](const std::string &name) -> std::optional<bool>
             {
                 const netlist::FlatInstance &instance = n_.instances()[clock_pin.instance];

@@ -20,12 +20,12 @@ namespace
     struct Library
     {
         sta::test::DesignFixture f;
-        const liberty::CompiledLibrary *lib;
+        const le::liberty::CompiledLibrary *lib;
         explicit Library(const std::string &text, const char *name = "sta_tt_0p9v") : f("chain", {}, {text}), lib(f.libraries->library(name)) { EXPECT_TRUE(lib); }
-        const liberty::CompiledArc &arc(const char *cell) const { return lib->cell(cell)->arcs.at(0); }
+        const le::liberty::CompiledArc &arc(const char *cell) const { return lib->cell(cell)->arcs.at(0); }
     };
 
-    std::optional<GateGlitches> through(const liberty::CompiledArc &arc, const GlitchWave &in, bool high, double load = 0.005 * pf, Rails at = rails)
+    std::optional<GateGlitches> through(const le::liberty::CompiledArc &arc, const GlitchWave &in, bool high, double load = 0.005 * pf, Rails at = rails)
     {
         return through_arc(arc, in, high, at, [&](bool) { return load; });
     }
@@ -129,10 +129,10 @@ TEST(GateGlitch, TheWorstOfItsStages)
 {
     const Library weak(sta::test::staged_library({"INV_X1"}, {.conductance = 0.2})), strong(sta::test::staged_library({"INV_X1"}, {.conductance = 5}));
     const GlitchWave in = triangle(0.6, 0.03 * ns);
-    const auto height = [&](const liberty::CompiledArc &arc) { return glitch_shape(*(*through(arc, in, false))[1]).height; };
+    const auto height = [&](const le::liberty::CompiledArc &arc) { return glitch_shape(*(*through(arc, in, false))[1]).height; };
     const double low = height(weak.arc("INV_X1")), most = height(strong.arc("INV_X1"));
     ASSERT_LT(low, 0.8 * most);
-    liberty::CompiledArc arc = weak.arc("INV_X1");
+    le::liberty::CompiledArc arc = weak.arc("INV_X1");
     arc.ccsn_stages.push_back(strong.arc("INV_X1").ccsn_stages.front());
     EXPECT_NEAR(height(arc), most, 0.002);
     arc.ccsn_stages.back().is_needed = false;
@@ -144,21 +144,21 @@ TEST(GateGlitch, NothingWithoutUsableData)
 {
     const Library lib(sta::test::staged_library({"INV_X1"}));
     const GlitchWave in = triangle(0.6, 0.03 * ns);
-    const liberty::CompiledArc &good = lib.arc("INV_X1");
+    const le::liberty::CompiledArc &good = lib.arc("INV_X1");
     ASSERT_TRUE(through(good, in, true));
     EXPECT_FALSE(through(lib.arc("INV_X2"), in, true)); // no stages
     EXPECT_FALSE(through(good, in, true, 0.005 * pf, {0, 0.7})) << "tables of another supply";
     EXPECT_FALSE(through(good, in, true, 0.005 * pf, {0, 0}));
     const auto with = [&](const char *what, auto &&change)
     {
-        liberty::CompiledArc arc = good;
+        le::liberty::CompiledArc arc = good;
         change(arc, arc.ccsn_stages.front());
         EXPECT_FALSE(through(arc, in, true)) << what;
     };
-    using Arc = liberty::CompiledArc;
-    using Stage = liberty::CompiledCcsnStage;
+    using Arc = le::liberty::CompiledArc;
+    using Stage = le::liberty::CompiledCcsnStage;
     const auto lacks = [](le::LibertyTableKind kind)
-    { return [kind](Arc &, Stage &s) { std::erase_if(s.tables, [&](const liberty::CompiledTable &t) { return t.kind() == kind; }); }; };
+    { return [kind](Arc &, Stage &s) { std::erase_if(s.tables, [&](const le::liberty::CompiledTable &t) { return t.kind() == kind; }); }; };
     with("a pass gate", [](Arc &, Stage &s) { s.is_pass_gate = true; });
     with("only pulls up", [](Arc &, Stage &s) { s.stage_type = le::LibertyCcsnStageType::PULL_UP; });
     with("not needed", [](Arc &, Stage &s) { s.is_needed = false; });

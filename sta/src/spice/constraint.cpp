@@ -33,7 +33,7 @@ namespace sta::spice
         }
     }
 
-    std::optional<double> check_value(const liberty::CompiledArc &arc, const Thresholds &thresholds, int related_rf, int rf, double related_slew, double constrained_slew)
+    std::optional<double> check_value(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int related_rf, int rf, double related_slew, double constrained_slew)
     {
         const auto *table = arc.table(rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT);
         if (!table)
@@ -89,8 +89,8 @@ namespace sta::spice
 
     Result<ConstraintDeck> constraint_deck(const Setup &setup, CheckBench check)
     {
-        const liberty::CompiledCell &cell = *check.cell.cell;
-        const liberty::CompiledArc &arc = check.arc;
+        const le::liberty::CompiledCell &cell = *check.cell.cell;
+        const le::liberty::CompiledArc &arc = check.arc;
         const Sensitization &way = check.way;
         Circuit &circuit = check.bench.circuit;
         const Thresholds thresholds = Thresholds::of(check.cell.library);
@@ -210,8 +210,8 @@ namespace sta::spice
 
     Result<ConstraintDeck> constraint_deck(const le::Root &root, const Setup &setup, const CellNetlists &netlists, le::StaCornerId corner, const ConstraintPoint &point)
     {
-        const liberty::CompiledCell &cell = point.cell;
-        const liberty::CompiledArc &arc = point.arc;
+        const le::liberty::CompiledCell &cell = point.cell;
+        const le::liberty::CompiledArc &arc = point.arc;
         const int related_rf = point.related_rise ? rise : fall, rf = point.constrained_rise ? rise : fall;
         const Thresholds thresholds = Thresholds::of(&point.library);
         const auto logic = CellLogic::build(root, cell);

@@ -593,7 +593,7 @@ TEST(DepthDerates, FollowsEachDependency)
     const auto fresh = [&]
     {
         const std::vector<double> kept = f.see();
-        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
         const std::vector<double> anew = f.see();
         f.engine = engine;
         EXPECT_TRUE(kept == anew);
@@ -713,7 +713,7 @@ TEST(DepthDerates, ResizesLittle)
                 EXPECT_FALSE(worked.clocks_full || worked.arrivals_full || worked.slacks_full);
             }
             const auto source = f.arrivals()->derates().source(f.netlist->find_instance("u1"), late, rise, data_use);
-            const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+            const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
             EXPECT_TRUE(f.see() == kept);
             EXPECT_EQ(f.arrivals()->derates().source(f.netlist->find_instance("u1"), late, rise, data_use), source);
             f.engine = engine;
@@ -810,7 +810,7 @@ TEST(DepthDerates, ResizesWithOtherChanges)
         change();
         const std::vector<double> kept = f.see();
         EXPECT_FALSE(kept == resized);
-        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
         EXPECT_TRUE(f.see() == kept);
         f.engine = engine;
         for (int i = 0; i <= undos; ++i)
@@ -929,7 +929,7 @@ TEST(DepthDerates, Saved)
         std::filesystem::remove(path);
         ASSERT_TRUE(read) << read.error();
         const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(libs), libs));
         const le::Root &root = view.root();
         ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_deep"), "deep"))));
         scenario = (*sta::model::ensure_scenarios(view)).front();
@@ -1136,7 +1136,7 @@ TEST(DistanceDerates, FollowsEachDependency)
     const auto fresh = [&]
     {
         const std::vector<double> kept = f.see();
-        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
         EXPECT_TRUE(f.see() == kept);
         f.engine = engine;
         return kept;
@@ -1224,7 +1224,7 @@ TEST(DistanceDerates, EditsLittle)
             EXPECT_EQ(worked.derates_full, !every);
             EXPECT_FALSE(every && (worked.delays_full || worked.clocks_full || worked.arrivals_full || worked.slacks_full));
             EXPECT_EQ(f.arrivals()->derates().by_distance(), every || !back);
-            const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+            const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
             EXPECT_TRUE(f.see() == kept);
             f.engine = engine;
             EXPECT_EQ(kept == before, back);
@@ -1236,7 +1236,7 @@ TEST(DistanceDerates, EditsLittle)
         f.swap("u2", "INV_X1");
         const std::vector<double> kept = f.see();
         EXPECT_FALSE(f.engine->worked(f.scenario).derates_full);
-        f.engine = std::make_shared<sta::Engine>(f.ctx.other("liberty").value());
+        f.engine = std::make_shared<sta::Engine>(f.ctx);
         EXPECT_TRUE(f.see() == kept);
     }
 }

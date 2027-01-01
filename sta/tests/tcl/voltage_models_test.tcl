@@ -24,7 +24,7 @@ proc expect_error {what pattern script} {
 
 # The test library of 0.9 V at another voltage, with every value of its tables times `factor`.
 proc library_at {name volts factor} {
-    set in [open [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]]
+    set in [open [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]]
     set text [read $in]
     close $in
     set text [string map [list "library (sta_tt_0p9v)" "library ($name)" "voltage : 0.9;" "voltage : $volts;" "(VDD, 0.9)" "(VDD, $volts)"] $text]
@@ -51,7 +51,7 @@ cd $work
 
 # Delays halve from 0.8 to 1.0 V. In between they are 4 % less than their logarithm's.
 set root2 [expr {sqrt(2)}]
-liberty_read [library_at v08 0.8 2] [library_at v09 0.9 [expr {0.96 * $root2}]] [library_at v10 1.0 1]
+read_liberty [library_at v08 0.8 2] [library_at v09 0.9 [expr {0.96 * $root2}]] [library_at v10 1.0 1]
 
 # --- From the libraries alone.
 
@@ -107,7 +107,7 @@ expect "redone" [get_properties $model .early_margin] 0.1
 # --- A library that isn't the one that was measured.
 
 library_at v09 0.9 1.5
-liberty_read v09.lib
+read_liberty v09.lib
 sta_show_voltage_models
 expect "says so" [string match {*STA-UPF-022*} [sta_last_result_cmd]] 1
 expect_error "read again" {*STA-UPF-022*} { source models.tcl }

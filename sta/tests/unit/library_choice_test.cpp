@@ -1,7 +1,7 @@
 // The library that times a cell at its supplies' voltages (plan §5.11.4).
 
 #include "engine/engine.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "model/voltage_model.hpp"
 #include "results/voltage_models.hpp"
 #include "upf/library_choice.hpp"
@@ -37,10 +37,10 @@ namespace
         void load(const VoltageLibrary &l)
         {
             le::ext::WriteView view = session.write("library");
-            std::vector<liberty::Result<liberty::BuildResult>> builds;
+            std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
             const std::vector<std::string> files{l.name + ".lib"};
-            builds.push_back(liberty::build_text(test::text_of(l), files.front()));
-            ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), files));
+            builds.push_back(le::liberty::build_text(test::text_of(l), files.front()));
+            ASSERT_TRUE(le::liberty::load_libraries(view, std::move(builds), files));
         }
         void analyze()
         {
@@ -53,7 +53,7 @@ namespace
         {
             const le::ext::ReadView view = session.read();
             const auto loaded = engine(ctx)->libraries(view.root());
-            std::vector<const liberty::CompiledLibrary *> libraries;
+            std::vector<const le::liberty::CompiledLibrary *> libraries;
             for (const std::string &name : names)
                 libraries.push_back(loaded->library(name));
             LibraryChooser chooser(view.root(), *loaded, libraries, late, interpolate);
@@ -147,7 +147,7 @@ TEST(LibraryChoice, TheNearestForAnException)
     const le::ext::ReadView view = f.session.read();
     const auto loaded = engine(f.ctx)->libraries(view.root());
     LibraryChooser chooser(view.root(), *loaded, {loaded->library("low"), loaded->library("mid")}, true, false);
-    const liberty::CompiledCell &inv = *loaded->library("low")->cell("INV");
+    const le::liberty::CompiledCell &inv = *loaded->library("low")->cell("INV");
     ASSERT_TRUE(chooser.choose(inv, {0.86, 0.86, 0.0}, true));
     EXPECT_TRUE(chooser.choose(inv, {0.86, 0.86, 0.0}, true)->nearest);
     EXPECT_FALSE(chooser.choose(inv, {0.86, 0.86, 0.0}));

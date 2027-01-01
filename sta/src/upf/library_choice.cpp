@@ -10,9 +10,9 @@ namespace sta::power
 {
     namespace
     {
-        using liberty::CompiledCell;
-        using liberty::CompiledLibrary;
-        using liberty::CompiledPgPin;
+        using le::liberty::CompiledCell;
+        using le::liberty::CompiledLibrary;
+        using le::liberty::CompiledPgPin;
 
         constexpr double same_volts = 1e-3;
         // Sums and differences of voltages that are the same.
@@ -38,7 +38,7 @@ namespace sta::power
         return found == cell.pg_pins.end() ? std::nullopt : found->voltage;
     }
 
-    LibraryChooser::LibraryChooser(const le::Root &root, const liberty::CompiledLibraries &loaded, std::vector<const CompiledLibrary *> libraries, bool late, bool interpolate)
+    LibraryChooser::LibraryChooser(const le::Root &root, const le::liberty::CompiledLibraries &loaded, std::vector<const CompiledLibrary *> libraries, bool late, bool interpolate)
         : libraries_(std::move(libraries)), late_(late), interpolate_(interpolate)
     {
         if (!interpolate_)

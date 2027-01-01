@@ -42,7 +42,7 @@ namespace sta::power
     /// @brief Level shifters for the other direction, outside their library's voltage ranges, or
     /// whose input isn't at its driver's voltage. `cells`: what the corner times each leaf with.
     std::vector<SupplyProblem> wrong_level_shifters(const le::Root &root, const graph::TimingGraph &graph, const Supplies &supplies, std::span<const SupplyVoltage> volts,
-                                                    std::span<const liberty::CompiledCell *const> cells);
+                                                    std::span<const le::liberty::CompiledCell *const> cells);
     /// @brief Pins that are on in a power state where what drives them is off, without an isolation
     /// cell. States that say both supplies' status count; where none does, those that say the driver's is off.
     std::vector<SupplyProblem> missing_isolation(const graph::TimingGraph &graph, const Supplies &supplies, std::span<const std::shared_ptr<const PowerState>> states);

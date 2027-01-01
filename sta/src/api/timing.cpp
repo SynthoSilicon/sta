@@ -403,13 +403,13 @@ namespace sta
             const auto of_corner = model::corner_libraries(*root.get_sta_corner(root.get_sta_scenario(scenario)->corner), *libraries, mm == delaycalc::late);
             if (!of_corner)
                 return std::unexpected(of_corner.error());
-            const auto first = std::ranges::find_if(*of_corner, [&](const liberty::CompiledLibrary *library) { return library->cell(lib_cell); });
+            const auto first = std::ranges::find_if(*of_corner, [&](const le::liberty::CompiledLibrary *library) { return library->cell(lib_cell); });
             if (first == of_corner->end())
                 return fail("STA-API-008", std::format("the scenario's libraries have no cell {}", lib_cell));
             other.library[mm] = *first;
             other.cell[mm] = (*first)->cell(lib_cell);
             const graph::CornerBinding &binding = *slacks->inputs().binding[mm];
-            const liberty::CompiledCell *own = binding.cells[instance];
+            const le::liberty::CompiledCell *own = binding.cells[instance];
             const auto of_corner_alone = engine->corner_binding(view, root.get_sta_scenario(scenario)->corner, mm == delaycalc::late);
             if (own && of_corner_alone && of_corner_alone->get() != &binding)
             {
@@ -431,9 +431,9 @@ namespace sta
                     at = power::voltages(root, *supplies, state->get(), data.mode, data.corner);
                 }
                 power::PinVolts volts;
-                for (const liberty::CompiledPgPin &pin : other.cell[mm]->pg_pins)
+                for (const le::liberty::CompiledPgPin &pin : other.cell[mm]->pg_pins)
                 {
-                    const auto same = std::ranges::find(own->pg_pins, pin.name, &liberty::CompiledPgPin::name);
+                    const auto same = std::ranges::find(own->pg_pins, pin.name, &le::liberty::CompiledPgPin::name);
                     if (same == own->pg_pins.end())
                         volts.push_back(std::nullopt);
                     else if (!elsewhere)
@@ -441,7 +441,7 @@ namespace sta
                     else
                     {
                         const auto &linked = binding.leaves->leaves[instance].cell->pg_pins;
-                        const auto pg = std::ranges::find(linked, pin.name, &liberty::CompiledPgPin::name);
+                        const auto pg = std::ranges::find(linked, pin.name, &le::liberty::CompiledPgPin::name);
                         const netlist::Index supply = pg == linked.end() ? netlist::none : supplies->pg_supply(instance, static_cast<std::size_t>(pg - linked.begin()));
                         volts.push_back(supply == netlist::none ? std::nullopt : at[supply].volts[mm]);
                     }

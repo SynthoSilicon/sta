@@ -748,7 +748,7 @@ TEST(Latches, SavedAndReopened)
         std::filesystem::remove(path);
         ASSERT_TRUE(read) << read.error();
         const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(libs), libs));
         const le::Root &root = view.root();
         ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_ring"), "ring"))));
         scenario = (*sta::model::ensure_scenarios(view)).front();

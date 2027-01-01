@@ -68,7 +68,7 @@ namespace sta::report
             const graph::TimingGraph &graph = s.delays().graph();
             if (!graph.checks_at(graph.edges()[g.edge].to).empty())
                 return true;
-            const liberty::CompiledPin *lib = s.delays().lib_pin(s.receiver(g), early);
+            const le::liberty::CompiledPin *lib = s.delays().lib_pin(s.receiver(g), early);
             return lib && lib->is_clock;
         }
 

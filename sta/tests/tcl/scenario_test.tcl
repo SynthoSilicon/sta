@@ -23,8 +23,8 @@ proc active {scenario} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-set nldm [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
-liberty_read $nldm
+set nldm [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]
+read_liberty $nldm
 
 expect "nothing yet" [string match "No scenarios*" [sta_show_scenarios_cmd; sta_last_result_cmd]] 1
 
@@ -70,9 +70,9 @@ expect "update" [string is false -strict [active func_slow]] 1
 undo
 expect "update undone" [string is true -strict [active func_slow]] 1
 
-# A corner lists libraries by name: liberty_read returns the libraries read,
+# A corner lists libraries by name: read_liberty returns the libraries read,
 # and update_sta_corner lists them (early and late lists too).
-set read [liberty_read $nldm]
+set read [read_liberty $nldm]
 update_sta_corner sta_corner:fast -library_names [get_properties $read .name]
 expect "corner libraries" [get_properties sta_corner:fast .library_names] sta_tt_0p9v
 update_sta_corner sta_corner:fast -late_library_names [get_properties $read .name]

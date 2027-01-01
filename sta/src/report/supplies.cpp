@@ -67,7 +67,7 @@ namespace sta::report
                         continue;
                     counted = &row;
                     ++row.cells;
-                    row.checked += std::ranges::any_of(made->cell().arcs, [](const liberty::CompiledArc &arc) { return graph::is_check(arc.timing_type); });
+                    row.checked += std::ranges::any_of(made->cell().arcs, [](const le::liberty::CompiledArc &arc) { return graph::is_check(arc.timing_type); });
                 }
             }
             if (rows.empty())
@@ -131,7 +131,7 @@ namespace sta::report
                 ++cells[domain];
             else
                 ++no_domain;
-            const liberty::CompiledCell *cell = supplies.cells()->leaves[i].cell;
+            const le::liberty::CompiledCell *cell = supplies.cells()->leaves[i].cell;
             for (std::size_t pg = 0; cell && pg < cell->pg_pins.size(); ++pg)
                 if (const Index supply = supplies.pg_supply(i, pg); supply != none)
                     ++pins[supply];
@@ -175,7 +175,7 @@ namespace sta::report
         Table table({{"Power pin"}, {"Supply"}, {"Said by"}, {"Cell"}});
         table.section("Power pins");
         for (const Index i : leaves)
-            if (const liberty::CompiledCell *cell = supplies.cells()->leaves[i].cell)
+            if (const le::liberty::CompiledCell *cell = supplies.cells()->leaves[i].cell)
                 for (std::size_t pg = 0; pg < cell->pg_pins.size(); ++pg)
                     table.row({std::format("{}/{}", supplies.netlist()->instances()[i].name, cell->pg_pins[pg].name), shown(supplies, supplies.pg_supply(i, pg)),
                                shown(supplies.pg_origin(i, pg)), cell->name});

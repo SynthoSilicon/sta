@@ -8,12 +8,12 @@ proc expect {what actual expected} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-set cells_v [file join [liberty::test_data] cells.v]
+set cells_v [file join $::env(LE_LIBERTY_TEST_DATA_DIR) cells.v]
 
 read_verilog -netlist -library d_mv $cells_v [file join $data verilog mv.v]
 link
 current_schematic [get_schematics -of design:d_mv/mv]
-liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+read_liberty [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]
 expect "read" [read_upf [file join [upf::test_data] upf mv.upf]] upf_power_intent:upf
 expect "domains" [lsort [get_properties [get_upf_power_domains] .name]] {PD_AON PD_CORE}
 expect "the core's instance" [get_properties upf_power_domain:PD_CORE .cells] instance:u_core

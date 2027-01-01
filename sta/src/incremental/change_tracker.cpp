@@ -1,6 +1,6 @@
 #include "incremental/change_tracker.hpp"
 
-#include "liberty/session.hpp"
+#include <le/liberty.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -90,7 +90,7 @@ namespace sta::incremental
         return klass == K::Placement || klass == K::Layout || klass == K::Technology;
     }
 
-    bool is_library_class(le::ChangeKlass klass) { return liberty::is_library_class(klass); }
+    bool is_library_class(le::ChangeKlass klass) { return le::liberty::is_library_class(klass); }
 
     bool is_parasitics_class(le::ChangeKlass klass) { return klass == le::ChangeKlass::RcCorner || klass == le::ChangeKlass::NetParasitics; }
 

@@ -6,8 +6,7 @@
 #include "current_library.hpp"
 #include "report_fixture.hpp"
 
-#include "liberty/builder.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "report/audit.hpp"
 #include "report/clocks.hpp"
 #include "report/constraints.hpp"
@@ -226,7 +225,7 @@ TEST_P(LibraryMistakes, AreRefusedOrTimed)
         SCOPED_TRACE(std::format("{} seed {}", GetParam(), seed));
         Mistakes mistakes(seed);
         const std::string text = mistakes.change(sound);
-        liberty::BuildResult built = liberty::build_text(text, "mistakes.lib");
+        le::liberty::BuildResult built = le::liberty::build_text(text, "mistakes.lib");
         EXPECT_LE(built.errors.size(), 1000u);
         for (const auto &error : built.errors)
             EXPECT_TRUE(error.id.starts_with("LIB-") && error.text.starts_with("mistakes.lib:")) << error.id << " " << start_of(error.text);
@@ -237,9 +236,9 @@ TEST_P(LibraryMistakes, AreRefusedOrTimed)
             const auto there = view.root().get_liberty_library_ids();
             for (const auto id : std::vector(there.begin(), there.end()))
                 ASSERT_TRUE(view.delete_liberty_library(id));
-            std::vector<liberty::Result<liberty::BuildResult>> builds;
+            std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
             builds.push_back(std::move(built));
-            const auto made = liberty::load_libraries(view, std::move(builds), {"mistakes.lib"});
+            const auto made = le::liberty::load_libraries(view, std::move(builds), {"mistakes.lib"});
             if (!made)
             {
                 EXPECT_FALSE(made.error().empty());

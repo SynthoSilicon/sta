@@ -9,7 +9,6 @@ layout_engine = ">=0.3, <0.4"
 extension_api = 1
 
 [dependencies]
-liberty = ">=0.1, <0.2"
 upf = ">=0.1, <0.2"
 
 [contents]

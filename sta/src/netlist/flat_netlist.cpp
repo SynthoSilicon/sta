@@ -25,23 +25,23 @@ namespace sta::netlist
         return direction == PinDirection::input || direction == PinDirection::inout;
     }
 
-    bool alike(const liberty::CompiledCell &a, const liberty::CompiledCell &b)
+    bool alike(const le::liberty::CompiledCell &a, const le::liberty::CompiledCell &b)
     {
         if (&a == &b)
             return true;
-        const auto same_function = [](const std::shared_ptr<const liberty::Function> &f, const std::shared_ptr<const liberty::Function> &g)
+        const auto same_function = [](const std::shared_ptr<const le::liberty::Function> &f, const std::shared_ptr<const le::liberty::Function> &g)
         {
             if (!f || !g)
                 return !f && !g;
             return f->root() == g->root() && f->variables() == g->variables() &&
                    std::ranges::equal(f->nodes(), g->nodes(), [](const auto &m, const auto &n) { return m.op == n.op && m.a == n.a && m.b == n.b; });
         };
-        const auto same_pin = [&](const liberty::CompiledPin &p, const liberty::CompiledPin &q)
+        const auto same_pin = [&](const le::liberty::CompiledPin &p, const le::liberty::CompiledPin &q)
         {
             return p.name == q.name && p.direction == q.direction && p.is_clock == q.is_clock && same_function(p.function, q.function) &&
                    same_function(p.three_state, q.three_state);
         };
-        const auto same_arc = [](const liberty::CompiledArc &x, const liberty::CompiledArc &y)
+        const auto same_arc = [](const le::liberty::CompiledArc &x, const le::liberty::CompiledArc &y)
         {
             // Which transitions an arc passes depends on the tables it has.
             const auto same_kind = [&](le::LibertyTableKind kind) { return !x.table(kind) == !y.table(kind); };
@@ -50,7 +50,7 @@ namespace sta::netlist
         };
         return a.register_class == b.register_class && a.is_clock_gate == b.is_clock_gate && std::ranges::equal(a.pins, b.pins, same_pin) &&
                std::ranges::equal(a.arcs, b.arcs, same_arc) &&
-               std::ranges::equal(a.pg_pins, b.pg_pins, {}, &liberty::CompiledPgPin::name, &liberty::CompiledPgPin::name);
+               std::ranges::equal(a.pg_pins, b.pg_pins, {}, &le::liberty::CompiledPgPin::name, &le::liberty::CompiledPgPin::name);
     }
 
     namespace
@@ -126,7 +126,7 @@ namespace sta::netlist
 
         // A leaf's pins, connected to nothing yet, as `cell` has them. How many of
         // them have a database Pin.
-        std::size_t each_signal_pin(const le::Root &root, le::InstanceId id, const liberty::CompiledCell &cell, Index leaf, auto fn)
+        std::size_t each_signal_pin(const le::Root &root, le::InstanceId id, const le::liberty::CompiledCell &cell, Index leaf, auto fn)
         {
             // Going through a cell's few Pins is faster than looking each up by name.
             constexpr std::size_t few = 16;
@@ -149,7 +149,7 @@ namespace sta::netlist
             std::size_t found = 0;
             for (std::size_t i = 0; i < cell.pins.size(); ++i)
             {
-                const liberty::CompiledPin &lib_pin = cell.pins[i];
+                const le::liberty::CompiledPin &lib_pin = cell.pins[i];
                 const PinDirection direction = from_liberty(lib_pin.direction);
                 if (direction == PinDirection::internal)
                     continue;
@@ -166,7 +166,7 @@ namespace sta::netlist
             return found;
         }
         // Its database Pins the cell has no signal pin for: its supplies, or a mismatch.
-        void each_other_pin(const le::Root &root, le::InstanceId id, const std::string &name, const liberty::CompiledCell &cell, Index leaf,
+        void each_other_pin(const le::Root &root, le::InstanceId id, const std::string &name, const le::liberty::CompiledCell &cell, Index leaf,
                             util::HeldMessages &messages, auto fn)
         {
             for (le::PinId p : root.get_instance_pins(id))
@@ -174,7 +174,7 @@ namespace sta::netlist
                 const le::PinData *pin = root.get_pin(p);
                 if (!pin || cell.pin(pin->name) >= 0)
                     continue;
-                const auto pg = std::ranges::find(cell.pg_pins, pin->name, &liberty::CompiledPgPin::name);
+                const auto pg = std::ranges::find(cell.pg_pins, pin->name, &le::liberty::CompiledPgPin::name);
                 if (pg != cell.pg_pins.end())
                     fn(PgConnection{.instance = leaf, .pin = p, .pg_pin = static_cast<int>(pg - cell.pg_pins.begin())}, pin->net);
                 else
@@ -229,7 +229,7 @@ namespace sta::netlist
             // Liberty cells by name, the first library loaded winning.
             const auto &libraries = linked_.libraries->libraries();
             for (const auto &library : libraries)
-                for (const liberty::CompiledCell &cell : library->cells())
+                for (const le::liberty::CompiledCell &cell : library->cells())
                     cells_.try_emplace(cell.name, library.get(), &cell);
 
             // (Held until the link is done, so before anything can write: it
@@ -365,7 +365,7 @@ namespace sta::netlist
         }
 
         void add_leaf(Index hier, le::InstanceId id, const le::InstanceData &instance, const std::string &name,
-                      const liberty::CompiledLibrary *library, const liberty::CompiledCell *cell)
+                      const le::liberty::CompiledLibrary *library, const le::liberty::CompiledCell *cell)
         {
             const Index index = static_cast<Index>(instances_.size());
             FlatInstance flat{.hier_parent = hier,
@@ -505,7 +505,7 @@ namespace sta::netlist
         std::vector<FlatInstance> instances_;
         std::vector<FlatPin> pins_;
         std::vector<FlatNet> nets_;
-        std::unordered_map<std::string_view, std::pair<const liberty::CompiledLibrary *, const liberty::CompiledCell *>> cells_;
+        std::unordered_map<std::string_view, std::pair<const le::liberty::CompiledLibrary *, const le::liberty::CompiledCell *>> cells_;
         LeafCells leaf_cells_;
         std::shared_ptr<const le::FlatConnectivity> flat_;
         // Its hierarchical occurrences, by its parent and the Instance; and which
@@ -517,7 +517,7 @@ namespace sta::netlist
     };
 
     Result<std::shared_ptr<const FlatNetlist>> FlatNetlist::link(const le::ReadView &view,
-                                                                  std::shared_ptr<const liberty::CompiledLibraries> libraries,
+                                                                  std::shared_ptr<const le::liberty::CompiledLibraries> libraries,
                                                                   const LinkOptions &options, util::MessageLog *messages)
     {
         auto netlist = std::make_shared<FlatNetlist>();

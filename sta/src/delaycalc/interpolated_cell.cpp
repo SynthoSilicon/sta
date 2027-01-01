@@ -10,15 +10,15 @@ namespace sta::delaycalc
 {
     namespace
     {
-        using liberty::CompiledArc;
-        using liberty::CompiledCell;
-        using liberty::CompiledPin;
-        using liberty::CompiledTable;
+        using le::liberty::CompiledArc;
+        using le::liberty::CompiledCell;
+        using le::liberty::CompiledPin;
+        using le::liberty::CompiledTable;
         using Kind = le::LibertyTableKind;
         using Method = le::StaVoltageMethod;
         using Variable = le::LibertyTableVariable;
 
-        double *argument(liberty::TableArgs &args, Variable variable)
+        double *argument(le::liberty::TableArgs &args, Variable variable)
         {
             switch (variable)
             {
@@ -75,7 +75,7 @@ namespace sta::delaycalc
                         const std::size_t at = static_cast<std::size_t>(found - variables.begin());
                         if (found == variables.end())
                         {
-                            liberty::TableArgs any;
+                            le::liberty::TableArgs any;
                             if (variables.size() == 3 || !argument(any, t->variable(i)))
                                 return std::nullopt;
                             variables.push_back(t->variable(i));
@@ -93,7 +93,7 @@ namespace sta::delaycalc
                 }
                 const bool nominal = below.statistic() == le::LibertyTableStatistic::NOMINAL;
                 std::vector<double> values;
-                const auto fill = [&](const auto &self, std::size_t dimension, liberty::TableArgs args) -> void
+                const auto fill = [&](const auto &self, std::size_t dimension, le::liberty::TableArgs args) -> void
                 {
                     if (dimension == variables.size())
                     {
@@ -178,9 +178,9 @@ namespace sta::delaycalc
         out->below_ = below;
         out->above_ = above;
         CompiledCell &cell = out->cell_ = *below;
-        for (liberty::CompiledPgPin &pin : cell.pg_pins)
+        for (le::liberty::CompiledPgPin &pin : cell.pg_pins)
         {
-            const auto other = std::ranges::find(above->pg_pins, pin.name, &liberty::CompiledPgPin::name);
+            const auto other = std::ranges::find(above->pg_pins, pin.name, &le::liberty::CompiledPgPin::name);
             if (other != above->pg_pins.end() && pin.voltage && other->voltage)
                 pin.voltage = make.linear(*pin.voltage, *other->voltage);
         }
@@ -203,7 +203,7 @@ namespace sta::delaycalc
             for (std::size_t region = 0; region < pin.hyperbolic_noise.size(); ++region)
             {
                 const auto &a = own.hyperbolic_noise[region], &b = other.hyperbolic_noise[region];
-                pin.hyperbolic_noise[region] = a && b ? std::optional(liberty::HyperbolicNoise{make.linear(a->height, b->height), make.linear(a->area, b->area), make.linear(a->width, b->width)})
+                pin.hyperbolic_noise[region] = a && b ? std::optional(le::liberty::HyperbolicNoise{make.linear(a->height, b->height), make.linear(a->area, b->area), make.linear(a->width, b->width)})
                                                       : std::nullopt;
             }
         }

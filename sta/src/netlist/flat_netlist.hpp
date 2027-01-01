@@ -7,7 +7,7 @@
 // each leaf has now is kept beside it, in LeafCells. After a small edit, follow()
 // makes the next netlist from the last one, sharing what didn't change.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "util/chunks.hpp"
 #include "util/error.hpp"
 #include "util/match.hpp"
@@ -65,7 +65,7 @@ namespace sta::netlist
         /// arcs it has, which are those of the cell it has now. For anything else
         /// (a name, a table, a capacitance) take that one, from LeafCells or a
         /// corner's binding. Null for a black box.
-        const liberty::CompiledCell *shape = nullptr;
+        const le::liberty::CompiledCell *shape = nullptr;
         /// @brief Its pins: pins()[first_pin, first_pin + pin_count).
         Index first_pin = 0;
         Index pin_count = 0;
@@ -144,21 +144,21 @@ namespace sta::netlist
         struct Leaf
         {
             /// @brief Null for a black box.
-            const liberty::CompiledCell *cell = nullptr;
+            const le::liberty::CompiledCell *cell = nullptr;
             /// @brief The library it is from; null for a black box.
-            const liberty::CompiledLibrary *library = nullptr;
+            const le::liberty::CompiledLibrary *library = nullptr;
             le::DesignId design;
         };
         std::vector<Leaf> leaves;
         /// @brief What the cells are in, kept with them.
-        std::shared_ptr<const liberty::CompiledLibraries> libraries;
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries;
     };
 
     /// @brief Whether one cell can take the other's place in a linked netlist and
     /// all that is worked out from its pins and arcs alone: the same pins, in the
     /// same order, with the same directions and functions, and the same arcs but
     /// for the values in their tables.
-    bool alike(const liberty::CompiledCell &a, const liberty::CompiledCell &b);
+    bool alike(const le::liberty::CompiledCell &a, const le::liberty::CompiledCell &b);
 
     struct LinkOptions
     {
@@ -199,12 +199,12 @@ namespace sta::netlist
         /// design instantiated inside itself (STA-LNK-009). Warnings and the
         /// connectivity checks go to `messages`, when given.
         static Result<std::shared_ptr<const FlatNetlist>> link(const le::ReadView &view,
-                                                                std::shared_ptr<const liberty::CompiledLibraries> libraries,
+                                                                std::shared_ptr<const le::liberty::CompiledLibraries> libraries,
                                                                 const LinkOptions &options, util::MessageLog *messages = nullptr);
 
         le::DesignId top() const { return linked_->options.top; }
         const std::string &top_name() const { return linked_->top_name; }
-        const liberty::CompiledLibraries &libraries() const { return *linked_->libraries; }
+        const le::liberty::CompiledLibraries &libraries() const { return *linked_->libraries; }
         const LinkOptions &options() const { return linked_->options; }
         /// @brief The cells the leaves had when it was made.
         const std::shared_ptr<const LeafCells> &linked_cells() const { return linked_cells_; }
@@ -293,7 +293,7 @@ namespace sta::netlist
         {
             LinkOptions options;
             std::string top_name;
-            std::shared_ptr<const liberty::CompiledLibraries> libraries;
+            std::shared_ptr<const le::liberty::CompiledLibraries> libraries;
             std::vector<HierInstance> hier;
             std::vector<HierPin> hier_pins;
             std::vector<Index> ports;

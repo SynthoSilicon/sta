@@ -131,7 +131,7 @@ TEST_P(CrosstalkFollows, EachDependency)
         const auto fresh = [&]
         {
             const le::ext::ReadView view = f.session.read();
-            sta::Engine engine(f.ctx.other("liberty").value());
+            sta::Engine engine(f.ctx);
             const auto timed = engine.delay_calc(view, f.scenario);
             EXPECT_TRUE(timed) << (timed ? "" : timed.error().text);
             const CrosstalkDelta *found = (*timed)->crosstalk(Rows::edge(**timed, "u2/A"));

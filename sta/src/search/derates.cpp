@@ -58,7 +58,7 @@ namespace sta::search
         // Whether some leaf has a table by distance for statistical timing.
         bool has_distance_tables(const graph::CornerBinding &binding)
         {
-            return std::ranges::any_of(binding.cells, [](const liberty::CompiledCell *cell) { return cell && cell->ocv_derate_distance >= 0; });
+            return std::ranges::any_of(binding.cells, [](const le::liberty::CompiledCell *cell) { return cell && cell->ocv_derate_distance >= 0; });
         }
 
         bool any_kind(const le::StaDerateData &d) { return d.cell_delay || d.net_delay || d.cell_check; }
@@ -414,7 +414,7 @@ namespace sta::search
         std::unordered_map<Index, List> blocks_, cells_, nets_;
         // By LIB/CELL, and by CELL whichever library it was named in.
         std::unordered_map<std::string, List> lib_cells_, cell_names_;
-        std::unordered_map<const liberty::CompiledCell *, const List *> library_lists_;
+        std::unordered_map<const le::liberty::CompiledCell *, const List *> library_lists_;
         std::vector<Layer> layers_;
         std::vector<std::uint32_t> hier_layers_;
         std::map<Key, std::uint32_t> known_[2]; // cells', nets'
@@ -514,7 +514,7 @@ namespace sta::search
         const List *library_list(Index i, int mm)
         {
             const graph::CornerBinding &binding = *binding_[mm];
-            const liberty::CompiledCell *bound = binding.cells[i];
+            const le::liberty::CompiledCell *bound = binding.cells[i];
             if (!bound || cell_names_.empty())
                 return nullptr;
             const auto [it, added] = library_lists_.try_emplace(bound, nullptr);

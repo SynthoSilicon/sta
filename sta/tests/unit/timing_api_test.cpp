@@ -399,7 +399,7 @@ TEST(TimingApi, Refused)
     ASSERT_FALSE(update);
     EXPECT_EQ(update.error().id, "STA-SCN-009");
     // Any extension's context will do.
-    EXPECT_TRUE(Timing::of(le::ext::ExtensionContext(f.session.handle(), "liberty")));
+    EXPECT_TRUE(Timing::of(le::ext::ExtensionContext(f.session.handle(), "upf")));
 }
 
 TEST(TimingApi, CallsListeners)

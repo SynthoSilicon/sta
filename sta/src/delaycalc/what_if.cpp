@@ -77,11 +77,11 @@ namespace sta::delaycalc
     {
         if (graph().netlist().pins()[pin].instance != other_.instance)
             return base_->pin_capacitance(pin, mm, rf);
-        const liberty::CompiledPin *lib = lib_pin(pin, mm);
+        const le::liberty::CompiledPin *lib = lib_pin(pin, mm);
         return !lib ? 0.0 : rf == rise ? lib->rise_capacitance : lib->fall_capacitance;
     }
 
-    const liberty::CompiledPin *WhatIf::lib_pin(Index pin, int mm) const
+    const le::liberty::CompiledPin *WhatIf::lib_pin(Index pin, int mm) const
     {
         const netlist::FlatPin &p = graph().netlist().pins()[pin];
         if (p.instance != other_.instance)
@@ -177,7 +177,7 @@ namespace sta::delaycalc
                         if (const auto driver = driving_pin(*d, base_->libraries_))
                         {
                             const DrivingCellTiming t = driving_cell_timing(*this, *d, *driver, v, mm, rf,
-                                                                            [&](const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
+                                                                            [&](const le::liberty::CompiledArc &arc, const Thresholds &th, int in_rf, double input, const LoadedArcDelay &r)
                                                                             { return mean_shift(arc, th, mm, in_rf, rf, input, r); });
                             if (t.delay == t.delay)
                             {
@@ -195,7 +195,7 @@ namespace sta::delaycalc
         return now == drives_.end() || used != base_->drive(port) ? 0.0 : now->second.delay[mm][rf] - used->delay[mm][rf];
     }
 
-    double WhatIf::mean_shift(const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r) const
+    double WhatIf::mean_shift(const le::liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r) const
     {
         return options().moments ? arc_variation(arc, th, mm, in_rf, out_rf, slew, r, nullptr, true).shift : 0.0;
     }
@@ -210,7 +210,7 @@ namespace sta::delaycalc
         const Index pin = graph().vertices()[v].pin;
         WaveChoice choice;
         const bool waves = options().currents && graph().vertices()[v].drives;
-        const auto vary = [this](const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
+        const auto vary = [this](const le::liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r)
         { return mean_shift(arc, th, mm, in_rf, out_rf, slew, r); };
         graph().for_each_in(v,
                             [&](EdgeId e)
@@ -256,7 +256,7 @@ namespace sta::delaycalc
                     waves_[v][mm][rf] = choice.of(s[mm][rf], mm, rf);
     }
 
-    const liberty::CompiledArc *WhatIf::arc(EdgeId e, int mm) const
+    const le::liberty::CompiledArc *WhatIf::arc(EdgeId e, int mm) const
     {
         const graph::Edge &edge = graph().edges()[e];
         if (edge.kind != EdgeKind::cell || graph().netlist().pins()[graph().vertices()[edge.from].pin].instance != other_.instance)
@@ -265,13 +265,13 @@ namespace sta::delaycalc
         return index < 0 ? nullptr : &other_.cell[mm]->arcs[static_cast<std::size_t>(index)];
     }
 
-    const liberty::CompiledArc *WhatIf::check_arc(std::uint32_t check, int mm) const
+    const le::liberty::CompiledArc *WhatIf::check_arc(std::uint32_t check, int mm) const
     {
         const netlist::Index instance = graph().checks()[check].instance;
         const int index = base_->binding(mm).check_arc(check);
         if (index < 0)
             return nullptr;
-        const liberty::CompiledCell *cell = instance == other_.instance ? other_.cell[mm] : base_->binding(mm).cells[instance];
+        const le::liberty::CompiledCell *cell = instance == other_.instance ? other_.cell[mm] : base_->binding(mm).cells[instance];
         return &cell->arcs[static_cast<std::size_t>(index)];
     }
 

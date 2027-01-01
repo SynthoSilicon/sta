@@ -115,7 +115,7 @@ namespace sta::search
             explicit Design(const Slacks &s) : slacks(s), network(s.arrivals().clocks().network()), graph(network.graph()), n(graph.netlist()) {}
 
             Index pin_of(VertexId v) const { return v == graph::none ? netlist::none : graph.vertices()[v].pin; }
-            const liberty::CompiledArc &arc(std::uint32_t c) const
+            const le::liberty::CompiledArc &arc(std::uint32_t c) const
             {
                 const graph::CheckArc &check = graph.checks()[c];
                 return n.instances()[check.instance].shape->arcs[static_cast<std::size_t>(check.arc)];
@@ -132,7 +132,7 @@ namespace sta::search
                 const Index i = n.pins()[pin].instance;
                 if (i == netlist::none)
                     return false;
-                const liberty::CompiledCell *cell = n.instances()[i].shape;
+                const le::liberty::CompiledCell *cell = n.instances()[i].shape;
                 return cell && (cell->is_clock_gate || !network.gates_at(graph.vertex(pin, false)).empty());
             }
             // Both vertices of a pin, or its only one.
@@ -369,7 +369,7 @@ namespace sta::search
                 const graph::CornerBinding &binding = *in_.slacks.inputs().binding[mm];
                 if (binding.check_arc(c) < 0)
                     return false;
-                const liberty::CompiledArc &arc = binding.cells[d_.graph.checks()[c].instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                const le::liberty::CompiledArc &arc = binding.cells[d_.graph.checks()[c].instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
                 return arc.table(le::LibertyTableKind::RISE_CONSTRAINT) || arc.table(le::LibertyTableKind::FALL_CONSTRAINT);
             }
             bool clocked(VertexId v) const

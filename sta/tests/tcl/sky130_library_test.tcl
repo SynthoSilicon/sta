@@ -16,7 +16,7 @@ foreach needed [list $file [file join $extracted cells.spice] [file join $extrac
 }
 if {[auto_execok ngspice] eq ""} { error "ngspice isn't on PATH" }
 
-liberty_read $file
+read_liberty $file
 create_sta_spice_setup -name sky130 -simulator NGSPICE -cell_netlists [list [file join $extracted cells.spice]]
 create_sta_spice_model -setup sta_spice_setup:sky130 -file [file join $extracted models.spice] -section tt
 set decks [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_sky130_library_[pid]"]

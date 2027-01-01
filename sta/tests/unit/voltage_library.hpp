@@ -75,7 +75,7 @@ namespace sta::test
                                                                                                              values("rise_transition", l.slew), values("fall_transition", l.slew), l.extra);
     }
 
-    /// @brief The liberty extension's test library `text`, of 0.9 V, at another voltage, with
+    /// @brief Layout Engine's test library `text`, of 0.9 V, at another voltage, with
     /// every value of its tables times `factor`.
     inline std::string at_voltage(std::string text, const std::string &name, double volts, double factor)
     {

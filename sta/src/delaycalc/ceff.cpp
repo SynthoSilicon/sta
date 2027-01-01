@@ -46,7 +46,7 @@ namespace sta::delaycalc
         return at > 0 && at < 1;
     }
 
-    std::optional<LoadedArcDelay> arc_delay(const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf, double in_slew,
+    std::optional<LoadedArcDelay> arc_delay(const le::liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf, double in_slew,
                                             const parasitics::PiModel &load)
     {
         const double total = load.total();
@@ -81,7 +81,7 @@ namespace sta::delaycalc
         return out;
     }
 
-    double driver_resistance(const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf, double in_slew, double load)
+    double driver_resistance(const le::liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf, double in_slew, double load)
     {
         const double step = 0.05 * load;
         const auto low = arc_delay(arc, th, in_rf, out_rf, in_slew, load - step), high = arc_delay(arc, th, in_rf, out_rf, in_slew, load + step);

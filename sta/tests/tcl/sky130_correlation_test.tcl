@@ -31,7 +31,7 @@ if {[auto_execok ngspice] eq ""} { error "ngspice isn't on PATH" }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data sky130]]
 foreach {corner section temperature volts library arrivals delays transitions constraints} $corners {
-    liberty_read [file join $libraries $library.lib]
+    read_liberty [file join $libraries $library.lib]
 }
 create_library -name work
 read_verilog -netlist -library work [file join $data correlate.v]

@@ -364,9 +364,9 @@ without Tcl, matching real Tcl's canonical form) and `interpolate.hpp`
 (Liberty-style table lookup with linear extrapolation).
 
 Test data (STA-005, plan §7): the synthetic libraries and `cells.v` (Verilog
-stubs of every cell) are the liberty extension's (`liberty::test_data` in Tcl,
-`LIBERTY_TEST_DATA_DIR` in C++ tests, from `liberty_core`'s
-`LIBERTY_TEST_DATA_DIR` property). Every table is `a + b*index_1 + c*index_2`
+stubs of every cell) are Layout Engine's (`$::env(LE_LIBERTY_TEST_DATA_DIR)` in Tcl
+tests, which `le test` sets; `LIBERTY_TEST_DATA_DIR` in C++ tests, from its CMake
+target `liberty`). Every table is `a + b*index_1 + c*index_2`
 (ns, pF), so tests compute expected values from each library's `.json`. The
 designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 `tests/data/sdc/`; read one with
@@ -374,16 +374,12 @@ designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 the same call). `get_instances **` lists every occurrence of a module
 instantiated twice (LE-4), each with its own path.
 
-Libraries (STA-018, plan §3.6) are the liberty extension's (SynthoSilicon/liberty),
-which sta depends on: its classes (`Liberty*`), commands (`liberty_read`,
-`liberty_report`), messages (`LIB-nnn`) and C++ API (`#include
-"liberty/compiled.hpp"`, namespace `liberty`). The engine's `libraries(root)` is
-liberty's per-session compiled cache (`liberty::libraries`, through
-`ctx.other("liberty")`); `liberty::is_library_class` says which changes are
-library changes. A corner names its libraries (`update_sta_corner
--library_names`). For development, `../le_project.toml` can point
-`liberty` at a sibling checkout (`path = "../liberty"`, the extension is that
-repository's root); commit it pinned by GitHub `rev`.
+Libraries (plan §3.6) are Layout Engine's: its classes (`Liberty*`), commands
+(`read_liberty`, `liberty_report`), messages (`LIB-nnn`) and C++ API (`#include
+<le/liberty.hpp>`, namespace `le::liberty`). The engine's `libraries(root)` is
+the session's `liberty_libraries()`, compiled once per change;
+`le::liberty::is_library_class` says which changes are library changes. A corner
+names its libraries (`update_sta_corner -library_names`).
 
 Power intent (STA-130) is the upf extension's (SynthoSilicon/upf), the same way: its
 classes (`Upf*`), commands (`read_upf`, `upf_eval`), messages (`UPF-nnn`) and C++ API

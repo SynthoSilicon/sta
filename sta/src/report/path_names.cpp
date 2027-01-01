@@ -21,7 +21,7 @@ namespace sta::report
         const netlist::FlatPin &p = flat(v);
         if (p.is_port())
             return "";
-        const liberty::CompiledCell *c = leaves_.leaves[p.instance].cell;
+        const le::liberty::CompiledCell *c = leaves_.leaves[p.instance].cell;
         return c ? c->name : "black box";
     }
 

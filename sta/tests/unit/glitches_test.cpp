@@ -586,7 +586,7 @@ TEST(Glitches, FollowsEachDependency)
         };
         const std::vector<double> out = numbers(f.glitches().get());
         const le::ext::ReadView view = f.session.read();
-        sta::Engine fresh(f.ctx.other("liberty").value());
+        sta::Engine fresh(f.ctx);
         const auto expected = fresh.glitches(view, f.scenario);
         EXPECT_TRUE(expected);
         EXPECT_EQ(out, numbers(expected->get()));

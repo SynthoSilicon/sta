@@ -3,8 +3,7 @@
 // statetable groups (plan §5.16.4): its outputs for any inputs and stored state, with
 // what isn't known kept unknown. It has no timing.
 
-#include "liberty/compiled.hpp"
-#include "liberty/function.hpp"
+#include <le/liberty.hpp>
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -36,7 +35,7 @@ namespace sta::spice
         /// @brief STA-SPC-009 when a function doesn't parse or names what the cell
         /// doesn't have (a bundle's name too), or for something not modelled here
         /// (enable_also).
-        static Result<CellLogic> build(const le::Root &root, const liberty::CompiledCell &cell);
+        static Result<CellLogic> build(const le::Root &root, const le::liberty::CompiledCell &cell);
 
         /// @brief Whether a pin (by the cell's index) takes its value from outside.
         /// An inout pin does, and may have a level of its own too.
@@ -61,12 +60,12 @@ namespace sta::spice
         Level level(int pin, const Inputs &inputs, const State &state) const;
         /// @brief A condition's value (an arc's when). Pins it names that the cell
         /// doesn't have are unknown.
-        Bit holds(const liberty::Function &condition, const Inputs &inputs, const State &state) const;
+        Bit holds(const le::liberty::Function &condition, const Inputs &inputs, const State &state) const;
 
         /// @brief Adds the inputs that can matter to a pin's level, or to a condition,
         /// also through stored state. By the cell's pin index.
         void needs(int pin, std::vector<bool> &inputs) const;
-        void needs(const liberty::Function &condition, std::vector<bool> &inputs) const;
+        void needs(const le::liberty::Function &condition, std::vector<bool> &inputs) const;
 
     private:
         // Where a variable's value comes from.
@@ -85,7 +84,7 @@ namespace sta::spice
         };
         struct Expression
         {
-            liberty::Function function;
+            le::liberty::Function function;
             std::vector<Source> sources; // by the function's variable
         };
         struct Pin

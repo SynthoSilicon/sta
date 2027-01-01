@@ -211,7 +211,7 @@ namespace sta::report
                     }
                     else if (c->origin == Constant::Origin::tie)
                     {
-                        const liberty::CompiledCell *cell = (*cells)->leaves[r->netlist->pins()[pin(c->vertex)].instance].cell;
+                        const le::liberty::CompiledCell *cell = (*cells)->leaves[r->netlist->pins()[pin(c->vertex)].instance].cell;
                         from = cell ? cell->name : "";
                     }
                     else if (c->origin == Constant::Origin::power)

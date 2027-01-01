@@ -79,13 +79,13 @@ namespace
     struct Holding
     {
         sta::test::DesignFixture f;
-        const liberty::CompiledLibrary *lib;
+        const le::liberty::CompiledLibrary *lib;
 
         explicit Holding(std::string_view cells) : f("chain", {}, {library(cells)}), lib(f.libraries->library("hold")) { EXPECT_TRUE(lib); }
 
         std::optional<HoldingResistance> of(std::string_view name, NoiseRegion region, double farads = load) const
         {
-            const liberty::CompiledCell *c = lib->cell(name);
+            const le::liberty::CompiledCell *c = lib->cell(name);
             EXPECT_TRUE(c) << name;
             return c ? holding_resistance(*lib, *c, c->pin("Z"), region, Thresholds::of(lib), farads) : std::nullopt;
         }
@@ -149,7 +149,7 @@ TEST(HoldingResistance, FallsBack)
     const double near_rail = 1 / (4 * (0.3 + std::log(4.0) / 4));
     const double up = 1e4 * near_rail, down = 5e3 * near_rail;
     h.expect("TABLES", transition, up, down, up, down);
-    const liberty::CompiledCell *c = h.lib->cell("TABLES");
+    const le::liberty::CompiledCell *c = h.lib->cell("TABLES");
     near_rel(h.of("TABLES", R::below_high)->ohms,
              sta::delaycalc::driver_resistance(c->arcs.front(), Thresholds::of(h.lib), 1, 0, 0.1 * ns / 0.6, load) * SaturatingDriver::held(0.2, 0.8));
     EXPECT_FALSE(h.of("NOTHING", R::below_high));

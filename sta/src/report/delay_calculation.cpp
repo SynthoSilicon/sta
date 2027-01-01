@@ -92,7 +92,7 @@ namespace sta::report
                 return net == netlist::none ? "(unconnected)" : n_.nets()[net].name;
             }
 
-            void table(std::string_view what, const liberty::CompiledTable &table, const liberty::TableArgs &args)
+            void table(std::string_view what, const le::liberty::CompiledTable &table, const le::liberty::TableArgs &args)
             {
                 line("    {} table {}: {}", what, lower(le::to_string(table.kind())), time(table.lookup(args)));
                 for (std::size_t i = 0; i < table.dimensions() && i < 3; ++i)
@@ -134,7 +134,7 @@ namespace sta::report
             void cell(EdgeId e, const graph::Edge &edge)
             {
                 const Index inst = n_.pins()[graph_.vertices()[edge.from].pin].instance;
-                const liberty::CompiledArc *arc = d_.arc(e, mm_);
+                const le::liberty::CompiledArc *arc = d_.arc(e, mm_);
                 line("Cell arc: {}", n_.instances()[inst].name);
                 if (!arc)
                 {
@@ -165,7 +165,7 @@ namespace sta::report
                     line("  No transition is timed through this arc");
             }
 
-            void cell_case(EdgeId e, const graph::Edge &edge, const liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf)
+            void cell_case(EdgeId e, const graph::Edge &edge, const le::liberty::CompiledArc &arc, const Thresholds &th, int in_rf, int out_rf)
             {
                 const CellCase c = delaycalc::cell_case(d_, e, mm_, in_rf, out_rf);
                 const parasitics::PiModel &load = c.load;
@@ -209,12 +209,12 @@ namespace sta::report
                     line("    Driver resistance: {}", ohms(c.driver_ohms));
             }
 
-            void from_tables(const liberty::CompiledArc &arc, const Thresholds &th, const CellCase &c, int in_rf, int out_rf)
+            void from_tables(const le::liberty::CompiledArc &arc, const Thresholds &th, const CellCase &c, int in_rf, int out_rf)
             {
                 using K = le::LibertyTableKind;
                 if (d_.options().currents)
                     line("    The library has no output currents for this: its delay tables are used");
-                liberty::TableArgs args;
+                le::liberty::TableArgs args;
                 args.input_transition = th.to_table(c.in_slew, in_rf);
                 args.output_load = c.result.ceff_delay;
                 table("Delay", *arc.table(out_rf == rise ? K::CELL_RISE : K::CELL_FALL), args);

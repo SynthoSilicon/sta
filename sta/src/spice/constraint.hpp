@@ -67,7 +67,7 @@ namespace sta::spice
     };
 
     /// @brief The library's value for a check at two canonical slews; empty without a table.
-    std::optional<double> check_value(const liberty::CompiledArc &arc, const delaycalc::Thresholds &thresholds, int related_rf, int rf, double related_slew, double constrained_slew);
+    std::optional<double> check_value(const le::liberty::CompiledArc &arc, const delaycalc::Thresholds &thresholds, int related_rf, int rf, double related_slew, double constrained_slew);
 
     /// @brief Sets a deck's slack to that of a path's check with the margin in place of
     /// STA's setup or hold time. A latch's borrowing limit still holds (one that counts now
@@ -92,7 +92,7 @@ namespace sta::spice
     {
         Bench &bench;
         const Netlisted &cell;
-        const liberty::CompiledArc &arc;
+        const le::liberty::CompiledArc &arc;
         const Sensitization &way;
         bool related_rise = false, constrained_rise = false;
         PairPin related, constrained;
@@ -108,9 +108,9 @@ namespace sta::spice
     /// loaded by `load`. The slews are canonical.
     struct ConstraintPoint
     {
-        const liberty::CompiledLibrary &library;
-        const liberty::CompiledCell &cell;
-        const liberty::CompiledArc &arc;
+        const le::liberty::CompiledLibrary &library;
+        const le::liberty::CompiledCell &cell;
+        const le::liberty::CompiledArc &arc;
         bool related_rise = false, constrained_rise = false;
         double related_slew = 0, constrained_slew = 0;
         double load = 0;

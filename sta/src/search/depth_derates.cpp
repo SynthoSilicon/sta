@@ -27,9 +27,9 @@ namespace sta::search
             return util::glob_match(pattern, pattern.contains('/') ? library + "/" + cell : cell);
         }
 
-        bool by_distance(const liberty::CompiledOcvDerate &derate)
+        bool by_distance(const le::liberty::CompiledOcvDerate &derate)
         {
-            for (const liberty::CompiledTable &t : derate.tables)
+            for (const le::liberty::CompiledTable &t : derate.tables)
                 for (std::size_t i = 0; i < t.dimensions(); ++i)
                     if (t.variable(i) == le::LibertyTableVariable::PATH_DISTANCE)
                         return true;
@@ -133,14 +133,14 @@ namespace sta::search
         return out;
     }
 
-    std::vector<std::string> DepthTables::unmatched(const std::vector<const liberty::CompiledLibrary *> &libraries) const
+    std::vector<std::string> DepthTables::unmatched(const std::vector<const le::liberty::CompiledLibrary *> &libraries) const
     {
         std::vector<std::string> out;
         for (const DepthTable &t : tables_)
             for (const std::string &pattern : t.cells)
                 if (std::ranges::find(out, pattern) == out.end() &&
-                    std::ranges::none_of(libraries, [&](const liberty::CompiledLibrary *l)
-                                         { return std::ranges::any_of(l->cells(), [&](const liberty::CompiledCell &c) { return matches(pattern, l->name(), c.name); }); }))
+                    std::ranges::none_of(libraries, [&](const le::liberty::CompiledLibrary *l)
+                                         { return std::ranges::any_of(l->cells(), [&](const le::liberty::CompiledCell &c) { return matches(pattern, l->name(), c.name); }); }))
                     out.push_back(pattern);
         return out;
     }

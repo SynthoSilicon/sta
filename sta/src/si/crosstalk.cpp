@@ -45,7 +45,7 @@ namespace sta::si
         graph_.for_each_in(driver,
                            [&](EdgeId e)
                            {
-                               const liberty::CompiledArc *arc = delays_.arc(e, mm);
+                               const le::liberty::CompiledArc *arc = delays_.arc(e, mm);
                                for (int in_rf : {rise, fall})
                                    if (arc && delays_.edge(e).has(mm, in_rf, rf))
                                        ohms = std::max(ohms, driver_resistance(*arc, th, in_rf, rf, delays_.slew(graph_.edges()[e].from, mm, in_rf), load));

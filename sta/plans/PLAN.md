@@ -224,8 +224,8 @@ sta/
     util/               units, messages, errors, interning, glob/regexp, Tcl-list codec,
                         parallel layer, table interpolation, statistics, sparse solvers
     liberty/            lexer, parser, builder (writes Sta* library objects), compiled
-                        library cache, functions, CCS, LVF, noise, MV attrs (moves to
-                        the liberty extension in STA-018, §3.6)
+                        library cache, functions, CCS, LVF, noise, MV attrs (now
+                        in Layout Engine, §3.6)
     netlist/            flat netlist, linker, names and indexes, LE id mapping
     graph/              timing graph, builder, levelizer and loop breaking
     sdc/                command table, argument parser, object queries, filters,
@@ -347,7 +347,7 @@ database:
 | Constraint inputs | SDC constraints (exceptions included), power intent | SDC and UPF commands in their interpreters | yes: one step per command, or per `sta_read_sdc`/`read_upf` file | yes | read; SDC's also update and delete (validated by STA's update checks, LE-6); of power intent only the whole `UpfPowerIntent` can be deleted |
 | Options | `StaAnalysis` (one object) | the first `sta_set_option` | yes | yes | read; update; delete (every option back to its default) |
 | Voltage models | `StaVoltageModel` | `sta_analyze_voltage_scaling`, `sta_run_spice_library_check`, `sta_set_voltage_model` (what `sta_write_voltage_models` writes) | yes | yes (they can take hours of SPICE to make); also written to a Tcl file of their own, for other designs | read; delete |
-| Imported data | libraries and everything in them | `liberty_read` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
+| Imported data | libraries and everything in them | `read_liberty` | no (session-managed, LE-6) | no: read again each session | read; delete a whole library |
 | Results | snapshots and their summaries, timing paths and points, violations, noise results and delay-calculation details; correlation runs; messages | `sta_run`; `sta_run_spice_correlation`, `sta_read_spice_correlation`; the message log | no (session-managed) | no: recomputed each session | read; delete; keep a snapshot |
 
 Rules:
@@ -359,7 +359,7 @@ Rules:
 - A saved class can't reference a session-only one (§2 fact 10). Saved inputs
    therefore name libraries and library objects by name (`library_names`,
    `lib_cell_names`: patterns where SDC takes them), matched when STA compiles its
-   inputs after `liberty_read`; a name that matches nothing is a warning then, not
+   inputs after `read_liberty`; a name that matches nothing is a warning then, not
    an error when the input is made. Saved inputs don't reference results either.
 - Generated `create_sta_<type>` is the way to make simple inputs: their objects need
   nothing but their fields, and STA's create check (LE-6) validates them, so STA has no
@@ -552,28 +552,25 @@ every tool can reach it, and STA becomes one of its users:
   pins and top ports on each) and the Placement of each leaf, with dense indices. The
   caller says which Designs are leaves. §5.2's `link()` is built on it, and so is the check
   that an overridden net delay's pins are on one net (`le::same_net`).
-- **Liberty → the `liberty` extension** (its own repository,
-  `SynthoSilicon/liberty`; prefix `liberty`; done in STA-018). It takes §5.1 whole:
+- **Liberty → Layout Engine core** (layout_engine #584; first its own extension, in
+  STA-018). It takes §5.1 whole:
   - the parser, builder and compiled model;
   - the library classes, renamed by the prefix rule (`StaLibCell` → `LibertyCell`,
     `sta_lib_cell:LIB/CELL` → `liberty_cell:LIB/CELL`);
-  - `sta_read_liberty` and `sta_report_lib`, now `liberty_read` and `liberty_report`;
-  - its messages, the test-data generator and libraries of §7.1, and the Nangate45
-    benchmarks;
+  - `sta_read_liberty` and `sta_report_lib`, now `read_liberty` and `liberty_report`;
+  - its messages (`LIB-nnn`), the test-data generator and libraries of §7.1, and the
+    Nangate45 benchmarks;
   - the Liberty notes of §0 and §12.
 
-  Its compiled model (`liberty::CompiledLibraries`) is its public C++ API.
-  `liberty::libraries(ctx, root)` (`liberty/session.hpp`) is the session's compiled
-  libraries, kept by liberty's own mutation listener and recompiled only after a library
-  changed; STA's engine calls it with `ctx.other("liberty")`, so every extension shares
-  one copy. liberty has its own copies of the small utilities it uses (errors, units,
-  globs, Tcl lists, interpolation; ids `LIB-nnn`) and runs on oneTBB. Its test libraries
-  stay in its source tree: dependents' Tcl tests find them with `liberty::test_data`,
-  their C++ tests with `liberty_core`'s `LIBERTY_TEST_DATA_DIR` CMake property (a bundle
-  doesn't need them). `sta_read_liberty -corner`/`-min`/`-max` are gone: `liberty_read`
-  returns the libraries, and `update_sta_corner -library_names` lists them. STA keeps
-  what is about timing: binding cells to the netlist (§5.2), corners naming libraries
-  (§5.5), and everything that reads the compiled model.
+  Its compiled model (`le::liberty::CompiledLibraries`) is public C++ API
+  (`<le/liberty.hpp>`). A view's `liberty_libraries()` is the session's compiled
+  libraries, compiled again only after a library changed, so every extension shares one
+  copy. Extensions' Tcl tests find its test libraries in
+  `$::env(LE_LIBERTY_TEST_DATA_DIR)`, their C++ tests in the property of that name of the
+  CMake target `liberty`. `sta_read_liberty -corner`/`-min`/`-max` are gone:
+  `read_liberty` returns the libraries, and `update_sta_corner -library_names` lists them.
+  STA keeps what is about timing: binding cells to the netlist (§5.2), corners naming
+  libraries (§5.5), and everything that reads the compiled model.
 - **UPF → the `upf` extension** (its own repository, `SynthoSilicon/upf`; prefix
   `upf`; STA-130). It holds the power-intent classes of §3.5.2 and
   §5.11.1's interpreter and reader. STA keeps supply resolution, power states in
@@ -587,9 +584,9 @@ every tool can reach it, and STA becomes one of its users:
   whatever `NetParasitics` exist (§5.6), whoever wrote them, and estimates nothing
   itself: no placement estimates and no wire-load models (§5.6.4).
 
-STA lists the liberty and upf extensions in `[dependencies]` (`le_extension.toml`). The project adds
-them by GitHub pin in CI (`le add --github … --rev`) and by `path` to a sibling
-checkout for development. A saved STA class names their objects (a corner's
+STA lists the upf extension in `[dependencies]` (`le_extension.toml`). The project adds
+it by GitHub pin in CI (`le add --github … --rev`) and by `path` to a sibling
+checkout for development. A saved STA class names library and upf objects (a corner's
 libraries, a mode's power state) rather than referencing them, as it does today.
 
 **Order.** None of this changes the open stack (STA-020…STA-040). STA-018 comes right
@@ -658,7 +655,7 @@ STA-130 starts the `upf` extension when M13 begins.
   its constraints. Options (`StaAnalysis`), corners, modes, scenarios, every SDC
   constraint (exceptions included), power intent, annotations, SI exclusions, SPICE
   setups, AOCV tables and POCV coefficients made in Tcl, and voltage models (§3.5.1).
-- **Never saved:** Liberty libraries (read again with `liberty_read`), every result
+- **Never saved:** Liberty libraries (read again with `read_liberty`), every result
   (snapshots, paths, points, violations, noise results, correlation runs; recomputed by
   the next `sta_run`), messages, and the engine's caches in `data<T>()`.
 - **Enforced at build time.** `schema_ext.py` makes every class through `input_class`,
@@ -685,7 +682,7 @@ STA-130 starts the `upf` extension when M13 begins.
   `tests/tcl/saving_test.tcl` (STA-142) does a full timing run with an object of every
   saved class: after `write_db`, `db_info` (what `le check` reads) names no other class, a
   new session's `read_db` has every input and no library or result object, and with
-  `liberty_read` and `read_spef` again `sta_run` gives the same reports as before. A new
+  `read_liberty` and `read_spef` again `sta_run` gives the same reports as before. A new
   saved class fails it until the test sets one up.
 
 ### 4.5 Messages
@@ -741,7 +738,7 @@ Machine: 8 cores, `max_concurrency 8`. One thread is one processor: Layout Engin
 | STA memory, 1M instances, 1 scenario, RC reduced (excluding LE and raw parasitics) | < 4.5 GB, with 13 timing edges an instance |
 | Incremental: one instance resized on a 1M-instance design | < 100 ms to an updated WNS |
 | `sta_paths -count 1000` after an update | < 2 s |
-| `liberty_read` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
+| `read_liberty` of Nangate45 CCS (46 MB) into objects | < 2 s; library objects ≤ 2× the file size in memory |
 | `sta_run` writing 1000 paths (about 50 points each) and the violations after an up-to-date update | < 1 s |
 | Computed property, e.g. `.sta_setup_slack` on 1M pins with `-filter` | < 2 s |
 
@@ -752,7 +749,7 @@ Measured so far (Release build, x86_64 under WSL2):
 | 2026-12-14 | STA-010 | Liberty lexing and parsing, Nangate45 typical CCS (47.3 MB), null visitor, 1 thread | ~400 MB/s (0.12 s), 0 errors; `LibertyParser.BenchNangate45Ccs` with `STA_BENCH_DATA` |
 | 2026-12-18 | STA-012 | Building Nangate45 typical CCS into build lists (no session), with every expression checked and every missing sense inferred, 1 thread | 0.14 s; all 828 declared combinational senses equal the inferred ones; 29 sequential cells; `LibertySequential.BenchNangate45Unateness` |
 | 2026-12-18 | STA-013 | Building Nangate45 typical CCS with its CCS data (110,936 output current vectors, 3,824 receiver capacitance tables), then with `skip_ccs`, 1 thread | 0.26 s and 20.7 MB of table arrays (distinct, shared counted once); `skip_ccs`: 0.16 s and 1.6 MB, 13× less; no grid point without a vector; `LibertyCcs.BenchNangate45Ccs` |
-| 2026-12-18 | STA-017 | `liberty_read` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
+| 2026-12-18 | STA-017 | `read_liberty` of Nangate45 typical CCS (47.3 MB) into objects: building, then creating the library's objects in one batch per class | 0.25 s (0.24 s build, 0.007 s create), target < 2 s; typical and slow CCS built in parallel: 0.49 s on 1 thread, 0.24 s on 2; the memory target isn't measured yet (STA-140); `LibertyStore.BenchNangate45Read` |
 | 2026-12-25 | STA-092 | From an edit to the worst slack, 1M cells (rows of flop, five gates, flop; no RC but on one net; the clock's nets are the only large ones) | resize 24 ms, target < 100 ms; one net's RC 10 ms; reconnected pin 0.32 s; inserted buffer 0.81 s; in full 4.1 to 4.5 s. A reconnected pin or a buffer still has passes over the whole design, for STA-140. With a net that has a load in every gate (714,000), next to nearly every edit, its loads are added up again: resize 211 ms, one net's RC 116 ms. `Incremental.BenchEditToSlack` and `BenchEditToSlackHugeNet` with `STA_BENCH=1 STA_BENCH_ROWS=142857` |
 | 2026-12-26 | STA-100 | `estimate_resize` of one gate, 1M cells (the same rows) | 0.016 ms, against 29 ms to make the change and update. In `Incremental.BenchEditToSlack` |
 | 2026-12-26 | STA-073 | `get_pins -filter {.sta_setup_slack < 0.3}` over every pin of the same 1M cells, timing up to date | 1.5 s, target < 2 s for 1M pins; by a field, 0.16 s. In `Incremental.BenchEditToSlack` |
@@ -808,7 +805,7 @@ time, within its target, and sharing needs the same corner, transitions and case
   `source` or the command that sources it, so users can read, edit, generate and reuse
   it like any other script. Never JSON or a private format. Industry formats (Liberty,
   SDF, SPEF, SPICE decks) and LE's CSV export of report tables are kept as they are.
-- Commands that make objects return their tokens (`liberty_read` its libraries,
+- Commands that make objects return their tokens (`read_liberty` its libraries,
   `sta_run` its snapshot). A new way to read a value is a property or a class,
   never a new command.
 - What an SDC query returns is a Tcl list of tokens, which Tcl's own list commands and
@@ -823,7 +820,8 @@ time, within its target, and sharing needs the same corner, transitions and case
 
 ### 5.1 Liberty (STA-010…017)
 
-All of §5.1 moves to the `liberty` extension in STA-018 (§3.6). Its classes and commands
+All of §5.1 moved to the `liberty` extension in STA-018, and with that into Layout Engine
+(§3.6). Its classes and commands
 are renamed there; the design stays as written.
 
 #### 5.1.1 Lexer and parser (STA-010)
@@ -1584,7 +1582,7 @@ of §3.5 (simple inputs), made with the generated `create_sta_corner`,
 sets the whole active list at once.
 
 - **Corner** (PVT plus extraction): name; libraries (`-libraries`, or separate
-  `-early_libraries`/`-late_libraries`, in `link_libraries` order; `liberty_read
+  `-early_libraries`/`-late_libraries`, in `link_libraries` order; `read_liberty
   -corner c` adds to them); process, voltage, temperature; supply-net voltage overrides
   (`create_sta_supply_voltage -corner c -supply VDD -voltage 0.72`); RC corners for
   early and late; OCV files (§5.9).
@@ -1613,7 +1611,7 @@ How STA-040 builds it:
   scenario it says what timing would make.
 - A corner's libraries are names (libraries aren't saved): an empty list is every
   loaded library in load order. `update_sta_corner -library_names` (or
-  `-early_library_names`/`-late_library_names`) lists them; `liberty_read` returns the
+  `-early_library_names`/`-late_library_names`) lists them; `read_liberty` returns the
   libraries it read (STA-018).
 - `Engine::corner_binding(view, corner, late)` binds the graph to a corner's early or
   late libraries (§5.3's `bind_corners`), cached until the graph, the compiled
@@ -1727,7 +1725,7 @@ had no RC. The property is STA-073's, from `Engine::rc_source`.
 
 **No wire-load models.** Liberty wire-load models are fanout-based guesses that stopped
 tracking real wires around 0.18 µm, and production flows no longer use them, so STA
-doesn't evaluate them. The liberty extension still reads `wire_load` groups (they're
+doesn't evaluate them. Layout Engine still reads `wire_load` groups (they're
 part of the format), and the SDC commands (`set_wire_load_model`, `_mode`,
 `_min_block_size`, `_selection_group`, STA-035) are still accepted and recorded, so
 existing SDC files read and `sta_write_sdc` writes them back; timing ignores them, and
@@ -1767,7 +1765,7 @@ net, so wire delays to every load come from one reduction.
   receiver is at the receiver's threshold.
 - **Loads.** A driver sees its net's wire capacitance and every other pin and port on
   it. Pin caps are `rise_`/`fall_capacitance` per output transition, from the corner's
-  early or late binding (`_range` isn't read by the liberty extension yet). The wire is
+  early or late binding (`_range` isn't read by Layout Engine yet). The wire is
   the net's `NetParasitics` total at the RC corner (couplings grounded ×
   `coupling_cap_factor`). A `set_load` on a net replaces it (with
   `-subtract_pin_load`, minus the pins). A `set_load` on a port is that port's pin
@@ -2772,7 +2770,7 @@ Two ways to make one:
 Each run replaces any earlier model for the same libraries and rails. `sta_show_voltage_models`
 prints them.
 
-**Checking the libraries.** `liberty_read` records each library's SHA-256. A model
+**Checking the libraries.** `read_liberty` records each library's SHA-256. A model
 applies only while every library it names is loaded with the hash it was made with; when
 one differs, interpolation through that model is refused with `STA-UPF-022` (the library,
 the hash the model expects, and the command to run the analysis again). This holds for
@@ -3051,7 +3049,7 @@ generated commands make simple inputs and read everything.
 
 | Area | Commands |
 |---|---|
-| Setup | `liberty_read`, `sta_bind`, `sta_supplies`, `sta_voltages`, `sta_use_scenarios`, `sta_reset` |
+| Setup | `read_liberty`, `sta_bind`, `sta_supplies`, `sta_voltages`, `sta_use_scenarios`, `sta_reset` |
 | Constraints | `sta_read_sdc`, `sta_sdc_eval`, `sta_write_sdc`, `read_upf`, `upf_eval` (the upf extension's) |
 | Parasitics | none: LE's `read_spef`/`write_spef` (LE-14) and the generated `get_rc_corners`/`get_net_parasitics`; a net's `.sta_rc_source` (STA-050) |
 | Variation | `create_sta_depth_derate`, `create_sta_cell_variation`, `sta_depth_derates` |
@@ -4165,7 +4163,7 @@ M0: STA-001 → {STA-002, STA-003, STA-005}; STA-003 → STA-004;
 M1: STA-010 → STA-011 (needs 006) → {STA-012, STA-013, STA-014, STA-015, STA-016} → STA-017
 M2: STA-020 (needs 017) → STA-021 → STA-022 ; STA-023 (needs 022 and LE-13)
 M3: STA-030 (needs 003, 006) → STA-031 (needs 020) → {STA-032, STA-033, STA-034, STA-035} → STA-036
-M4: STA-040 (needs 017, 030) → STA-018 (the liberty extension, §3.6) → STA-041 → STA-042 (needs LE-14); STA-043 dropped (§5.6.4)
+M4: STA-040 (needs 017, 030) → STA-018 (Liberty out of STA, §3.6) → STA-041 → STA-042 (needs LE-14); STA-043 dropped (§5.6.4)
 M5: STA-050 (needs 021, 040, 041) → STA-051 → {STA-052, STA-053}
 M6: STA-060 (needs 050, 032) → STA-061 → STA-062 → {STA-063, STA-064, STA-065, STA-067} → STA-066 (needs 067) ; STA-068 after 062
 M7: STA-070 (needs 062, 067) → {STA-069, STA-071} → STA-072 ; STA-073 (needs 069; LE-5)
@@ -4396,7 +4394,7 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Acceptance: pg_pins with types and voltage names; LS and ISO flags and pins; per-pin
   related rails.
 
-**STA-017 · Library store and `liberty_read`** · M1 · area:liberty · depends STA-012…016, STA-004
+**STA-017 · Library store and `read_liberty`** · M1 · area:liberty · depends STA-012…016, STA-004
 - Scope: §5.1.8; parallel parsing, batch creation in file order; replacement;
   `-skip`; `liberty_report`. (`-corner`/`-min`/`-max` move to STA-040, which makes
   corners; `get_libs`/`get_lib_cells`/`get_lib_pins` to STA-031, inside the SDC
@@ -4409,12 +4407,14 @@ class that needs each (STA-011, STA-032, STA-067), not before.
 - Scope: §3.6. A new repository and extension (prefix `liberty`) takes §5.1's code,
   classes, commands, messages, test-data generator and libraries, benchmarks and
   docs, and the Liberty notes of §0 and §12. STA depends on it and renames every use
-  in one pull request. `liberty_read -corner/-min/-max` goes: the new read command
+  in one pull request. `read_liberty -corner/-min/-max` goes: the new read command
   returns its libraries, and `update_sta_corner` lists them.
 - Acceptance: the `liberty` extension's own tests pass in its repository. `le test sta`
   passes with STA depending on it by GitHub pin; no `StaLib*` class, `sta_lib_*` token
   or Liberty parser code is left in STA. Two extensions in one project share one copy
   of the libraries.
+- Since: the extension is part of Layout Engine (layout_engine #584), so STA no longer
+  depends on it.
 
 #### M2 Netlist and graph
 

@@ -483,9 +483,9 @@ endmodule
     EXPECT_EQ(value(f.arcs(), "u/Z"), 1);
     {
         le::ext::WriteView view = f.session.write("library");
-        std::vector<liberty::Result<liberty::BuildResult>> builds;
-        builds.push_back(liberty::build_text(lib("!A"), "extra0.lib"));
-        ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), {"extra0.lib"}));
+        std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
+        builds.push_back(le::liberty::build_text(lib("!A"), "extra0.lib"));
+        ASSERT_TRUE(le::liberty::load_libraries(view, std::move(builds), {"extra0.lib"}));
     }
     EXPECT_EQ(value(f.arcs(), "u/Z"), 0);
 }

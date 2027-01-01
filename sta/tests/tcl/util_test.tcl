@@ -52,10 +52,10 @@ foreach command {sta_mute sta_unmute sta_set_message_limit sta_message_counts} {
 }
 
 # The messages so far as objects, up to date after each command.
-set dir [liberty::test_data]
+set dir $::env(LE_LIBERTY_TEST_DATA_DIR)
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
 expect "none yet" [get_sta_messages] {}
-liberty_read [file join $dir sta_tt_0p9v_nldm.lib]
+read_liberty [file join $dir sta_tt_0p9v_nldm.lib]
 create_library -name work
 read_verilog -netlist -library work [file join $dir cells.v] [file join $data verilog reg2reg.v]
 current_schematic [get_schematics -of design:reg2reg]

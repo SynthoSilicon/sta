@@ -78,13 +78,13 @@ namespace sta::delaycalc
     /// up to the output's delay threshold for the delay, and up to the end of
     /// its slew measurement for the slew. An arc with no transition table is
     /// looked up at the total capacitance.
-    std::optional<LoadedArcDelay> arc_delay(const liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf,
+    std::optional<LoadedArcDelay> arc_delay(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf,
                                             double in_slew, const parasitics::PiModel &load);
 
     /// @brief The resistance that, charging a capacitance near `load`,
     /// changes the output's transition with capacitance as the arc's table
     /// does (ohms): the driver's Thevenin resistance. 0 without a transition table.
-    double driver_resistance(const liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf, double in_slew,
+    double driver_resistance(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf, double in_slew,
                              double load);
 
     /// @brief A threshold as the fraction of the transition done there: a

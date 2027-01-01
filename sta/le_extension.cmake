@@ -250,11 +250,11 @@ le_add_extension(sta
 )
 
 # C++ tests find their data files here (tests/data/...), and the source.
-get_target_property(liberty_test_data_dir liberty_core LIBERTY_TEST_DATA_DIR)
+get_target_property(liberty_test_data_dir liberty LE_LIBERTY_TEST_DATA_DIR)
 if(TARGET sta_tests)
     target_compile_definitions(sta_tests PRIVATE
         STA_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/tests/data"
-        # The liberty extension's synthetic libraries and cells.v.
+        # Layout Engine's synthetic libraries and cells.v.
         LIBERTY_TEST_DATA_DIR="${liberty_test_data_dir}"
         # analysis_test.cpp reads schema_ext.py to compare option defaults.
         STA_SOURCE_DIR="${CMAKE_CURRENT_LIST_DIR}")

@@ -3,7 +3,7 @@
 // its own tables, to compare a library with the transistors it was made from. No design,
 // corner or timing is needed.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "spice/cell_netlists.hpp"
 #include "spice/deck_set.hpp"
 #include "spice/setup.hpp"
@@ -42,7 +42,7 @@ namespace sta::spice
     struct Between
     {
         /// @brief The one with the higher voltage.
-        const liberty::CompiledLibrary &above;
+        const le::liberty::CompiledLibrary &above;
         double volts_below = 0, volts_above = 0, volts = 0;
     };
 
@@ -53,6 +53,6 @@ namespace sta::spice
     /// without a netlist. The output of a check's cell has the smallest load of the cell's
     /// delay tables. With `between`, `library` is the one of the lower voltage, and `setup` has
     /// the voltages between; the points are those of its tables.
-    std::vector<PathDecks> library_decks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const liberty::CompiledLibrary &library,
+    std::vector<PathDecks> library_decks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const le::liberty::CompiledLibrary &library,
                                          const LibraryDecks &wanted, int &first, const Between *between = nullptr);
 }

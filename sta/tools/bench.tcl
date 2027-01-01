@@ -33,7 +33,7 @@ create_technology -database_units_microns 1000 ;# which editing instances needs
 set_max_concurrency $env(STA_BENCH_THREADS)
 
 grown start
-measure liberty_read { liberty_read $lib }
+measure read_liberty { read_liberty $lib }
 grown liberty
 
 # Verilog stubs of the library's cells, so the netlist reads.

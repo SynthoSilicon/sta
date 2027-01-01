@@ -17,8 +17,8 @@ namespace sta::power
     namespace
     {
         using Type = le::LibertyPgType;
-        using liberty::CompiledCell;
-        using liberty::CompiledPgPin;
+        using le::liberty::CompiledCell;
+        using le::liberty::CompiledPgPin;
         using netlist::FlatInstance;
         using netlist::FlatNetlist;
         using netlist::FlatPin;
@@ -81,7 +81,7 @@ namespace sta::power
             int first = -1;
             for (std::size_t i = 0; i < cell.pins.size(); ++i)
             {
-                const liberty::CompiledPin &pin = cell.pins[i];
+                const le::liberty::CompiledPin &pin = cell.pins[i];
                 if (pin.direction != le::LibertyPinDirection::INPUT)
                     continue;
                 if (pin.level_shifter_data_pin || pin.isolation_cell_data_pin)
@@ -1055,7 +1055,7 @@ namespace sta::power
                 {
                     if (lib_pin < 0)
                         return -1;
-                    const liberty::CompiledPin &p = c.pins[static_cast<std::size_t>(lib_pin)];
+                    const le::liberty::CompiledPin &p = c.pins[static_cast<std::size_t>(lib_pin)];
                     return side == Side::power ? p.power_pin : p.ground_pin;
                 };
                 Index said = none;
@@ -1166,7 +1166,7 @@ namespace sta::power
         const Rails usual = at == none ? Rails{} : domains_[at].primary;
         if (!cell || p.lib_pin < 0)
             return usual;
-        const liberty::CompiledPin &pin_of = cell->pins[static_cast<std::size_t>(p.lib_pin)];
+        const le::liberty::CompiledPin &pin_of = cell->pins[static_cast<std::size_t>(p.lib_pin)];
         // A cell with no such power pins has its domain's supply.
         const auto of = [&](int pg, Side side, Index otherwise)
         {

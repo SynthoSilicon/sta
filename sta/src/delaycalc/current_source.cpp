@@ -29,7 +29,7 @@ namespace sta::delaycalc
 
         // When the current has given each fraction of its charge for good: the
         // input can push some back through the cell first.
-        std::optional<WaveTimes> charge_times(const liberty::CcsVector &v, int out_rf)
+        std::optional<WaveTimes> charge_times(const le::liberty::CcsVector &v, int out_rf)
         {
             const std::size_t n = v.times.size();
             if (n < 2 || v.currents.size() != n || !std::ranges::is_sorted(v.times))
@@ -68,7 +68,7 @@ namespace sta::delaycalc
         bool resistive(const parasitics::PiModel &load) { return far_tau(load) > 0; }
     }
 
-    std::optional<CurrentTable> CurrentTable::of(const liberty::CompiledTable &table, int out_rf)
+    std::optional<CurrentTable> CurrentTable::of(const le::liberty::CompiledTable &table, int out_rf)
     {
         using V = le::LibertyTableVariable;
         const auto is_slew = [](V v) { return v == V::INPUT_NET_TRANSITION || v == V::INPUT_TRANSITION_TIME; };
@@ -132,13 +132,13 @@ namespace sta::delaycalc
 
     double CurrentTable::beyond(double slew, double load) const { return std::max(outside(slews_, slew), outside(loads_, load)); }
 
-    std::shared_ptr<const CurrentTables> CurrentTables::of(const liberty::CompiledLibraries &libraries, util::Executor *executor)
+    std::shared_ptr<const CurrentTables> CurrentTables::of(const le::liberty::CompiledLibraries &libraries, util::Executor *executor)
     {
         using K = le::LibertyTableKind;
-        std::vector<const liberty::CompiledArc *> arcs;
+        std::vector<const le::liberty::CompiledArc *> arcs;
         for (const auto &library : libraries.libraries())
-            for (const liberty::CompiledCell &cell : library->cells())
-                for (const liberty::CompiledArc &arc : cell.arcs)
+            for (const le::liberty::CompiledCell &cell : library->cells())
+                for (const le::liberty::CompiledArc &arc : cell.arcs)
                     if (arc.table(K::OUTPUT_CURRENT_RISE) || arc.table(K::OUTPUT_CURRENT_FALL))
                         arcs.push_back(&arc);
         std::vector<std::array<std::optional<CurrentTable>, 2>> made(arcs.size());
@@ -146,7 +146,7 @@ namespace sta::delaycalc
         {
             for (std::size_t i = begin; i < end; ++i)
                 for (int rf : {rise, fall})
-                    if (const liberty::CompiledTable *table = arcs[i]->table(rf == rise ? K::OUTPUT_CURRENT_RISE : K::OUTPUT_CURRENT_FALL))
+                    if (const le::liberty::CompiledTable *table = arcs[i]->table(rf == rise ? K::OUTPUT_CURRENT_RISE : K::OUTPUT_CURRENT_FALL))
                         made[i][rf] = CurrentTable::of(*table, rf);
         };
         if (executor)

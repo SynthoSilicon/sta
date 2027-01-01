@@ -1173,7 +1173,7 @@ namespace sta::search
                 return CheckClass::clock_gating;
             const netlist::FlatNetlist &n = graph.netlist();
             const netlist::FlatPin &pin = n.pins()[graph.vertices()[check.endpoint].pin];
-            const liberty::CompiledCell *cell = pin.is_port() ? nullptr : n.instances()[pin.instance].shape;
+            const le::liberty::CompiledCell *cell = pin.is_port() ? nullptr : n.instances()[pin.instance].shape;
             return cell && cell->is_clock_gate ? CheckClass::clock_gating : CheckClass::data;
         }
         case CheckKind::recovery:

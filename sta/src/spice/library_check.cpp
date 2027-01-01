@@ -21,7 +21,7 @@ namespace sta::spice
         using Variable = le::LibertyTableVariable;
 
         // An index of a table by what it is of; `none` alone where it has no such index.
-        std::vector<double> axis(const liberty::CompiledTable &table, Variable of, double none)
+        std::vector<double> axis(const le::liberty::CompiledTable &table, Variable of, double none)
         {
             for (std::size_t i = 0; i < table.dimensions(); ++i)
                 if (table.variable(i) == of && !table.axis(i).empty())
@@ -40,10 +40,10 @@ namespace sta::spice
         }
 
         // The smallest load that some arc of the cell has a delay for.
-        double least_load(const liberty::CompiledCell &cell)
+        double least_load(const le::liberty::CompiledCell &cell)
         {
             std::optional<double> least;
-            for (const liberty::CompiledArc &arc : cell.arcs)
+            for (const le::liberty::CompiledArc &arc : cell.arcs)
                 for (const Kind kind : {Kind::CELL_RISE, Kind::CELL_FALL})
                     if (const auto *table = arc.table(kind))
                         for (const double load : axis(*table, Variable::TOTAL_OUTPUT_NET_CAPACITANCE, 0))
@@ -55,7 +55,7 @@ namespace sta::spice
         class CellDecks
         {
         public:
-            CellDecks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell,
+            CellDecks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const le::liberty::CompiledLibrary &library, const le::liberty::CompiledCell &cell,
                       TablePoints points, int &next, const Between *between)
                 : root_(root), setup_(setup), netlists_(netlists), library_(library), cell_(cell), thresholds_(delaycalc::Thresholds::of(&library)), points_(points), next_(next),
                   between_(between), above_(between ? between->above.cell(cell.name) : nullptr)
@@ -68,16 +68,16 @@ namespace sta::spice
 
             PathDecks out;
 
-            void arc(const liberty::CompiledArc &arc)
+            void arc(const le::liberty::CompiledArc &arc)
             {
                 const delaycalc::Transitions has = delaycalc::transitions(arc);
                 for (const int to : {rise, fall})
                 {
-                    const liberty::CompiledTable *table = arc.table(to == rise ? Kind::CELL_RISE : Kind::CELL_FALL);
+                    const le::liberty::CompiledTable *table = arc.table(to == rise ? Kind::CELL_RISE : Kind::CELL_FALL);
                     const auto deck = [&](int in, double slew, double load)
                     {
                         return both(arc,
-                                    [&](const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, const liberty::CompiledArc &one)
+                                    [&](const le::liberty::CompiledLibrary &library, const le::liberty::CompiledCell &cell, const le::liberty::CompiledArc &one)
                                     { return arc_deck(root_, setup_, netlists_, {}, {library, cell, one, in == rise, to == rise, thresholds_.to_canonical(slew, in), load}); });
                     };
                     if (!has.has[rise][to] && !has.has[fall][to])
@@ -94,7 +94,7 @@ namespace sta::spice
                 }
             }
 
-            void check(const liberty::CompiledArc &arc, const CheckType &type)
+            void check(const le::liberty::CompiledArc &arc, const CheckType &type)
             {
                 const double load = least_load(cell_);
                 const int related_rf = type.related_rises ? rise : fall;
@@ -105,7 +105,7 @@ namespace sta::spice
                                    {
                                        return add("constraint", at(arc, slew, related, load),
                                                   both(arc,
-                                                       [&](const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, const liberty::CompiledArc &one)
+                                                       [&](const le::liberty::CompiledLibrary &library, const le::liberty::CompiledCell &cell, const le::liberty::CompiledArc &one)
                                                        {
                                                            return limit(one, type, rf,
                                                                         constraint_deck(root_, setup_, netlists_, {},
@@ -123,14 +123,14 @@ namespace sta::spice
             const le::Root &root_;
             const Setup &setup_;
             const CellNetlists &netlists_;
-            const liberty::CompiledLibrary &library_;
-            const liberty::CompiledCell &cell_;
+            const le::liberty::CompiledLibrary &library_;
+            const le::liberty::CompiledCell &cell_;
             const delaycalc::Thresholds thresholds_;
             const TablePoints points_;
             int &next_;
             const Between *between_;
-            const liberty::CompiledCell *above_;                  // the cell in the library above
-            std::vector<const liberty::CompiledArc *> arcs_above_; // by the cell's arcs
+            const le::liberty::CompiledCell *above_;                  // the cell in the library above
+            std::vector<const le::liberty::CompiledArc *> arcs_above_; // by the cell's arcs
 
             // A deck, and for one between two libraries linear interpolation's values.
             struct Made
@@ -140,12 +140,12 @@ namespace sta::spice
             };
             // The deck `make` gives for the library, its values interpolated where there are two.
             template <typename Make>
-            Made both(const liberty::CompiledArc &arc, Make make) const
+            Made both(const le::liberty::CompiledArc &arc, Make make) const
             {
                 Made out{make(library_, cell_, arc), {}};
                 if (!between_ || !out.deck)
                     return out;
-                const liberty::CompiledArc *other = above_ ? arcs_above_[static_cast<std::size_t>(&arc - cell_.arcs.data())] : nullptr;
+                const le::liberty::CompiledArc *other = above_ ? arcs_above_[static_cast<std::size_t>(&arc - cell_.arcs.data())] : nullptr;
                 if (!other)
                     return {fail("STA-SPC-010", std::format("cell {}: library {} doesn't have the arc", cell_.name, between_->above.name())), {}};
                 // Only its values count: the circuit is the same.
@@ -165,7 +165,7 @@ namespace sta::spice
                 return out;
             }
 
-            LibraryPoint at(const liberty::CompiledArc &arc, double slew, std::optional<double> related, double load) const
+            LibraryPoint at(const le::liberty::CompiledArc &arc, double slew, std::optional<double> related, double load) const
             {
                 return {.library = library_.name(), .cell = cell_.name, .when = arc.when, .slew = slew, .related_slew = related, .load = load,
                         .library_above = between_ ? between_->above.name() : std::string(), .volts = between_ ? std::optional(between_->volts) : std::nullopt};
@@ -187,7 +187,7 @@ namespace sta::spice
                 return done;
             }
 
-            Result<Deck> limit(const liberty::CompiledArc &arc, const CheckType &type, int rf, Result<ConstraintDeck> deck, const liberty::CompiledCell &cell) const
+            Result<Deck> limit(const le::liberty::CompiledArc &arc, const CheckType &type, int rf, Result<ConstraintDeck> deck, const le::liberty::CompiledCell &cell) const
             {
                 if (!deck)
                     return std::unexpected(std::move(deck.error()));
@@ -229,16 +229,16 @@ namespace sta::spice
         return out;
     }
 
-    std::vector<PathDecks> library_decks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const liberty::CompiledLibrary &library,
+    std::vector<PathDecks> library_decks(const le::Root &root, const Setup &setup, const CellNetlists &netlists, const le::liberty::CompiledLibrary &library,
                                          const LibraryDecks &wanted, int &first, const Between *between)
     {
         std::vector<PathDecks> out;
-        for (const liberty::CompiledCell &cell : library.cells())
+        for (const le::liberty::CompiledCell &cell : library.cells())
         {
             if (std::ranges::none_of(wanted.cells, [&](const util::Pattern &p) { return p.matches(cell.name); }))
                 continue;
             CellDecks decks(root, setup, netlists, library, cell, wanted.points, first, between);
-            for (const liberty::CompiledArc &arc : cell.arcs)
+            for (const le::liberty::CompiledArc &arc : cell.arcs)
             {
                 if (arc.from_pin < 0 || arc.to_pin < 0)
                     continue;

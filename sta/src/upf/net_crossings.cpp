@@ -17,11 +17,11 @@ namespace sta::power
         bool takes_any_swing(const Supplies &supplies, Index pin)
         {
             const netlist::FlatPin &at = supplies.netlist()->pins()[pin];
-            const liberty::CompiledCell *cell = at.is_port() ? nullptr : supplies.cells()->leaves[at.instance].cell;
+            const le::liberty::CompiledCell *cell = at.is_port() ? nullptr : supplies.cells()->leaves[at.instance].cell;
             if (!cell || !cell->is_level_shifter || at.lib_pin < 0)
                 return false;
             const int power = cell->pins[static_cast<std::size_t>(at.lib_pin)].power_pin;
-            return std::ranges::any_of(cell->pins, [&](const liberty::CompiledPin &one) { return one.direction == le::LibertyPinDirection::OUTPUT && one.power_pin == power; });
+            return std::ranges::any_of(cell->pins, [&](const le::liberty::CompiledPin &one) { return one.direction == le::LibertyPinDirection::OUTPUT && one.power_pin == power; });
         }
     }
 

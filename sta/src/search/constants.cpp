@@ -104,7 +104,7 @@ namespace sta::search
 
             const netlist::FlatPin &pin(VertexId v) const { return n_.pins()[graph_.vertices()[v].pin]; }
             // The function of an output; null for anything else.
-            const liberty::Function *function(VertexId v) const
+            const le::liberty::Function *function(VertexId v) const
             {
                 const netlist::FlatPin &p = pin(v);
                 if (p.is_port() || !graph_.vertices()[v].drives || p.lib_pin < 0)
@@ -113,7 +113,7 @@ namespace sta::search
             }
             bool is_tie(VertexId v) const
             {
-                const liberty::Function *f = function(v);
+                const le::liberty::Function *f = function(v);
                 return f && f->variables().empty();
             }
 
@@ -121,7 +121,7 @@ namespace sta::search
             std::vector<VertexId> causes(VertexId v) const
             {
                 std::vector<VertexId> out;
-                if (const liberty::Function *f = function(v))
+                if (const le::liberty::Function *f = function(v))
                 {
                     const netlist::FlatInstance &inst = n_.instances()[pin(v).instance];
                     std::vector<std::optional<bool>> values(f->variables().size());

@@ -42,10 +42,10 @@ namespace sta::results
             }
             const le::PinData *data = view.root().get_pin(id.id);
             const Index leaf = data ? s.netlist()->instance({data->instance, id.occurrence}) : none;
-            const liberty::CompiledCell *cell = leaf == none ? nullptr : s.cells()->leaves[leaf].cell;
+            const le::liberty::CompiledCell *cell = leaf == none ? nullptr : s.cells()->leaves[leaf].cell;
             if (!cell)
                 return std::monostate{};
-            const auto pg = std::ranges::find(cell->pg_pins, data->name, &liberty::CompiledPgPin::name);
+            const auto pg = std::ranges::find(cell->pg_pins, data->name, &le::liberty::CompiledPgPin::name);
             if (pg == cell->pg_pins.end() || power::is_ground(*pg) == power)
                 return std::monostate{};
             return named(s, s.pg_supply(leaf, static_cast<std::size_t>(pg - cell->pg_pins.begin())));
@@ -98,7 +98,7 @@ namespace sta::results
                                               {
                                                   const auto s = supplies(ctx, view);
                                                   const Index leaf = s ? s->netlist()->instance({id, where}) : none;
-                                                  const liberty::CompiledCell *cell = leaf == none ? nullptr : s->cells()->leaves[leaf].cell;
+                                                  const le::liberty::CompiledCell *cell = leaf == none ? nullptr : s->cells()->leaves[leaf].cell;
                                                   if (!cell)
                                                       return std::monostate{};
                                                   std::vector<std::string> out;

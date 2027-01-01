@@ -131,7 +131,7 @@ namespace sta
                 netlist_everything_ = true;
             else
                 for (const le::ChangeLogEntry &change : event.changes)
-                    if (liberty::is_library_class(change.klass))
+                    if (le::liberty::is_library_class(change.klass))
                         netlist_everything_ = true;
                     else if (incremental::is_netlist_class(change.klass))
                         netlist_log_.push_back(change);
@@ -662,7 +662,7 @@ namespace sta
         return std::string("none");
     }
 
-    std::shared_ptr<const liberty::CompiledLibraries> Engine::libraries(const le::Root &root) { return liberty::libraries(liberty_, root); }
+    std::shared_ptr<const le::liberty::CompiledLibraries> Engine::libraries(const le::Root &) { return context_.liberty_libraries(); }
 
     bool Engine::may_vary(const le::Root &root, const le::StaAnalysisData &options, le::StaCornerId id)
     {
@@ -686,7 +686,7 @@ namespace sta
         return false;
     }
 
-    bool Engine::has_moments(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
+    bool Engine::has_moments(const std::shared_ptr<const le::liberty::CompiledLibraries> &libraries)
     {
         std::lock_guard lock(varied_mutex_);
         if (moments_of_ != libraries)
@@ -697,7 +697,7 @@ namespace sta
         return moments_;
     }
 
-    std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries)
+    std::shared_ptr<const delaycalc::CurrentTables> Engine::current_tables(const std::shared_ptr<const le::liberty::CompiledLibraries> &libraries)
     {
         std::lock_guard lock(currents_mutex_);
         if (!currents_ || currents_of_ != libraries)
@@ -931,16 +931,16 @@ namespace sta
         const le::StaAnalysisData analysis = model::options(view.root());
         const double sigmas = (*delays)->varies() ? analysis.statistical_sigmas : 0;
         search::DepthOptions depth{.on = analysis.aocv_enabled, .statistical = false, .default_distance = 0, .tables = {}, .libraries = {}};
-        std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
+        std::shared_ptr<const le::liberty::CompiledLibraries> depth_libraries;
         std::uint64_t places = 0;
         if (depth.on || sigmas != 0)
         {
             auto all = libraries(view.root());
-            std::vector<const liberty::CompiledLibrary *> used;
+            std::vector<const le::liberty::CompiledLibrary *> used;
             for (const bool late : {false, true})
                 if (const auto chosen = model::corner_libraries(*view.root().get_sta_corner(corner), *all, late))
                     used.insert(used.end(), chosen->begin(), chosen->end());
-            depth.statistical = !depth.on && std::ranges::any_of(used, [](const liberty::CompiledLibrary *l)
+            depth.statistical = !depth.on && std::ranges::any_of(used, [](const le::liberty::CompiledLibrary *l)
                                                                  { return !l->ocv_derates().empty() && std::ranges::any_of(l->cells(), [](const auto &c) { return c.ocv_derate_distance >= 0; }); });
             if (depth.used())
             {
@@ -1214,13 +1214,13 @@ namespace sta
         std::vector<graph::BoundCell> chosen(leaves.size());
         auto interpolated = std::make_shared<delaycalc::InterpolatedCells>();
         // By cell, its supplies and whether an exception names it, of which there are few; with whether the library is for other voltages.
-        using Kind = std::tuple<const liberty::CompiledCell *, std::vector<netlist::Index>, bool>;
+        using Kind = std::tuple<const le::liberty::CompiledCell *, std::vector<netlist::Index>, bool>;
         std::map<Kind, std::pair<graph::BoundCell, bool>> known;
         Kind key;
         auto &[cell_of, supplies_of, excepted] = key;
         for (netlist::Index i = 0; i < leaves.size(); ++i)
         {
-            const liberty::CompiledCell *cell = leaves[i].cell;
+            const le::liberty::CompiledCell *cell = leaves[i].cell;
             if (!cell || cell->pg_pins.empty())
                 continue;
             cell_of = cell;
@@ -1292,7 +1292,7 @@ namespace sta
         return cache.binding;
     }
 
-    Result<Engine::TimedCell> Engine::timed_cell(const std::shared_ptr<const liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice)
+    Result<Engine::TimedCell> Engine::timed_cell(const std::shared_ptr<const le::liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice)
     {
         if (!choice.library)
             return TimedCell{};
@@ -1330,7 +1330,7 @@ namespace sta
             for (netlist::Index i = 0; i < binding[late]->cells.size(); ++i)
                 if (const auto found = it->second.mixed.find(binding[late]->library_cell(i)); found != it->second.mixed.end())
                 {
-                    const liberty::CompiledCell *cell = found->first;
+                    const le::liberty::CompiledCell *cell = found->first;
                     const delaycalc::MixedModels &m = found->second;
                     return fail("STA-DLY-012",
                                 std::format("delays aren't worked out: corner {} has cell {} in two libraries that model it differently: {} ({}) and {} ({}). Read only one of these files, "
@@ -1372,12 +1372,6 @@ namespace sta
         return cache.compiled;
     }
 
-    namespace
-    {
-        // sta depends on liberty, so it is always built in.
-        le::ext::ExtensionContext liberty_context(const le::ext::ExtensionContext &ctx) { return ctx.other("liberty").value(); }
-    }
-
     std::shared_ptr<Engine> existing_engine(le::ext::ExtensionContext &ctx)
     {
         return ctx.with_data<SessionHolder>([](SessionHolder &holder) { return holder.engine; });
@@ -1387,13 +1381,11 @@ namespace sta
     {
         if (auto existing = existing_engine(ctx))
             return existing;
-        // Outside with_data: no other extension's state is reached under its lock.
-        le::ext::ExtensionContext liberty = liberty_context(ctx);
         return ctx.with_data<SessionHolder>(
             [&](SessionHolder &holder)
             {
                 if (!holder.engine)
-                    holder.engine = std::make_shared<Engine>(std::move(liberty));
+                    holder.engine = std::make_shared<Engine>(ctx);
                 return holder.engine;
             });
     }
@@ -1403,7 +1395,7 @@ namespace sta
         // Queries already running keep their shared_ptr to the old engine
         // and finish on it; the next one gets the new engine.
         // The version goes on, so that no snapshot takes the new engine's for its own.
-        auto fresh = std::make_shared<Engine>(liberty_context(ctx), existing_engine(ctx).get());
+        auto fresh = std::make_shared<Engine>(ctx, existing_engine(ctx).get());
         ctx.with_data<SessionHolder>([&](SessionHolder &holder) { holder.engine = std::move(fresh); });
     }
 }

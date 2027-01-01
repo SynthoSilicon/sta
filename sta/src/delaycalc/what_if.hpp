@@ -24,8 +24,8 @@ namespace sta::delaycalc
     struct OtherCell
     {
         netlist::Index instance = netlist::none;
-        const liberty::CompiledCell *cell[2] = {};
-        const liberty::CompiledLibrary *library[2] = {};
+        const le::liberty::CompiledCell *cell[2] = {};
+        const le::liberty::CompiledLibrary *library[2] = {};
         /// @brief Those of `cell` that are interpolated, which they need.
         std::shared_ptr<const InterpolatedCell> interpolated[2];
     };
@@ -45,7 +45,7 @@ namespace sta::delaycalc
         /// @brief How much more a port's drive adds to what arrives there from a clock edge.
         double more_drive_delay(netlist::Index port, std::string_view clock, bool clock_fall, int mm, int rf) const;
         /// @brief A check's arc as it would be, or null: it is disabled.
-        const liberty::CompiledArc *check_arc(std::uint32_t check, int mm) const;
+        const le::liberty::CompiledArc *check_arc(std::uint32_t check, int mm) const;
 
         // What edge_timing() asks for: DelayCalc's, where nothing is different.
         const graph::TimingGraph &graph() const { return base_->graph(); }
@@ -68,7 +68,7 @@ namespace sta::delaycalc
         {
             return instance == other_.instance ? thresholds_[mm] : base_->thresholds(mm, instance);
         }
-        const liberty::CompiledArc *arc(graph::EdgeId e, int mm) const;
+        const le::liberty::CompiledArc *arc(graph::EdgeId e, int mm) const;
         parasitics::PiModel driver_load(graph::VertexId driver, int mm, int rf) const;
         WireModel wire_model(graph::EdgeId e, int mm, int rf) const;
         double load(graph::VertexId driver, int mm, int rf) const { return wires_.contains(driver) ? driver_load(driver, mm, rf).total() : base_->load(driver, mm, rf); }
@@ -76,8 +76,8 @@ namespace sta::delaycalc
         /// @brief A cell in another's place has the same supplies.
         const graph::NetCrossing *crossing(graph::EdgeId e, int mm) const { return base_->crossing(e, mm); }
         const Wave *wave(graph::VertexId driver, int mm, int rf) const;
-        const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
-        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const
+        const le::liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
+        const CurrentTable *currents(const le::liberty::CompiledArc &arc, int out_rf) const
         {
             for (const auto &made : other_.interpolated)
                 if (const CurrentTable *found = made && options().currents ? made->currents(arc, out_rf) : nullptr)
@@ -101,7 +101,7 @@ namespace sta::delaycalc
         Result<void> reduce(const parasitics::ParasiticCache &rc, graph::VertexId driver);
         void drive_port(const le::Root &root, netlist::Index port);
         // Of an arc case's delay (Options::moments).
-        double mean_shift(const liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r) const;
+        double mean_shift(const le::liberty::CompiledArc &arc, const Thresholds &th, int mm, int in_rf, int out_rf, double slew, const LoadedArcDelay &r) const;
         void time(graph::VertexId v);
 
         const DelayCalc *base_;

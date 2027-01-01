@@ -2,7 +2,7 @@
 // The cells' SPICE netlists (plan §5.16.1): the port order of each .subckt, and
 // which Liberty pin or supply each port is. CDL files have the same .subckt lines.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "spice/setup.hpp"
 #include "util/error.hpp"
 
@@ -64,5 +64,5 @@ namespace sta::spice
     /// name whatever the case, then by the setup's supply nodes. STA-SPC-006 when a
     /// port is none of the cell's, two are the same, or a pin of the cell has none. A pg_pin
     /// may have none: a body the netlist ties to a supply, or a global node.
-    Result<std::vector<CellPort>> match_ports(const liberty::CompiledCell &cell, const Subckt &subckt, const Setup &setup);
+    Result<std::vector<CellPort>> match_ports(const le::liberty::CompiledCell &cell, const Subckt &subckt, const Setup &setup);
 }

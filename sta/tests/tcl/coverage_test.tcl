@@ -24,7 +24,7 @@ proc write_file {name text} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-set libraries [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+set libraries [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]
 set power [file join [upf::test_data] upf mv.upf]
 set work [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_coverage_[pid]"]
 file delete -force $work
@@ -32,9 +32,9 @@ file mkdir $work
 cd $work
 
 create_technology -database_units_microns 1000
-liberty_read $libraries
+read_liberty $libraries
 create_library -name work
-read_verilog -netlist -library work [file join [liberty::test_data] cells.v] [file join $data verilog mv.v]
+read_verilog -netlist -library work [file join $::env(LE_LIBERTY_TEST_DATA_DIR) cells.v] [file join $data verilog mv.v]
 current_schematic [get_schematics -of design:mv]
 sta_bind -top design:mv
 create_sta_corner -name typical
@@ -105,7 +105,7 @@ expect_error "unknown scenario" {*STA-SCN-005*} { sta_coverage -scenarios nope }
 set before [coverage -count 100]
 write_db saved.led
 read_db saved.led
-liberty_read $libraries
+read_liberty $libraries
 expect "after reading it again" [coverage -count 100] $before
 expect_match "with its lines" $before {procs.sdc:2 \(from cuts.sdc:9\)}
 

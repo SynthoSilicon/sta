@@ -2,7 +2,7 @@
 // voltages, the errors of leaving each one out, and the objects that keep them.
 
 #include "delaycalc/voltage_scaling.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "model/voltage_model.hpp"
 #include "results/voltage_models.hpp"
 #include "util/tcl_list.hpp"
@@ -44,13 +44,13 @@ namespace
         void load(const std::string &text, const std::string &file)
         {
             le::ext::WriteView view = session.write("libraries");
-            std::vector<liberty::Result<liberty::BuildResult>> builds;
-            builds.push_back(liberty::build_text(text, file));
+            std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
+            builds.push_back(le::liberty::build_text(text, file));
             const std::vector<std::string> files{file};
-            const auto done = liberty::load_libraries(view, std::move(builds), files);
+            const auto done = le::liberty::load_libraries(view, std::move(builds), files);
             ASSERT_TRUE(done) << done.error().front().text;
         }
-        std::shared_ptr<const liberty::CompiledLibraries> libraries() { return engine(ctx)->libraries(session.read().root()); }
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries() { return engine(ctx)->libraries(session.read().root()); }
 
         Result<results::AnalysedVoltages> analyze(const std::vector<std::string> &names, const std::vector<std::string> &cells = {})
         {

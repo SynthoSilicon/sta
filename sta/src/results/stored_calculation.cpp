@@ -27,7 +27,7 @@ namespace sta::results
 
         void add_cell(const DelayCalc &d, EdgeId e, int mm, int in_rf, int out_rf, std::optional<double> in_slew, le::StaDelayCalculationData &out)
         {
-            const liberty::CompiledArc &arc = *d.arc(e, mm);
+            const le::liberty::CompiledArc &arc = *d.arc(e, mm);
             const delaycalc::CellCase c = delaycalc::cell_case(d, e, mm, in_rf, out_rf, in_slew);
             out.arc = lower(le::to_string(arc.timing_type));
             out.when = arc.when;
