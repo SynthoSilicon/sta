@@ -151,10 +151,19 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   `docs/GLOBAL_ROUTES.md`), which global routers write and RC estimators
   read: build one with `<le/global_route.hpp>`'s `le::ext::GlobalRouteBuilder`
   (`add_wire`, `add_via`, then `create(view, ...)` or `data(...)`).
-- **Liberty files**: read them with `<le/liberty.hpp>`, not a parser of your
-  own: `le::liberty::parse_file(path, visitor)` calls your `Visitor` for each
+- **Liberty libraries**: users load them with Tcl `read_liberty <files>`. C++:
+  `view.liberty_libraries()` (`<le/liberty.hpp>`) has their cells, pins, arcs and
+  tables, in SI, ready to look up; it stays valid after the view ends. For
+  anything else in a file, don't write a parser:
+  `le::liberty::parse_file(path, visitor)` calls your `Visitor` for each
   group and attribute, and `le::liberty::Function::parse(text)` reads a
   `function` or `when`. Errors are returned, not thrown.
+- **The schematic view**: Tcl `schematic_show_path <pins>` shows a path in one
+  row, `schematic_show_clock port:clk` a clock network, and
+  `schematic_write_svg` draws it; the schematic window shows the same.
+  `read_liberty <files>` has cells drawn as gates, and
+  `schematic_collapse` draws buses, registers and buffer chains as one. C++:
+  `view.set_schematic_contents(...)`.
 - **Compile options.** Every target compiles with `-Werror=return-type`.
   The core library (`CORE_SOURCES`) must not depend on Tcl or the GUI.
 - **Tests** are written with the code they cover, not after, and
