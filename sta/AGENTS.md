@@ -127,7 +127,9 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   (`1`/`0`, any case; another literal or operator is an error), or stand
   alone: `{.flag}` means `== true`, `{!.flag}` the opposite. Through a
   list, `.pins.flag` holds if any pin's does, so `!.pins.flag` means no
-  pin's does. `get_properties` prints them as `1`/`0`.
+  pin's does. `get_properties` returns them as `true`/`false`, and so do
+  commands that return a bool: in a script test `if {$x}` or
+  `$x == true`, not `$x == 1`. C++ sees `PropertyValue::Type::BOOL`.
 - **Unset optional fields** read as `{}` in `get_properties`, not 0,
   and in `-filter` equal only `{}` (`.load == {}`; `!=` a value matches
   them, `<`/`>` never do). In C++ their `PropertyValue` is
@@ -145,6 +147,14 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   that aren't known, and leaves `cc_other` unset. Core reads and writes SPEF too: Tcl
   `read_spef`/`write_spef`, C++ `view.read_spef(path, {.corner = "cworst"})`
   and `view.write_spef(path, corner)`.
+  Global routes live in the core `GlobalRoute` class (Layout Engine's
+  `docs/GLOBAL_ROUTES.md`), which global routers write and RC estimators
+  read: build one with `<le/global_route.hpp>`'s `le::ext::GlobalRouteBuilder`
+  (`add_wire`, `add_via`, then `create(view, ...)` or `data(...)`).
+- **Liberty files**: read them with `<le/liberty.hpp>`, not a parser of your
+  own: `le::liberty::parse_file(path, visitor)` calls your `Visitor` for each
+  group and attribute, and `le::liberty::Function::parse(text)` reads a
+  `function` or `when`. Errors are returned, not thrown.
 - **Compile options.** Every target compiles with `-Werror=return-type`.
   The core library (`CORE_SOURCES`) must not depend on Tcl or the GUI.
 - **Tests** are written with the code they cover, not after, and
@@ -171,7 +181,8 @@ write one from.
 - **Parallelism:** oneTBB through `LINK le::tbb`, never your own threads, so
   `set_max_concurrency` caps your loops too.
 - **Database classes** ("Database classes"): `schema = "schema_ext.py"` in
-  `[contents]`, defining `VERSION` and `extend(schema)`. Every field
+  `[contents]`, defining `VERSION` and `extend(schema)`. Layout Engine's
+  `docs/SCHEMA.md` lists the field types and options. Every field
   `create_<type>` takes needs an `example` that differs from its default, or
   the build fails. For imported or computed data use `persistent=False` and
   `undoable=False`; `registry.add_create_check`/`add_update_check`/
