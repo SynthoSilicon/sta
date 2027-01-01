@@ -228,6 +228,7 @@ le_add_extension(sta
         tests/unit/voltage_binding_test.cpp
         tests/unit/voltage_models_test.cpp
         tests/unit/timing_api_test.cpp
+        tests/unit/deleted_cells_test.cpp
         tests/unit/packed_timing_test.cpp
         tests/unit/parallel_test.cpp
         tests/unit/supplies_test.cpp

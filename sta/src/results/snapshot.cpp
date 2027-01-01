@@ -228,7 +228,7 @@ namespace sta::results
                     return fail(arrivals.error().id, std::format("scenario {}: {}", data.name, arrivals.error().text));
                 engine.messages().report("STA-SRC-018", util::Severity::info,
                                          std::format("scenario {}: {} clock(s); data arrives at {} of {} pins", data.name,
-                                                     (*arrivals)->clocks().network().clocks().size(), (*arrivals)->reached(), (*arrivals)->graph().vertices().size()));
+                                                     (*arrivals)->clocks().network().clocks().size(), (*arrivals)->reached(), (*arrivals)->graph().live_vertices()));
                 auto slacks = engine.slacks(view, id);
                 if (!slacks)
                     return fail(slacks.error().id, std::format("scenario {}: {}", data.name, slacks.error().text));
