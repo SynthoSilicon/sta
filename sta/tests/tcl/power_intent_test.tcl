@@ -68,15 +68,11 @@ expect "no supply without power intent" [of pin:r_out/Q sta_power_supply] ""
 expect "one undo step" [llength [get_upf_power_intents]] 0
 delete_library library:d_mv
 
-# Timing with power intent beside it, before and after.
+# Timing with power intent beside it, before and after: the paths without the report's date.
 proc paths {} {
-    global rpt
     sta_run
-    sta_paths -check both -list -file $rpt
-    set f [open $rpt]
-    set text [read $f]
-    close $f
-    file delete $rpt
+    set text [report sta_paths -check both -list]
+    expect "a date to leave out" [regsub {\nsta [0-9.]+, \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\n} $text "\n" text] 1
     return $text
 }
 set rpt [file join [expr {[info exists env(TMPDIR)] ? $env(TMPDIR) : "/tmp"}] "sta_power_intent_[pid].rpt"]
