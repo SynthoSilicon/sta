@@ -699,7 +699,8 @@ namespace sta::sdc
             for (std::size_t i = 1; i < n.hier_instances().size(); ++i)
                 out.emplace_back(n.hier_instances()[i].name, ObjectRef{ObjectKind::hier_cell, static_cast<std::uint32_t>(i)});
             for (std::size_t i = 0; i < n.instances().size(); ++i)
-                out.emplace_back(n.instances()[i].name, ObjectRef{ObjectKind::cell, static_cast<std::uint32_t>(i)});
+                if (!n.instances()[i].deleted())
+                    out.emplace_back(n.instances()[i].name, ObjectRef{ObjectKind::cell, static_cast<std::uint32_t>(i)});
             return out;
         }
 
@@ -710,7 +711,7 @@ namespace sta::sdc
             for (std::size_t i = 0; i < n.hier_pins().size(); ++i)
                 out.emplace_back(n.hier_pins()[i].name, ObjectRef{ObjectKind::hier_pin, static_cast<std::uint32_t>(i)});
             for (std::size_t i = 0; i < n.pins().size(); ++i)
-                if (!n.pins()[i].is_port())
+                if (!n.pins()[i].is_port() && !n.pins()[i].deleted)
                     out.emplace_back(n.pin_name(static_cast<Index>(i)), ObjectRef{ObjectKind::pin, static_cast<std::uint32_t>(i)});
             return out;
         }
@@ -729,7 +730,7 @@ namespace sta::sdc
             const FlatNetlist &n = netlist_of(context);
             Candidates out;
             for (std::size_t i = 0; i < n.nets().size(); ++i)
-                for (std::size_t s = 0; s < n.nets()[i].segments.size(); ++s)
+                for (std::size_t s = 0; !n.nets()[i].deleted && s < n.nets()[i].segments.size(); ++s)
                     out.emplace_back(segment_name(context, static_cast<Index>(i), s),
                                      ObjectRef{ObjectKind::net, static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(s)});
             return out;

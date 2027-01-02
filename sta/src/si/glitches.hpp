@@ -99,7 +99,7 @@ namespace sta::si
         bool operator==(const CoupledNets &) const = default;
     };
     /// @brief Counted at these RC corners (early's and late's): a net counts when it has one at either.
-    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::size_t nets, std::span<const std::optional<le::RcCornerId>> corners);
+    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::span<const std::optional<le::RcCornerId>> corners);
 
     /// @brief Works nets' glitches out, from neighbours that are known only: an estimate's
     /// coupling to unknown ones is capacitance to ground here. Reads what it is given, so that has to

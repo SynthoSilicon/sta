@@ -55,12 +55,12 @@ namespace sta::si
         return le::StaGlitchType::LOW_DOWN;
     }
 
-    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::size_t nets, std::span<const std::optional<le::RcCornerId>> corners)
+    CoupledNets coupled_nets(const parasitics::ParasiticCache &parasitics, std::span<const std::optional<le::RcCornerId>> corners)
     {
-        CoupledNets out{.nets = nets};
-        for (std::size_t i = 0; i < nets; ++i)
+        const netlist::FlatNetlist &n = *parasitics.netlist_ptr();
+        CoupledNets out{.nets = n.live_nets()};
+        for (Index net = 0; net < n.nets().size(); ++net)
         {
-            const auto net = static_cast<Index>(i);
             bool known = false, estimated = false;
             for (const auto &corner : corners)
             {

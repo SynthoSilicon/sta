@@ -154,6 +154,49 @@ TEST(VoltageBinding, EachCellFromTheLibraryOfItsVoltage)
     EXPECT_EQ(f.checked(), plain);
 }
 
+// Cells deleted from one domain, whose voltages and libraries the others keep.
+TEST(VoltageBinding, WithoutDeletedCells)
+{
+    Volts f;
+    f.corner_volts("VDD_AON", 0.9);
+    f.corner_volts("VDD_CORE", 0.72);
+    f.add_path();
+    const auto reports = [&]
+    {
+        std::string out = f.text(sta::report::voltages) + f.text(sta::report::audit);
+        for (const std::vector<std::string> &args : {std::vector<std::string>{}, {"-cells", "*"}})
+        {
+            const auto made = sta::report::supplies_command(f.ctx, *f.engine, args);
+            EXPECT_TRUE(made) << (made ? "" : made.error().text);
+            out += made.value_or("");
+        }
+        return out;
+    };
+    const auto as_new = [&]
+    {
+        const auto slacks = f.checked();
+        const std::string kept = reports();
+        const auto own = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        EXPECT_EQ(kept, reports());
+        f.engine = own;
+        return slacks;
+    };
+    const auto before = as_new();
+    for (const std::string name : {"b_new", "r_new", "r_out"})
+    {
+        SCOPED_TRACE(name);
+        {
+            le::ext::WriteView view = f.session.write("delete");
+            ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, name)));
+        }
+        EXPECT_NE(as_new(), before);
+        EXPECT_FALSE(reports().contains(name));
+        EXPECT_EQ(f.of("u_core/b1"), "v72");
+        f.undo();
+        EXPECT_EQ(as_new(), before);
+    }
+}
+
 // The level shifter has one supply, and is made for a lower swing at its input.
 TEST(VoltageBinding, WhichNetsCross)
 {

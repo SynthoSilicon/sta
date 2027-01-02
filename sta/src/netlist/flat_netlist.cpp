@@ -13,6 +13,8 @@ namespace sta::netlist
 {
     bool FlatPin::drives() const
     {
+        if (deleted)
+            return false;
         if (is_port())
             return direction == PinDirection::input || direction == PinDirection::inout;
         return direction == PinDirection::output || direction == PinDirection::inout;
@@ -20,6 +22,8 @@ namespace sta::netlist
 
     bool FlatPin::loads() const
     {
+        if (deleted)
+            return false;
         if (is_port())
             return direction == PinDirection::output || direction == PinDirection::inout;
         return direction == PinDirection::input || direction == PinDirection::inout;
@@ -592,7 +596,7 @@ namespace sta::netlist
                     return false;
                 }
             }
-            return read_instances() && read_nets() && read_pins() && (same_netlist() || patch()) && place();
+            return read_instances() && read_nets() && read_pins() && (same_netlist() || patch()) && same_order() && place();
         }
 
         // Null when the netlist is the same.
@@ -613,8 +617,12 @@ namespace sta::netlist
         util::HeldMessages &messages_;
         std::set<ObjectKey> instances_, nets_, pins_of_, placements_;
         std::set<ObjectKey> blocks_;
-        // Leaves and nets deleted, by descending index; and added, in order.
+        // Leaves and nets deleted, by descending index, and whether those are the last
+        // ones, which leave nothing behind; brought back, in order; and added, in order.
         std::vector<Index> gone_instances_, gone_nets_;
+        bool last_instances_ = true, last_nets_ = true;
+        std::vector<std::pair<Index, LeafCells::Leaf>> back_instances_;
+        std::vector<Index> back_nets_;
         std::vector<std::pair<le::InstanceId, LeafCells::Leaf>> new_instances_;
         std::vector<le::NetId> new_nets_;
         // A leaf's pin on another net or of another Pin.
@@ -675,12 +683,22 @@ namespace sta::netlist
                     return false;
             return true;
         }
-        // Whether a list of the top Schematic is what it was but for `gone` fewer
-        // and `added` at its end; gives those to `each`, in order.
+        // Whether a list of the top Schematic has what the netlist has of it, in the same order.
         template <typename Id>
-        static bool added_last(const std::vector<Id> &list, std::size_t before, std::size_t gone, const std::set<ObjectKey> &added, auto each)
+        static bool in_order(const std::vector<Id> &list, const auto &all, auto id_of)
         {
-            if (list.size() != before - gone + added.size())
+            auto at = list.begin();
+            for (const auto &one : all)
+                if (const Id id = id_of(one); id.valid() && (at = std::find(at, list.end(), id)) == list.end())
+                    return false;
+            return true;
+        }
+        // Whether a list of the top Schematic is what it was but for `gone` fewer, `back`
+        // more, and `added` at its end; gives those to `each`, in order.
+        template <typename Id>
+        static bool added_last(const std::vector<Id> &list, std::size_t before, std::size_t gone, std::size_t back, const std::set<ObjectKey> &added, auto each)
+        {
+            if (list.size() != before - gone + back + added.size())
                 return false;
             for (std::size_t i = list.size() - added.size(); i < list.size(); ++i)
                 if (!added.contains(ObjectKey{list[i].index, list[i].generation}) || !each(list[i]))
@@ -701,8 +719,18 @@ namespace sta::netlist
                     // A block, or one of a Schematic that isn't used, or isn't yet.
                     if (is_block(key) || (instance && instance->schematic != top()))
                         return false;
-                    if (instance)
+                    if (!instance)
+                        continue;
+                    const Index before = last_.leaf_of(0, id, true);
+                    if (before == none)
+                    {
                         added.insert(key);
+                        continue;
+                    }
+                    const LeafCells::Leaf now = cell_of(*instance);
+                    if (const FlatInstance &flat = last_.instances()[before]; instance->name != flat.name || !now.cell || !alike(*flat.was, *now.cell))
+                        return false;
+                    back_instances_.emplace_back(before, now);
                     continue;
                 }
                 if (!instance)
@@ -727,8 +755,9 @@ namespace sta::netlist
                     own_cells().leaves[leaf] = now;
                 }
             }
-            return last_of(gone_instances_, last_.instances().size()) &&
-                   added_last(root_.get_schematic_instances(top()), last_.top_instances_, gone_instances_.size(), added,
+            last_instances_ = last_of(gone_instances_, last_.instances().size());
+            return (last_instances_ || std::ranges::none_of(gone_instances_, [&](Index leaf) { return last_.instances()[leaf].black_box(); })) &&
+                   added_last(root_.get_schematic_instances(top()), last_.top_instances_, gone_instances_.size(), back_instances_.size(), added,
                               [&](le::InstanceId id)
                               {
                                   new_instances_.emplace_back(id, cell_of(*root_.get_instance(id)));
@@ -748,8 +777,18 @@ namespace sta::netlist
                     return false;
                 if (linked == none)
                 {
-                    if (net)
+                    if (!net)
+                        continue;
+                    const Index before = last_.net_of(0, id, true);
+                    if (before == none)
+                    {
                         added.insert(key);
+                        continue;
+                    }
+                    if (net->name != last_.nets()[before].name || net->schematic != top() || !le::net_ports(root_, id).empty())
+                        return false;
+                    back_nets_.push_back(before);
+                    read_pins_on(id);
                     continue;
                 }
                 // One of several segments may have been joined to them by its own Net.
@@ -762,13 +801,27 @@ namespace sta::netlist
                     if (std::ranges::any_of(flat.pins, [&](Index p) { return last_.pins()[p].is_port(); }))
                         return false;
                     gone_nets_.push_back(linked);
+                    // Its Pins still name it, and no change is listed for them.
+                    for (const Index p : flat.pins)
+                        read_pins_of(last_.instances()[last_.pins()[p].instance].instance);
                 }
             }
-            return last_of(gone_nets_, last_.nets().size()) &&
-                   added_last(root_.get_schematic_nets(top()), last_.top_nets_, gone_nets_.size(), added,
+            last_nets_ = last_of(gone_nets_, last_.nets().size());
+            if (!gone_nets_.empty())
+            {
+                // Blocks' pins, and supplies, which aren't among a net's pins.
+                std::vector<bool> gone(last_.nets().size());
+                for (const Index net : gone_nets_)
+                    gone[net] = true;
+                const auto on_one = [&](const auto &pin) { return pin.net != none && gone[pin.net]; };
+                if (std::ranges::any_of(last_.hier_pins(), on_one) || std::ranges::any_of(last_.pg_connections(), on_one))
+                    return false;
+            }
+            return added_last(root_.get_schematic_nets(top()), last_.top_nets_, gone_nets_.size(), back_nets_.size(), added,
                               [&](le::NetId id)
                               {
                                   new_nets_.push_back(id);
+                                  read_pins_on(id); // (brought back, it has some)
                                   return le::net_ports(root_, id).empty();
                               });
         }
@@ -806,11 +859,19 @@ namespace sta::netlist
             return true;
         }
 
+        void read_pins_of(le::InstanceId id) { pins_of_.insert(ObjectKey{id.index, id.generation}); }
+        void read_pins_on(le::NetId id)
+        {
+            for (const le::PinId pin : root_.get_net_pins(id))
+                read_pins_of(root_.get_pin(pin)->instance);
+        }
+
         // Whether flat net `flat` is, or none is, Net `net` of an occurrence.
+        // (A deleted Net is none.)
         bool is_on(Index flat, Index hier, le::NetId net) const
         {
-            if (flat == none)
-                return !net.valid();
+            if (flat == none || !root_.get_net(net))
+                return flat == none && !root_.get_net(net);
             return std::ranges::find(last_.nets()[flat].segments, std::pair(hier, net)) != last_.nets()[flat].segments.end();
         }
 
@@ -833,17 +894,8 @@ namespace sta::netlist
 
         bool same_netlist() const
         {
-            return moves_.empty() && gone_instances_.empty() && gone_nets_.empty() && new_instances_.empty() && new_nets_.empty();
-        }
-
-        static void disconnect(FlatNetlist &n, Index p)
-        {
-            const Index net = n.pins_[p].net;
-            if (net == none)
-                return;
-            std::vector<Index> &pins = n.nets_.edit(net).pins;
-            pins.erase(std::ranges::lower_bound(pins, p));
-            n.pins_.edit(p).net = none;
+            return moves_.empty() && gone_instances_.empty() && gone_nets_.empty() && back_instances_.empty() && back_nets_.empty() && new_instances_.empty() &&
+                   new_nets_.empty();
         }
 
         bool patch()
@@ -852,14 +904,33 @@ namespace sta::netlist
             std::set<Index> touched; // nets, where they still exist
             const auto leave = [&](Index p)
             {
-                if (n.pins_[p].net != none)
-                    touched.insert(n.pins_[p].net);
-                disconnect(n, p);
+                if (n.pins_[p].net == none)
+                    return;
+                touched.insert(n.pins_[p].net);
+                n.pins_.edit(p).net = none;
             };
             for (const Move &move : moves_)
                 leave(move.pin);
             for (const Index leaf : gone_instances_)
             {
+                if (!last_instances_)
+                {
+                    FlatInstance &flat = n.instances_.edit(leaf);
+                    flat.was = std::exchange(flat.shape, nullptr);
+                    flat.placement = {};
+                    for (Index p = flat.first_pin; p < flat.first_pin + flat.pin_count; ++p)
+                    {
+                        leave(p);
+                        FlatPin &pin = n.pins_.edit(p);
+                        pin.pin = {};
+                        pin.lib_pin = -1;
+                        pin.three_state = false;
+                        pin.deleted = true;
+                    }
+                    own_cells().leaves[leaf] = {};
+                    ++n.deleted_.instances;
+                    continue;
+                }
                 const FlatInstance flat = n.instances_[leaf];
                 for (Index p = flat.first_pin + flat.pin_count; p-- > flat.first_pin;)
                 {
@@ -871,25 +942,46 @@ namespace sta::netlist
                 n.instances_.pop_back();
                 own_cells().leaves.pop_back();
             }
+            // (Each net's at once: one may have most of the design's pins.)
+            for (const Index net : touched)
+                std::erase_if(n.nets_.edit(net).pins, [&](Index p) { return p >= n.pins_.size() || n.pins_[p].net != net; });
             for (const Index net : gone_nets_)
             {
                 if (!n.nets_[net].pins.empty())
                     return false;
-                n.nets_.pop_back();
+                if (last_nets_)
+                    n.nets_.pop_back();
+                else
+                {
+                    n.nets_.edit(net).deleted = true;
+                    ++n.deleted_.nets;
+                }
             }
+            if (!last_instances_)
+                std::erase_if(n.pg_, [&](const PgConnection &pg) { return n.instances_[pg.instance].deleted(); });
             n.kept_ = {std::min(n.kept_.instances, static_cast<Index>(n.instances_.size())), std::min(n.kept_.pins, static_cast<Index>(n.pins_.size())),
                        std::min(n.kept_.nets, static_cast<Index>(n.nets_.size()))};
             // Those added aren't in the indexes: too many would make them slow to find.
             constexpr std::size_t most_added = 2000;
             if (n.instances_.size() - n.kept_.instances + new_instances_.size() > most_added || n.nets_.size() - n.kept_.nets + new_nets_.size() > most_added)
                 return false;
-            n.top_instances_ += new_instances_.size() - gone_instances_.size();
-            n.top_nets_ += new_nets_.size() - gone_nets_.size();
-            std::erase_if(n.repinned_, [&](Index p) { return p >= n.kept_.pins; });
-            std::erase_if(n.placed_, [&](const auto &placed) { return placed.second >= n.instances_.size(); });
+            // Empty places take memory and time; a new link leaves them out.
+            const auto few = [](std::size_t deleted, std::size_t size) { return deleted <= std::max<std::size_t>(1000, size / 4); };
+            if (!few(n.deleted_.instances - back_instances_.size(), n.instances_.size()) || !few(n.deleted_.nets - back_nets_.size(), n.nets_.size()))
+                return false;
+            n.top_instances_ += new_instances_.size() + back_instances_.size() - gone_instances_.size();
+            n.top_nets_ += new_nets_.size() + back_nets_.size() - gone_nets_.size();
+            std::erase_if(n.repinned_, [&](Index p) { return p >= n.kept_.pins || n.pins_[p].deleted; });
+            std::erase_if(n.placed_, [&](const auto &placed) { return placed.second >= n.instances_.size() || n.instances_[placed.second].deleted(); });
 
+            for (const Index net : back_nets_)
+            {
+                n.nets_.edit(net).deleted = false;
+                --n.deleted_.nets;
+            }
             for (const le::NetId id : new_nets_)
                 n.nets_.push_back(FlatNet{.name = root_.get_net(id)->name, .net = id, .segments = {{0, id}}});
+            bring_back(n);
             for (const auto &[id, leaf] : new_instances_)
             {
                 const Index index = static_cast<Index>(n.instances_.size());
@@ -910,6 +1002,7 @@ namespace sta::netlist
                 n.instances_.push_back(std::move(flat));
                 own_cells().leaves.push_back(leaf);
             }
+            std::vector<std::pair<Index, Index>> joined; // net, pin
             for (const Move &move : moves_)
             {
                 FlatPin &pin = n.pins_.edit(move.pin);
@@ -922,23 +1015,88 @@ namespace sta::netlist
                 pin.net = n.net_of(move.hier, move.net);
                 if (pin.net != none)
                 {
-                    std::vector<Index> &pins = n.nets_.edit(pin.net).pins;
-                    pins.insert(std::ranges::lower_bound(pins, move.pin), move.pin);
+                    joined.emplace_back(pin.net, move.pin);
                     touched.insert(pin.net);
                 }
                 check_pin(n, move.pin, messages_);
             }
+            std::ranges::sort(joined);
+            for (auto at = joined.begin(); at != joined.end();)
+            {
+                const Index net = at->first;
+                std::vector<Index> &pins = n.nets_.edit(net).pins;
+                const auto before = static_cast<std::ptrdiff_t>(pins.size());
+                for (; at != joined.end() && at->first == net; ++at)
+                    pins.push_back(at->second);
+                std::inplace_merge(pins.begin(), pins.begin() + before, pins.end());
+            }
             for (const Index net : touched)
-                if (net < n.nets_.size())
+                if (net < n.nets_.size() && !n.nets_[net].deleted)
                     check_net(n, n.nets_[net], messages_);
             return true;
         }
 
+        // The leaves deleted before that are there again. Their pins are connected with the moved ones.
+        void bring_back(FlatNetlist &n)
+        {
+            const std::size_t supplies = n.pg_.size();
+            for (const auto &[leaf, now] : back_instances_)
+            {
+                FlatInstance &flat = n.instances_.edit(leaf);
+                flat.shape = std::exchange(flat.was, nullptr);
+                const le::InstanceId id = flat.instance;
+                Index p = flat.first_pin;
+                each_signal_pin(root_, id, *flat.shape, leaf,
+                                [&](FlatPin pin, le::NetId net)
+                                {
+                                    moves_.push_back({p, 0, net, pin.pin});
+                                    if (p < n.kept_.pins && n.linked_->pins[p].pin != pin.pin)
+                                        n.repinned_.push_back(p);
+                                    n.pins_.edit(p++) = std::move(pin);
+                                });
+                each_other_pin(root_, id, flat.name, *flat.shape, leaf, messages_,
+                               [&](PgConnection pg, le::NetId net)
+                               {
+                                   pg.net = n.net_of(0, net);
+                                   n.pg_.push_back(pg);
+                               });
+                own_cells().leaves[leaf] = now;
+                --n.deleted_.instances;
+            }
+            if (n.pg_.size() != supplies)
+                std::ranges::stable_sort(n.pg_, {}, &PgConnection::instance);
+        }
+
+        // Undo puts what it brings back where it was; numbered otherwise than linking
+        // does, results that depend on the order would be others.
+        // (Nets that go into a block are numbered with the block's.)
+        bool same_order() const
+        {
+            if (!next_ || (back_instances_.empty() && back_nets_.empty()))
+                return true;
+            return in_order(root_.get_schematic_instances(top()), next_->instances_,
+                            [](const FlatInstance &leaf) { return leaf.hier_parent == 0 && !leaf.deleted() ? leaf.instance : le::InstanceId{}; }) &&
+                   in_order(root_.get_schematic_nets(top()), next_->nets_, [](const FlatNet &net) { return net.segments.size() == 1 && net.hier == 0 && !net.deleted ? net.net : le::NetId{}; });
+        }
+
         bool place()
         {
-            const FlatNetlist &n = next_ ? *next_ : last_;
+            // What places the leaves that came or went may have been there all along.
+            for (const Index leaf : gone_instances_)
+                placed_by(last_.instances()[leaf].placement);
+            const auto came = [&](le::InstanceId id)
+            {
+                placed_by(root_.get_placement_by_name(last_.options().layout, root_.get_instance(id)->name));
+                for (const le::PlacementId placement : root_.get_instance_placements(id))
+                    placed_by(placement);
+            };
+            for (const auto &back : back_instances_)
+                came(last_.instances()[back.first].instance);
+            for (const auto &added : new_instances_)
+                came(added.first);
             for (const ObjectKey &key : placements_)
             {
+                const FlatNetlist &n = next_ ? *next_ : last_;
                 const le::PlacementId id{key.first, key.second};
                 const le::PlacementData *placement = root_.get_placement(id);
                 // Another Layout's places nothing here.
@@ -950,10 +1108,15 @@ namespace sta::netlist
                 if (before != none || n.instances()[now].placement.valid())
                     return false;
                 next().instances_.edit(now).placement = id;
-                next().placed_.emplace_back(id, now);
-                return place(); // `n` may be another now
+                if (next_->placement_instance(id) == none)
+                    next_->placed_.emplace_back(id, now);
             }
             return true;
+        }
+        void placed_by(le::PlacementId id)
+        {
+            if (id.valid())
+                placements_.insert(ObjectKey{id.index, id.generation});
         }
     };
 
@@ -971,13 +1134,16 @@ namespace sta::netlist
 
     NetlistStats FlatNetlist::stats() const
     {
-        NetlistStats stats{.hier_instances = hier_instances().size() - 1, .instances = instances_.size(), .ports = ports().size(), .nets = nets_.size()};
+        NetlistStats stats{.hier_instances = hier_instances().size() - 1, .ports = ports().size(), .nets = nets_.size() - deleted_.nets};
         for (const FlatInstance &instance : instances_)
         {
+            if (instance.deleted())
+                continue;
+            ++stats.instances;
+            stats.pins += instance.pin_count;
             stats.black_boxes += instance.black_box();
             stats.placed += instance.placement.valid();
         }
-        stats.pins = pins_.size() - ports().size();
         return stats;
     }
 
@@ -1012,7 +1178,13 @@ namespace sta::netlist
             const auto end = std::partition_point(begin, order.end(), [&](Index i) { return prefix ? std::string_view(name_of(i)).starts_with(name) : name_of(i) == name; });
             return {begin, end};
         }
-        Index first(std::span<const Index> found) { return found.empty() ? none : found.front(); }
+        // The first of them not deleted.
+        Index first(std::span<const Index> found, auto deleted)
+        {
+            const auto it = std::ranges::find_if_not(found, deleted);
+            return it == found.end() ? none : *it;
+        }
+        constexpr auto never = [](Index) { return false; };
 
         // A glob's literal text before its first wildcard, unescaped, and
         // whether the whole glob is literal.
@@ -1053,24 +1225,26 @@ namespace sta::netlist
 
         // The one linked under a name, `found`, if it is among the `kept`
         // first ones, else of those up to `size` added since, named by `name_of`.
-        Index exact(Index found, std::string_view name, Index kept, std::size_t size, auto name_of)
+        Index exact(Index found, std::string_view name, Index kept, std::size_t size, auto deleted, auto name_of)
         {
             if (found < kept)
                 return found;
             for (Index i = kept; i < size; ++i)
-                if (name_of(i) == name)
+                if (!deleted(i) && name_of(i) == name)
                     return i;
             return none;
         }
 
         // Of `found`, linked ones that match in order of name, the `kept` first ones; with
-        // those added since.
-        std::vector<Index> with_added(std::vector<Index> found, const util::Pattern &pattern, Index kept, std::size_t size, auto name_of)
+        // those added since, and without those deleted.
+        std::vector<Index> with_added(std::vector<Index> found, const util::Pattern &pattern, Index kept, std::size_t size, auto deleted, auto name_of)
         {
-            std::erase_if(found, [&](Index i) { return i >= kept; });
+            std::erase_if(found, [&](Index i) { return i >= kept || deleted(i); });
             std::vector<std::pair<std::string, Index>> added;
             for (Index i = kept; i < size; ++i)
-                if (std::string name(name_of(i)); pattern.matches(name))
+                if (deleted(i))
+                    continue;
+                else if (std::string name(name_of(i)); pattern.matches(name))
                     added.emplace_back(std::move(name), i);
             // Each before the first linked one with a later name.
             std::ranges::sort(added);
@@ -1196,25 +1370,27 @@ namespace sta::netlist
             return names.nets.names;
         }
 
-        // The first of those with the same name.
-        Index instance(std::string_view name) const { return first(named(instances(), name, instance_name())); }
-        Index hier(std::string_view name) const { return first(named(hier(), name, hier_name())); }
-        Index port(std::string_view name) const { return first(named(ports(), name, port_name())); }
-        Index hier_pin(std::string_view name) const { return first(named(hier_pins(), name, hier_pin_name())); }
-        Index net(std::string_view name) const
+        // The first of those with the same name that isn't `deleted`.
+        Index instance(std::string_view name, auto deleted) const { return first(named(instances(), name, instance_name()), deleted); }
+        Index hier(std::string_view name) const { return first(named(hier(), name, hier_name()), never); }
+        Index port(std::string_view name) const { return first(named(ports(), name, port_name()), never); }
+        Index hier_pin(std::string_view name) const { return first(named(hier_pins(), name, hier_pin_name()), never); }
+        Index net(std::string_view name, auto deleted) const
         {
             const auto of = [&](const auto &n) -> const std::string & { return net_name(n); };
-            const auto it = std::ranges::lower_bound(nets(), name, {}, of);
-            return it == nets().end() || net_name(*it) != name ? none : it->first;
+            for (auto it = std::ranges::lower_bound(nets(), name, {}, of); it != nets().end() && net_name(*it) == name; ++it)
+                if (!deleted(it->first))
+                    return it->first;
+            return none;
         }
         // By its instance, wherever that name ends.
-        Index pin(std::string_view name) const
+        Index pin(std::string_view name, auto deleted) const
         {
             Index out = none;
             for (std::size_t slash = name.find('/'); slash != std::string_view::npos; slash = name.find('/', slash + 1))
                 for (const Index i : named(instances(), name.substr(0, slash), instance_name()))
                     for (Index p = l.instances[i].first_pin; p < l.instances[i].first_pin + l.instances[i].pin_count; ++p)
-                        if (p < out && l.pins[p].name == name.substr(slash + 1))
+                        if (p < out && !deleted(p) && l.pins[p].name == name.substr(slash + 1))
                             out = p;
             return out;
         }
@@ -1228,26 +1404,26 @@ namespace sta::netlist
 
     Index FlatNetlist::find_instance(std::string_view name) const
     {
-        return exact(names().instance(name), name, kept_.instances, instances_.size(), [&](Index i) -> const std::string & { return instances_[i].name; });
+        return exact(names().instance(name, deleted_leaf()), name, kept_.instances, instances_.size(), deleted_leaf(), [&](Index i) -> const std::string & { return instances_[i].name; });
     }
     Index FlatNetlist::find_hier_instance(std::string_view name) const { return names().hier(name); }
     Index FlatNetlist::find_pin(std::string_view name) const
     {
         return name.find('/') == std::string_view::npos ? find_port(name)
-                                                        : exact(names().pin(name), name, kept_.pins, pins_.size(), [&](Index i) { return pin_name(i); });
+                                                        : exact(names().pin(name, deleted_pin()), name, kept_.pins, pins_.size(), deleted_pin(), [&](Index i) { return pin_name(i); });
     }
     Index FlatNetlist::find_port(std::string_view name) const { return names().port(name); }
     Index FlatNetlist::find_hier_pin(std::string_view name) const { return names().hier_pin(name); }
     Index FlatNetlist::find_net(std::string_view name) const
     {
-        return exact(names().net(name), name, kept_.nets, nets_.size(), [&](Index i) -> const std::string & { return nets_[i].name; });
+        return exact(names().net(name, deleted_net()), name, kept_.nets, nets_.size(), deleted_net(), [&](Index i) -> const std::string & { return nets_[i].name; });
     }
 
     std::vector<Index> FlatNetlist::match_instances(const util::Pattern &pattern) const
     {
         const LinkedNames n = names();
-        return with_added(match(n.instances(), pattern, [&](std::string_view name) { return n.instance(name); }, n.instance_name()), pattern, kept_.instances,
-                          instances_.size(), [&](Index i) -> const std::string & { return instances_[i].name; });
+        return with_added(match(n.instances(), pattern, [&](std::string_view name) { return n.instance(name, deleted_leaf()); }, n.instance_name()), pattern, kept_.instances,
+                          instances_.size(), deleted_leaf(), [&](Index i) -> const std::string & { return instances_[i].name; });
     }
     std::vector<Index> FlatNetlist::match_hier_instances(const util::Pattern &pattern) const
     {
@@ -1257,8 +1433,8 @@ namespace sta::netlist
     std::vector<Index> FlatNetlist::match_pins(const util::Pattern &pattern) const
     {
         const LinkedNames n = names();
-        return with_added(match(n.pins(), pattern, [&](std::string_view name) { return n.pin(name); }, n.pin_name()), pattern, kept_.pins, pins_.size(),
-                          [&](Index i) { return pin_name(i); });
+        return with_added(match(n.pins(), pattern, [&](std::string_view name) { return n.pin(name, deleted_pin()); }, n.pin_name()), pattern, kept_.pins, pins_.size(),
+                          deleted_pin(), [&](Index i) { return pin_name(i); });
     }
     std::vector<Index> FlatNetlist::match_ports(const util::Pattern &pattern) const
     {
@@ -1272,7 +1448,7 @@ namespace sta::netlist
         const Narrowed names = narrow(pattern);
         if (names.one)
         {
-            if (const Index i = n.net(names.text); i != none)
+            if (const Index i = n.net(names.text, deleted_net()); i != none)
                 found.push_back(i);
         }
         else
@@ -1284,31 +1460,31 @@ namespace sta::netlist
                 if (pattern.matches(n.net_name(*it)) && seen.insert(it->first).second)
                     found.push_back(it->first);
         }
-        return with_added(std::move(found), pattern, kept_.nets, nets_.size(), [&](Index i) -> const std::string & { return nets_[i].name; });
+        return with_added(std::move(found), pattern, kept_.nets, nets_.size(), deleted_net(), [&](Index i) -> const std::string & { return nets_[i].name; });
     }
 
-    Index FlatNetlist::leaf_of(Index hier, le::InstanceId id) const
+    Index FlatNetlist::leaf_of(Index hier, le::InstanceId id, bool deleted) const
     {
         if (const auto it = linked_->leaves.find(Key{hier, id.index}); it != linked_->leaves.end() && it->second < kept_.instances)
             if (linked_->instances[it->second].instance == id)
-                return it->second;
+                return deleted_leaf()(it->second) == deleted ? it->second : none;
         if (hier == 0)
             for (Index i = kept_.instances; i < instances_.size(); ++i)
-                if (instances_[i].instance == id)
+                if (instances_[i].instance == id && instances_[i].deleted() == deleted)
                     return i;
         return none;
     }
 
-    Index FlatNetlist::net_of(Index hier, le::NetId id) const
+    Index FlatNetlist::net_of(Index hier, le::NetId id, bool deleted) const
     {
         if (!id.valid())
             return none;
         if (const auto it = linked_->net_segments.find(Key{hier, id.index}); it != linked_->net_segments.end() && it->second < kept_.nets)
             if (const auto &segments = nets_[it->second].segments; std::ranges::find(segments, std::pair(hier, id)) != segments.end())
-                return it->second;
+                return deleted_net()(it->second) == deleted ? it->second : none;
         if (hier == 0)
             for (Index i = kept_.nets; i < nets_.size(); ++i)
-                if (nets_[i].net == id)
+                if (nets_[i].net == id && nets_[i].deleted == deleted)
                     return i;
         return none;
     }
@@ -1395,7 +1571,7 @@ namespace sta::netlist
         // (All of a block's leaves are linked ones, and kept.)
         if (const auto it = linked_->instance_occurrences.find(instance.index); it != linked_->instance_occurrences.end())
             if (it->second.back() < kept_.instances && linked_->instances[it->second.front()].instance == instance)
-                return it->second;
+                return instances_[it->second.front()].deleted() ? std::vector<Index>() : it->second;
         const Index added = leaf_of(0, instance);
         return added == none ? std::vector<Index>() : std::vector{added};
     }
@@ -1430,10 +1606,24 @@ namespace sta::netlist
         out.instances = common(a.instances(), b.instances(),
                                [](const FlatInstance &x, const FlatInstance &y)
                                {
-                                   return x.instance == y.instance && x.hier_parent == y.hier_parent && x.shape == y.shape && x.first_pin == y.first_pin &&
-                                          x.pin_count == y.pin_count && x.name == y.name;
+                                   return x.instance == y.instance && x.hier_parent == y.hier_parent && (x.deleted() ? x.was : x.shape) == (y.deleted() ? y.was : y.shape) &&
+                                          x.first_pin == y.first_pin && x.pin_count == y.pin_count && x.name == y.name;
                                });
         out.nets = common(a.nets(), b.nets(), [](const FlatNet &x, const FlatNet &y) { return x.net == y.net && x.hier == y.hier && x.name == y.name; });
+        a.instances().each_unshared(b.instances(),
+                                    [&](std::size_t begin, std::size_t end)
+                                    {
+                                        for (std::size_t i = begin; i < std::min<std::size_t>(end, out.instances); ++i)
+                                            if (a.instances()[i].deleted() != b.instances()[i].deleted())
+                                                out.other_instances.push_back(static_cast<Index>(i));
+                                    });
+        a.nets().each_unshared(b.nets(),
+                               [&](std::size_t begin, std::size_t end)
+                               {
+                                   for (std::size_t i = begin; i < std::min<std::size_t>(end, out.nets); ++i)
+                                       if (a.nets()[i].deleted != b.nets()[i].deleted)
+                                           out.other_nets.push_back(static_cast<Index>(i));
+                               });
         // The ports come first, then each instance's.
         const auto pins_of = [&](const FlatNetlist &n) { return out.instances < n.instances().size() ? n.instances()[out.instances].first_pin : static_cast<Index>(n.pins().size()); };
         out.pins = std::min(pins_of(a), pins_of(b));
@@ -1446,7 +1636,7 @@ namespace sta::netlist
                                [&](std::size_t begin, std::size_t end)
                                {
                                    for (std::size_t p = begin; p < std::min<std::size_t>(end, out.pins); ++p)
-                                       if (const FlatPin &x = a.pins()[p], &y = b.pins()[p]; x.net != y.net || x.pin != y.pin)
+                                       if (const FlatPin &x = a.pins()[p], &y = b.pins()[p]; x.net != y.net || x.pin != y.pin || x.deleted != y.deleted)
                                        {
                                            out.moved_pins.push_back(static_cast<Index>(p));
                                            other(x.net);

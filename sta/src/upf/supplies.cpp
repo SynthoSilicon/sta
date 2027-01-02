@@ -530,8 +530,9 @@ namespace sta::power
             Examples homeless;
             for (Index i = 0; i < netlist_.instances().size(); ++i)
             {
-                out_.instance_domains_.push_back(last(reached.leaf(i, netlist_.instances()[i].hier_parent)));
-                if (out_.instance_domains_.back() == none)
+                const bool deleted = netlist_.instances()[i].deleted();
+                out_.instance_domains_.push_back(deleted ? none : last(reached.leaf(i, netlist_.instances()[i].hier_parent)));
+                if (out_.instance_domains_.back() == none && !deleted)
                     homeless.add([&] { return netlist_.instances()[i].name; });
             }
             if (homeless.count() && !out_.domains_.empty())

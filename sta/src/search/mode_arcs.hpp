@@ -94,9 +94,9 @@ namespace sta::search
         bool same_as(const ModeArcs &other, const graph::GraphChanges &changes = {}) const
         {
             using Changes = graph::GraphChanges;
-            return Changes::same(*passes_, *other.passes_, changes.edges) && Changes::same(checks_, other.checks_, changes.checks) &&
-                   Changes::same(values_, other.values_, changes.vertices) && Changes::same(makes_, other.makes_, changes.vertices) &&
-                   off_.empty() == other.off_.empty() && (off_.empty() || Changes::same(off_, other.off_, changes.vertices));
+            const auto by_vertex = [&](const auto &a, const auto &b) { return Changes::same(a, b, changes.vertices, changes.gone_vertices); };
+            return Changes::same(*passes_, *other.passes_, changes.edges, changes.gone_edges) && Changes::same(checks_, other.checks_, changes.checks) &&
+                   by_vertex(values_, other.values_) && by_vertex(makes_, other.makes_) && off_.empty() == other.off_.empty() && (off_.empty() || by_vertex(off_, other.off_));
         }
 
     private:

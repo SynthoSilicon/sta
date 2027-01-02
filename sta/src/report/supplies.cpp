@@ -127,6 +127,8 @@ namespace sta::report
         std::size_t no_domain = 0;
         for (Index i = 0; i < supplies.cells()->leaves.size(); ++i)
         {
+            if (supplies.netlist()->instances()[i].deleted())
+                continue;
             if (const Index domain = supplies.domain(i); domain != none)
                 ++cells[domain];
             else

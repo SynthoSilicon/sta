@@ -456,8 +456,8 @@ namespace sta::delaycalc
             for (std::size_t e = other.edges; e < out_.poor_.size(); ++e)
                 count_poor(out_.poor_[e], false);
             const std::size_t vertices = graph_.vertices().size(), edges = graph_.edges().size(), nets = n_.nets().size();
-            stats.nets = nets;
-            stats.edges = edges;
+            stats.nets = n_.live_nets();
+            stats.edges = graph_.live_edges();
             // A net new here counts as one with RC before.
             DelayCalc::NetLoad fresh;
             fresh.rc[late] = true;
@@ -481,6 +481,18 @@ namespace sta::delaycalc
             if (in_.options.transitions && in_.options.moments)
                 graph::refit(out_.slew_skews_, other.vertices, vertices);
             graph::refit(out_.poor_, other.edges, edges);
+            for (EdgeId e : other.gone_edges)
+            {
+                out_.edges_[e] = {};
+                if (in_.options.statistical)
+                    out_.variation_[e] = no_variation();
+                if (in_.options.moments)
+                    out_.skew_[e] = {};
+                count_poor(std::exchange(out_.poor_[e], std::uint16_t(0)), false);
+            }
+            // (Those on a net get theirs with its load.)
+            for (VertexId v : other.gone_vertices)
+                own_cap(v);
         }
 
         // A pin's vertices: both sides of a bidirectional one.
@@ -662,6 +674,12 @@ namespace sta::delaycalc
             const auto &nets = n_.nets();
             const std::size_t k = net;
             DelayCalc::NetLoad load;
+            if (nets[k].deleted)
+            {
+                load.rc[late] = true; // not one without
+                out_.nets_[k] = load;
+                return;
+            }
             for (int mm : {early, late})
             {
                 double rc_wire = 0;
@@ -1582,7 +1600,7 @@ namespace sta::delaycalc
         void count()
         {
             Stats &stats = out_.stats_;
-            stats.nets = n_.nets().size();
+            stats.nets = n_.live_nets();
             graph::fill(out_.poor_, graph_.edges().size());
             for (EdgeId e = 0; e < graph_.edges().size(); ++e)
                 if (!graph_.edges()[e].removed)
@@ -1971,7 +1989,7 @@ namespace sta::delaycalc
         const auto same_passes = [&]
         {
             const auto &a = previous->passes_, &b = inputs.passes;
-            return a == b || (a && b && graph::GraphChanges::same(*a, *b, changes.graph.edges));
+            return a == b || (a && b && graph::GraphChanges::same(*a, *b, changes.graph.edges, changes.graph.gone_edges));
         };
         std::optional<std::vector<Index>> leaves;
         if (previous && same_graph() &&

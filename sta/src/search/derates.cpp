@@ -152,10 +152,10 @@ namespace sta::search
     bool Derates::same_parts(const Derates &other, const graph::GraphChanges &changes) const
     {
         std::pair<std::uint32_t, std::uint32_t> last{graph::none, graph::none};
-        const auto same = [&](const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, std::size_t kept)
+        const auto same = [&](const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, std::size_t kept, std::span<const Index> gone)
         {
             for (std::size_t i = 0; i < std::min({a.size(), b.size(), kept}); ++i)
-                if (const std::pair sets{a[i], b[i]}; sets != last)
+                if (const std::pair sets{a[i], b[i]}; sets != last && !std::ranges::binary_search(gone, static_cast<Index>(i)))
                 {
                     if (!(parts_[sets.first] == other.parts_[sets.second]))
                         return false;
@@ -166,8 +166,8 @@ namespace sta::search
         if (!extents_ || !other.extents_)
             return extents_ == other.extents_;
         return extents_->unit == other.extents_->unit && extents_->default_distance == other.extents_->default_distance &&
-               graph::GraphChanges::same(extents_->places, other.extents_->places, changes.instances) &&
-               (!by_depth_ || (tables_ == other.tables_ && same(cells_, other.cells_, changes.instances) && same(nets_, other.nets_, changes.nets)));
+               graph::GraphChanges::same(extents_->places, other.extents_->places, changes.instances, changes.gone_instances) &&
+               (!by_depth_ || (tables_ == other.tables_ && same(cells_, other.cells_, changes.instances, changes.gone_instances) && same(nets_, other.nets_, changes.nets, {})));
     }
 
     bool Derates::same_as(const Derates &other, const graph::GraphChanges &changes) const
@@ -179,13 +179,13 @@ namespace sta::search
         if (!extents_ || !other.extents_)
             return extents_ == other.extents_ && notes_ == other.notes_;
         for (int use : {0, 1})
-            if (!graph::GraphChanges::same(extents_->cells[use], other.extents_->cells[use], changes.instances))
+            if (!graph::GraphChanges::same(extents_->cells[use], other.extents_->cells[use], changes.instances, changes.gone_instances))
                 return false;
         // (What single paths' own factors come from can be other where these are the same, and so can what
         // rebound() goes by: a derate on a library cell that no cell is of yet.)
         return named_library_cells_ == other.named_library_cells_ && same_parts(other, changes) && notes_ == other.notes_ &&
-               graph::GraphChanges::same(sources_, other.sources_, changes.instances) &&
-               graph::GraphChanges::same(extents_->used, other.extents_->used, changes.instances);
+               graph::GraphChanges::same(sources_, other.sources_, changes.instances, changes.gone_instances) &&
+               graph::GraphChanges::same(extents_->used, other.extents_->used, changes.instances, changes.gone_instances);
     }
 
     std::optional<std::vector<graph::EdgeId>> Derates::changed_edges(const Derates &before, const graph::GraphChanges &changes) const
@@ -220,6 +220,8 @@ namespace sta::search
                 return std::nullopt;
             for (Index i = 0; i < a; ++i)
             {
+                if (!net && std::ranges::binary_search(changes.gone_instances, i))
+                    continue;
                 if (!same_sets || now[i] != then[i])
                     if (const Factors &x = sets_[now[i]], &y = before.sets_[then[i]]; !(x == y) && !(rest(x) == rest(y)))
                         return std::nullopt;
@@ -275,6 +277,8 @@ namespace sta::search
             out_.cells_.resize(n_.instances().size());
             for (Index i = 0; i < n_.instances().size(); ++i)
             {
+                if (n_.instances()[i].deleted())
+                    continue; // nothing reads its factors
                 const auto own = cells_.find(i);
                 const Key key{layer_of(n_.instances()[i].hier_parent), library_list(i, early), library_list(i, late), own == cells_.end() ? nullptr : &own->second};
                 out_.cells_[i] = set(key, cell, [&] { return n_.instances()[i].name; });
@@ -314,10 +318,11 @@ namespace sta::search
                 out_.sources_[i] = sources;
                 if (choices[i]->any())
                     distance |= choices[i]->distance;
-                else if (without++ == 0)
+                else if (!n_.instances()[i].deleted() && without++ == 0)
                     first = i;
             }
-            out_.no_tables_ = !nets && without == count;
+            const std::size_t cells = n_.live_instances();
+            out_.no_tables_ = !nets && without == cells;
             const auto fill = [&](std::vector<Derates::Own> &own, const std::vector<std::uint32_t> &sets, const std::vector<Extent> (&extents)[2], const auto &choice)
             {
                 own.resize(sets.size());
@@ -352,7 +357,7 @@ namespace sta::search
                 refuse(std::format("depth derates (those of {} object(s) come to 0 or less, first {})", non_positive_, first_non_positive_));
 
             if (without && !out_.no_tables_)
-                out_.notes_.emplace_back("STA-VAR-009", std::format("{} of {} cells have no depth derate table (first {}): plain derates count for them", without, count,
+                out_.notes_.emplace_back("STA-VAR-009", std::format("{} of {} cells have no depth derate table (first {}): plain derates count for them", without, cells,
                                                                      n_.instances()[first].name));
             if (const auto unmatched = tables.unmatched(options.libraries); !unmatched.empty())
                 out_.notes_.emplace_back("STA-VAR-010", std::format("{} name(s) in the corner's depth derates match no library cell (first {})", unmatched.size(), unmatched.front()));

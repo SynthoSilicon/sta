@@ -387,7 +387,7 @@ namespace sta
             return fail("STA-API-007", slacks ? "the timing results are out of date" : "the timing results are without that scenario");
         const netlist::FlatNetlist &netlist = *results.data_->netlist;
         const netlist::Index instance = pin.index < netlist.pins().size() ? netlist.pins()[pin.index].instance : netlist::none;
-        if (instance == netlist::none)
+        if (instance == netlist::none || netlist.pins()[pin.index].deleted)
             return fail("STA-API-008", std::format("{} isn't a cell's pin", pin.index < netlist.pins().size() ? netlist.pin_name(pin.index) : "that"));
         const std::string &name = netlist.instances()[instance].name;
         if (search::drives_clock(slacks->arrivals().clocks().network(), instance))

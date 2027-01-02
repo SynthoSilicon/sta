@@ -9,6 +9,7 @@
 #include "netlist/flat_netlist.hpp"
 
 #include "design_fixture.hpp"
+#include "renumbered.hpp"
 
 #include <format>
 #include <gtest/gtest.h>
@@ -592,37 +593,61 @@ TEST(Netlist, EngineFollowsSwappedCells)
 
 namespace
 {
-    // Everything two netlists say.
+    // Everything two netlists say; only `a` has deleted leaves and nets still.
     void same_netlist(const FlatNetlist &a, const FlatNetlist &b)
     {
-        ASSERT_EQ(a.instances().size(), b.instances().size());
+        const sta::test::NetlistNumbers to(a);
+        ASSERT_EQ(a.live_instances(), b.instances().size());
+        ASSERT_EQ(to.instances.count(), b.instances().size());
         for (Index i = 0; i < a.instances().size(); ++i)
         {
-            const auto &x = a.instances()[i], &y = b.instances()[i];
+            const auto &x = a.instances()[i];
+            if (x.deleted())
+            {
+                ASSERT_TRUE(!x.shape && std::ranges::all_of(std::views::iota(x.first_pin, x.first_pin + x.pin_count), [&](Index p) { return a.pins()[p].deleted; })) << x.name;
+                ASSERT_NE(a.find_instance(x.name), i);
+                continue;
+            }
+            const auto &y = b.instances()[to.instances[i]];
             ASSERT_TRUE(x.name == y.name && x.instance == y.instance && x.hier_parent == y.hier_parent) << x.name << " " << y.name;
-            ASSERT_TRUE(x.first_pin == y.first_pin && x.pin_count == y.pin_count && x.placement == y.placement) << x.name;
+            ASSERT_TRUE((x.pin_count == 0 || to.pins[x.first_pin] == y.first_pin) && x.pin_count == y.pin_count && x.placement == y.placement) << x.name;
             ASSERT_TRUE(!x.shape == !y.shape && (!x.shape || sta::netlist::alike(*x.shape, *y.shape))) << x.name;
-            ASSERT_EQ(a.instances_of(x.instance), b.instances_of(x.instance));
+            ASSERT_EQ(to.instances.all(a.instances_of(x.instance)), b.instances_of(x.instance));
             ASSERT_EQ(a.instance(a.occurrence(i)), i);
             ASSERT_EQ(a.find_instance(x.name), i);
         }
-        ASSERT_EQ(a.pins().size(), b.pins().size());
+        ASSERT_EQ(to.pins.count(), b.pins().size());
         for (Index p = 0; p < a.pins().size(); ++p)
         {
-            const auto &x = a.pins()[p], &y = b.pins()[p];
-            ASSERT_TRUE(x.instance == y.instance && x.pin == y.pin && x.port == y.port && x.lib_pin == y.lib_pin && x.net == y.net && x.name == y.name &&
+            const auto &x = a.pins()[p];
+            if (x.deleted)
+            {
+                ASSERT_TRUE(x.net == none && x.lib_pin == -1 && !x.drives() && !x.loads()) << a.pin_name(p);
+                ASSERT_NE(a.find_pin(a.pin_name(p)), p);
+                continue;
+            }
+            const auto &y = b.pins()[to.pins[p]];
+            ASSERT_TRUE(to.instances[x.instance] == y.instance && x.pin == y.pin && x.port == y.port && x.lib_pin == y.lib_pin && to.nets[x.net] == y.net && x.name == y.name &&
                         x.direction == y.direction && x.three_state == y.three_state)
-                << a.pin_name(p) << " " << b.pin_name(p);
+                << a.pin_name(p) << " " << b.pin_name(to.pins[p]);
             ASSERT_EQ(a.find_pin(a.pin_name(p)), p);
             if (x.pin.valid())
                 ASSERT_EQ(a.pin(a.pin_occurrence(p)), p);
         }
-        ASSERT_EQ(a.nets().size(), b.nets().size());
+        ASSERT_EQ(a.live_nets(), b.nets().size());
+        ASSERT_EQ(to.nets.count(), b.nets().size());
         for (Index i = 0; i < a.nets().size(); ++i)
         {
-            const auto &x = a.nets()[i], &y = b.nets()[i];
+            const auto &x = a.nets()[i];
+            if (x.deleted)
+            {
+                ASSERT_TRUE(x.pins.empty()) << x.name;
+                ASSERT_NE(a.find_net(x.name), i);
+                continue;
+            }
+            const auto &y = b.nets()[to.nets[i]];
             ASSERT_TRUE(x.name == y.name && x.aliases == y.aliases && x.hier == y.hier && x.net == y.net && x.segments == y.segments) << x.name << " " << y.name;
-            ASSERT_EQ(x.pins, y.pins) << x.name;
+            ASSERT_TRUE(std::ranges::equal(to.pins.all(x.pins), y.pins)) << x.name;
             ASSERT_EQ(a.net(a.net_occurrence(i)), i);
             ASSERT_EQ(a.find_net(x.name), i);
         }
@@ -630,17 +655,17 @@ namespace
         for (std::size_t i = 0; i < a.pg_connections().size(); ++i)
         {
             const auto &x = a.pg_connections()[i], &y = b.pg_connections()[i];
-            ASSERT_TRUE(x.instance == y.instance && x.pin == y.pin && x.pg_pin == y.pg_pin && x.net == y.net);
+            ASSERT_TRUE(to.instances[x.instance] == y.instance && x.pin == y.pin && x.pg_pin == y.pg_pin && to.nets[x.net] == y.net);
         }
         ASSERT_EQ(a.hier_pins().size(), b.hier_pins().size());
         for (std::size_t i = 0; i < a.hier_pins().size(); ++i)
-            ASSERT_TRUE(a.hier_pins()[i].name == b.hier_pins()[i].name && a.hier_pins()[i].net == b.hier_pins()[i].net);
+            ASSERT_TRUE(a.hier_pins()[i].name == b.hier_pins()[i].name && to.nets[a.hier_pins()[i].net] == b.hier_pins()[i].net);
         for (const char *glob : {"*", "u*", "b*", "u1/*", "*_z", "b1"})
         {
             const auto pattern = sta::util::Pattern::make(glob).value();
-            ASSERT_EQ(a.match_instances(pattern), b.match_instances(pattern)) << glob;
-            ASSERT_EQ(a.match_pins(pattern), b.match_pins(pattern)) << glob;
-            ASSERT_EQ(a.match_nets(pattern), b.match_nets(pattern)) << glob;
+            ASSERT_EQ(to.instances.all(a.match_instances(pattern)), b.match_instances(pattern)) << glob;
+            ASSERT_EQ(to.pins.all(a.match_pins(pattern)), b.match_pins(pattern)) << glob;
+            ASSERT_EQ(to.nets.all(a.match_nets(pattern)), b.match_nets(pattern)) << glob;
         }
         const auto s = a.stats(), t = b.stats();
         ASSERT_TRUE(s.instances == t.instances && s.placed == t.placed && s.pins == t.pins && s.nets == t.nets && s.black_boxes == t.black_boxes);
@@ -662,11 +687,13 @@ namespace
         ASSERT_TRUE(built) << built.error();
         const le::FlatConnectivity &flat = **built;
         const auto live = [](const auto &of) { return static_cast<std::size_t>(std::ranges::count_if(of, [](const auto &x) { return !x.removed; })); };
-        ASSERT_EQ(live(flat.leaves()), n.instances().size());
-        ASSERT_EQ(live(flat.nets()), n.nets().size());
+        ASSERT_EQ(live(flat.leaves()), n.live_instances());
+        ASSERT_EQ(live(flat.nets()), n.live_nets());
         for (Index i = 0; i < n.nets().size(); ++i)
         {
             const auto &net = n.nets()[i];
+            if (net.deleted)
+                continue;
             const auto same = flat.net(n.net_occurrence(i));
             ASSERT_NE(same, le::FlatConnectivity::none) << net.name;
             EXPECT_EQ(flat.net_occurrence(same), n.net_occurrence(i)) << net.name << ", not " << root.get_net(flat.net_occurrence(same).id)->name;
@@ -680,7 +707,7 @@ namespace
         for (Index p = 0; p < n.pins().size(); ++p)
         {
             const auto &pin = n.pins()[p];
-            if (!pin.is_port() && !pin.pin.valid())
+            if (pin.deleted || (!pin.is_port() && !pin.pin.valid()))
                 continue;
             const auto at = pin.is_port() ? flat.port(pin.port) : flat.pin(n.pin_occurrence(p));
             ASSERT_NE(at, le::FlatConnectivity::none) << n.pin_name(p);
@@ -700,29 +727,45 @@ namespace
     // Everything two graphs say, their levels too.
     void same_graph(const sta::graph::TimingGraph &a, const sta::graph::TimingGraph &b)
     {
-        const auto vertex = [](const auto &x, const auto &y) { return x.pin == y.pin && x.driver_side == y.driver_side && x.drives == y.drives && x.loads == y.loads; };
-        ASSERT_TRUE(std::ranges::equal(a.vertices(), b.vertices(), vertex));
-        const auto edge = [](const auto &x, const auto &y)
+        const sta::test::GraphNumbers to(a);
+        const auto live = [](const auto &numbers, const auto &kept) { return numbers.live() | std::views::transform([&](Index i) -> const auto & { return kept[i]; }); };
+        const auto vertex = [&](const auto &x, const auto &y) { return to.pins[x.pin] == y.pin && x.driver_side == y.driver_side && x.drives == y.drives && x.loads == y.loads; };
+        ASSERT_TRUE(std::ranges::equal(live(to.vertices, a.vertices()), b.vertices(), vertex));
+        ASSERT_EQ(a.live_vertices(), b.live_vertices());
+        const auto edge = [&](const auto &x, const auto &y)
         {
-            return x.from == y.from && x.to == y.to && x.kind == y.kind && x.arc == y.arc && x.latch_d_q == y.latch_d_q && x.loop_break == y.loop_break;
+            return to.vertices[x.from] == y.from && to.vertices[x.to] == y.to && x.kind == y.kind && x.arc == y.arc && x.latch_d_q == y.latch_d_q && x.loop_break == y.loop_break;
         };
-        ASSERT_TRUE(std::ranges::equal(a.edges(), b.edges(), edge));
-        const auto check = [](const auto &x, const auto &y)
-        { return x.constrained == y.constrained && x.related == y.related && x.instance == y.instance && x.arc == y.arc; };
+        ASSERT_TRUE(std::ranges::equal(live(to.edges, a.edges()), b.edges(), edge));
+        ASSERT_EQ(a.live_edges(), b.edges().size());
+        const auto check = [&](const auto &x, const auto &y)
+        { return to.vertices[x.constrained] == y.constrained && to.vertices[x.related] == y.related && to.instances[x.instance] == y.instance && x.arc == y.arc; };
         ASSERT_TRUE(std::ranges::equal(a.checks(), b.checks(), check));
         for (sta::graph::VertexId v = 0; v < a.vertices().size(); ++v)
         {
-            ASSERT_EQ(a.in_edges(v), b.in_edges(v));
-            ASSERT_EQ(a.out_edges(v), b.out_edges(v));
-            ASSERT_TRUE(std::ranges::equal(a.checks_at(v), b.checks_at(v)));
-            ASSERT_EQ(a.level(v), b.level(v));
+            if (to.vertices[v] == to.vertices.none)
+            {
+                ASSERT_TRUE(a.in_edges(v).empty() && a.out_edges(v).empty() && a.checks_at(v).empty() && !a.vertices()[v].drives && !a.vertices()[v].loads);
+                continue;
+            }
+            const auto w = to.vertices[v];
+            ASSERT_EQ(to.edges.all(a.in_edges(v)), b.in_edges(w));
+            ASSERT_EQ(to.edges.all(a.out_edges(v)), b.out_edges(w));
+            ASSERT_TRUE(std::ranges::equal(a.checks_at(v), b.checks_at(w)));
+            ASSERT_EQ(a.level(v), b.level(w));
         }
-        for (Index p = 0; p < a.netlist().pins().size(); ++p)
+        for (const Index p : to.pins.live())
             for (const bool driver : {false, true})
-                ASSERT_EQ(a.vertex(p, driver), b.vertex(p, driver));
+                ASSERT_EQ(to.vertices[a.vertex(p, driver)], b.vertex(to.pins[p], driver));
         ASSERT_EQ(a.level_count(), b.level_count());
         for (std::uint32_t l = 0; l < a.level_count(); ++l)
-            ASSERT_TRUE(std::ranges::equal(a.level_vertices(l), b.level_vertices(l)));
+        {
+            std::vector<sta::graph::VertexId> here;
+            for (const auto v : a.level_vertices(l))
+                if (to.vertices[v] != to.vertices.none)
+                    here.push_back(to.vertices[v]);
+            ASSERT_TRUE(std::ranges::equal(here, b.level_vertices(l)));
+        }
         ASSERT_EQ(a.loop_breaks().size(), b.loop_breaks().size());
     }
 
@@ -736,10 +779,17 @@ namespace
         const std::size_t vertices = kept(changes.vertices, a.vertices().size(), b.vertices().size());
         const std::size_t edges = kept(changes.edges, a.edges().size(), b.edges().size());
         const FlatNetlist &m = a.netlist(), &n = b.netlist();
+        const auto gone = [](const auto &list, std::uint32_t i) { return std::ranges::binary_search(list, i); };
+        // Those that lead to or from a vertex in both.
+        const auto shared = [&](std::vector<EdgeId> list)
+        {
+            std::erase_if(list, [&](EdgeId e) { return gone(changes.gone_edges, e); });
+            return list;
+        };
         for (VertexId v = 0; v < vertices; ++v)
         {
             ASSERT_EQ(m.pin_name(a.vertices()[v].pin), n.pin_name(b.vertices()[v].pin));
-            ASSERT_EQ(a.in_edges(v), b.in_edges(v));
+            ASSERT_EQ(shared(a.in_edges(v)), shared(b.in_edges(v)));
             if (!in(changes.drivers, v))
             {
                 ASSERT_EQ(a.out_edges(v), b.out_edges(v));
@@ -752,15 +802,28 @@ namespace
             ASSERT_EQ(a.edges()[e].to, b.edges()[e].to);
             if (!in(changes.other_edges, e))
             {
+                ASSERT_EQ(a.edges()[e].removed, b.edges()[e].removed);
+                if (a.edges()[e].removed)
+                    continue;
                 ASSERT_EQ(a.edges()[e].from, b.edges()[e].from);
                 ASSERT_LT(a.edges()[e].from, vertices);
             }
         }
+        for (Index i = 0; i < kept(changes.instances, m.instances().size(), n.instances().size()); ++i)
+            if (!gone(changes.gone_instances, i))
+                ASSERT_EQ(m.instances()[i].deleted(), n.instances()[i].deleted());
+        for (VertexId v = 0; v < vertices; ++v)
+            if (!gone(changes.gone_vertices, v))
+                ASSERT_TRUE(a.vertices()[v].drives == b.vertices()[v].drives && a.vertices()[v].loads == b.vertices()[v].loads);
+        for (EdgeId e = 0; e < edges; ++e)
+            if (!gone(changes.gone_edges, e))
+                ASSERT_EQ(a.edges()[e].removed, b.edges()[e].removed);
         for (Index net = 0; net < kept(changes.nets, m.nets().size(), n.nets().size()); ++net)
         {
             ASSERT_EQ(m.nets()[net].net, n.nets()[net].net);
             if (in(changes.other_nets, net))
                 continue;
+            ASSERT_EQ(m.nets()[net].deleted, n.nets()[net].deleted);
             ASSERT_EQ(m.nets()[net].pins, n.nets()[net].pins);
             for (const Index p : m.nets()[net].pins)
                 ASSERT_TRUE(p < changes.pins && m.pins()[p].pin == n.pins()[p].pin);
@@ -808,7 +871,10 @@ namespace
                 {
                     const auto again = sta::graph::rebind(bound[c], **now, cells, corners[c], nullptr, *changes);
                     ASSERT_TRUE(again.cells == bindings[c].cells && again.libraries == bindings[c].libraries && again.leaves == cells);
-                    ASSERT_TRUE(*again.edge_arcs == *bindings[c].edge_arcs && *again.check_arcs == *bindings[c].check_arcs);
+                    ASSERT_EQ(again.edge_arcs->size(), bindings[c].edge_arcs->size());
+                    for (sta::graph::EdgeId e = 0; e < again.edge_arcs->size(); ++e)
+                        ASSERT_TRUE((*now)->edges()[e].removed || (*again.edge_arcs)[e] == (*bindings[c].edge_arcs)[e]);
+                    ASSERT_TRUE(*again.check_arcs == *bindings[c].check_arcs);
                     const auto swapped = sta::graph::rebound_leaves(bound[c], again, *changes);
                     for (Index i = 0; swapped && i < std::min<std::size_t>({changes->instances, again.cells.size(), bound[c].cells.size()}); ++i)
                         ASSERT_EQ(std::ranges::find(*swapped, i) != swapped->end(), again.cells[i] != bound[c].cells[i]);
@@ -851,9 +917,13 @@ namespace
             const auto cells = engine->leaf_cells(view), others = fresh.leaf_cells(view);
             same_netlist(**now, **linked);
             same_connectivity(view, **now, top);
-            EXPECT_EQ((*cells)->leaves.size(), (*others)->leaves.size());
-            for (std::size_t i = 0; i < (*cells)->leaves.size(); ++i)
-                EXPECT_TRUE((*cells)->leaves[i].cell == (*others)->leaves[i].cell && (*cells)->leaves[i].design == (*others)->leaves[i].design);
+            const sta::test::NetlistNumbers to(**now);
+            EXPECT_EQ((*cells)->leaves.size(), (*now)->instances().size());
+            for (Index i = 0; i < (*cells)->leaves.size(); ++i)
+                if (to.instances[i] == to.instances.none)
+                    EXPECT_EQ((*cells)->leaves[i].cell, nullptr);
+                else
+                    EXPECT_TRUE((*cells)->leaves[i].cell == (*others)->leaves[to.instances[i]].cell && (*cells)->leaves[i].design == (*others)->leaves[to.instances[i]].design);
             const bool followed = last && last->same_link(**now);
             last = *now;
             check_graph(view, fresh, *cells);
@@ -928,6 +998,82 @@ TEST(Netlist, FollowsEdits)
     EXPECT_TRUE(f.undo());
 }
 
+// And what is deleted from the top, wherever it is: its number stands for nothing
+// until undo brings it back.
+TEST(Netlist, FollowsDeletions)
+{
+    Followed f;
+    const auto instance = [&](const le::ext::WriteView &view, const char *name) { return view.root().get_instance_by_name(f.schematic, name); };
+    const auto net = [&](const le::ext::WriteView &view, const char *name) { return view.root().get_net_by_name(f.schematic, name); };
+    const auto first = f.last;
+    const Index g2 = first->find_instance("g2"), r = first->find_net("r");
+    // Deleted, undone, done again, and undone; `graph`: whether that follows too.
+    const auto both_ways = [&](const char *what, const std::function<void(le::ext::WriteView &)> &change, bool graph = true)
+    {
+        SCOPED_TRACE(what);
+        const int graphs = f.followed_graphs;
+        EXPECT_TRUE(f.edit(change));
+        const auto stats = f.last->stats();
+        EXPECT_LT(stats.instances + stats.nets, first->stats().instances + first->stats().nets);
+        EXPECT_TRUE(f.undo());
+        EXPECT_EQ(f.last->live_instances(), f.last->instances().size());
+        EXPECT_EQ(f.last->live_nets(), f.last->nets().size());
+        EXPECT_TRUE(f.redo());
+        EXPECT_TRUE(f.undo());
+        EXPECT_EQ(f.followed_graphs, graph ? graphs + 4 : graphs);
+    };
+    both_ways("a gate", [&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g2"))); });
+    both_ways("the last one", [&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g3"))); });
+    both_ways("one with a supply and one before", [&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g3")) && v.delete_instance(instance(v, "g1"))); });
+    both_ways("a net", [&](auto &v) { ASSERT_TRUE(v.delete_net(net(v, "q"))); });
+    both_ways("a gate and its net", [&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g1")) && v.delete_net(net(v, "q"))); });
+    both_ways("a register", [&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "f1"))); }, false);
+    // Its supply's net is the last one, and numbered anew.
+    EXPECT_TRUE(f.edit([&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g3"))); }));
+    EXPECT_TRUE(f.edit([&](auto &v) { ASSERT_TRUE(v.delete_net(net(v, "VDD"))); }));
+    EXPECT_TRUE(*f.session.write().undo());
+    EXPECT_TRUE(f.undo());
+    EXPECT_EQ(f.last->pg_connections().size(), 1u);
+    // What was given out stays.
+    EXPECT_FALSE(first->instances()[g2].deleted());
+
+    // Made again with its name, which is then another.
+    EXPECT_TRUE(f.edit([&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g2")) && v.delete_net(net(v, "r"))); }));
+    EXPECT_EQ(f.last->find_instance("g2"), none);
+    EXPECT_EQ(f.last->find_net("r"), none);
+    EXPECT_TRUE(f.last->instances()[g2].deleted() && f.last->nets()[r].deleted);
+    EXPECT_TRUE(f.edit(
+        [&](auto &v)
+        {
+            ASSERT_TRUE(v.create_net({.schematic = f.schematic, .name = "r"}));
+            f.add(v, "g2", "NOR2_X1", {{"A", "q"}, {"B", "b"}, {"Z", "r"}});
+            f.connect(v, "f1", "D", "r");
+        }));
+    EXPECT_GT(f.last->find_instance("g2"), g2);
+    EXPECT_GT(f.last->find_net("r"), r);
+    // That deleted as well, and all brought back.
+    EXPECT_TRUE(f.edit([&](auto &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g2"))); }));
+    for (int i = 0; i < 3; ++i)
+        EXPECT_TRUE(f.undo()) << i;
+    EXPECT_EQ(f.last->find_instance("g2"), g2);
+    EXPECT_EQ(f.last->find_net("r"), r);
+    EXPECT_EQ(f.last->instances().size(), first->instances().size());
+
+    // Deleted and brought back, or made and deleted, before anyone looks.
+    {
+        le::ext::WriteView v = f.session.write("unseen");
+        ASSERT_TRUE(v.delete_instance(instance(v, "g1")));
+    }
+    EXPECT_TRUE(f.undo());
+    EXPECT_TRUE(f.edit(
+        [&](auto &v)
+        {
+            f.add(v, "b1", "BUF_X1", {{"A", "q"}});
+            ASSERT_TRUE(v.delete_instance(instance(v, "b1")) && v.delete_instance(instance(v, "g1")));
+        }));
+    EXPECT_TRUE(f.undo());
+}
+
 // Each edit it doesn't follow links again.
 TEST(Netlist, LinksAgainAfterOtherEdits)
 {
@@ -937,7 +1083,6 @@ TEST(Netlist, LinksAgainAfterOtherEdits)
     const auto net = [&](const View &view, const char *name) { return view.root().get_net_by_name(f.schematic, name); };
     const auto pin = [&](const View &view, const char *of, const char *name) { return view.root().get_pin_by_name(instance(view, of), name); };
     const std::pair<const char *, std::function<void(View &)>> edits[] = {
-        {"an earlier instance deleted", [&](View &v) { ASSERT_TRUE(v.delete_instance(instance(v, "g2"))); }},
         {"a block's pin", [&](View &v) { ASSERT_TRUE(v.update_pin(pin(v, "u2", "i"), {.net = net(v, "b")})); }},
         {"a block deleted", [&](View &v) { ASSERT_TRUE(v.delete_instance(instance(v, "u2"))); }},
         {"a block added", [&](View &v) { f.add(v, "u3", "inner", {{"i", "q"}}); }},
@@ -953,6 +1098,9 @@ TEST(Netlist, LinksAgainAfterOtherEdits)
         {"an instance's name", [&](View &v) { ASSERT_TRUE(v.update_instance(instance(v, "g2"), {.name = "g9"})); }},
         {"a net joined to another", [&](View &v) { ASSERT_TRUE(v.update_net(net(v, "q"), {.joined_to = net(v, "r")})); }},
         {"a supply", [&](View &v) { ASSERT_TRUE(v.update_pin(pin(v, "g3", "VDD"), {.net = net(v, "b")})); }},
+        {"a supply's net deleted", [&](View &v) { ASSERT_TRUE(v.delete_net(net(v, "VDD"))); }},
+        {"a block's net deleted", [&](View &v) { ASSERT_TRUE(v.delete_net(net(v, "p"))); }},
+        {"a port's net deleted", [&](View &v) { ASSERT_TRUE(v.delete_net(net(v, "b"))); }},
         {"a port", [&](View &v) { ASSERT_TRUE(v.create_port({.schematic = f.schematic, .name = "y", .direction = le::SignalDirection::OUTPUT, .net = net(v, "q")})); }},
         {"another function", [&](View &v) { f.swap(v, "g1", "NOR2_X1"); }},
     };
@@ -1009,7 +1157,11 @@ TEST(Netlist, FollowsRandomEdits)
                 else if (kind < 6 && !pin.empty() && name[0] != 'u')
                     f.buffer(view, std::format("b{}", ++made), net, {{name, pin}});
                 else if (kind < 7 && name[0] != 'u')
+                {
                     ASSERT_TRUE(view.delete_instance(pick(4) ? instances.back() : at));
+                    if (pick(3) == 0 && net.size() > 1)
+                        ASSERT_TRUE(view.delete_net(root.get_net_by_name(f.schematic, net)));
+                }
                 else if (name[0] == 'b')
                     f.swap(view, name, pick(2) ? "BUF_X4" : "BUF_X1");
             }

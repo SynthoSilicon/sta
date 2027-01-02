@@ -5,6 +5,7 @@
 #include "moment_library.hpp"
 #include "current_library.hpp"
 #include "path_listing.hpp"
+#include "renumbered.hpp"
 
 #include "model/analysis.hpp"
 #include "report/paths.hpp"
@@ -128,6 +129,27 @@ namespace
             netlist = *linked;
         }
 
+        // Deletes cells of the top, what they drive then being driven by what was on
+        // their pin A, or by nothing; and maybe the nets they drove.
+        void take_out(le::ext::WriteView &view, const std::vector<std::pair<std::string, std::string>> &cells, bool join = false, bool nets = false)
+        {
+            const le::Root &root = view.root();
+            for (const auto &[name, output] : cells)
+            {
+                const le::InstanceId at = root.get_instance_by_name(schematic, name);
+                const le::NetId from = root.get_pin(root.get_pin_by_name(at, "A"))->net, to = root.get_net_by_name(schematic, output);
+                ASSERT_TRUE(view.delete_instance(at));
+                if (join)
+                {
+                    const auto &on = root.get_net_pins(to);
+                    for (const le::PinId pin : std::vector(on.begin(), on.end()))
+                        ASSERT_TRUE(view.update_pin(pin, {.net = from}));
+                }
+                if (nets)
+                    ASSERT_TRUE(view.delete_net(to));
+            }
+        }
+
         // Whether a net of the top has RC.
         bool wired(const std::string &name)
         {
@@ -204,9 +226,12 @@ namespace
             ASSERT_EQ(x.by_depth(), y.by_depth());
             ASSERT_EQ(x.by_distance(), y.by_distance());
             if (x.by_extents())
-                for (Index i = 0; i < (*a)->arrivals().graph().netlist().instances().size(); ++i)
+            {
+                const sta::test::NetlistNumbers numbers((*a)->arrivals().graph().netlist());
+                for (const Index i : numbers.instances.live())
                     for (const PathUse use : {PathUse::clock, PathUse::data})
-                        ASSERT_TRUE(x.extent(i, use) == y.extent(i, use)) << i;
+                        ASSERT_TRUE(x.extent(i, use) == y.extent(numbers.instances[i], use)) << i;
+            }
             if (!testing::Test::HasFatalFailure())
                 same(**a, **b);
         }
@@ -214,43 +239,51 @@ namespace
         static void same(const DelayCalc &a, const DelayCalc &b)
         {
             const auto &graph = a.graph();
-            ASSERT_EQ(graph.vertices().size(), b.graph().vertices().size());
-            for (EdgeId e = 0; e < graph.edges().size(); ++e)
+            const sta::test::GraphNumbers numbers(graph);
+            ASSERT_EQ(numbers.vertices.count(), b.graph().vertices().size());
+            ASSERT_EQ(numbers.edges.count(), b.graph().edges().size());
+            ASSERT_EQ(numbers.nets.count(), b.graph().netlist().nets().size());
+            for (const EdgeId e : numbers.edges.live())
             {
-                ASSERT_TRUE(same_bits(a.edge(e).delay, b.edge(e).delay) && same_bits(a.edge(e).slew, b.edge(e).slew)) << e;
+                const EdgeId to = numbers.edges[e];
+                ASSERT_TRUE(same_bits(a.edge(e).delay, b.edge(to).delay) && same_bits(a.edge(e).slew, b.edge(to).slew)) << e;
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        ASSERT_EQ(a.added(e, mm, rf), b.added(e, mm, rf)) << e;
-                ASSERT_TRUE(same_bits(a.edge(e).beyond, b.edge(e).beyond) && a.edge(e).unsettled == b.edge(e).unsettled) << e;
+                        ASSERT_EQ(a.added(e, mm, rf), b.added(to, mm, rf)) << e;
+                ASSERT_TRUE(same_bits(a.edge(e).beyond, b.edge(to).beyond) && a.edge(e).unsettled == b.edge(to).unsettled) << e;
                 for (int mm : {early, late})
                     for (int i : {rise, fall})
                         for (int o : {rise, fall})
-                            ASSERT_TRUE(same_bits(a.sigma(e, mm, i, o), b.sigma(e, mm, i, o)) && same_bits(a.third(e, mm, i, o), b.third(e, mm, i, o))) << e;
+                            ASSERT_TRUE(same_bits(a.sigma(e, mm, i, o), b.sigma(to, mm, i, o)) && same_bits(a.third(e, mm, i, o), b.third(to, mm, i, o))) << e;
             }
             for (int mm : {early, late})
                 for (int rf : {rise, fall})
                 {
-                    for (VertexId v = 0; v < graph.vertices().size(); ++v)
+                    for (const VertexId v : numbers.vertices.live())
                     {
-                        ASSERT_TRUE(same_bits(a.slew(v, mm, rf), b.slew(v, mm, rf))) << v;
+                        const VertexId to = numbers.vertices[v];
+                        ASSERT_TRUE(same_bits(a.slew(v, mm, rf), b.slew(to, mm, rf))) << v;
                         if (!graph.vertices()[v].drives)
                             continue;
-                        ASSERT_TRUE(a.driver_load(v, mm, rf) == b.driver_load(v, mm, rf)) << v;
-                        const auto *i = a.wave(v, mm, rf), *j = b.wave(v, mm, rf);
+                        ASSERT_TRUE(a.driver_load(v, mm, rf) == b.driver_load(to, mm, rf)) << v;
+                        const auto *i = a.wave(v, mm, rf), *j = b.wave(to, mm, rf);
                         ASSERT_TRUE((i == nullptr) == (j == nullptr) && (!i || *i == *j)) << v;
                     }
-                    for (EdgeId e = 0; e < graph.edges().size(); ++e)
+                    for (const EdgeId e : numbers.edges.live())
                     {
-                        const WireMoments *x = a.wire(e, mm, rf), *y = b.wire(e, mm, rf);
+                        const WireMoments *x = a.wire(e, mm, rf), *y = b.wire(numbers.edges[e], mm, rf);
                         ASSERT_EQ(x == nullptr, y == nullptr) << e;
                         if (!x)
                             continue;
                         ASSERT_TRUE(x->m1 == y->m1 && x->m2 == y->m2 && x->m3 == y->m3) << e;
                     }
-                    for (Index net = 0; net < graph.netlist().nets().size(); ++net)
-                        ASSERT_TRUE(a.net_capacitance(net, mm, rf) == b.net_capacitance(net, mm, rf) && a.wire_capacitance(net, mm, rf) == b.wire_capacitance(net, mm, rf) &&
-                                    a.has_rc(net, mm) == b.has_rc(net, mm) && a.ideal(net) == b.ideal(net) && a.fanout(net) == b.fanout(net))
+                    for (const Index net : numbers.nets.live())
+                    {
+                        const Index to = numbers.nets[net];
+                        ASSERT_TRUE(a.net_capacitance(net, mm, rf) == b.net_capacitance(to, mm, rf) && a.wire_capacitance(net, mm, rf) == b.wire_capacitance(to, mm, rf) &&
+                                    a.has_rc(net, mm) == b.has_rc(to, mm) && a.ideal(net) == b.ideal(to) && a.fanout(net) == b.fanout(to))
                             << net;
+                    }
                     for (const Index port : graph.netlist().ports())
                         for (const bool clock_fall : {false, true})
                             ASSERT_TRUE(same_bits(a.drive_delay(port, "clk", clock_fall, mm, rf), b.drive_delay(port, "clk", clock_fall, mm, rf)) &&
@@ -258,6 +291,7 @@ namespace
                                             same_bits(a.drive_variation(port, "clk", clock_fall, mm, rf).third, b.drive_variation(port, "clk", clock_fall, mm, rf).third));
                 }
             ASSERT_EQ(a.stats().edges, b.stats().edges);
+            ASSERT_EQ(a.stats().nets, b.stats().nets);
             ASSERT_EQ(a.stats().nets_without_rc, b.stats().nets_without_rc);
             ASSERT_EQ(a.stats().extrapolated_edges, b.stats().extrapolated_edges);
             ASSERT_EQ(a.stats().unsettled_edges, b.stats().unsettled_edges);
@@ -270,7 +304,18 @@ namespace
         static void same(const ClockNetwork &a, const ClockNetwork &b)
         {
             ASSERT_EQ(a.clocks().size(), b.clocks().size());
-            ASSERT_TRUE(a.ranks() == b.ranks() && a.gates() == b.gates());
+            const sta::test::GraphNumbers numbers(a.graph());
+            const auto &vertices = numbers.vertices;
+            ASSERT_TRUE(a.ranks() == b.ranks());
+            ASSERT_TRUE(std::ranges::equal(a.gates(), b.gates(),
+                                           [&](ClockGate x, const ClockGate &y)
+                                           {
+                                               x.instance = numbers.instances[x.instance];
+                                               x.clock_pin = vertices[x.clock_pin];
+                                               x.enable_pin = vertices[x.enable_pin];
+                                               x.output = vertices[x.output];
+                                               return x == y;
+                                           }));
             const auto cases = [](const auto &x, const auto &y) { return std::ranges::equal(x, y, [](const auto &m, const auto &n) { return std::ranges::equal(m, n, [](double i, double j) { return same_bits(i, j); }); }); };
             for (std::size_t c = 0; c < a.clocks().size(); ++c)
             {
@@ -278,14 +323,27 @@ namespace
                 ASSERT_TRUE(x.name == y.name && x.id == y.id && x.valid == y.valid && x.period == y.period && x.waveform == y.waveform && x.generated == y.generated &&
                             x.combinational == y.combinational && x.shifted == y.shifted && x.propagated == y.propagated)
                     << x.name;
-                ASSERT_TRUE(x.master == y.master && x.master_vertex == y.master_vertex && x.sources == y.sources && x.paths == y.paths) << x.name;
+                ASSERT_TRUE(x.master == y.master && vertices[x.master_vertex] == y.master_vertex && vertices.all(x.sources) == y.sources) << x.name;
+                ASSERT_TRUE(std::ranges::equal(x.paths, y.paths,
+                                               [&](SourcePath m, const SourcePath &n)
+                                               {
+                                                   m.vertices = vertices.all(m.vertices);
+                                                   return m == n;
+                                               }))
+                    << x.name;
                 ASSERT_TRUE(std::ranges::equal(x.source_latency, y.source_latency, cases) && std::ranges::equal(x.source_dynamic, y.source_dynamic, cases) &&
                             cases(x.network_latency, y.network_latency) && cases(x.transition, y.transition))
                     << x.name;
-                ASSERT_TRUE(std::ranges::equal(a.points(static_cast<int>(c)), b.points(static_cast<int>(c)))) << x.name;
+                ASSERT_TRUE(std::ranges::equal(a.points(static_cast<int>(c)), b.points(static_cast<int>(c)),
+                                               [&](ClockPoint m, const ClockPoint &n)
+                                               {
+                                                   m.vertex = vertices[m.vertex];
+                                                   return m == n;
+                                               }))
+                    << x.name;
             }
-            for (VertexId v = 0; v < a.graph().vertices().size(); ++v)
-                ASSERT_TRUE(std::ranges::equal(a.at(v), b.at(v)) && a.is_clock_source(v) == b.is_clock_source(v)) << v;
+            for (const VertexId v : vertices.live())
+                ASSERT_TRUE(std::ranges::equal(a.at(v), b.at(vertices[v])) && a.is_clock_source(v) == b.is_clock_source(vertices[v])) << v;
         }
 
         static void same(const Slacks &a, const Slacks &b)
@@ -307,9 +365,12 @@ namespace
                                             same_bits(x.clocks().spread(c, p, mm, edge, rf), y.clocks().spread(c, p, mm, edge, rf)));
             }
             ASSERT_EQ(x.reached(), y.reached());
+            const sta::test::GraphNumbers numbers(x.graph());
+            const auto &vertices = numbers.vertices;
             for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
             {
-                const auto here = x.at(v), there = y.at(v);
+                const VertexId to = vertices[v];
+                const auto here = x.at(v), there = to == vertices.none ? std::span<const Arrival>{} : y.at(to);
                 ASSERT_EQ(here.size(), there.size());
                 for (std::size_t i = 0; i < here.size(); ++i)
                 {
@@ -320,18 +381,18 @@ namespace
                     ASSERT_TRUE(same_bits(here[i].v, there[i].v)) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                     for (int mm : {early, late})
                         for (int rf : {rise, fall})
-                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(v, i, mm, rf)) && same_bits(x.spread(here[i], mm, rf), y.spread(there[i], mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
+                            ASSERT_TRUE(same_bits(a.required(v, i, mm, rf), b.required(to, i, mm, rf)) && same_bits(x.spread(here[i], mm, rf), y.spread(there[i], mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
                 }
             }
-            for (VertexId v = 0; v < x.graph().vertices().size(); ++v)
+            for (const VertexId v : vertices.live())
                 for (int mm : {early, late})
                     for (int rf : {rise, fall})
-                        ASSERT_TRUE(same_bits(a.slack(v, mm, rf), b.slack(v, mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
+                        ASSERT_TRUE(same_bits(a.slack(v, mm, rf), b.slack(vertices[v], mm, rf))) << x.graph().netlist().pin_name(x.graph().vertices()[v].pin);
             ASSERT_EQ(a.endpoints().size(), b.endpoints().size());
             for (std::size_t i = 0; i < a.endpoints().size(); ++i)
             {
                 const EndpointSlack &e = a.endpoints()[i], &f = b.endpoints()[i];
-                ASSERT_TRUE(e.endpoint == f.endpoint && e.mm == f.mm && e.group == f.group);
+                ASSERT_TRUE(vertices[e.endpoint] == f.endpoint && e.mm == f.mm && e.group == f.group);
                 ASSERT_TRUE(same_bits(e.slack, f.slack)) << e.slack << " " << f.slack;
             }
             for (int mm : {early, late})
@@ -343,13 +404,13 @@ namespace
             {
                 std::vector<double> checks[2];
                 for (int k : {0, 1})
-                    (k ? b : a).for_each_check(e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed(), c.variance(), c.spread().third}); });
+                    (k ? b : a).for_each_check(k ? vertices[e.endpoint] : e.endpoint, [&](const Check &c) { checks[k].insert(checks[k].end(), {c.arrival, c.required, c.slack(), c.opens, c.borrowed(), c.variance(), c.spread().third}); });
                 ASSERT_TRUE(std::ranges::equal(checks[0], checks[1], [](double m, double n) { return same_bits(m, n); }));
             }
             const auto p = find_paths(a, {.max_paths = 20, .nworst = 3}), q = find_paths(b, {.max_paths = 20, .nworst = 3});
             ASSERT_EQ(p.size(), q.size());
             for (std::size_t i = 0; i < p.size(); ++i)
-                ASSERT_TRUE(p[i].check.endpoint == q[i].check.endpoint && same_bits(p[i].slack(), q[i].slack()) && p[i].borrowed == q[i].borrowed);
+                ASSERT_TRUE(vertices[p[i].check.endpoint] == q[i].check.endpoint && same_bits(p[i].slack(), q[i].slack()) && p[i].borrowed == q[i].borrowed);
         }
     };
 
@@ -580,8 +641,15 @@ namespace
                 return std::format("n{}", pick(static_cast<std::size_t>(gates)));
             }
         };
-        const auto gate = [&] { return std::format("g{}", pick(static_cast<std::size_t>(gates))); };
-        const auto flop = [&] { return std::format("r{}", pick(static_cast<std::size_t>(flops))); };
+        // One that isn't deleted.
+        const auto one_of = [&](char kind, int count)
+        {
+            for (std::size_t i = pick(static_cast<std::size_t>(count));; ++i)
+                if (const std::string name = std::format("{}{}", kind, i % static_cast<std::size_t>(count)); f.netlist->find_instance(name) != sta::netlist::none)
+                    return name;
+        };
+        const auto gate = [&] { return one_of('g', gates); };
+        const auto flop = [&] { return one_of('r', flops); };
         const auto input = [&] { return std::format("d{}", pick(3)); };
         const auto output = [&] { return std::format("y{}", pick(2)); };
         const double x = 0.01 * static_cast<double>(1 + pick(20));
@@ -709,11 +777,12 @@ namespace
         // The connections: other loads, and buffers put in and taken out.
         if (pick(4) == 0)
         {
-            const auto shift = [&](le::ext::WriteView &view, std::size_t i, const std::string &pin)
+            const auto shift = [&](le::ext::WriteView &view, const std::string &at, const std::string &pin)
             {
+                const auto i = static_cast<std::size_t>(std::atoi(at.c_str() + 1));
                 // Mostly from a gate before it, so that few loops come about.
                 const std::string from = pick(12) == 0 ? net() : i && pick(4) ? std::format("n{}", pick(i)) : std::format("q{}", pick(static_cast<std::size_t>(flops)));
-                f.connect(view, std::format("g{}", i), pin, from);
+                f.connect(view, at, pin, from);
             };
             le::ext::WriteView view = f.session.write("connections");
             const le::Root &root = view.root();
@@ -721,12 +790,27 @@ namespace
             for (const le::InstanceId id : root.get_schematic_instances(f.schematic))
                 if (root.get_instance(id)->name[0] == 'b')
                     buffers.push_back(root.get_instance(id)->name);
-            switch (const auto kind = pick(12); kind)
+            // Taken out, with its loads put on its input's net or left open, and maybe its net too.
+            const auto take_out = [&](const std::string &name, const std::string &output, bool with_net)
+            {
+                const le::InstanceId at = root.get_instance_by_name(f.schematic, name);
+                const le::PinId in = root.get_pin_by_name(at, name[0] == 'r' ? "D" : "A");
+                const le::NetId before = in.valid() ? root.get_pin(in)->net : le::NetId{};
+                if (root.get_net(before) && pick(4)) // (its Net may be deleted)
+                    for (const auto &[instance, pin] : f.loads(output))
+                        if (root.get_instance_by_name(f.schematic, instance).valid())
+                            f.connect(view, instance, pin, root.get_net(before)->name);
+                ASSERT_TRUE(view.delete_instance(at));
+                if (with_net)
+                    ASSERT_TRUE(view.delete_net(root.get_net_by_name(f.schematic, output)));
+            };
+            const auto left = [&](char kind) { return std::ranges::count_if(root.get_schematic_instances(f.schematic), [&](le::InstanceId id) { return root.get_instance(id)->name[0] == kind; }); };
+            switch (const auto kind = pick(16); kind)
             {
             case 0:
             case 1:
             case 2:
-                shift(view, pick(static_cast<std::size_t>(gates)), "A");
+                shift(view, gate(), "A");
                 break;
             case 3:
                 // A register's data, or now and then its clock.
@@ -745,17 +829,26 @@ namespace
             case 7:
                 if (!buffers.empty())
                 {
-                    // Taken out, with its loads put back or left open.
                     const std::string name = buffers[pick(buffers.size())];
-                    const le::PinId in = root.get_pin_by_name(root.get_instance_by_name(f.schematic, name), "A");
-                    const le::NetId before = in.valid() ? root.get_pin(in)->net : le::NetId{};
-                    if (before.valid() && pick(4))
-                        for (const auto &[instance, pin] : f.loads(name + "_z"))
-                            f.connect(view, instance, pin, root.get_net(before)->name);
-                    ASSERT_TRUE(view.delete_instance(root.get_instance_by_name(f.schematic, name)));
+                    take_out(name, name + "_z", pick(2));
                     break;
                 }
                 [[fallthrough]];
+            case 12:
+            case 13:
+            case 14:
+                // Gates, now and then a lot of them.
+                for (std::size_t i = 0, n = pick(5) ? 1 + pick(3) : 12; i < n && left('g') > gates / 3; ++i)
+                    if (const std::string name = gate(); root.get_instance_by_name(f.schematic, name).valid())
+                        take_out(name, "n" + name.substr(1), false);
+                break;
+            case 15:
+                if (left('r') > flops / 2)
+                {
+                    const std::string name = flop();
+                    take_out(name, "q" + name.substr(1), false);
+                }
+                break;
             default:
             {
                 const std::string from = net();
@@ -1264,6 +1357,34 @@ TEST_P(FollowsEach, Dependency)
                 le::ext::WriteView view = f.session.write("cut");
                 ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "g2_4")));
             });
+    const auto take_out = [&](std::vector<std::pair<std::string, std::string>> cells, bool join, bool nets = false)
+    {
+        return [&f, cells, join, nets]
+        {
+            le::ext::WriteView view = f.session.write("take out");
+            f.take_out(view, cells, join, nets);
+        };
+    };
+    follows("a gate deleted, its loads moved", take_out({{"g2_2", "a2_3"}}, true));
+    follows("a gate deleted with its net", take_out({{"g2_2", "a2_3"}}, true, true));
+    follows("gates deleted together", take_out({{"g2_2", "a2_3"}, {"g1_3", "a1_4"}, {"g2_3", "a2_4"}}, true, true));
+    follows("a gate with RC after it deleted", take_out({{"g0_1", "a0_2"}}, false));
+    follows("the gate before an endpoint deleted", take_out({{"g1_4", "a1_5"}}, true));
+    follows("a clock buffer deleted", take_out({{"c1", "k1"}}, true));
+    follows("a port's buffer deleted", take_out({{"o0", "y0"}}, false));
+    follows("a register deleted",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("delete");
+                ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "e1")));
+            });
+    follows("a gate made again as another",
+            [&]
+            {
+                le::ext::WriteView view = f.session.write("again");
+                f.take_out(view, {{"g2_2", "a2_3"}});
+                f.add(view, "g2_2", "XOR2_X1", {{"A", "a2_2"}, {"B", "e"}, {"Z", "a2_3"}});
+            });
     const auto connect = [&](const char *instance, const char *pin, const char *net)
     {
         return [&f, instance, pin, net]
@@ -1640,7 +1761,147 @@ TEST(Incremental, AReconnectWorksOutItsConeOnly)
                  ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, "b2")));
              });
         edit("a register's data", [&](auto &view) { f.connect(view, "e11", "D", "a12_4"); });
+        edit("a gate deleted", [&](auto &view) { f.take_out(view, {{"g14_2", "a14_3"}}); });
+        edit("gates deleted with their nets", [&](auto &view) { f.take_out(view, {{"g16_2", "a16_3"}, {"g16_3", "a16_4"}, {"g17_4", "a17_5"}}, true, true); });
+        edit("a gate made again",
+             [&](le::ext::WriteView &view)
+             {
+                 f.take_out(view, {{"g20_2", "a20_3"}});
+                 f.add(view, "g20_2", "NOR2_X1", {{"A", "a20_2"}, {"B", "e"}, {"Z", "a20_3"}});
+             });
     }
+}
+
+// Cells deleted many at a time: first only what comes after them is worked out again,
+// and once too many numbers stand for nothing all is linked again.
+TEST(Incremental, DeletesMany)
+{
+    Edited f("many", rows("many", 300, "DFF_X1", "CK", true), sizes());
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.same_as_new();
+    const auto netlist = [&] { return *f.engine->netlist(f.session.read()); };
+    const auto first = netlist();
+    const auto half = [&](int gate)
+    {
+        std::vector<std::pair<std::string, std::string>> out;
+        for (int i = 0; i < 300; i += 2)
+            out.emplace_back(std::format("g{}_{}", i, gate), std::format("a{}_{}", i, gate + 1));
+        return out;
+    };
+    for (int gate = 1; gate < 5; ++gate)
+    {
+        SCOPED_TRACE(gate);
+        {
+            le::ext::WriteView view = f.session.write("many");
+            f.take_out(view, half(gate), true, gate % 2);
+        }
+        f.same_as_new();
+        EXPECT_TRUE(netlist()->same_link(*first));
+        EXPECT_FALSE(f.worked().delays_full || f.worked().clocks_full || f.worked().arrivals_full || f.worked().slacks_full);
+        EXPECT_EQ(netlist()->stats().instances, 2104u - 150u * static_cast<unsigned>(gate));
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_TRUE(*f.session.write().undo());
+        f.same_as_new();
+        EXPECT_TRUE(netlist()->same_link(*first));
+    }
+    EXPECT_EQ(netlist()->live_instances(), netlist()->instances().size());
+    {
+        le::ext::WriteView view = f.session.write("more");
+        for (int gate = 4; gate >= 0; --gate)
+            for (int i = 0; i < 300; ++i)
+                ASSERT_TRUE(view.delete_instance(view.root().get_instance_by_name(f.schematic, std::format("g{}_{}", i, gate))));
+    }
+    f.same_as_new();
+    EXPECT_FALSE(netlist()->same_link(*first));
+    EXPECT_EQ(netlist()->live_instances(), netlist()->instances().size());
+    const auto again = netlist();
+    ASSERT_TRUE(*f.session.write().undo());
+    f.same_as_new();
+    EXPECT_EQ(netlist()->live_instances(), first->instances().size());
+}
+
+// What is set on a cell or its net goes with it, comes back with it, and doesn't
+// count for another of its name.
+TEST(Incremental, SettingsOnWhatIsDeleted)
+{
+    Edited f("gone", rows("gone", 4), sizes());
+    constrain_rows(f);
+    f.option("inc_full_threshold", "1");
+    f.option("shared_clock_credit_below", "9");
+    const auto slacks = [&]
+    {
+        f.same_as_new();
+        std::vector<double> out;
+        const le::ext::ReadView view = f.session.read();
+        if (const auto s = f.engine->slacks(view, f.scenario))
+            for (const EndpointSlack &e : (*s)->endpoints())
+                out.push_back(e.slack);
+        return out;
+    };
+    const auto pin = [&](const char *name) { return f.netlist->pin_occurrence(f.netlist->find_pin(name)); };
+    const auto sdc = [&](const char *command) { return [&f, command] { f.sdc({command}); }; };
+    const std::pair<const char *, std::function<void()>> settings[] = {
+        {"nothing", [] {}},
+        {"derate", sdc("set_timing_derate -late 1.4 [get_cells g1_2]")},
+        {"false path", sdc("set_false_path -through [get_pins g1_2/Z]")},
+        {"multicycle", sdc("set_multicycle_path 2 -through [get_cells g1_2]")},
+        {"disabled", sdc("set_disable_timing [get_cells g1_2]")},
+        {"constant", sdc("set_case_analysis 1 [get_pins g1_2/B]")},
+        {"load", sdc("set_load 0.03 [get_nets a1_3]")},
+        {"ideal", sdc("set_ideal_network [get_nets a1_3]")},
+        {"data check", sdc("set_data_check 0.1 -from [get_pins g2_3/A] -to [get_pins g1_2/A]")},
+        {"maximum transition", sdc("set_max_transition 0.01 [get_pins g1_2/Z]")},
+        {"RC", [&] { f.wire("a1_3", 700, 12 * ff); }},
+        {"RC before it", [&] { f.wire("a1_2", 700, 12 * ff); }},
+        {"override",
+         [&]
+         {
+             ASSERT_TRUE(f.session.write("override").create_sta_delay_override(
+                 {.scenario = f.scenario, .kind = le::StaArcKind::CELL, .from = pin("g1_2/A"), .to = pin("g1_2/Z"), .value = 0.2 * ns}));
+         }},
+        {"overridden transition", [&] { ASSERT_TRUE(f.session.write("override").create_sta_transition_override({.scenario = f.scenario, .pin = pin("g1_2/Z"), .value = 0.3 * ns})); }},
+        {"a clock on it", sdc("create_clock -name odd -period 0.7 [get_pins g1_2/Z]")},
+        {"a generated clock from it", sdc("create_generated_clock -name odd -source [get_pins g1_2/Z] -master_clock clk -divide_by 2 [get_pins g1_3/Z]")},
+    };
+    const auto plain = slacks();
+    ASSERT_FALSE(plain.empty());
+    for (const auto &[what, set] : settings)
+        for (const bool net : {false, true})
+        {
+            SCOPED_TRACE(std::format("{}{}", what, net ? ", its net too" : ""));
+            set();
+            const auto before = slacks();
+            {
+                le::ext::WriteView view = f.session.write("delete");
+                f.take_out(view, {{"g1_2", "a1_3"}}, net, net);
+            }
+            const auto without = slacks();
+            EXPECT_EQ(without == before, std::string_view(what) == "disabled" && !net);
+            ASSERT_TRUE(*f.session.write().undo());
+            EXPECT_TRUE(slacks() == before);
+            ASSERT_TRUE(*f.session.write().redo());
+            EXPECT_TRUE(slacks() == without);
+            {
+                le::ext::WriteView view = f.session.write("again");
+                if (net)
+                    ASSERT_TRUE(view.create_net({.schematic = f.schematic, .name = "a1_3"}));
+                f.add(view, "g1_2", "NAND2_X1", {{"A", "a1_2"}, {"B", "e"}, {"Z", "a1_3"}});
+                f.connect(view, "g1_3", "A", "a1_3");
+            }
+            slacks();
+            ASSERT_TRUE(*f.session.write().undo());
+            EXPECT_TRUE(slacks() == without);
+            ASSERT_TRUE(*f.session.write().undo());
+            EXPECT_TRUE(slacks() == before);
+            if (std::string_view(what) != "nothing")
+                ASSERT_TRUE(*f.session.write().undo());
+            EXPECT_TRUE(slacks() == plain);
+            if (HasFailure())
+                return;
+        }
 }
 
 // A clock's period changed by the SDC command or on its object works the same out;
@@ -2424,6 +2685,13 @@ TEST(Incremental, KeepsClockNetwork)
     };
     check("a buffer in data", true, [&] { buffer("a", "u0", "A"); });
     check("a reconnected data pin", true, [&] { connect("u1", "B", "a"); });
+    const auto take_out = [&](const char *instance, const char *output)
+    {
+        le::ext::WriteView view = f.session.write("delete");
+        f.take_out(view, {{instance, output}}, true);
+    };
+    check("a data cell taken out", true, [&] { take_out("u0", "b"); });
+    ASSERT_TRUE(*f.session.write().undo());
     // The divided clock comes another way, but its source stays on its level.
     const auto before = f.network();
     check("a buffer between the divider's register and the divided clock's source", true, [&] { buffer("q", "b0", "A"); });
@@ -2435,6 +2703,12 @@ TEST(Incremental, KeepsClockNetwork)
     check("a constant at a gate", false, [&] { connect("t0", "A", "low"); });
     // It puts the gate, and what comes after it, on other levels.
     check("a buffer in a gate's data", false, [&] { buffer("g0", "e1", "A"); });
+
+    check("a cell of the clock taken out", false, [&] { take_out("c0", "k0"); });
+    // It puts the gate on another level.
+    check("a cell before a gate taken out", false, [&] { take_out("e1", "g1"); });
+    for (int i = 0; i < 2; ++i)
+        ASSERT_TRUE(*f.session.write().undo());
 
     // Which no clock gets to, but which is another clock's -source pin.
     check("a cell taken out", false,
@@ -2578,6 +2852,23 @@ static void bench_edits(bool local)
               le::ext::WriteView view = f.session.write("reconnect");
               f.connect(view, std::format("g{}_2", 7 * (i % 100)), "B", i < 100 ? std::format("a{}_1", 7 * i + 3) : "e");
           });
+    const auto take_out = [&](int gate, int from, int count)
+    {
+        le::ext::WriteView view = f.session.write("delete");
+        std::vector<std::pair<std::string, std::string>> cells;
+        for (int i = from; i < from + count; ++i)
+            cells.emplace_back(std::format("g{}_{}", i, gate), std::format("a{}_{}", i, gate + 1));
+        f.take_out(view, cells, true);
+    };
+    bench("one gate deleted", [&, row = 400](int) mutable { take_out(1, ++row, 1); });
+    bench("a deletion undone",
+          [&, row = 500](int) mutable
+          {
+              take_out(1, ++row, 1);
+              time(*f.engine);
+              ASSERT_TRUE(*f.session.write().undo());
+          });
+    bench("1 % of the rows' gates", [&, row = n / 2](int) mutable { take_out(1, row += n / 100, n / 100); });
     bench("half the clock tree", [&](int i) { f.wire("k1", 0, (50 + i) * ff); });
 }
 

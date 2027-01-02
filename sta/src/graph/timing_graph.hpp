@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -39,7 +40,7 @@ namespace sta::graph
         /// or a top input port (a startpoint).
         bool drives = false;
         /// @brief Loads a net: a cell input, the load side of an inout, or a
-        /// top output port (an endpoint).
+        /// top output port (an endpoint). A deleted leaf's pin does neither.
         bool loads = false;
     };
 
@@ -60,7 +61,8 @@ namespace sta::graph
         /// @brief A latch's data-to-output arc (D to Q): levelization and
         /// propagation treat it apart (time borrowing).
         bool latch_d_q = false;
-        /// @brief Deleted: skipped by iteration until compaction.
+        /// @brief Deleted, with a leaf or its driver: no iteration gives it, and it may lead from
+        /// anywhere. Going over edges() has to skip it.
         bool removed = false;
         /// @brief Disabled by levelize() to break a combinational loop.
         bool loop_break = false;
@@ -104,13 +106,18 @@ namespace sta::graph
         /// @brief build() and levelize(), from `last`, a graph levelized with nothing
         /// disabled, of a netlist that `netlist` followed from or the other way
         /// round. Null when it takes a new graph: where a combinational loop is
-        /// broken, or a pin has more or fewer drivers than before.
+        /// broken, a pin has more drivers than the last build() saw, or a leaf deleted
+        /// or brought back has timing checks or is a latch.
         static std::shared_ptr<TimingGraph> follow(const TimingGraph &last, std::shared_ptr<const netlist::FlatNetlist> netlist);
 
         const netlist::FlatNetlist &netlist() const { return *netlist_; }
         const std::shared_ptr<const netlist::FlatNetlist> &netlist_ptr() const { return netlist_; }
         const std::vector<Vertex> &vertices() const { return vertices_; }
         const std::vector<Edge> &edges() const { return edges_; }
+        /// @brief How many edges() aren't removed.
+        std::size_t live_edges() const { return edges_.size() - removed_; }
+        /// @brief How many vertices() aren't a deleted leaf's. Counts them.
+        std::size_t live_vertices() const;
         const std::vector<CheckArc> &checks() const { return checks_; }
         GraphStats stats() const;
 
@@ -177,6 +184,9 @@ namespace sta::graph
         // Adds the vertices of the pins from `pin` on, and the edges and checks of
         // the instances from `instance` on. `each_driver(net, fn)`: the net's, in pin order.
         void add_vertices(netlist::Index pin);
+        void set_sides(VertexId v);
+        // The edges into the vertices [first, end), which are next to each other.
+        std::pair<EdgeId, EdgeId> edges_into(VertexId first, VertexId end) const;
         template <typename EachDriver>
         void add_load(netlist::Index pin, EachDriver &each_driver, std::vector<Edge> &edges) const;
         template <typename EachDriver>
@@ -208,6 +218,7 @@ namespace sta::graph
         // The first vertex of each pin; a bidirectional pin's driver side follows it.
         std::vector<VertexId> pin_vertex_;
         std::vector<Edge> edges_;
+        std::size_t removed_ = 0;
         std::vector<CheckArc> checks_;
         std::vector<std::uint32_t> out_offsets_, in_offsets_, check_offsets_;
         std::vector<EdgeId> out_edges_, in_edges_;
@@ -233,17 +244,33 @@ namespace sta::graph
         std::vector<EdgeId> other_edges;
         std::vector<VertexId> drivers;
         std::vector<netlist::Index> moved_pins, other_nets;
+        /// @brief Of those, what only one of the graphs has, as it is deleted in the other: in order,
+        /// each once. What is kept for them may differ where all else is the same.
+        std::vector<netlist::Index> gone_instances;
+        std::vector<VertexId> gone_vertices;
+        std::vector<EdgeId> gone_edges;
 
         /// @brief Whether they may differ at all.
         bool any() const { return vertices != none; }
         /// @brief These, and then `more`.
         void add(const GraphChanges &more);
         /// @brief Whether the values kept for two graphs' vertices, edges, ... are the
-        /// same for the first `kept` ones, which both have.
+        /// same for the first `kept` ones, which both have, but for those of `gone`.
         template <typename T>
-        static bool same(const std::vector<T> &a, const std::vector<T> &b, std::uint32_t kept)
+        static bool same(const std::vector<T> &a, const std::vector<T> &b, std::uint32_t kept, std::span<const std::uint32_t> gone = {})
         {
-            return kept >= a.size() && kept >= b.size() ? a == b : std::equal(a.begin(), a.begin() + kept, b.begin(), b.begin() + kept);
+            const std::size_t count = std::min<std::size_t>(kept, a.size());
+            if (count != std::min<std::size_t>(kept, b.size()))
+                return false;
+            const auto end = a.begin() + static_cast<std::ptrdiff_t>(count);
+            for (auto x = a.begin(), y = b.begin();; ++x, ++y)
+            {
+                std::tie(x, y) = std::mismatch(x, end, y);
+                if (x == end)
+                    return true;
+                if (!std::ranges::binary_search(gone, static_cast<std::uint32_t>(x - a.begin())))
+                    return false;
+            }
         }
     };
     /// @brief That; nothing when anything may differ.
