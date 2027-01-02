@@ -45,7 +45,7 @@ namespace sta::power
     };
 
     /// @brief Whether a power pin is a ground, by its type or, without one, its voltage.
-    bool is_ground(const liberty::CompiledPgPin &pin);
+    bool is_ground(const le::liberty::CompiledPgPin &pin);
 
     struct Rails
     {

@@ -159,10 +159,10 @@ namespace sta::delaycalc
         /// @brief The mode's compiled constraints (may be null).
         std::shared_ptr<const sdc::CompiledSdc> sdc;
         /// @brief The corner's late libraries, for set_driving_cell.
-        std::vector<const liberty::CompiledLibrary *> libraries;
+        std::vector<const le::liberty::CompiledLibrary *> libraries;
         /// @brief What owns the bindings' and `libraries`' libraries; the
         /// result keeps it.
-        std::shared_ptr<const liberty::CompiledLibraries> library_owner;
+        std::shared_ptr<const le::liberty::CompiledLibraries> library_owner;
         /// @brief The ideal clock networks' slews, by vertex.
         std::vector<IdealSlew> clock_slews;
         /// @brief The transitions each edge passes in the mode, by edge
@@ -301,7 +301,7 @@ namespace sta::delaycalc
         /// currents, on a net with RC. Null otherwise: it is a ramp.
         const Wave *wave(graph::VertexId driver, int mm, int rf) const;
         /// @brief An arc's output currents, or null: it is timed by its tables.
-        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const
+        const CurrentTable *currents(const le::liberty::CompiledArc &arc, int out_rf) const
         {
             if (!currents_)
                 return nullptr;
@@ -343,7 +343,7 @@ namespace sta::delaycalc
         /// @brief What given and reported transitions are measured between.
         const Thresholds &transition_measure() const { return port_thresholds_; }
         /// @brief The arc a cell edge has in the early or late binding, or null.
-        const liberty::CompiledArc *arc(graph::EdgeId e, int mm) const;
+        const le::liberty::CompiledArc *arc(graph::EdgeId e, int mm) const;
         const Options &options() const { return options_; }
         /// @brief A net's capacitance: wire plus every pin and port (DRV).
         double net_capacitance(netlist::Index net, int mm, int rf) const { return nets_[net].total[mm][rf]; }
@@ -358,7 +358,7 @@ namespace sta::delaycalc
         /// @brief The transitions an edge passes in the mode: bit `2 * in + out`.
         std::uint8_t passes(graph::EdgeId e) const { return passes_ ? (*passes_)[e] : std::uint8_t(0b1111); }
         /// @brief A leaf pin's library pin in the early or late binding, or null.
-        const liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
+        const le::liberty::CompiledPin *lib_pin(netlist::Index pin, int mm) const;
         /// @brief A pin's or port's own capacitance (set_load -pin_load for a port).
         double pin_capacitance(netlist::Index pin, int mm, int rf) const;
         /// @brief set_load -wire_load on a port: 0 for a pin.
@@ -452,13 +452,13 @@ namespace sta::delaycalc
 
         std::shared_ptr<const graph::TimingGraph> graph_;
         std::shared_ptr<const graph::CornerBinding> binding_[2];
-        std::shared_ptr<const liberty::CompiledLibraries> library_owner_;
+        std::shared_ptr<const le::liberty::CompiledLibraries> library_owner_;
         Options options_;
         // Each library's thresholds, worked out once per run; each leaf's
         // index into them, per early/late binding.
         Thresholds port_thresholds_;
         std::vector<Thresholds> library_thresholds_;
-        std::vector<const liberty::CompiledLibrary *> threshold_libraries_; // whose they are
+        std::vector<const le::liberty::CompiledLibrary *> threshold_libraries_; // whose they are
         std::vector<std::uint32_t> leaf_thresholds_[2];
         // Nets timed with resistance: each driver vertex's index into
         // reduced_ and each net edge's into load_moments_, or none.
@@ -500,7 +500,7 @@ namespace sta::delaycalc
         Constraints read_;
         std::shared_ptr<const std::vector<std::uint8_t>> passes_;
         std::optional<le::RcCornerId> rc_corner_[2];
-        std::vector<const liberty::CompiledLibrary *> libraries_;
+        std::vector<const le::liberty::CompiledLibrary *> libraries_;
         // Vertices of the ideal clock networks with their slews, by vertex, and
         // Inputs::starts, sorted.
         std::vector<IdealSlew> clock_slews_;
@@ -520,9 +520,9 @@ namespace sta::delaycalc
     /// of `libraries` that has the cell; none when it can't be used.
     struct DrivingPin
     {
-        const liberty::CompiledCell *cell = nullptr;
-        const liberty::CompiledLibrary *library = nullptr;
+        const le::liberty::CompiledCell *cell = nullptr;
+        const le::liberty::CompiledLibrary *library = nullptr;
         int pin = -1;
     };
-    std::optional<DrivingPin> driving_pin(const le::StaDrivingCellData &data, std::span<const liberty::CompiledLibrary *const> libraries);
+    std::optional<DrivingPin> driving_pin(const le::StaDrivingCellData &data, std::span<const le::liberty::CompiledLibrary *const> libraries);
 }

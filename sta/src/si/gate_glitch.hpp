@@ -4,7 +4,7 @@
 
 #include "si/glitch.hpp"
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <array>
 #include <functional>
@@ -33,6 +33,6 @@ namespace sta::si
     /// Nothing when the library doesn't say: an arc without stages or with one that can't be used (a
     /// pass gate, one that only pulls up or down, tables missing or of other voltages than `rails`), or
     /// whose stages don't go the way of its timing_sense.
-    std::optional<GateGlitches> through_arc(const liberty::CompiledArc &arc, const GlitchWave &in, bool held_high, const Rails &rails,
+    std::optional<GateGlitches> through_arc(const le::liberty::CompiledArc &arc, const GlitchWave &in, bool held_high, const Rails &rails,
                                             const std::function<double(bool inverted)> &load);
 }

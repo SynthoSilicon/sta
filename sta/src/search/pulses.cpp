@@ -126,7 +126,7 @@ namespace sta::search
             std::shared_ptr<const Crpr> crpr_, skew_crpr_;
 
             // The pins' own attributes, of the cells that have any.
-            std::unordered_map<const liberty::CompiledCell *, std::vector<Minimums>> cells_;
+            std::unordered_map<const le::liberty::CompiledCell *, std::vector<Minimums>> cells_;
             Minimums design_ = nothing;
             std::vector<Minimums> on_clocks_;
             std::unordered_map<Index, Minimums> on_pins_, on_cells_;
@@ -156,14 +156,14 @@ namespace sta::search
             bool clock_pin(Index pin) const
             {
                 const netlist::FlatPin &p = n_.pins()[pin];
-                const liberty::CompiledCell *cell = p.is_port() ? nullptr : n_.instances()[p.instance].shape;
+                const le::liberty::CompiledCell *cell = p.is_port() ? nullptr : n_.instances()[p.instance].shape;
                 return clock_pins_[pin] || (cell && p.lib_pin >= 0 && cell->pins[static_cast<std::size_t>(p.lib_pin)].is_clock);
             }
 
             void read_libraries()
             {
                 for (int mm : {early, late})
-                    for (const liberty::CompiledCell *cell : in_.binding[mm]->cells)
+                    for (const le::liberty::CompiledCell *cell : in_.binding[mm]->cells)
                     {
                         if (!cell)
                             continue;
@@ -266,7 +266,7 @@ namespace sta::search
                 for (int mm : {early, late})
                 {
                     const graph::CornerBinding &binding = *in_.binding[mm];
-                    const liberty::CompiledCell *cell = binding.cells[p.instance];
+                    const le::liberty::CompiledCell *cell = binding.cells[p.instance];
                     if (!cell)
                         continue;
                     if (const std::vector<Minimums> &pins = cells_.at(cell); !pins.empty())
@@ -277,7 +277,7 @@ namespace sta::search
                     {
                         if (network_.arcs_ptr()->check_disabled(c) || binding.check_arc(c) < 0)
                             continue;
-                        const liberty::CompiledArc &arc = cell->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                        const le::liberty::CompiledArc &arc = cell->arcs[static_cast<std::size_t>(binding.check_arc(c))];
                         const bool width = arc.timing_type == le::LibertyTimingType::MIN_PULSE_WIDTH;
                         if (!width && arc.timing_type != le::LibertyTimingType::MINIMUM_PERIOD)
                             continue;
@@ -307,7 +307,7 @@ namespace sta::search
                     if (p.is_port())
                         break;
                     const graph::CornerBinding &binding = *in_.binding[mm];
-                    const liberty::CompiledCell *cell = binding.cells[p.instance];
+                    const le::liberty::CompiledCell *cell = binding.cells[p.instance];
                     if (!cell)
                         continue;
                     if (const std::vector<Minimums> &pins = cells_.at(cell); clock && !pins.empty())
@@ -319,7 +319,7 @@ namespace sta::search
                     {
                         if (binding.check_arc(c) < 0)
                             continue;
-                        const liberty::CompiledArc &arc = cell->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                        const le::liberty::CompiledArc &arc = cell->arcs[static_cast<std::size_t>(binding.check_arc(c))];
                         if (clock && arc.timing_type == le::LibertyTimingType::MINIMUM_PERIOD)
                             out |= pulse_bit(PulseKind::period);
                         if (clock && arc.timing_type == le::LibertyTimingType::MIN_PULSE_WIDTH)
@@ -452,7 +452,7 @@ namespace sta::search
                         const graph::CornerBinding &binding = *in_.binding[mm];
                         if (binding.check_arc(c) < 0)
                             continue;
-                        const liberty::CompiledArc &arc = binding.cells[check.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                        const le::liberty::CompiledArc &arc = binding.cells[check.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
                         const int from_rf = skew_from(arc.timing_type);
                         if (from_rf < 0)
                             continue;

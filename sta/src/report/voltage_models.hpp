@@ -7,7 +7,7 @@
 
 #include <le/extension.hpp>
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <string>
 
@@ -19,5 +19,5 @@ namespace sta::report
                                int digits);
 
     /// @brief One model, and whether its libraries are loaded as it needs them.
-    std::string voltage_model(const std::string &token, const le::StaVoltageModelData &model, const liberty::CompiledLibraries &libraries, const util::UserUnits &units, int digits);
+    std::string voltage_model(const std::string &token, const le::StaVoltageModelData &model, const le::liberty::CompiledLibraries &libraries, const util::UserUnits &units, int digits);
 }

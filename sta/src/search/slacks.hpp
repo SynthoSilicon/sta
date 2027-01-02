@@ -188,7 +188,7 @@ namespace sta::search
         /// @brief The corner's early and late bindings, and the libraries they
         /// point into (kept with them).
         std::shared_ptr<const graph::CornerBinding> binding[2];
-        std::shared_ptr<const liberty::CompiledLibraries> libraries;
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries;
         /// @brief The scenario's analyses.
         bool setup = true;
         bool hold = true;

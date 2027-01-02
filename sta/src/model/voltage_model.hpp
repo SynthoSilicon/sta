@@ -3,7 +3,7 @@
 // voltages. It is about the libraries' contents, so it is of use only while they are loaded
 // as they were measured.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -20,7 +20,7 @@ namespace sta::model
 
     /// @brief Whether its libraries are loaded as they were measured: STA-UPF-022 when one has
     /// other contents or, with `needs_all`, isn't loaded.
-    Result<void> check_model_libraries(const le::StaVoltageModelData &data, const liberty::CompiledLibraries &libraries, bool needs_all = true);
+    Result<void> check_model_libraries(const le::StaVoltageModelData &data, const le::liberty::CompiledLibraries &libraries, bool needs_all = true);
 
     /// @brief Makes a model in place of those of the same libraries and supplies. Edits of `view`.
     Result<le::StaVoltageModelId> store_voltage_model(le::ext::WriteView &view, const le::StaVoltageModelData &data);

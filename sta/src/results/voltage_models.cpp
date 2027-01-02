@@ -61,7 +61,7 @@ namespace sta::results
         }
     }
 
-    const liberty::CompiledLibrary *named_library(const le::ext::ReadView &view, const liberty::CompiledLibraries &libraries, const std::string &word)
+    const le::liberty::CompiledLibrary *named_library(const le::ext::ReadView &view, const le::liberty::CompiledLibraries &libraries, const std::string &word)
     {
         const auto token = view.resolve_token<le::LibertyLibraryId>(word);
         for (const auto &library : libraries.libraries())
@@ -82,7 +82,7 @@ namespace sta::results
             return fail("STA-UPF-024", std::format("interpolated values are off by as much as themselves (margins of {:.3g} early and {:.3g} late): the libraries are too far apart in voltage",
                                                    margins.early, margins.late));
         le::StaVoltageModelData out{};
-        for (const liberty::CompiledLibrary *library : libraries.libraries)
+        for (const le::liberty::CompiledLibrary *library : libraries.libraries)
         {
             out.library_names.push_back(library->name());
             out.library_files.push_back(library->data().file);
@@ -133,8 +133,8 @@ namespace sta::results
             patterns.push_back(std::move(*pattern));
         }
 
-        std::shared_ptr<const liberty::CompiledLibraries> libraries; // (keeps those below)
-        std::vector<const liberty::CompiledLibrary *> chosen;
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries; // (keeps those below)
+        std::vector<const le::liberty::CompiledLibrary *> chosen;
         util::UserUnits units;
         int digits = 3;
         {
@@ -144,7 +144,7 @@ namespace sta::results
             digits = model::options(view.root()).report_digits;
             for (const std::string &word : parsed->list("-libraries"))
             {
-                const liberty::CompiledLibrary *library = named_library(view, *libraries, word);
+                const le::liberty::CompiledLibrary *library = named_library(view, *libraries, word);
                 if (!library)
                     return fail("STA-UPF-024", std::format("no Liberty library is named {}", word));
                 if (!std::ranges::contains(chosen, library))
@@ -159,7 +159,7 @@ namespace sta::results
 
         const delaycalc::Measured measured = delaycalc::leave_one_out(*set, patterns);
         std::vector<std::string> names;
-        for (const liberty::CompiledLibrary *library : set->libraries)
+        for (const le::liberty::CompiledLibrary *library : set->libraries)
             names.push_back(library->name());
         std::vector<std::string> made_by{command, "-libraries", util::join_tcl_list(names)};
         if (parsed->has("-cells"))

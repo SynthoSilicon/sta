@@ -19,10 +19,10 @@ user units (`report_units`, `set_user_units`); they are stored in SI.
 | Messages | no: counted anew in each session | no | `StaMessage` |
 | SPICE results | no: `sta_read_spice_correlation` makes them again | no | `StaCorrelationRun`, `StaCorrelationResult` |
 
-Liberty libraries are the liberty extension's objects (`LibertyLibrary`,
+Liberty libraries are Layout Engine's objects (`LibertyLibrary`,
 `LibertyCell` and the rest,
-[its `OBJECTS.md`](https://github.com/SynthoSilicon/liberty/blob/main/docs/OBJECTS.md)):
-session-only, read again with `liberty_read`. STA's saved classes name them
+[its `LIBERTY.md`](https://github.com/SynthoSilicon/layout_engine/blob/main/docs/LIBERTY.md)):
+session-only, read again with `read_liberty`. STA's saved classes name them
 (a corner's `library_names`, a constraint's `lib_cells`) rather than reference them.
 
 STA makes no object until you do, so a design saved without setting anything up

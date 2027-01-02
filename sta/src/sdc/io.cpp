@@ -5,7 +5,7 @@
 // replaces all four. I/O delays are replaced object by object
 // (STA_PUT_EACH). What they mean for timing is §5.7's and STA-110's.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "sdc/command_table.hpp"
 #include "sdc/constraint_util.hpp"
 #include "sdc/objects.hpp"
@@ -119,9 +119,9 @@ namespace sta::sdc
             std::string pin = args.text("-pin");
             const std::string from_pin = args.text("-from_pin");
             // Check the cell and its pins when libraries are loaded.
-            if (const liberty::CompiledLibraries *libs = context.libraries())
+            if (const le::liberty::CompiledLibraries *libs = context.libraries())
             {
-                const liberty::CompiledCell *cell = nullptr;
+                const le::liberty::CompiledCell *cell = nullptr;
                 for (const auto &lib : libs->libraries())
                     if (library.empty() || lib->name() == library)
                         if ((cell = lib->cell(cell_name)))
@@ -147,7 +147,7 @@ namespace sta::sdc
                 if (!from_pin.empty())
                 {
                     const int from = cell->pin(from_pin);
-                    const bool arc = from >= 0 && std::ranges::any_of(cell->arcs, [&](const liberty::CompiledArc &a) { return a.from_pin == from && a.to_pin == to; });
+                    const bool arc = from >= 0 && std::ranges::any_of(cell->arcs, [&](const le::liberty::CompiledArc &a) { return a.from_pin == from && a.to_pin == to; });
                     if (!arc)
                         return fail("STA-SDC-042", std::format("set_driving_cell: {} has no arc from {} to {}", cell_name, from_pin, pin));
                 }
@@ -361,7 +361,7 @@ namespace sta::sdc
                 for (const ObjectRef &ref : *refs)
                 {
                     // -from/-to name pins of each cell's library cell.
-                    const liberty::CompiledCell *cell = nullptr;
+                    const le::liberty::CompiledCell *cell = nullptr;
                     if (ref.kind == K::cell)
                         cell = context.netlist()->instances()[ref.a].shape;
                     else if (ref.kind == K::lib_cell)

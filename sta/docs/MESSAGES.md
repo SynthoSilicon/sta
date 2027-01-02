@@ -21,9 +21,9 @@ that adds a message adds its entry.
 | `API` | C++ API |
 
 Lines are printed as `[STA-SDC-012] Warning: text`, or with a source as
-`top.sdc:7: [STA-SDC-012] Warning: text`. Reading Liberty files reports the
-liberty extension's `LIB-<nnn>` messages
-([its `MESSAGES.md`](https://github.com/SynthoSilicon/liberty/blob/main/docs/MESSAGES.md)).
+`top.sdc:7: [STA-SDC-012] Warning: text`. Reading Liberty files reports Layout
+Engine's `LIB-<nnn>` messages
+([its `LIBERTY.md`](https://github.com/SynthoSilicon/layout_engine/blob/main/docs/LIBERTY.md)).
 
 ## API: general
 
@@ -76,7 +76,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SDC-017` | warning | With `-continue_on_error`, an SDC command that failed was skipped (its error follows). | Fix it if it matters. |
 | `STA-SDC-018` | error | No such mode, or a mode that can't be made or updated. | Check the mode's name. |
 | `STA-SDC-019` | error | `sta_read_sdc` can't read the file. | Check the path. |
-| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_bind`, or `liberty_read`. |
+| `STA-SDC-021` | error | An object query with no linked design (netlist objects) or no library loaded (library objects). | Read a netlist and `sta_bind`, or `read_liberty`. |
 | `STA-SDC-023` | error | A token that names nothing in the linked design or the loaded libraries. | Check the object; tokens come from the `get_*` commands. |
 | `STA-SDC-024` | warning | A bare name matches objects of two classes; the first in the lookup order (ports, pins, cells, nets, library objects) is used. | Use a `get_*` command to say which. |
 | `STA-SDC-025` | error | A bare name matches no object of the classes the argument takes. | Check the name and the current instance. |
@@ -118,7 +118,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-001` | error | A scenario names a mode or corner that doesn't exist. | Make the mode or corner first. |
 | `STA-SCN-002` | error | A corner's process or voltage, or a supply voltage, is negative. | Give a value of zero or more. |
 | `STA-SCN-003` | error | Deleting a mode or corner that a scenario uses. | Delete the scenario, or point it at another mode or corner, first. |
-| `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `liberty_read`, or fix the corner's library names. |
+| `STA-SCN-004` | error | A corner names a library that isn't loaded, when it is bound for timing. | Read it with `read_liberty`, or fix the corner's library names. |
 | `STA-SCN-005` | error | `sta_use_scenarios`, `sta_run`, `sta_paths`, `sta_limits`, `sta_clock_pulses`, `sta_explain_delay` or another report names a scenario that doesn't exist. | Check the names with `get_sta_scenarios`. |
 | `STA-SCN-006` | error | Making the default scenario, or changing a scenario's `active` flag, failed. | The message says why. |
 | `STA-SCN-007` | error | A corner that doesn't exist, asked for by the engine. | Make it with `create_sta_corner`. |
@@ -127,7 +127,7 @@ liberty extension's `LIB-<nnn>` messages
 | `STA-SCN-010` | error | A corner doesn't name its RC corner, for early or late analysis, and there are several, so which one to time with isn't known. The text gives the unset field and the RC corners to choose from. | Name one: `update_sta_corner sta_corner:<name> -rc_corner <rc corner>`, or `-rc_corner_early` and `-rc_corner_late` when they differ. With no corner defined yet, `create_sta_corner -name default -rc_corner <rc corner>`. |
 | `STA-SCN-011` | error | A corner is given `rc_corner`, which is for both early and late analysis, with `rc_corner_early` or `rc_corner_late`. Nothing is changed. | Use one form, unsetting the other in the same command: `-rc_corner {} -rc_corner_early <a> -rc_corner_late <b>`, or `-rc_corner <a> -rc_corner_early {} -rc_corner_late {}`. |
 | `STA-SCN-012` | error | A crosstalk exclusion is made or updated with no net or no neighbour. | Give both `-nets` and `-neighbours`. |
-| `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `liberty_read`. |
+| `STA-SCN-013` | error | An overridden delay, transition or check is made or updated for something that isn't there: no cell arc, net or library check joins its two pins, a pin isn't a library cell's or its library isn't loaded, or it doesn't name one pin or port for each end. Or its value isn't a number, or a transition's is negative. | Name a cell's input and output, a net's driver and one of its loads, or a register's clock and data pins, after `read_liberty`. |
 | `STA-SCN-014` | error | A cell variation's ratio isn't a fraction from 0 to 1, or its `-cells` has an empty name. Nothing is changed. | Give the standard deviation as a fraction of the delay, such as 0.05. For every cell, leave `-cells` out. |
 | `STA-SCN-015` | error | A depth derate (`create_sta_depth_derate`) isn't for `EARLY` or `LATE`, has neither depths nor distances, has some that don't go up from 0, not one value for each pair of them, a value of 0 or less, an empty name in `-cells`, or `-cells` with `-kind NET`. Nothing is changed. | Correct what the message names. |
 | `STA-SCN-016` | error | A voltage exception (`create_sta_voltage_exception`) names no cells, or has an empty name in `-cells`. Nothing is changed. | Give `-cells`, `-instances` or both; `-cells *` is every cell. |

@@ -10,7 +10,7 @@ github = "SynthoSilicon/layout_engine"
 # Unreleased: LE-1…LE-15, the read_verilog and connectivity fixes, and unset
 # neighbours in NetParasitics are not yet in a release. Move back to
 # version = ">=0.3, <0.4" once 0.3.2 is tagged (plan §6).
-rev = "b3e2bf7e3ec5217d98d144fcaa6d3db9a4f69e58"
+rev = "49d5edbf9b7d2350516670c8a5fcede265822020"
 allow_unsigned = true
 
 [build]
@@ -20,9 +20,6 @@ type = "Release"
 
 [extensions]
 sta = { path = "sta" }
-# Pinned by commit until liberty has a signed release. For development
-# against a sibling checkout: liberty = { path = "../liberty" }
-liberty = { github = "SynthoSilicon/liberty", rev = "07e8a20afc8e55307a904dcaa18113920ff1fee4", allow_unsigned = true }
 # Pinned by commit until upf has a signed release.
 upf = { github = "SynthoSilicon/upf", rev = "a1e9e62a9570355a69bbcd06ac489a842fca66fd", allow_unsigned = true }
 

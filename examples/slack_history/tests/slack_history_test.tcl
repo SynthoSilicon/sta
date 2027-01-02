@@ -1,13 +1,13 @@
 # sta's C++ API from another extension: run by `le test slack_history` in a project that
-# has liberty, sta and this one.
+# has sta and this one.
 
 proc expect {what actual expected} {
     if {$actual ne $expected} { error "$what: expected \"$expected\", got \"$actual\"" }
 }
 
-set dir [liberty::test_data]
+set dir $::env(LE_LIBERTY_TEST_DATA_DIR)
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. .. .. sta tests data]]
-liberty_read [file join $dir sta_tt_0p9v_nldm.lib]
+read_liberty [file join $dir sta_tt_0p9v_nldm.lib]
 create_library -name work
 read_verilog -netlist -library work [file join $dir cells.v] [file join $data verilog reg2reg.v]
 current_schematic [get_schematics -of design:reg2reg]

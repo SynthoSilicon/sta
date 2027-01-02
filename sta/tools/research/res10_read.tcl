@@ -1,6 +1,6 @@
 # Reads the design of the RES-10 scripts: the library RES10_LIBERTY, and 6_final.v, .sdc and .spef in RES10_DESIGN.
 
-liberty_read $env(RES10_LIBERTY)
+read_liberty $env(RES10_LIBERTY)
 set stubs [file tempfile stubs_file]
 foreach cell [get_liberty_cells -of [get_liberty_libraries]] {
     set ports {}

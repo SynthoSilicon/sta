@@ -64,7 +64,7 @@ proc reports {} {
 
 set script [file normalize [info script]]
 set data [file normalize [file join [file dirname $script] .. data]]
-set libraries [list [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]]
+set libraries [list [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]]
 
 if {[info exists env(STA_SAVING_TEST)]} {
     cd $env(STA_SAVING_TEST)
@@ -72,7 +72,7 @@ if {[info exists env(STA_SAVING_TEST)]} {
     foreach class $results { expect "$class in the file" [get_$class] "" }
     expect "libraries in the file" [get_liberty_libraries] ""
     expect "RC in the file" [get_rc_corners] ""
-    liberty_read {*}$libraries
+    read_liberty {*}$libraries
     create_rc_corner -name typical
     read_spef -rc_corner typical hier.spef
     sta_run -count 20
@@ -89,9 +89,9 @@ file mkdir $work
 cd $work
 
 create_technology -database_units_microns 1000
-liberty_read {*}$libraries
+read_liberty {*}$libraries
 create_library -name work
-read_verilog -netlist -library work [file join [liberty::test_data] cells.v] [file join $data verilog hier.v]
+read_verilog -netlist -library work [file join $::env(LE_LIBERTY_TEST_DATA_DIR) cells.v] [file join $data verilog hier.v]
 current_schematic [get_schematics -of design:hier]
 sta_bind -top design:hier
 

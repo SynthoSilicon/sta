@@ -189,12 +189,12 @@ namespace sta::spice
         struct Search
         {
             const CellLogic &logic;
-            const liberty::CompiledCell &cell;
-            const liberty::CompiledArc &arc;
+            const le::liberty::CompiledCell &cell;
+            const le::liberty::CompiledArc &arc;
             Type type;
             bool from_rise, to_rise;
-            std::optional<liberty::Function> when;
-            std::vector<liberty::Function> others; // the whens of the same pins' other arcs
+            std::optional<le::liberty::Function> when;
+            std::vector<le::liberty::Function> others; // the whens of the same pins' other arcs
 
             bool is_check() const { return type.kind == Kind::data_first || type.kind == Kind::data_last; }
 
@@ -421,7 +421,7 @@ namespace sta::spice
         return CheckType{.related_rises = *t.from, .constrained_first = t.kind == Kind::data_first};
     }
 
-    Result<Sensitization> sensitize(const CellLogic &logic, const liberty::CompiledCell &cell, const liberty::CompiledArc &arc, bool from_rise, bool to_rise,
+    Result<Sensitization> sensitize(const CellLogic &logic, const le::liberty::CompiledCell &cell, const le::liberty::CompiledArc &arc, bool from_rise, bool to_rise,
                                     std::span<const Bit> constants)
     {
         if (arc.from_pin < 0 || arc.to_pin < 0 || arc.from_pin == arc.to_pin)
@@ -444,9 +444,9 @@ namespace sta::spice
                 if (logic.is_input(pin) && constants[pin] && (pin == arc.from_pin || search.is_check()))
                     return no(cell.pins[pin].name + " has a constant");
 
-        const auto parse = [&](const std::string &text) -> Result<liberty::Function>
+        const auto parse = [&](const std::string &text) -> Result<le::liberty::Function>
         {
-            auto out = liberty::Function::parse(text);
+            auto out = le::liberty::Function::parse(text);
             if (!out)
                 return fail("STA-SPC-009", std::format("cell {}: \"{}\" isn't a condition: {}", cell.name, text, out.error().text));
             return std::move(*out);

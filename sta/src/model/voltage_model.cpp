@@ -108,12 +108,12 @@ namespace sta::model
         return check_margins(d.early_margin, d.late_margin, d.delay_median, d.slew_median);
     }
 
-    Result<void> check_model_libraries(const Data &d, const liberty::CompiledLibraries &libraries, bool needs_all)
+    Result<void> check_model_libraries(const Data &d, const le::liberty::CompiledLibraries &libraries, bool needs_all)
     {
         const std::string again = d.source == le::StaVoltageModelSource::SPICE ? "sta_run_spice_library_check with -voltages" : "sta_analyze_voltage_scaling";
         for (std::size_t i = 0; i < d.library_names.size(); ++i)
         {
-            const liberty::CompiledLibrary *library = libraries.library(d.library_names[i]);
+            const le::liberty::CompiledLibrary *library = libraries.library(d.library_names[i]);
             if (!library && needs_all)
                 return fail("STA-UPF-022", std::format("the voltage model's library {} isn't loaded", d.library_names[i]));
             if (library && library->data().sha256 != d.library_hashes[i])

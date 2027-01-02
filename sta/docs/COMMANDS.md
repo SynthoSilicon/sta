@@ -21,9 +21,8 @@ Discards the session's timing engine (compiled inputs, timing results and caches
 and starts an empty one. Database objects are not changed, so the next query
 compiles everything from them again. Returns nothing.
 
-Libraries are read with the liberty extension's `liberty_read` and `liberty_report`
-([its `COMMANDS.md`](https://github.com/SynthoSilicon/liberty/blob/main/docs/COMMANDS.md)),
-which STA depends on.
+Libraries are read with Layout Engine's `read_liberty` and `liberty_report`
+([its `LIBERTY.md`](https://github.com/SynthoSilicon/layout_engine/blob/main/docs/LIBERTY.md)).
 
 ## Scenarios
 
@@ -39,7 +38,7 @@ update_sta_scenario sta_scenario:func_slow -active false
 current_sta_scenario sta_scenario:func_slow
 ```
 
-A corner lists its libraries by name: `liberty_read` returns the libraries it read,
+A corner lists its libraries by name: `read_liberty` returns the libraries it read,
 and `update_sta_corner sta_corner:slow -library_names {...}` lists them (or
 `-early_library_names`/`-late_library_names`).
 
@@ -209,7 +208,7 @@ sta_run_spice_library_check [-help] -setup setup -libraries list -dir directory 
 ```
 
 Compares libraries themselves with SPICE: whether the tables are what the transistors in the
-setup's `cell_netlists` do. It needs no design, only the libraries (`liberty_read`) and a setup.
+setup's `cell_netlists` do. It needs no design, only the libraries (`read_liberty`) and a setup.
 
 ```
 sta_run_spice_library_check -setup nominal -libraries sky130_fd_sc_hd__tt_025C_1v80 -cells {*__inv_1 *__dfxtp_1} -dir check
@@ -1237,7 +1236,7 @@ A cell whose library has output currents (CCS: `output_current_rise`, `output_cu
 a current source instead of by its delay tables. Reading such a library is enough. `STA-DLY-011` then says how
 many cell arcs are timed so and how many by their tables. A whole design takes several times as long to time as
 with the tables: `sta_set_option delay_calc_model nldm` goes back to those for every cell, and
-`liberty_read -skip ccs` leaves the currents out of memory too. How they are used:
+`read_liberty -skip ccs` leaves the currents out of memory too. How they are used:
 
 - **The output is a waveform.** Its voltage is followed through the transition: the load takes charge,
   the wire holds part of it back, and the library's currents say how fast more comes. Into one

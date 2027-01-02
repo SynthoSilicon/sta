@@ -64,7 +64,7 @@ namespace sta::search
         /// @brief The corner's early and late bindings.
         std::shared_ptr<const graph::CornerBinding> binding[2];
         /// @brief The corner's late libraries, for set_driving_cell.
-        std::span<const liberty::CompiledLibrary *const> libraries;
+        std::span<const le::liberty::CompiledLibrary *const> libraries;
         /// @brief Bits of the kinds to check (limit_bit()).
         std::uint8_t kinds = 0b1111;
         /// @brief Also the checks that pass.

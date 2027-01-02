@@ -14,7 +14,7 @@
 namespace sta::results
 {
     /// @brief A Liberty library by its token or name, or null.
-    const liberty::CompiledLibrary *named_library(const le::ext::ReadView &view, const liberty::CompiledLibraries &libraries, const std::string &word);
+    const le::liberty::CompiledLibrary *named_library(const le::ext::ReadView &view, const le::liberty::CompiledLibraries &libraries, const std::string &word);
 
     /// @brief The model that these errors make. STA-UPF-024 when they are too large for one,
     /// or there is no delay or transition time among them. `low` to `high` is its range.

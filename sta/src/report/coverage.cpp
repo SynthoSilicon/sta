@@ -125,7 +125,7 @@ namespace sta::report
                     }
                     void operator()(const search::Tie &tie) const
                     {
-                        const liberty::CompiledCell *cell = t.leaves.leaves[tie.instance].cell;
+                        const le::liberty::CompiledCell *cell = t.leaves.leaves[tie.instance].cell;
                         out.what = "tie cell " + (cell ? cell->name : t.n.instances()[tie.instance].name);
                     }
                     void operator()(const search::SupplyOff &off) const

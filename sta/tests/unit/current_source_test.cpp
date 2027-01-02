@@ -48,7 +48,7 @@ namespace
             currents.insert(currents.end(), amps.begin(), amps.end());
             offsets.push_back(static_cast<unsigned int>(times.size()));
         }
-        liberty::CompiledTable compiled(bool load_first = false) const
+        le::liberty::CompiledTable compiled(bool load_first = false) const
         {
             using V = le::LibertyTableVariable;
             const auto shared = []<class T>(const std::vector<T> &v) { return le::SharedArray<T>(v); };
@@ -63,7 +63,7 @@ namespace
             d.vector_offsets = shared(offsets);
             d.times = shared(times);
             d.currents = shared(currents);
-            return liberty::CompiledTable(d);
+            return le::liberty::CompiledTable(d);
         }
     };
 
@@ -215,7 +215,7 @@ TEST(CurrentSource, RefusesWhatIsNoTransition)
     axis.add(0, {0, 10 * ps}, {1e-4, 1e-4});
     EXPECT_FALSE(usable(axis));
     // A delay table has none.
-    EXPECT_FALSE(CurrentTable::of(liberty::CompiledTable(le::LibertyTableData{}), rise));
+    EXPECT_FALSE(CurrentTable::of(le::liberty::CompiledTable(le::LibertyTableData{}), rise));
 }
 
 // Between slews and loads the times are those of a delay table; past the ends
@@ -906,7 +906,7 @@ TEST(CurrentSourceDesign, FollowsTheLibrariesRead)
         std::ofstream(path) << text;
         const std::vector<std::string> files{path.string()};
         le::ext::WriteView view = f.session.write("read");
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(files), files));
         std::filesystem::remove(path);
     };
     const auto count = [&]
@@ -978,14 +978,14 @@ TEST(CurrentSourceDesign, BenchNangate45)
     le::ext::ExtensionContext ctx{session.handle(), "sta"};
     const std::shared_ptr<sta::Engine> engine = sta::engine(ctx);
     const auto stubs = std::filesystem::temp_directory_path() / std::format("sta_current_bench_{}.v", getpid());
-    std::shared_ptr<const liberty::CompiledLibraries> libraries;
+    std::shared_ptr<const le::liberty::CompiledLibraries> libraries;
     le::StaScenarioId scenario;
     le::RcCornerId corner;
     le::DesignId top;
     {
         le::ext::WriteView view = session.write("setup");
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files({lib.string()}), {lib.string()}));
-        libraries = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files({lib.string()}), {lib.string()}));
+        libraries = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         std::ofstream out(stubs);
         for (const auto &cell : libraries->libraries()[0]->cells())
         {
@@ -1016,7 +1016,7 @@ TEST(CurrentSourceDesign, BenchNangate45)
         std::shared_ptr<const DelayCalc> out;
         for (int i = 0; i < 4; ++i) // the first links, and reads the currents
         {
-            sta::Engine fresh(ctx.other("liberty").value());
+            sta::Engine fresh(ctx);
             const le::ext::ReadView view = session.read();
             sta::Engine &use = i == 0 ? *engine : fresh;
             EXPECT_TRUE(use.graph(view));

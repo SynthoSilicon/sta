@@ -1,7 +1,7 @@
 // What a cell does, worked out from its Liberty groups, and the inputs that make its
 // arcs switch (STA-081, plan §5.16.4).
 
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "spice/cell_logic.hpp"
 #include "spice/cell_netlists.hpp"
 #include "spice/results.hpp"
@@ -20,8 +20,8 @@
 #include <string>
 #include <unistd.h>
 
-using liberty::CompiledArc;
-using liberty::CompiledCell;
+using le::liberty::CompiledArc;
+using le::liberty::CompiledCell;
 using sta::spice::Bit;
 using sta::spice::CellLogic;
 using sta::spice::Change;
@@ -35,13 +35,13 @@ namespace
     struct Libraries
     {
         le::Session session;
-        std::shared_ptr<const liberty::CompiledLibraries> compiled;
+        std::shared_ptr<const le::liberty::CompiledLibraries> compiled;
 
-        explicit Libraries(const std::vector<std::string> &files) { load(liberty::build_files(files), files); }
+        explicit Libraries(const std::vector<std::string> &files) { load(le::liberty::build_files(files), files); }
         explicit Libraries(const std::string &cells)
         {
-            std::vector<decltype(liberty::build_files({}))::value_type> builds;
-            builds.push_back(liberty::build_text("library (t) { time_unit : \"1ns\"; capacitive_load_unit (1, pf);\n" + cells + "\n}", "t.lib"));
+            std::vector<decltype(le::liberty::build_files({}))::value_type> builds;
+            builds.push_back(le::liberty::build_text("library (t) { time_unit : \"1ns\"; capacitive_load_unit (1, pf);\n" + cells + "\n}", "t.lib"));
             load(std::move(builds), {"t.lib"});
         }
 
@@ -66,9 +66,9 @@ namespace
         {
             le::ext::register_all();
             le::ext::WriteView view = session.write("read");
-            const auto loaded = liberty::load_libraries(view, std::move(builds), files);
+            const auto loaded = le::liberty::load_libraries(view, std::move(builds), files);
             EXPECT_TRUE(loaded);
-            compiled = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+            compiled = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         }
     };
 

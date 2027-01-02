@@ -93,12 +93,12 @@ namespace sta::si
 
     double NetReader::supply(Index pin, int mm) const
     {
-        const liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
+        const le::liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
         if (!lib)
             return 0;
         const Index instance = n_.pins()[pin].instance;
         const graph::CornerBinding &binding = delays_.binding(mm);
-        const liberty::CompiledCell &cell = *binding.cells[instance];
+        const le::liberty::CompiledCell &cell = *binding.cells[instance];
         return cell.rail_voltage(*lib, true).value_or(binding.libraries[instance]->data().nom_voltage) - cell.rail_voltage(*lib, false).value_or(0.0);
     }
 

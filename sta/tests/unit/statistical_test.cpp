@@ -739,7 +739,7 @@ TEST(Statistical, FollowsTheLibrariesRead)
         std::ofstream(path) << text;
         const std::vector<std::string> files{path.string()};
         le::ext::WriteView view = f.session.write("read");
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(files), files));
         std::filesystem::remove(path);
     };
     // The same library with tables of deviations, under the name it has.
@@ -1256,9 +1256,9 @@ TEST(Statistical, Saved)
         const auto read = view.read_db(path.string());
         std::filesystem::remove(path);
         ASSERT_TRUE(read) << read.error();
-        auto builds = liberty::build_files({});
-        builds.push_back(liberty::build_text(library, "extra0.lib"));
-        ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), {"extra0.lib"}));
+        auto builds = le::liberty::build_files({});
+        builds.push_back(le::liberty::build_text(library, "extra0.lib"));
+        ASSERT_TRUE(le::liberty::load_libraries(view, std::move(builds), {"extra0.lib"}));
         const le::Root &root = view.root();
         ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_tree"), "tree"))));
         scenario = (*sta::model::ensure_scenarios(view)).front();

@@ -124,7 +124,7 @@ namespace sta::report
                 {
                     if (n.pins()[p].is_port())
                         return std::string("port");
-                    const liberty::CompiledCell *c = (*cells)->leaves[n.pins()[p].instance].cell;
+                    const le::liberty::CompiledCell *c = (*cells)->leaves[n.pins()[p].instance].cell;
                     return c ? c->name : std::string("black box");
                 };
                 for (const int mm : {late, early})

@@ -111,7 +111,7 @@ namespace sta::results
                     const int index = d_.binding(c.mm).check_arc(i);
                     if (index < 0 || arcs_.check_disabled(i) || at.related == graph::none || (related != graph::none && at.related != related))
                         continue;
-                    const liberty::CompiledArc &arc = d_.binding(c.mm).cells[at.instance]->arcs[static_cast<std::size_t>(index)];
+                    const le::liberty::CompiledArc &arc = d_.binding(c.mm).cells[at.instance]->arcs[static_cast<std::size_t>(index)];
                     const std::string name = le::to_string(arc.timing_type);
                     if (!name.starts_with(type))
                         continue;

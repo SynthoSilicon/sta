@@ -31,21 +31,21 @@ namespace sta::delaycalc
             return std::ranges::any_of(cells, [&](const util::Pattern &p) { return p.matches(cell); });
         }
 
-        std::vector<const liberty::CompiledCell *> cells_of(const liberty::CompiledLibrary &library, std::span<const util::Pattern> patterns)
+        std::vector<const le::liberty::CompiledCell *> cells_of(const le::liberty::CompiledLibrary &library, std::span<const util::Pattern> patterns)
         {
-            std::vector<const liberty::CompiledCell *> out;
-            for (const liberty::CompiledCell &cell : library.cells())
+            std::vector<const le::liberty::CompiledCell *> out;
+            for (const le::liberty::CompiledCell &cell : library.cells())
                 if (wanted(cell.name, patterns))
                     out.push_back(&cell);
             return out;
         }
 
         // The voltage of each supply that the cells have a pg_pin for.
-        std::map<std::string, double> supplies(std::span<const liberty::CompiledCell *const> cells)
+        std::map<std::string, double> supplies(std::span<const le::liberty::CompiledCell *const> cells)
         {
             std::map<std::string, double> out;
-            for (const liberty::CompiledCell *cell : cells)
-                for (const liberty::CompiledPgPin &pin : cell->pg_pins)
+            for (const le::liberty::CompiledCell *cell : cells)
+                for (const le::liberty::CompiledPgPin &pin : cell->pg_pins)
                     if (pin.voltage)
                         out.emplace(pin.voltage_name, *pin.voltage);
             return out;
@@ -58,16 +58,16 @@ namespace sta::delaycalc
             return sorted[std::min(at, sorted.size() - 1)];
         }
 
-        std::string pin_name(const liberty::CompiledCell &cell, int pin) { return pin < 0 ? std::string() : cell.pins[pin].name; }
+        std::string pin_name(const le::liberty::CompiledCell &cell, int pin) { return pin < 0 ? std::string() : cell.pins[pin].name; }
 
         // An arc of a cell, to find it in another library.
         using ArcKey = std::tuple<std::string, std::string, le::LibertyTimingType, std::string, le::LibertyTimingSense, int>;
 
-        std::vector<ArcKey> keys(const liberty::CompiledCell &cell)
+        std::vector<ArcKey> keys(const le::liberty::CompiledCell &cell)
         {
             std::map<ArcKey, int> seen;
             std::vector<ArcKey> out;
-            for (const liberty::CompiledArc &arc : cell.arcs)
+            for (const le::liberty::CompiledArc &arc : cell.arcs)
             {
                 // The last word counts those that are alike.
                 ArcKey key{pin_name(cell, arc.from_pin), pin_name(cell, arc.to_pin), arc.timing_type, arc.when, arc.timing_sense, 0};
@@ -78,7 +78,7 @@ namespace sta::delaycalc
         }
 
         // Where a table's argument for a variable is; null for one that isn't of timing.
-        double *argument(liberty::TableArgs &args, Variable variable)
+        double *argument(le::liberty::TableArgs &args, Variable variable)
         {
             switch (variable)
             {
@@ -99,7 +99,7 @@ namespace sta::delaycalc
 
         // Calls `fn` with the arguments of each of a table's points.
         template <typename Fn>
-        void each_point(const liberty::CompiledTable &table, Fn fn, std::size_t dimension = 0, liberty::TableArgs args = {})
+        void each_point(const le::liberty::CompiledTable &table, Fn fn, std::size_t dimension = 0, le::liberty::TableArgs args = {})
         {
             if (dimension == table.dimensions())
                 return fn(args);
@@ -112,13 +112,13 @@ namespace sta::delaycalc
         }
     }
 
-    std::vector<const liberty::CompiledArc *> equal_arcs(const liberty::CompiledCell &cell, const liberty::CompiledCell &other)
+    std::vector<const le::liberty::CompiledArc *> equal_arcs(const le::liberty::CompiledCell &cell, const le::liberty::CompiledCell &other)
     {
-        std::map<ArcKey, const liberty::CompiledArc *> by_key;
+        std::map<ArcKey, const le::liberty::CompiledArc *> by_key;
         const std::vector<ArcKey> others = keys(other);
         for (std::size_t i = 0; i < others.size(); ++i)
             by_key.emplace(others[i], &other.arcs[i]);
-        std::vector<const liberty::CompiledArc *> out;
+        std::vector<const le::liberty::CompiledArc *> out;
         for (const ArcKey &key : keys(cell))
         {
             const auto found = by_key.find(key);
@@ -149,20 +149,20 @@ namespace sta::delaycalc
         return found == volts.end() ? std::nullopt : std::optional(static_cast<std::size_t>(found - volts.begin()));
     }
 
-    Result<VoltageLibraries> voltage_libraries(std::span<const liberty::CompiledLibrary *const> libraries, std::span<const util::Pattern> patterns)
+    Result<VoltageLibraries> voltage_libraries(std::span<const le::liberty::CompiledLibrary *const> libraries, std::span<const util::Pattern> patterns)
     {
         const auto refuse = [](const std::string &text) { return fail("STA-UPF-024", text); };
         if (libraries.size() < 2)
             return refuse("interpolation needs libraries of two voltages or more");
-        const liberty::CompiledLibrary &first = *libraries.front();
-        const auto differ = [&](const liberty::CompiledLibrary &other, const std::string &how)
+        const le::liberty::CompiledLibrary &first = *libraries.front();
+        const auto differ = [&](const le::liberty::CompiledLibrary &other, const std::string &how)
         { return refuse(std::format("libraries {} and {} differ in more than voltage: {}", first.name(), other.name(), how)); };
 
         std::vector<std::map<std::string, double>> volts;
-        const std::vector<const liberty::CompiledCell *> cells = cells_of(first, patterns);
+        const std::vector<const le::liberty::CompiledCell *> cells = cells_of(first, patterns);
         if (cells.empty())
             return refuse(std::format("library {} has none of the cells", first.name()));
-        for (const liberty::CompiledLibrary *library : libraries)
+        for (const le::liberty::CompiledLibrary *library : libraries)
         {
             const le::LibertyLibraryData &a = first.data(), &b = library->data();
             if (std::abs(a.nom_temperature - b.nom_temperature) > 1e-6)
@@ -171,11 +171,11 @@ namespace sta::delaycalc
                 return differ(*library, std::format("their nom_process is {} and {}", a.nom_process, b.nom_process));
             if (!alike(Thresholds::of(&first), Thresholds::of(library)))
                 return differ(*library, "their delays or transition times are measured between other thresholds");
-            const std::vector<const liberty::CompiledCell *> own = cells_of(*library, patterns);
-            for (const liberty::CompiledCell *cell : cells)
+            const std::vector<const le::liberty::CompiledCell *> own = cells_of(*library, patterns);
+            for (const le::liberty::CompiledCell *cell : cells)
                 if (!library->cell(cell->name))
                     return differ(*library, std::format("only the first has cell {}", cell->name));
-            for (const liberty::CompiledCell *cell : own)
+            for (const le::liberty::CompiledCell *cell : own)
                 if (!first.cell(cell->name))
                     return differ(*library, std::format("only the second has cell {}", cell->name));
             volts.push_back(supplies(own));
@@ -210,7 +210,7 @@ namespace sta::delaycalc
                 if (!volts.front().contains(name))
                     return differ(*libraries[i], std::format("only the second gives supply {} a voltage", name));
         if (volts.front().empty())
-            for (const liberty::CompiledLibrary *library : libraries)
+            for (const le::liberty::CompiledLibrary *library : libraries)
                 by_library.push_back(library->data().nom_voltage);
         if (by_library.empty())
             return refuse(std::format("libraries {} and {} have the same voltages", first.name(), libraries[1]->name()));
@@ -314,30 +314,30 @@ namespace sta::delaycalc
                                // Only delays and transition times have a choice.
                                between(quantity <= VoltageErrors::slew ? Method::LOG : Method::LINEAR, low, at_low, high, at_high, volts));
             };
-            for (const liberty::CompiledCell *cell : cells_of(*set.libraries[i], cells))
+            for (const le::liberty::CompiledCell *cell : cells_of(*set.libraries[i], cells))
             {
-                const liberty::CompiledCell &below = *set.libraries[i - 1]->cell(cell->name), &above = *set.libraries[i + 1]->cell(cell->name);
+                const le::liberty::CompiledCell &below = *set.libraries[i - 1]->cell(cell->name), &above = *set.libraries[i + 1]->cell(cell->name);
                 const auto arcs_below = equal_arcs(*cell, below), arcs_above = equal_arcs(*cell, above);
                 for (std::size_t a = 0; a < cell->arcs.size(); ++a)
                 {
-                    const liberty::CompiledArc &arc = cell->arcs[a];
+                    const le::liberty::CompiledArc &arc = cell->arcs[a];
                     for (const auto &[kind, quantity] : each)
                     {
-                        const liberty::CompiledTable *table = arc.table(kind);
+                        const le::liberty::CompiledTable *table = arc.table(kind);
                         if (!table)
                             continue;
-                        const liberty::CompiledTable *table_below = arcs_below[a] ? arcs_below[a]->table(kind) : nullptr;
-                        const liberty::CompiledTable *table_above = arcs_above[a] ? arcs_above[a]->table(kind) : nullptr;
+                        const le::liberty::CompiledTable *table_below = arcs_below[a] ? arcs_below[a]->table(kind) : nullptr;
+                        const le::liberty::CompiledTable *table_above = arcs_above[a] ? arcs_above[a]->table(kind) : nullptr;
                         if (!table_below || !table_above)
                         {
                             if (++out.unmatched == 1)
                                 out.first_unmatched = std::format("{} of cell {}, from {} to {}", le::to_string(kind), cell->name, pin_name(*cell, arc.from_pin), pin_name(*cell, arc.to_pin));
                             continue;
                         }
-                        each_point(*table, [&, quantity = quantity](const liberty::TableArgs &args) { add(quantity, table->lookup(args), table_below->lookup(args), table_above->lookup(args)); });
+                        each_point(*table, [&, quantity = quantity](const le::liberty::TableArgs &args) { add(quantity, table->lookup(args), table_below->lookup(args), table_above->lookup(args)); });
                     }
                 }
-                for (const liberty::CompiledPin &pin : cell->pins)
+                for (const le::liberty::CompiledPin &pin : cell->pins)
                 {
                     const int b = below.pin(pin.name), c = above.pin(pin.name);
                     if (b < 0 || c < 0)

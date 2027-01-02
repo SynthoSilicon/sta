@@ -108,19 +108,19 @@ TEST(DelayCalc, ThresholdsAndLookups)
     expect_near(t.to_table(0.25, rise), 0.2);
 
     Timing f;
-    const liberty::CompiledLibrary *lib = f.libraries->library("sta_tt_0p9v");
+    const le::liberty::CompiledLibrary *lib = f.libraries->library("sta_tt_0p9v");
     ASSERT_TRUE(lib);
     const Thresholds lt = Thresholds::of(lib);
     EXPECT_DOUBLE_EQ(lt.lower[fall], 0.2);
     EXPECT_DOUBLE_EQ(lt.upper[rise], 0.8);
     EXPECT_DOUBLE_EQ(lt.input[rise], 0.5);
-    const liberty::CompiledCell *inv = lib->cell("INV_X1");
-    const liberty::CompiledArc &arc = inv->arcs.front();
+    const le::liberty::CompiledCell *inv = lib->cell("INV_X1");
+    const le::liberty::CompiledArc &arc = inv->arcs.front();
     const Transitions tr = transitions(arc);
     EXPECT_TRUE(tr.has[rise][fall] && tr.has[fall][rise]);
     EXPECT_FALSE(tr.has[rise][rise] || tr.has[fall][fall]);
     // An edge-triggered arc: only the rising clock, both outputs.
-    for (const liberty::CompiledArc &a : lib->cell("DFF_X1")->arcs)
+    for (const le::liberty::CompiledArc &a : lib->cell("DFF_X1")->arcs)
         if (a.timing_type == le::LibertyTimingType::RISING_EDGE)
         {
             const Transitions d = transitions(a);
@@ -129,7 +129,7 @@ TEST(DelayCalc, ThresholdsAndLookups)
         }
     // A three-state enable: the edge its sense names, both outputs.
     std::size_t enables = 0;
-    for (const liberty::CompiledArc &a : lib->cell("TBUF_X1")->arcs)
+    for (const le::liberty::CompiledArc &a : lib->cell("TBUF_X1")->arcs)
     {
         if (!is_three_state(a.timing_type))
             continue;
@@ -137,7 +137,7 @@ TEST(DelayCalc, ThresholdsAndLookups)
         for (const auto &[sense, rises, falls] : {std::tuple(le::LibertyTimingSense::POSITIVE_UNATE, true, false), std::tuple(le::LibertyTimingSense::NEGATIVE_UNATE, false, true),
                                                   std::tuple(le::LibertyTimingSense::NON_UNATE, true, true)})
         {
-            liberty::CompiledArc copy = a;
+            le::liberty::CompiledArc copy = a;
             copy.timing_sense = sense;
             const Transitions d = transitions(copy);
             for (const int out : {rise, fall})

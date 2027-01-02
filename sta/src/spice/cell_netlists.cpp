@@ -230,7 +230,7 @@ namespace sta::spice
         return found == by_name_.end() ? nullptr : &subckts_[found->second];
     }
 
-    Result<std::vector<CellPort>> match_ports(const liberty::CompiledCell &cell, const Subckt &subckt, const Setup &setup)
+    Result<std::vector<CellPort>> match_ports(const le::liberty::CompiledCell &cell, const Subckt &subckt, const Setup &setup)
     {
         const auto bad = [&](const std::string &text)
         { return fail("STA-SPC-006", std::format("cell {} and its .subckt at {}:{} don't match: {}", cell.name, subckt.file, subckt.line, text)); };

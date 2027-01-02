@@ -18,7 +18,7 @@ proc expect_error {what pattern script} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+read_liberty [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]
 create_sta_spice_setup -name ours -simulator NGSPICE -cell_netlists [list [file join $data spice cells.sp]] \
     -command [list [file join $data spice pretend_simulator.sh] %deck %log]
 create_sta_spice_model -setup sta_spice_setup:ours -file [file join $data spice models.lib] -section tt

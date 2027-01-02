@@ -2,7 +2,7 @@
 
 #include "delaycalc/interpolated_cell.hpp"
 #include "engine/engine.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "voltage_library.hpp"
 
 #include <gtest/gtest.h>
@@ -29,18 +29,18 @@ namespace
     struct Pair
     {
         le::Session session;
-        std::shared_ptr<const liberty::CompiledLibraries> loaded;
+        std::shared_ptr<const le::liberty::CompiledLibraries> loaded;
 
         Pair(const std::string &low, const std::string &high)
         {
             le::ext::register_all();
             le::ext::WriteView view = session.write("library");
-            std::vector<liberty::Result<liberty::BuildResult>> builds;
+            std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
             const std::vector<std::string> files{"low.lib", "high.lib"};
-            builds.push_back(liberty::build_text(low, files[0]));
-            builds.push_back(liberty::build_text(high, files[1]));
-            EXPECT_TRUE(liberty::load_libraries(view, std::move(builds), files));
-            loaded = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+            builds.push_back(le::liberty::build_text(low, files[0]));
+            builds.push_back(le::liberty::build_text(high, files[1]));
+            EXPECT_TRUE(le::liberty::load_libraries(view, std::move(builds), files));
+            loaded = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         }
         Pair(const VoltageLibrary &low, const VoltageLibrary &high) : Pair(test::text_of(low), test::text_of(high)) {}
         Result<std::shared_ptr<const InterpolatedCell>> at(const std::string &cell, double volts, Method method, double margin = 0) const
@@ -60,7 +60,7 @@ TEST(InterpolatedCell, ValuesByHand)
 {
     const Pair p(low, high);
     const auto linear = *p.at("INV", 0.85, Method::LINEAR), log = *p.at("INV", 0.9, Method::LOG), late = *p.at("INV", 0.9, Method::LOG, 0.1), early = *p.at("INV", 0.9, Method::LOG, -0.05);
-    const auto value = [](const InterpolatedCell &cell, Kind kind, liberty::TableArgs args = {}) { return cell.cell().arcs[0].table(kind)->lookup(args) * 1e12; };
+    const auto value = [](const InterpolatedCell &cell, Kind kind, le::liberty::TableArgs args = {}) { return cell.cell().arcs[0].table(kind)->lookup(args) * 1e12; };
     EXPECT_NEAR(value(*linear, Kind::CELL_FALL), 91, 1e-9);
     EXPECT_NEAR(value(*linear, Kind::RISE_TRANSITION), 55, 1e-9);
     EXPECT_NEAR(value(*log, Kind::CELL_FALL), 80, 1e-9); // sqrt(100 * 64)
@@ -72,11 +72,11 @@ TEST(InterpolatedCell, ValuesByHand)
     EXPECT_NEAR(value(*linear, Kind::CELL_RISE, {.input_transition = 55e-12, .output_load = 5e-15}), 17.5 * 3, 1e-9);
     EXPECT_NEAR(value(*linear, Kind::CELL_RISE, {.input_transition = 190e-12, .output_load = 1e-15}), 17.5 * 5, 1e-9);
     // A pin's capacitance and a setup time are linear, and have no margin.
-    const liberty::CompiledCell &cell = late->cell();
+    const le::liberty::CompiledCell &cell = late->cell();
     EXPECT_NEAR(cell.pins[static_cast<std::size_t>(cell.pin("A"))].rise_capacitance, 1.5e-15, 1e-24);
     const auto dff = *p.at("DFF", 0.9, Method::LOG, 0.1);
     double setup = 0;
-    for (const liberty::CompiledArc &arc : dff->cell().arcs)
+    for (const le::liberty::CompiledArc &arc : dff->cell().arcs)
         if (arc.timing_type == le::LibertyTimingType::SETUP_RISING)
             setup = arc.table(Kind::RISE_CONSTRAINT)->lookup({});
     EXPECT_NEAR(setup, 20e-12, 1e-21);
@@ -106,13 +106,13 @@ TEST(InterpolatedCell, TablesWithOtherPoints)
     const std::string grid = R"(lu_table_template (grid) { variable_1 : input_net_transition; variable_2 : total_output_net_capacitance; index_1 ("10, 100"); index_2 ("1, 5"); })";
     const Pair p(test::text_of(low), changed(test::text_of(high), grid, R"(lu_table_template (grid) { variable_1 : total_output_net_capacitance; variable_2 : input_net_transition; index_1 ("2, 6"); index_2 ("20, 80"); })"));
     const auto made = *p.at("INV", 0.85, Method::LINEAR);
-    const auto table = [](const liberty::CompiledCell &cell) { return cell.arcs[0].table(Kind::CELL_RISE); };
+    const auto table = [](const le::liberty::CompiledCell &cell) { return cell.arcs[0].table(Kind::CELL_RISE); };
     ASSERT_EQ(table(made->cell())->dimensions(), 2u);
     EXPECT_EQ(table(made->cell())->axis(0).size(), 4u);
     for (const double slew : {5e-12, 10e-12, 15e-12, 47e-12, 90e-12, 150e-12})
         for (const double farads : {0.5e-15, 1.5e-15, 4e-15, 5.5e-15, 9e-15})
         {
-            const liberty::TableArgs args{.input_transition = slew, .output_load = farads};
+            const le::liberty::TableArgs args{.input_transition = slew, .output_load = farads};
             EXPECT_NEAR(table(made->cell())->lookup(args), 0.75 * table(made->below())->lookup(args) + 0.25 * table(made->above())->lookup(args), 1e-22) << slew << " " << farads;
         }
 }

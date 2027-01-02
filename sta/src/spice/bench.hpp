@@ -3,7 +3,7 @@
 // the waveforms that drive it (plan §5.16.3).
 
 #include "delaycalc/nldm.hpp"
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "spice/cell_logic.hpp"
 #include "spice/cell_netlists.hpp"
 #include "spice/circuit.hpp"
@@ -38,8 +38,8 @@ namespace sta::spice
     /// @brief A cell with its .subckt.
     struct Netlisted
     {
-        const liberty::CompiledCell *cell = nullptr;
-        const liberty::CompiledLibrary *library = nullptr;
+        const le::liberty::CompiledCell *cell = nullptr;
+        const le::liberty::CompiledLibrary *library = nullptr;
         const Subckt *subckt = nullptr;
         std::vector<CellPort> ports;
         /// @brief By pg_pin, the design's supply it is on, where that and its voltage are known.
@@ -59,7 +59,7 @@ namespace sta::spice
         /// library's.
         Result<Rail> of(const Netlisted &c, int pg_pin) const;
         /// @brief One the library doesn't have as a pg_pin.
-        Result<Rail> of(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library, const std::string &net) const;
+        Result<Rail> of(const le::liberty::CompiledCell &cell, const le::liberty::CompiledLibrary &library, const std::string &net) const;
         Result<Swing> swing(const Netlisted &c, int pin) const;
 
     private:
@@ -67,8 +67,8 @@ namespace sta::spice
         std::map<std::string, double, std::less<>> given_;
         std::optional<double> nominal_; // for what has the library's nominal voltage
 
-        std::optional<double> scaled(std::optional<double> volts, const liberty::CompiledLibrary &library) const;
-        std::unexpected<Error> unknown(const liberty::CompiledCell &cell, const std::string &net) const;
+        std::optional<double> scaled(std::optional<double> volts, const le::liberty::CompiledLibrary &library) const;
+        std::unexpected<Error> unknown(const le::liberty::CompiledCell &cell, const std::string &net) const;
     };
 
     /// @brief The circuit and the supplies of its cells.
@@ -83,7 +83,7 @@ namespace sta::spice
         Circuit circuit;
 
         /// @brief STA-SPC-012 for a cell without a netlist.
-        Result<Netlisted> find(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library) const;
+        Result<Netlisted> find(const le::liberty::CompiledCell &cell, const le::liberty::CompiledLibrary &library) const;
         Result<Swing> swing(const Netlisted &c, int pin) const { return supplies_.swing(c, pin); }
         std::string rail(const Rail &r) { return circuit.supply(r.net, r.volts); }
 
@@ -104,7 +104,7 @@ namespace sta::spice
     double when(const Shape &shape, double fraction);
     /// @brief The waveform an input was characterized with, where its library says so,
     /// made to have this canonical slew; else a ramp.
-    Shape driver_shape(const liberty::CompiledLibrary &library, const delaycalc::Thresholds &thresholds, const liberty::CompiledPin &pin, int rf, double slew);
+    Shape driver_shape(const le::liberty::CompiledLibrary &library, const delaycalc::Thresholds &thresholds, const le::liberty::CompiledPin &pin, int rf, double slew);
 
     /// @brief Where a simulation wanted until `wanted` ends: up to two steps later, but
     /// not a whole number of tenths of a step after `corner`, the last corner of its

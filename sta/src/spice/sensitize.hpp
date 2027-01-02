@@ -2,7 +2,7 @@
 // How to make a cell's arc switch in a simulation (plan §5.16.4): the values its
 // inputs start with, and the changes that lead to the one that is measured.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "spice/cell_logic.hpp"
 #include "util/error.hpp"
 
@@ -64,6 +64,6 @@ namespace sta::spice
     /// `constants` are the scenario's, by the cell's pin index (empty for none); they hold
     /// all along. STA-SPC-010 when there is no way, which says why; a path through such an
     /// arc may be a false one.
-    Result<Sensitization> sensitize(const CellLogic &logic, const liberty::CompiledCell &cell, const liberty::CompiledArc &arc, bool from_rise, bool to_rise,
+    Result<Sensitization> sensitize(const CellLogic &logic, const le::liberty::CompiledCell &cell, const le::liberty::CompiledArc &arc, bool from_rise, bool to_rise,
                                     std::span<const Bit> constants = {});
 }

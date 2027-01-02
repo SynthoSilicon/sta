@@ -7,7 +7,7 @@ namespace sta::si
 {
     namespace
     {
-        using Stage = liberty::CompiledCcsnStage;
+        using Stage = le::liberty::CompiledCcsnStage;
         using Kind = le::LibertyTableKind;
 
         // The most either voltage changes in a step, a part of the supply.
@@ -16,13 +16,13 @@ namespace sta::si
         constexpr double settled = 0.002;
         constexpr int most_steps = 20000;
 
-        double current(const liberty::CompiledTable &table, double in, double out) { return table.lookup({.input_voltage = in, .output_voltage = out}); }
+        double current(const le::liberty::CompiledTable &table, double in, double out) { return table.lookup({.input_voltage = in, .output_voltage = out}); }
 
         // A stage as it is worked with, or nothing when its data can't be used.
         struct Gate
         {
             const Stage *stage;
-            const liberty::CompiledTable *current;
+            const le::liberty::CompiledTable *current;
 
             static std::optional<Gate> of(const Stage &stage, const Rails &rails)
             {
@@ -48,9 +48,9 @@ namespace sta::si
             // Whether the output is high for this input.
             bool output(bool in) const { return in != stage->is_inverting; }
             double miller(bool rises) const { return (rises ? stage->miller_cap_rise : stage->miller_cap_fall).value_or(0.0); }
-            const liberty::CompiledTable *waves(bool rises) const
+            const le::liberty::CompiledTable *waves(bool rises) const
             {
-                const liberty::CompiledTable *table = stage->table(rises ? Kind::OUTPUT_VOLTAGE_RISE : Kind::OUTPUT_VOLTAGE_FALL);
+                const le::liberty::CompiledTable *table = stage->table(rises ? Kind::OUTPUT_VOLTAGE_RISE : Kind::OUTPUT_VOLTAGE_FALL);
                 return table && table->is_ccs() && !table->axis(0).empty() && !table->axis(1).empty() && table->variable(1) == le::LibertyTableVariable::TOTAL_OUTPUT_NET_CAPACITANCE ? table : nullptr;
             }
             // The load inside the cell that a first stage drives: the least its waveforms are of.
@@ -60,14 +60,14 @@ namespace sta::si
             // far that takes it, less the load and what couples to the input.
             double own(bool rises, const Rails &rails) const
             {
-                const liberty::CompiledTable &table = *waves(rises);
+                const le::liberty::CompiledTable &table = *waves(rises);
                 const bool from = rises == stage->is_inverting; // the input's level before
                 double sum = 0;
                 int count = 0;
                 for (std::size_t i = 0; i < table.axis(0).size(); ++i)
                     for (std::size_t j = 0; j < table.axis(1).size(); ++j)
                     {
-                        const liberty::CcsVector wave = table.vector(i, j);
+                        const le::liberty::CcsVector wave = table.vector(i, j);
                         if (wave.voltages.size() < 2 || wave.voltages.size() != wave.times.size())
                             continue;
                         const double ramp = table.axis(0)[i], load = table.axis(1)[j];
@@ -152,7 +152,7 @@ namespace sta::si
         };
     }
 
-    std::optional<GateGlitches> through_arc(const liberty::CompiledArc &arc, const GlitchWave &in, bool held_high, const Rails &rails,
+    std::optional<GateGlitches> through_arc(const le::liberty::CompiledArc &arc, const GlitchWave &in, bool held_high, const Rails &rails,
                                             const std::function<double(bool inverted)> &load)
     {
         using K = le::LibertyCcsnStageKind;

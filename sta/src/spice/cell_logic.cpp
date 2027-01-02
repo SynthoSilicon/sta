@@ -89,7 +89,7 @@ namespace sta::spice
     {
         if (text.empty())
             return std::optional<Expression>{};
-        auto parsed = liberty::Function::parse(text);
+        auto parsed = le::liberty::Function::parse(text);
         if (!parsed)
             return fail("STA-SPC-009", std::format("cell {}: \"{}\" isn't a function: {}", cell, text, parsed.error().text));
         Expression out{std::move(*parsed), {}};
@@ -103,7 +103,7 @@ namespace sta::spice
         return std::optional(std::move(out));
     }
 
-    Result<CellLogic> CellLogic::build(const le::Root &root, const liberty::CompiledCell &cell)
+    Result<CellLogic> CellLogic::build(const le::Root &root, const le::liberty::CompiledCell &cell)
     {
         CellLogic out;
         for (const auto &pg : cell.pg_pins)
@@ -272,7 +272,7 @@ namespace sta::spice
 
     Level CellLogic::level(int pin, const Inputs &inputs, const State &state) const { return level(pin, inputs, state, 0); }
 
-    Bit CellLogic::holds(const liberty::Function &condition, const Inputs &inputs, const State &state) const
+    Bit CellLogic::holds(const le::liberty::Function &condition, const Inputs &inputs, const State &state) const
     {
         std::vector<Bit> values;
         for (const std::string &name : condition.variables())
@@ -455,7 +455,7 @@ namespace sta::spice
         needs(pins_[pin].three_state, inputs, pins, states);
     }
 
-    void CellLogic::needs(const liberty::Function &condition, std::vector<bool> &inputs) const
+    void CellLogic::needs(const le::liberty::Function &condition, std::vector<bool> &inputs) const
     {
         std::vector<bool> pins(pins_.size()), states(state_names_.size());
         for (const std::string &name : condition.variables())

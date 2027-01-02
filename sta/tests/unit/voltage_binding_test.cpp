@@ -14,7 +14,7 @@
 #include "upf_lines.hpp"
 #include "voltage_library.hpp"
 
-#include <liberty/store.hpp>
+#include <le/liberty.hpp>
 
 #include <gtest/gtest.h>
 
@@ -127,7 +127,7 @@ namespace
         std::map<std::string, double> checked()
         {
             const auto followed = all_slacks();
-            const auto own = std::exchange(engine, std::make_shared<sta::Engine>(ctx.other("liberty").value()));
+            const auto own = std::exchange(engine, std::make_shared<sta::Engine>(ctx));
             EXPECT_EQ(all_slacks(), followed);
             engine = own;
             return followed;
@@ -176,7 +176,7 @@ TEST(VoltageBinding, WithoutDeletedCells)
     {
         const auto slacks = f.checked();
         const std::string kept = reports();
-        const auto own = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        const auto own = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
         EXPECT_EQ(kept, reports());
         f.engine = own;
         return slacks;
@@ -514,9 +514,9 @@ TEST(VoltageBinding, InterpolationFollowsTheLibrariesContents)
         for (const auto &library : f.engine->libraries(view.root())->libraries())
             if (library->name() == "v72")
                 ASSERT_TRUE(view.delete_liberty_library(library->id()));
-        std::vector<liberty::Result<liberty::BuildResult>> builds;
-        builds.push_back(liberty::build_text(library_at("v72", 0.72, 4), "v72.lib"));
-        ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), {"v72.lib"}));
+        std::vector<le::liberty::Result<le::liberty::BuildResult>> builds;
+        builds.push_back(le::liberty::build_text(library_at("v72", 0.72, 4), "v72.lib"));
+        ASSERT_TRUE(le::liberty::load_libraries(view, std::move(builds), {"v72.lib"}));
     }
     EXPECT_EQ(f.of("u_core/b1"), "STA-UPF-021") << "it was measured with the other";
     f.model();

@@ -178,17 +178,17 @@ namespace sta::spice
     private:
         friend class PathDeck;
         DeckInputs in_;
-        std::map<const liberty::CompiledCell *, Result<CellLogic>> logic_;
-        const Result<CellLogic> &logic(const liberty::CompiledCell &cell);
+        std::map<const le::liberty::CompiledCell *, Result<CellLogic>> logic_;
+        const Result<CellLogic> &logic(const le::liberty::CompiledCell &cell);
     };
 
     /// @brief A library cell's arc at one point of its tables. The supplies have the
     /// corner's voltages, which for the library's own are those of a corner without any.
     struct ArcPoint
     {
-        const liberty::CompiledLibrary &library;
-        const liberty::CompiledCell &cell;
-        const liberty::CompiledArc &arc;
+        const le::liberty::CompiledLibrary &library;
+        const le::liberty::CompiledCell &cell;
+        const le::liberty::CompiledArc &arc;
         bool from_rise = false, to_rise = false;
         /// @brief The input's canonical slew, and the output's load.
         double slew = 0;

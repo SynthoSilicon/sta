@@ -75,7 +75,7 @@ def design(work):
 
 DECKS = """
 set P {pdk}
-liberty_read $P/sky130/sky130A/libs.ref/sky130_fd_sc_hd/lib/{library}.lib
+read_liberty $P/sky130/sky130A/libs.ref/sky130_fd_sc_hd/lib/{library}.lib
 create_library -name work
 read_verilog -netlist -library work {work}/chains.v
 current_schematic [get_schematics -of design:chains]

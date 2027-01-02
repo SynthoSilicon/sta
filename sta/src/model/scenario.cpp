@@ -170,12 +170,12 @@ namespace sta::model
         return {};
     }
 
-    Result<std::vector<const liberty::CompiledLibrary *>> corner_libraries(const le::StaCornerData &corner,
-                                                                           const liberty::CompiledLibraries &libraries, bool late)
+    Result<std::vector<const le::liberty::CompiledLibrary *>> corner_libraries(const le::StaCornerData &corner,
+                                                                           const le::liberty::CompiledLibraries &libraries, bool late)
     {
         const std::vector<std::string> &chosen = late ? corner.late_library_names : corner.early_library_names;
         const std::vector<std::string> &names = chosen.empty() ? corner.library_names : chosen;
-        std::vector<const liberty::CompiledLibrary *> out;
+        std::vector<const le::liberty::CompiledLibrary *> out;
         if (names.empty())
         {
             for (const auto &lib : libraries.libraries())
@@ -184,9 +184,9 @@ namespace sta::model
         }
         for (const std::string &name : names)
         {
-            const liberty::CompiledLibrary *found = libraries.library(name);
+            const le::liberty::CompiledLibrary *found = libraries.library(name);
             if (!found)
-                return fail("STA-SCN-004", std::format("corner {}: library {} isn't loaded (read it with liberty_read)", corner.name, name));
+                return fail("STA-SCN-004", std::format("corner {}: library {} isn't loaded (read it with read_liberty)", corner.name, name));
             out.push_back(found);
         }
         return out;

@@ -4,7 +4,7 @@
 
 #include "engine/engine.hpp"
 #include "graph/timing_graph.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "model/analysis.hpp"
 #include "netlist/flat_netlist.hpp"
 
@@ -423,16 +423,16 @@ TEST(Netlist, EngineRelinksAfterChanges)
 TEST(Netlist, AlikeCells)
 {
     using sta::netlist::alike;
-    using Cell = liberty::CompiledCell;
+    using Cell = le::liberty::CompiledCell;
     using le::LibertyTableKind;
     Fixture f("hier", {}, {sta::test::sized_library("big", "X4", 0.6, 30)});
-    const liberty::CompiledLibrary &small = *f.libraries->libraries()[0], &big = *f.libraries->libraries()[1];
+    const le::liberty::CompiledLibrary &small = *f.libraries->libraries()[0], &big = *f.libraries->libraries()[1];
     for (const std::string name : {"INV", "NAND2", "MUX2", "TBUF", "DFF", "DFFR", "LATCH", "ICG", "TIEHI"})
         EXPECT_TRUE(alike(*small.cell(name + "_X1"), *big.cell(name + "_X4"))) << name;
     for (const auto &[a, b] : {std::pair{"INV_X1", "BUF_X1"}, {"NAND2_X1", "NOR2_X1"}, {"DFF_X1", "LATCH_X1"}, {"DFF_X1", "DFFR_X1"}, {"TIEHI_X1", "TIELO_X1"}})
         EXPECT_FALSE(alike(*small.cell(a), *small.cell(b))) << a << " " << b;
     // Each thing the graph, a mode's arcs or the clocks are worked out from.
-    const auto parse = [](const char *text) { return std::make_shared<const liberty::Function>(liberty::Function::parse(text).value()); };
+    const auto parse = [](const char *text) { return std::make_shared<const le::liberty::Function>(le::liberty::Function::parse(text).value()); };
     const auto alike_after = [&](const std::function<void(Cell &)> &change)
     {
         Cell other = *big.cell("NAND2_X4");
@@ -504,7 +504,7 @@ TEST(Netlist, EngineFollowsSwappedCells)
         le::ext::ReadView view = f.session.read();
         const auto now = engine->netlist(view);
         const auto leaves = engine->leaf_cells(view);
-        sta::Engine fresh(ctx.other("liberty").value());
+        sta::Engine fresh(ctx);
         const auto linked = fresh.netlist(view);
         const auto other = fresh.leaf_cells(view);
         EXPECT_TRUE(now && leaves && linked && other);
@@ -849,11 +849,11 @@ namespace
             const auto now = engine->graph(view), built = fresh.graph(view);
             ASSERT_TRUE(now && built);
             same_graph(**now, **built);
-            std::vector<const liberty::CompiledLibrary *> all;
+            std::vector<const le::liberty::CompiledLibrary *> all;
             const auto libs = engine->libraries(view.root());
             for (const auto &library : libs->libraries())
                 all.push_back(library.get());
-            const std::vector<std::vector<const liberty::CompiledLibrary *>> corners{all, {all.back()}};
+            const std::vector<std::vector<const le::liberty::CompiledLibrary *>> corners{all, {all.back()}};
             auto bindings = sta::graph::bind_corners(**now, cells, corners);
             const auto changes = graph ? sta::graph::difference(*graph, **now) : std::nullopt;
             if (changes)
@@ -906,7 +906,7 @@ namespace
         bool check()
         {
             le::ext::ReadView view = session.read();
-            sta::Engine fresh(ctx.other("liberty").value());
+            sta::Engine fresh(ctx);
             const auto now = engine->netlist(view), linked = fresh.netlist(view);
             EXPECT_EQ(now.has_value(), linked.has_value());
             if (!now || !linked)

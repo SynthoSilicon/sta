@@ -75,7 +75,7 @@ namespace sta::report
         return table.text() + std::format("Interpolation is {}. Margins: {}.\n", name(model.method), margins(model));
     }
 
-    std::string voltage_model(const std::string &token, const le::StaVoltageModelData &model, const liberty::CompiledLibraries &libraries, const util::UserUnits &units, int digits)
+    std::string voltage_model(const std::string &token, const le::StaVoltageModelData &model, const le::liberty::CompiledLibraries &libraries, const util::UserUnits &units, int digits)
     {
         std::string out = token + "\n";
         const auto line = [&](const char *what, const std::string &text) { out += std::format("  {:<14}{}\n", what, text); };

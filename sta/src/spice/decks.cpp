@@ -24,8 +24,8 @@ namespace sta::spice
         using delaycalc::rise;
         using delaycalc::Thresholds;
         using graph::VertexId;
-        using liberty::CompiledCell;
-        using liberty::CompiledLibrary;
+        using le::liberty::CompiledCell;
+        using le::liberty::CompiledLibrary;
         using netlist::Index;
         using search::PathPoint;
 
@@ -366,7 +366,7 @@ namespace sta::spice
             g_.for_each_in(driver,
                            [&](graph::EdgeId e)
                            {
-                               const liberty::CompiledArc *arc = g_.edges()[e].kind == graph::EdgeKind::cell ? d_.arc(e, mm_) : nullptr;
+                               const le::liberty::CompiledArc *arc = g_.edges()[e].kind == graph::EdgeKind::cell ? d_.arc(e, mm_) : nullptr;
                                for (const int in : {rise, fall})
                                    if (arc && d_.edge(e).has(mm_, in, held))
                                        ways.push_back({delaycalc::driver_resistance(*arc, thresholds, in, held, d_.slew(g_.edges()[e].from, mm_, in), d_.load(driver, mm_, held)),
@@ -443,7 +443,7 @@ namespace sta::spice
                 return fail("STA-SPC-010", std::format("{}: no library check to measure", end));
             const graph::CheckArc &at = g_.checks()[check.check];
             const CompiledCell &cell = *cell_of(at.instance);
-            const liberty::CompiledArc &arc = cell.arcs[static_cast<std::size_t>(d_.binding(mm_).check_arc(check.check))];
+            const le::liberty::CompiledArc &arc = cell.arcs[static_cast<std::size_t>(d_.binding(mm_).check_arc(check.check))];
             const std::string &name = n_.instances()[at.instance].name;
             const int own_mm = mm_, related_mm = 1 - mm_;
             const int rf = check.rf, related_rf = check.clock_vertex == graph::none ? check.against_rf : check.clock_rf;
@@ -775,7 +775,7 @@ namespace sta::spice
                 return out;
             // Another library's cell may have its power pins in another order.
             const CompiledCell *linked = in_.supplies->cells()->leaves[instance].cell;
-            for (const liberty::CompiledPgPin &pin : out->cell->pg_pins)
+            for (const le::liberty::CompiledPgPin &pin : out->cell->pg_pins)
             {
                 std::optional<Rail> rail;
                 for (std::size_t i = 0; linked && i < linked->pg_pins.size(); ++i)
@@ -812,7 +812,7 @@ namespace sta::spice
         {
             const Index instance = pin_of(to).instance;
             const std::string &name = n_.instances()[instance].name;
-            const liberty::CompiledArc *arc = d_.arc(to.edge, mm_);
+            const le::liberty::CompiledArc *arc = d_.arc(to.edge, mm_);
             if (!arc)
                 return fail("STA-SPC-010", std::format("{}: the corner's library doesn't have this arc", name));
             const Result<CellLogic> &logic = w_.logic(*cell_of(instance));
@@ -1119,7 +1119,7 @@ namespace sta::spice
     Result<Deck> arc_deck(const le::Root &root, const Setup &setup, const CellNetlists &netlists, le::StaCornerId corner, const ArcPoint &point)
     {
         const CompiledCell &cell = point.cell;
-        const liberty::CompiledArc &arc = point.arc;
+        const le::liberty::CompiledArc &arc = point.arc;
         const int in = point.from_rise ? rise : fall, out_rf = point.to_rise ? rise : fall;
         const Thresholds thresholds = Thresholds::of(&point.library);
         const double slew = std::max(point.slew, setup.data.step);

@@ -1,5 +1,5 @@
-# STA-005: every test design reads with the synthetic library's cells.v (the
-# liberty extension's test data) through read_verilog -netlist and links, with
+# STA-005: every test design reads with the synthetic library's cells.v
+# (Layout Engine's test data) through read_verilog -netlist and links, with
 # every instance resolved; with its SDC, sta_run times it (STA-061)
 # and reports its slack (STA-062).
 
@@ -26,7 +26,7 @@ proc expect {what actual expected} {
 }
 
 set data [file normalize [file join [file dirname [file normalize [info script]]] .. data]]
-set cells_v [file join [liberty::test_data] cells.v]
+set cells_v [file join $::env(LE_LIBERTY_TEST_DATA_DIR) cells.v]
 
 # The cells cells.v defines.
 set cells {}
@@ -79,7 +79,7 @@ set designs {
     mv 6
     loop 3
 }
-liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
+read_liberty [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]
 create_sta_corner -name typical
 foreach {design leaves} $designs {
     set verilog [file join $data verilog $design.v]

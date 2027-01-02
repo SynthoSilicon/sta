@@ -105,7 +105,9 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   `ctx.transaction(label)`, one undo step per user action. Call
   `view.fail()` when the operation fails: its edits roll back.
   `unrecorded_root()` is for bulk imports only (not validated, not
-  undoable).
+  undoable). Optimization leaves an `Instance` marked `dont_touch` as it
+  is, with all inside it, and only resizes a `size_only` one: no edit
+  refuses either.
 - **Locks.** A view holds the session lock. Never open a second view, or
   call `ctx.current_*()`, `ctx.write(label)` or `ctx.transaction()`, while
   one is open on the same thread: it deadlocks (a debug build aborts). Use
@@ -151,10 +153,19 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   `docs/GLOBAL_ROUTES.md`), which global routers write and RC estimators
   read: build one with `<le/global_route.hpp>`'s `le::ext::GlobalRouteBuilder`
   (`add_wire`, `add_via`, then `create(view, ...)` or `data(...)`).
-- **Liberty files**: read them with `<le/liberty.hpp>`, not a parser of your
-  own: `le::liberty::parse_file(path, visitor)` calls your `Visitor` for each
+- **Liberty libraries**: users load them with Tcl `read_liberty <files>`. C++:
+  `view.liberty_libraries()` (`<le/liberty.hpp>`) has their cells, pins, arcs and
+  tables, in SI, ready to look up; it stays valid after the view ends. For
+  anything else in a file, don't write a parser:
+  `le::liberty::parse_file(path, visitor)` calls your `Visitor` for each
   group and attribute, and `le::liberty::Function::parse(text)` reads a
   `function` or `when`. Errors are returned, not thrown.
+- **The schematic view**: Tcl `schematic_show_path <pins>` shows a path in one
+  row, `schematic_show_clock port:clk` a clock network, and
+  `schematic_write_svg` draws it; the schematic window shows the same.
+  `read_liberty <files>` has cells drawn as gates, and
+  `schematic_collapse` draws buses, registers and buffer chains as one. C++:
+  `view.set_schematic_contents(...)`.
 - **Compile options.** Every target compiles with `-Werror=return-type`.
   The core library (`CORE_SOURCES`) must not depend on Tcl or the GUI.
 - **Tests** are written with the code they cover, not after, and
@@ -364,9 +375,9 @@ without Tcl, matching real Tcl's canonical form) and `interpolate.hpp`
 (Liberty-style table lookup with linear extrapolation).
 
 Test data (STA-005, plan §7): the synthetic libraries and `cells.v` (Verilog
-stubs of every cell) are the liberty extension's (`liberty::test_data` in Tcl,
-`LIBERTY_TEST_DATA_DIR` in C++ tests, from `liberty_core`'s
-`LIBERTY_TEST_DATA_DIR` property). Every table is `a + b*index_1 + c*index_2`
+stubs of every cell) are Layout Engine's (`$::env(LE_LIBERTY_TEST_DATA_DIR)` in Tcl
+tests, which `le test` sets; `LIBERTY_TEST_DATA_DIR` in C++ tests, from its CMake
+target `liberty`). Every table is `a + b*index_1 + c*index_2`
 (ns, pF), so tests compute expected values from each library's `.json`. The
 designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 `tests/data/sdc/`; read one with
@@ -374,16 +385,12 @@ designs of §7.2 are hand-written in `tests/data/verilog/` with SDC in
 the same call). `get_instances **` lists every occurrence of a module
 instantiated twice (LE-4), each with its own path.
 
-Libraries (STA-018, plan §3.6) are the liberty extension's (SynthoSilicon/liberty),
-which sta depends on: its classes (`Liberty*`), commands (`liberty_read`,
-`liberty_report`), messages (`LIB-nnn`) and C++ API (`#include
-"liberty/compiled.hpp"`, namespace `liberty`). The engine's `libraries(root)` is
-liberty's per-session compiled cache (`liberty::libraries`, through
-`ctx.other("liberty")`); `liberty::is_library_class` says which changes are
-library changes. A corner names its libraries (`update_sta_corner
--library_names`). For development, `../le_project.toml` can point
-`liberty` at a sibling checkout (`path = "../liberty"`, the extension is that
-repository's root); commit it pinned by GitHub `rev`.
+Libraries (plan §3.6) are Layout Engine's: its classes (`Liberty*`), commands
+(`read_liberty`, `liberty_report`), messages (`LIB-nnn`) and C++ API (`#include
+<le/liberty.hpp>`, namespace `le::liberty`). The engine's `libraries(root)` is
+the session's `liberty_libraries()`, compiled once per change;
+`le::liberty::is_library_class` says which changes are library changes. A corner
+names its libraries (`update_sta_corner -library_names`).
 
 Power intent (STA-130) is the upf extension's (SynthoSilicon/upf), the same way: its
 classes (`Upf*`), commands (`read_upf`, `upf_eval`), messages (`UPF-nnn`) and C++ API

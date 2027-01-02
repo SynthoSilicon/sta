@@ -199,11 +199,11 @@ namespace sta::si
             const double ohms = slew * (high - low) / (farads * std::log((1 - low) / (1 - high)));
             return HoldingResistance{ohms * SaturatingDriver::held(low, high), HoldingSource::transition};
         }
-        const liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
+        const le::liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
         if (!lib)
             return std::nullopt;
         const graph::CornerBinding &binding = delays_.binding(mm);
-        const liberty::CompiledCell &cell = *binding.cells[instance];
+        const le::liberty::CompiledCell &cell = *binding.cells[instance];
         return holding_resistance(*binding.libraries[instance], cell, static_cast<int>(lib - cell.pins.data()), region, delays_.thresholds(mm, instance), farads);
     }
 
@@ -303,8 +303,8 @@ namespace sta::si
         graph_.for_each_out(to,
                             [&](EdgeId e)
                             {
-                                const liberty::CompiledArc *arc = graph_.edges()[e].kind == graph::EdgeKind::cell ? delays_.arc(e, mm) : nullptr;
-                                const liberty::CompiledTable *table = arc ? arc->table(immunity(glitch.region)) : nullptr;
+                                const le::liberty::CompiledArc *arc = graph_.edges()[e].kind == graph::EdgeKind::cell ? delays_.arc(e, mm) : nullptr;
+                                const le::liberty::CompiledTable *table = arc ? arc->table(immunity(glitch.region)) : nullptr;
                                 if (!table)
                                     return;
                                 const int out_rf = held_high(glitch.region) ? rise : fall;
@@ -314,7 +314,7 @@ namespace sta::si
                             });
         if (glitch.from == GlitchLimit::table && std::isfinite(glitch.limit))
             return;
-        const liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
+        const le::liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
         if (const auto &curve = lib ? lib->hyperbolic_noise[static_cast<std::size_t>(glitch.region)] : std::nullopt)
         {
             glitch.from = GlitchLimit::curve;
@@ -412,8 +412,8 @@ namespace sta::si
         const Index pin = graph_.vertices()[receiver].pin, instance = n_.pins()[pin].instance;
         if (instance == netlist::none || !graph_.checks_at(receiver).empty())
             return true;
-        const liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
-        const liberty::CompiledCell *cell = delays_.binding(mm).cells[instance];
+        const le::liberty::CompiledPin *lib = delays_.lib_pin(pin, mm);
+        const le::liberty::CompiledCell *cell = delays_.binding(mm).cells[instance];
         return !lib || !cell || lib->is_clock || cell->register_class != le::LibertyRegisterClass::NONE || cell->is_clock_gate;
     }
 
@@ -421,8 +421,8 @@ namespace sta::si
     {
         const Index pin = graph_.vertices()[receiver].pin, instance = n_.pins()[pin].instance;
         const graph::CornerBinding &binding = delays_.binding(mm);
-        const liberty::CompiledCell &cell = *binding.cells[instance];
-        const auto rails = [&](const liberty::CompiledPin &lib)
+        const le::liberty::CompiledCell &cell = *binding.cells[instance];
+        const auto rails = [&](const le::liberty::CompiledPin &lib)
         { return Rails{cell.rail_voltage(lib, false).value_or(0.0), cell.rail_voltage(lib, true).value_or(binding.libraries[instance]->data().nom_voltage)}; };
         std::vector<Output> out;
         bool known = true, any = false;
@@ -435,7 +435,7 @@ namespace sta::si
                                 const std::uint8_t passes = delays_.passes(e);
                                 if (!passes)
                                     return;
-                                const liberty::CompiledArc *arc = delays_.arc(e, mm);
+                                const le::liberty::CompiledArc *arc = delays_.arc(e, mm);
                                 if (!arc)
                                 {
                                     known = false;

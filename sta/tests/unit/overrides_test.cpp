@@ -111,7 +111,7 @@ namespace
         void same_as_new()
         {
             const le::ext::ReadView view = session.read();
-            sta::Engine fresh(ctx.other("liberty").value());
+            sta::Engine fresh(ctx);
             const auto a = engine->slacks(view, scenario), b = fresh.slacks(view, scenario);
             ASSERT_TRUE(a && b);
             ASSERT_EQ((*a)->endpoints().size(), (*b)->endpoints().size());

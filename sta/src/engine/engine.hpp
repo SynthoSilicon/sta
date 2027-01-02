@@ -4,8 +4,7 @@
 
 #include "incremental/change_tracker.hpp"
 #include "graph/timing_graph.hpp"
-#include "liberty/compiled.hpp"
-#include "liberty/session.hpp"
+#include <le/liberty.hpp>
 #include "netlist/flat_netlist.hpp"
 #include "delaycalc/delay_calc.hpp"
 #include "delaycalc/library_models.hpp"
@@ -41,11 +40,10 @@ namespace sta
     class Engine
     {
     public:
-        /// @brief `liberty` is the liberty extension's context for the same
-        /// session, which owns the compiled libraries.
+        /// @brief `context` is the session's, of any extension.
         /// timing_version() goes on from that of `before`.
-        explicit Engine(le::ext::ExtensionContext liberty, const Engine *before = nullptr)
-            : liberty_(std::move(liberty)), timing_version_(before ? before->timing_version_ + 1 : 0)
+        explicit Engine(le::ext::ExtensionContext context, const Engine *before = nullptr)
+            : context_(std::move(context)), timing_version_(before ? before->timing_version_ + 1 : 0)
         {
         }
         Engine(const Engine &) = delete;
@@ -72,10 +70,10 @@ namespace sta
         /// @brief Sizes the executor from Layout Engine's `max_concurrency`;
         /// called at the start of each update, with the update's view.
         void sync_concurrency(const le::ReadView &view) { executor_.set_concurrency(view.max_concurrency()); }
-        /// @brief The loaded libraries, compiled: the liberty extension's
-        /// (liberty::libraries), shared with every other extension reading
-        /// them. Call it with a view open; the result stays valid after it closes.
-        std::shared_ptr<const liberty::CompiledLibraries> libraries(const le::Root &root);
+        /// @brief The loaded libraries, compiled: Layout Engine's
+        /// (ReadView::liberty_libraries()), shared with every other extension reading
+        /// them. Call it with a view open, `root` its; the result stays valid after it closes.
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries(const le::Root &root);
         /// @brief The linked netlist (plan §5.2): linked again only when the
         /// netlist, the libraries, the link's options or the top design changed
         /// since the last link, and not for an instance that got another cell alike
@@ -128,7 +126,7 @@ namespace sta
             graph::BoundCell bound;
             std::shared_ptr<const delaycalc::InterpolatedCell> interpolated; // has bound.cell; null: a library's
         };
-        Result<TimedCell> timed_cell(const std::shared_ptr<const liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice);
+        Result<TimedCell> timed_cell(const std::shared_ptr<const le::liberty::CompiledLibraries> &libraries, const std::string &cell, const power::LibraryChoice &choice);
         /// @brief The RC networks of netlist(view) (plan §5.6): read again
         /// when the netlist was linked again, else brought up to date with the
         /// netlist, NetParasitics and RcCorner changes seen since the last call.
@@ -203,21 +201,21 @@ namespace sta
         incremental::ChangeTracker changes_;
         util::MessageLog messages_;
         util::Executor executor_;
-        // The liberty extension's context: its compiled libraries.
-        le::ext::ExtensionContext liberty_;
+        // For the session's compiled libraries.
+        le::ext::ExtensionContext context_;
         // Those libraries' output currents, once a delay calculation has asked for them.
         std::mutex currents_mutex_;
-        std::shared_ptr<const liberty::CompiledLibraries> currents_of_;
+        std::shared_ptr<const le::liberty::CompiledLibraries> currents_of_;
         std::shared_ptr<const delaycalc::CurrentTables> currents_;
-        std::shared_ptr<const delaycalc::CurrentTables> current_tables(const std::shared_ptr<const liberty::CompiledLibraries> &libraries);
+        std::shared_ptr<const delaycalc::CurrentTables> current_tables(const std::shared_ptr<const le::liberty::CompiledLibraries> &libraries);
         // Which of some libraries have LVF tables of cells' delays, once a scenario has asked.
         std::mutex varied_mutex_;
-        std::pair<std::shared_ptr<const liberty::CompiledLibraries>, bool> varied_of_; // the libraries, and whether moments count (lvf_moments)
-        std::unordered_set<const liberty::CompiledLibrary *> varied_;
+        std::pair<std::shared_ptr<const le::liberty::CompiledLibraries>, bool> varied_of_; // the libraries, and whether moments count (lvf_moments)
+        std::unordered_set<const le::liberty::CompiledLibrary *> varied_;
         // Whether any of some libraries has moments of its delays or checks, which cost time and memory to follow.
-        std::shared_ptr<const liberty::CompiledLibraries> moments_of_;
+        std::shared_ptr<const le::liberty::CompiledLibraries> moments_of_;
         bool moments_ = false;
-        bool has_moments(const std::shared_ptr<const liberty::CompiledLibraries> &libraries);
+        bool has_moments(const std::shared_ptr<const le::liberty::CompiledLibraries> &libraries);
         // Whether to look for how a corner's cells vary: statistical timing is asked for, or its libraries or variations may say.
         bool may_vary(const le::Root &root, const le::StaAnalysisData &options, le::StaCornerId corner);
         // The linked netlist, its leaves' cells, and the changes of its inputs
@@ -253,11 +251,11 @@ namespace sta
             std::uint32_t generation = 0;
             std::shared_ptr<const graph::TimingGraph> graph;
             std::shared_ptr<const netlist::LeafCells> leaves;
-            std::vector<const liberty::CompiledLibrary *> libraries;
-            std::shared_ptr<const liberty::CompiledLibraries> libs;
+            std::vector<const le::liberty::CompiledLibrary *> libraries;
+            std::shared_ptr<const le::liberty::CompiledLibraries> libs;
             std::shared_ptr<const graph::CornerBinding> binding;
             // Of its libraries alone.
-            std::unordered_map<const liberty::CompiledCell *, delaycalc::MixedModels> mixed;
+            std::unordered_map<const le::liberty::CompiledCell *, delaycalc::MixedModels> mixed;
         };
         std::map<std::pair<std::uint32_t, bool>, BindingCache> bindings_;
         // Each (scenario, late) binding of cells by their voltages, with what it is from.
@@ -274,7 +272,7 @@ namespace sta
         // The interpolated cells that something has, of these libraries, so that the same cell at
         // the same place is the same object.
         std::mutex interpolated_mutex_;
-        std::shared_ptr<const liberty::CompiledLibraries> interpolated_of_;
+        std::shared_ptr<const le::liberty::CompiledLibraries> interpolated_of_;
         std::map<std::pair<std::string, delaycalc::VoltagePlace>, std::weak_ptr<const delaycalc::InterpolatedCell>> interpolated_;
         // An error when a cell of a corner's early or late binding is in two of its libraries that model it differently.
         Result<void> check_one_model(const le::StaCornerData &corner, std::uint32_t index, const std::shared_ptr<const graph::CornerBinding> (&binding)[2]);
@@ -314,7 +312,7 @@ namespace sta
             std::shared_ptr<const graph::CornerBinding> derates_binding[2];
             // Null and empty without derates by depth or distance.
             search::DepthOptions depth;
-            std::shared_ptr<const liberty::CompiledLibraries> depth_libraries;
+            std::shared_ptr<const le::liberty::CompiledLibraries> depth_libraries;
             std::shared_ptr<const search::ClockNetwork> depth_network;
             std::uint64_t depth_places = 0;
             // Changes each step hasn't seen, by the step that made them.

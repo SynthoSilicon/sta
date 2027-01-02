@@ -4,7 +4,7 @@
 
 namespace sta::delaycalc
 {
-    Thresholds Thresholds::of(const liberty::CompiledLibrary *library)
+    Thresholds Thresholds::of(const le::liberty::CompiledLibrary *library)
     {
         Thresholds t;
         if (!library)
@@ -33,7 +33,7 @@ namespace sta::delaycalc
         return t;
     }
 
-    double table_argument(le::LibertyTableVariable variable, const liberty::TableArgs &args)
+    double table_argument(le::LibertyTableVariable variable, const le::liberty::TableArgs &args)
     {
         using V = le::LibertyTableVariable;
         switch (variable)
@@ -79,7 +79,7 @@ namespace sta::delaycalc
         return out;
     }
 
-    Lookup lookup(const liberty::CompiledTable &table, const liberty::TableArgs &args)
+    Lookup lookup(const le::liberty::CompiledTable &table, const le::liberty::TableArgs &args)
     {
         Lookup out{table.lookup(args), 0.0};
         for (std::size_t i = 0; i < table.dimensions() && i < 3; ++i)
@@ -113,7 +113,7 @@ namespace sta::delaycalc
         }
     }
 
-    Transitions transitions(const liberty::CompiledArc &arc)
+    Transitions transitions(const le::liberty::CompiledArc &arc)
     {
         using T = le::LibertyTimingType;
         using S = le::LibertyTimingSense;
@@ -167,18 +167,18 @@ namespace sta::delaycalc
         return t;
     }
 
-    std::optional<ArcDelay> arc_delay(const liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf,
+    std::optional<ArcDelay> arc_delay(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf,
                                       double in_slew, double load)
     {
-        const liberty::CompiledTable *delay = arc.table(out_rf == rise ? le::LibertyTableKind::CELL_RISE : le::LibertyTableKind::CELL_FALL);
+        const le::liberty::CompiledTable *delay = arc.table(out_rf == rise ? le::LibertyTableKind::CELL_RISE : le::LibertyTableKind::CELL_FALL);
         if (!delay)
             return std::nullopt;
-        liberty::TableArgs args;
+        le::liberty::TableArgs args;
         args.input_transition = thresholds.to_table(in_slew, in_rf);
         args.output_load = load;
         const Lookup d = lookup(*delay, args);
         ArcDelay out{d.value, 0.0, d.beyond};
-        if (const liberty::CompiledTable *slew =
+        if (const le::liberty::CompiledTable *slew =
                 arc.table(out_rf == rise ? le::LibertyTableKind::RISE_TRANSITION : le::LibertyTableKind::FALL_TRANSITION))
         {
             const Lookup s = lookup(*slew, args);

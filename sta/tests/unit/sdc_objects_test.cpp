@@ -244,13 +244,13 @@ TEST(SdcObjects, BenchExactLookups)
     le::ext::register_all();
     le::Session session;
     const auto stubs = std::filesystem::temp_directory_path() / std::format("sta_bench_stubs_{}.v", getpid());
-    std::shared_ptr<const liberty::CompiledLibraries> libraries;
+    std::shared_ptr<const le::liberty::CompiledLibraries> libraries;
     le::StaModeId mode;
     {
         le::ext::WriteView view = session.write("setup");
-        auto builds = liberty::build_files({lib.string()});
-        ASSERT_TRUE(liberty::load_libraries(view, std::move(builds), {lib.string()}));
-        libraries = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+        auto builds = le::liberty::build_files({lib.string()});
+        ASSERT_TRUE(le::liberty::load_libraries(view, std::move(builds), {lib.string()}));
+        libraries = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         std::ofstream out(stubs);
         for (const auto &cell : libraries->libraries()[0]->cells())
         {

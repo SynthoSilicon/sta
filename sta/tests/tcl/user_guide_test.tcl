@@ -26,11 +26,11 @@ cd $work
 
 # --- Its files.
 
-set library [read_file [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]]
+set library [read_file [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]]
 foreach name {slow fast} {
     write_file $name.lib [string map [list "library (sta_tt_0p9v)" "library ($name)"] $library]
 }
-file copy [file join [liberty::test_data] cells.v] .
+file copy [file join $::env(LE_LIBERTY_TEST_DATA_DIR) cells.v] .
 write_file top.v [string map {"module reg2reg" "module top"} [read_file [file join $tests data verilog reg2reg.v]]]
 write_file top.sdc {
 create_clock -name clk -period 0.25 [get_ports clk]

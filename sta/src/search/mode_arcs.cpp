@@ -77,7 +77,7 @@ namespace sta::search
         // Instances with a constant input.
         std::vector<std::uint8_t> touched_;
         std::vector<VertexId> work_;
-        std::unordered_map<const liberty::CompiledArc *, std::optional<liberty::Function>> whens_;
+        std::unordered_map<const le::liberty::CompiledArc *, std::optional<le::liberty::Function>> whens_;
 
         template <typename Fn>
         void each_vertex(Index pin, Fn fn) const
@@ -136,9 +136,9 @@ namespace sta::search
 
         // The enable's value that holds an isolation cell's output whatever its data is. The
         // strategy's sense is that of its signal, which can reach the cell through an inverter.
-        static std::optional<bool> holding(const liberty::CompiledCell &cell, const std::string &enable)
+        static std::optional<bool> holding(const le::liberty::CompiledCell &cell, const std::string &enable)
         {
-            for (const liberty::CompiledPin &out : cell.pins)
+            for (const le::liberty::CompiledPin &out : cell.pins)
                 if (out.function)
                     for (const bool value : {false, true})
                         if (out.function->evaluate([&](const std::string &name) { return name == enable ? std::optional<bool>(value) : std::nullopt; }))
@@ -178,7 +178,7 @@ namespace sta::search
                     continue;
                 const le::UpfIsolationData *strategy = root_.get_upf_isolation(one.strategy);
                 const auto controls = strategy ? root_.get_upf_isolation_controls(one.strategy) : std::vector<le::UpfControlSignalId>();
-                const liberty::CompiledCell *cell = n_.instances()[one.instance].shape;
+                const le::liberty::CompiledCell *cell = n_.instances()[one.instance].shape;
                 if (controls.empty() || !cell)
                     continue;
                 const bool sense = root_.get_upf_control_signal(controls.front())->sense == le::UpfSense::HIGH;
@@ -197,8 +197,8 @@ namespace sta::search
         void find_ties()
         {
             for (Index i = 0; i < n_.instances().size(); ++i)
-                if (const liberty::CompiledCell *cell = n_.instances()[i].shape)
-                    if (std::ranges::any_of(cell->pins, [](const liberty::CompiledPin &p) { return p.function && p.function->variables().empty(); }))
+                if (const le::liberty::CompiledCell *cell = n_.instances()[i].shape)
+                    if (std::ranges::any_of(cell->pins, [](const le::liberty::CompiledPin &p) { return p.function && p.function->variables().empty(); }))
                         evaluate(i);
         }
 
@@ -215,7 +215,7 @@ namespace sta::search
             return std::nullopt;
         }
 
-        std::optional<bool> value(const liberty::Function &f, Index instance) const
+        std::optional<bool> value(const le::liberty::Function &f, Index instance) const
         {
             return f.evaluate([&](const std::string &name) { return pin_value(instance, name); });
         }
@@ -232,7 +232,7 @@ namespace sta::search
                 const VertexId v = graph_.vertex(p, true);
                 if (forced_[v] || out_.values_[v] >= 0 || floating_[v])
                     continue;
-                const liberty::CompiledPin &lp = inst.shape->pins[static_cast<std::size_t>(pin.lib_pin)];
+                const le::liberty::CompiledPin &lp = inst.shape->pins[static_cast<std::size_t>(pin.lib_pin)];
                 if (lp.three_state)
                 {
                     const auto off = value(*lp.three_state, i);
@@ -296,18 +296,18 @@ namespace sta::search
             }
         }
 
-        const liberty::CompiledArc &arc(Index instance, int index) const
+        const le::liberty::CompiledArc &arc(Index instance, int index) const
         {
             return n_.instances()[instance].shape->arcs[static_cast<std::size_t>(index)];
         }
 
-        bool when_false(const liberty::CompiledArc &a, Index instance)
+        bool when_false(const le::liberty::CompiledArc &a, Index instance)
         {
             if (a.when.empty())
                 return false;
             auto [it, added] = whens_.try_emplace(&a);
             if (added)
-                if (auto parsed = liberty::Function::parse(a.when))
+                if (auto parsed = le::liberty::Function::parse(a.when))
                     it->second = std::move(*parsed);
             if (!it->second)
                 return false;
@@ -318,19 +318,19 @@ namespace sta::search
         // What an arc passes given the constants at its cell's other inputs:
         // nothing when the output no longer follows its input (a mux's other
         // data input), one sense only where the constants decide it (an XOR).
-        Passes sensitized(const liberty::CompiledArc &a, Index instance)
+        Passes sensitized(const le::liberty::CompiledArc &a, Index instance)
         {
             if (when_false(a, instance))
                 return 0;
             if (!is_combinational(a.timing_type) || a.from_pin < 0 || a.to_pin < 0)
                 return pass_all;
-            const liberty::CompiledCell &cell = *n_.instances()[instance].shape;
-            const liberty::CompiledPin &to = cell.pins[static_cast<std::size_t>(a.to_pin)];
+            const le::liberty::CompiledCell &cell = *n_.instances()[instance].shape;
+            const le::liberty::CompiledPin &to = cell.pins[static_cast<std::size_t>(a.to_pin)];
             if (to.three_state)
                 if (const auto off = value(*to.three_state, instance); off && *off)
                     return 0;
             constexpr std::size_t most = 12;
-            const liberty::Function *f = to.function.get();
+            const le::liberty::Function *f = to.function.get();
             const int from = f ? f->variable(cell.pins[static_cast<std::size_t>(a.from_pin)].name) : -1;
             if (from < 0 || f->variables().size() > 64)
                 return pass_all;
@@ -381,7 +381,7 @@ namespace sta::search
                 if (edge.kind == graph::EdgeKind::cell)
                 {
                     const Index instance = n_.pins()[graph_.vertices()[edge.from].pin].instance;
-                    const liberty::CompiledArc &a = arc(instance, edge.arc);
+                    const le::liberty::CompiledArc &a = arc(instance, edge.arc);
                     if (!preset_clear_ && (a.timing_type == T::PRESET || a.timing_type == T::CLEAR))
                     {
                         if (cuts_)
@@ -489,7 +489,7 @@ namespace sta::search
                 for (Index pin : c->targets.pins)
                     each_vertex(pin, [&](VertexId v) { pins.try_emplace(v, by); });
                 for (Index i : c->targets.instances)
-                    disable_arcs(i, by, [&](const liberty::CompiledArc &a) { return names(a, i, {d->from_pin, d->to_pin, {}}); });
+                    disable_arcs(i, by, [&](const le::liberty::CompiledArc &a) { return names(a, i, {d->from_pin, d->to_pin, {}}); });
                 for (const std::string &name : d->lib_cells)
                     lib[name.substr(name.rfind('/') + 1)].push_back({d->from_pin, d->to_pin, {}, by});
                 for (const std::string &name : d->lib_pins)
@@ -512,13 +512,13 @@ namespace sta::search
                         disable_check(i, at->second);
             if (!lib.empty())
                 for (Index i = 0; i < n_.instances().size(); ++i)
-                    if (const liberty::CompiledCell *cell = leaves_.leaves[i].cell)
+                    if (const le::liberty::CompiledCell *cell = leaves_.leaves[i].cell)
                         if (const auto found = lib.find(cell->name); found != lib.end())
                             for (const Named &l : found->second)
-                                disable_arcs(i, l.by, [&](const liberty::CompiledArc &a) { return names(a, i, l); });
+                                disable_arcs(i, l.by, [&](const le::liberty::CompiledArc &a) { return names(a, i, l); });
         }
 
-        bool names(const liberty::CompiledArc &a, Index instance, const Named &l) const
+        bool names(const le::liberty::CompiledArc &a, Index instance, const Named &l) const
         {
             const auto &pins = n_.instances()[instance].shape->pins;
             auto is = [&](int pin, const std::string &name) { return pin >= 0 && pins[static_cast<std::size_t>(pin)].name == name; };

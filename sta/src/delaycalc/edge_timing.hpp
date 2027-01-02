@@ -38,22 +38,22 @@ namespace sta::delaycalc
     /// ([1]), at an input slew: its arcs' receiver tables, else its pin's; of several, the largest late and
     /// the smallest early. NaN where it has none.
     template <typename Source>
-    std::array<double, 2> receiver_capacitance(const Source &s, graph::VertexId to, const liberty::CompiledPin &pin, int mm, int rf, double slew)
+    std::array<double, 2> receiver_capacitance(const Source &s, graph::VertexId to, const le::liberty::CompiledPin &pin, int mm, int rf, double slew)
     {
         using K = le::LibertyTableKind;
         const graph::TimingGraph &graph = s.graph();
         const K kinds[2] = {rf == rise ? K::RECEIVER_CAPACITANCE1_RISE : K::RECEIVER_CAPACITANCE1_FALL,
                             rf == rise ? K::RECEIVER_CAPACITANCE2_RISE : K::RECEIVER_CAPACITANCE2_FALL};
         std::array<double, 2> out{no_value, no_value};
-        liberty::TableArgs args;
+        le::liberty::TableArgs args;
         args.input_transition = s.thresholds(mm, graph.netlist().pins()[graph.vertices()[to].pin].instance).to_table(slew, rf);
         graph.for_each_out(to,
                            [&](graph::EdgeId e)
                            {
-                               const liberty::CompiledArc *arc = graph.edges()[e].kind == graph::EdgeKind::cell ? s.arc(e, mm) : nullptr;
+                               const le::liberty::CompiledArc *arc = graph.edges()[e].kind == graph::EdgeKind::cell ? s.arc(e, mm) : nullptr;
                                if (!arc)
                                    return;
-                               const liberty::CompiledTable *tables[2] = {arc->table(kinds[0]), arc->table(kinds[1])};
+                               const le::liberty::CompiledTable *tables[2] = {arc->table(kinds[0]), arc->table(kinds[1])};
                                if (!tables[0] || !tables[1])
                                    return;
                                const int out_rf = arc->timing_sense == le::LibertyTimingSense::NEGATIVE_UNATE ? 1 - rf : rf;
@@ -62,7 +62,7 @@ namespace sta::delaycalc
                                    merge(out[part], tables[part]->lookup(args), mm);
                            });
         if (out[0] != out[0])
-            for (const liberty::CompiledTable &table : pin.receiver_tables)
+            for (const le::liberty::CompiledTable &table : pin.receiver_tables)
                 for (int part : {0, 1})
                     if (table.kind() == kinds[part])
                         merge(out[part], table.lookup(args), mm);
@@ -91,7 +91,7 @@ namespace sta::delaycalc
                                    return;
                                const graph::VertexId to = graph.edges()[e].to;
                                const netlist::Index at = graph.vertices()[to].pin;
-                               const liberty::CompiledPin *pin = s.lib_pin(at, mm);
+                               const le::liberty::CompiledPin *pin = s.lib_pin(at, mm);
                                if (!pin)
                                    return;
                                const WireMoments *wire = s.wire(e, mm, rf);
@@ -127,7 +127,7 @@ namespace sta::delaycalc
     /// @brief One arc's timing into what `driver` drives: from its library's currents where it has
     /// them and they are asked for, else from its tables. `wave`: gets the waveform, from currents only.
     template <typename Source>
-    std::optional<LoadedArcDelay> cell_timing(const Source &s, const liberty::CompiledArc &arc, const Thresholds &th, graph::VertexId driver, int mm, int in_rf,
+    std::optional<LoadedArcDelay> cell_timing(const Source &s, const le::liberty::CompiledArc &arc, const Thresholds &th, graph::VertexId driver, int mm, int in_rf,
                                               int out_rf, double slew, Wave *wave)
     {
         const parasitics::PiModel load = s.driver_load(driver, mm, out_rf);
@@ -204,7 +204,7 @@ namespace sta::delaycalc
                 }
                 continue;
             }
-            const liberty::CompiledArc *arc = s.arc(e, mm);
+            const le::liberty::CompiledArc *arc = s.arc(e, mm);
             if (!arc || (s.options().disable_tristate && is_three_state(arc->timing_type)))
                 continue;
             const Thresholds &th = s.thresholds(mm, from_inst);
@@ -283,7 +283,7 @@ namespace sta::delaycalc
         const int from = d.from_pin.empty() ? -1 : driver.cell->pin(d.from_pin);
         const Thresholds t = Thresholds::of(driver.library);
         DrivingCellTiming out;
-        for (const liberty::CompiledArc &arc : driver.cell->arcs)
+        for (const le::liberty::CompiledArc &arc : driver.cell->arcs)
         {
             if (arc.to_pin != driver.pin || graph::is_check(arc.timing_type) || (from >= 0 && arc.from_pin != from))
                 continue;

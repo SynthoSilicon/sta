@@ -4,7 +4,7 @@
 // far they extrapolated, and one cell arc's delay and slew at a lumped load.
 // Plain values in and out: no database, no graph.
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <optional>
 #include <span>
@@ -38,7 +38,7 @@ namespace sta::delaycalc
         double table_factor[2] = {0.6, 0.6};
 
         /// @brief A library's, derived; Liberty's defaults for none.
-        static Thresholds of(const liberty::CompiledLibrary *library);
+        static Thresholds of(const le::liberty::CompiledLibrary *library);
         /// @brief Works the conversion factors out again after the thresholds
         /// or derate were changed.
         void derive()
@@ -73,10 +73,10 @@ namespace sta::delaycalc
         double beyond = 0;
     };
 
-    Lookup lookup(const liberty::CompiledTable &table, const liberty::TableArgs &args);
+    Lookup lookup(const le::liberty::CompiledTable &table, const le::liberty::TableArgs &args);
     /// @brief The one of `args` a table variable names (0 for one delay
     /// calculation has no value for).
-    double table_argument(le::LibertyTableVariable variable, const liberty::TableArgs &args);
+    double table_argument(le::LibertyTableVariable variable, const le::liberty::TableArgs &args);
 
     /// @brief Which (input transition, output transition) pairs an arc
     /// has: by its timing_sense, restricted by its timing_type (rising_edge:
@@ -87,7 +87,7 @@ namespace sta::delaycalc
     {
         bool has[2][2] = {}; // [in_rf][out_rf]
     };
-    Transitions transitions(const liberty::CompiledArc &arc);
+    Transitions transitions(const le::liberty::CompiledArc &arc);
 
     /// @brief Whether an arc's timing type is a three-state enable or disable.
     bool is_three_state(le::LibertyTimingType type);
@@ -106,6 +106,6 @@ namespace sta::delaycalc
     /// slew (canonical) converted to the arc library's terms for `in_rf`, the
     /// output slew back to canonical for `out_rf`. Empty when the arc has no
     /// delay table for `out_rf`; with no transition table, the slew is 0.
-    std::optional<ArcDelay> arc_delay(const liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf,
+    std::optional<ArcDelay> arc_delay(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int in_rf, int out_rf,
                                       double in_slew, double load);
 }

@@ -3,7 +3,7 @@
 // one design read from a fixture or from Verilog text with cells.v, for the
 // netlist and graph tests.
 
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "netlist/flat_netlist.hpp"
 
 #include <gtest/gtest.h>
@@ -22,7 +22,7 @@ namespace sta::test
     using sta::netlist::FlatNetlist;
 
     const std::filesystem::path data_dir = STA_TEST_DATA_DIR;
-    // The liberty extension's synthetic libraries and cells.v.
+    // Layout Engine's synthetic libraries and cells.v.
     const std::filesystem::path liberty_data_dir = LIBERTY_TEST_DATA_DIR;
 
     // The synthetic NLDM library again as library `name`, its cells called
@@ -77,7 +77,7 @@ namespace sta::test
         le::Session session;
         le::DesignId top;
         le::SchematicId schematic;
-        std::shared_ptr<const liberty::CompiledLibraries> libraries;
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries;
         sta::util::MessageLog messages;
 
         explicit DesignFixture(const std::string &design, const std::string &text = {}, const std::vector<std::string> &liberty_texts = {})
@@ -94,14 +94,14 @@ namespace sta::test
             }
             {
                 le::ext::WriteView view = session.write("setup");
-                auto builds = liberty::build_files(libs);
+                auto builds = le::liberty::build_files(libs);
                 std::vector<std::string> paths = libs;
                 for (std::size_t i = 0; i < liberty_texts.size(); ++i)
                 {
                     paths.push_back(std::format("extra{}.lib", i));
-                    builds.push_back(liberty::build_text(liberty_texts[i], paths.back()));
+                    builds.push_back(le::liberty::build_text(liberty_texts[i], paths.back()));
                 }
-                auto loaded = liberty::load_libraries(view, std::move(builds), paths);
+                auto loaded = le::liberty::load_libraries(view, std::move(builds), paths);
                 EXPECT_TRUE(loaded) << (loaded ? "" : loaded.error().front().text);
                 const std::vector<std::string> files{(liberty_data_dir / "cells.v").string(), verilog};
                 auto read = view.read_verilog(files, true, "d_" + design);
@@ -111,7 +111,7 @@ namespace sta::test
                 top = root.get_design_by_name(root.get_library_by_name("d_" + design), design);
                 schematic = root.get_design_schematic(top);
                 EXPECT_TRUE(view.set_current_schematic(schematic));
-                libraries = liberty::CompiledLibraries::compile(root, nullptr, true);
+                libraries = le::liberty::CompiledLibraries::compile(root, nullptr, true);
             }
             if (!text.empty())
                 std::filesystem::remove(verilog);

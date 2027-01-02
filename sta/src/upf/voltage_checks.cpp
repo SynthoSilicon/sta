@@ -13,8 +13,8 @@ namespace sta::power
 {
     namespace
     {
-        using liberty::CompiledCell;
-        using liberty::CompiledPin;
+        using le::liberty::CompiledCell;
+        using le::liberty::CompiledPin;
         using graph::EdgeId;
         using graph::VertexId;
 
@@ -131,7 +131,7 @@ namespace sta::power
     }
 
     std::vector<SupplyProblem> wrong_level_shifters(const le::Root &root, const graph::TimingGraph &graph, const Supplies &supplies, std::span<const SupplyVoltage> volts,
-                                                    std::span<const liberty::CompiledCell *const> timed)
+                                                    std::span<const le::liberty::CompiledCell *const> timed)
     {
         const Cells cells(graph, supplies);
         const auto of = [&](Index supply, bool late) { return supply == none ? std::optional<double>() : volts[supply].volts[late]; };

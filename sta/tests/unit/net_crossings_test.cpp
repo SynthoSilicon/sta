@@ -90,7 +90,7 @@ namespace
         {
             const le::ext::ReadView view = session.read();
             const auto out = seen(*engine, view, scenario);
-            Engine fresh(ctx.other("liberty").value());
+            Engine fresh(ctx);
             EXPECT_EQ(out, seen(fresh, view, scenario));
             return out;
         }
@@ -232,7 +232,7 @@ TEST(NetCrossings, TransitionsVaryOverTheLoadsSwing)
     const auto spread = [&]
     {
         const le::ext::ReadView view = f.session.read();
-        Engine fresh(f.ctx.other("liberty").value());
+        Engine fresh(f.ctx);
         std::array<double, 2> out{};
         const auto kept = f.engine->delay_calc(view, f.scenario), anew = fresh.delay_calc(view, f.scenario);
         EXPECT_TRUE(kept && anew);

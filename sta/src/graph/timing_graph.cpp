@@ -61,7 +61,7 @@ namespace sta::graph
             return type == T::COMBINATIONAL || type == T::COMBINATIONAL_RISE || type == T::COMBINATIONAL_FALL;
         }
 
-        bool is_latch(const liberty::CompiledCell &cell)
+        bool is_latch(const le::liberty::CompiledCell &cell)
         {
             return cell.register_class == le::LibertyRegisterClass::LATCH || cell.register_class == le::LibertyRegisterClass::LATCH_BANK;
         }
@@ -159,7 +159,7 @@ namespace sta::graph
                 loads();
                 continue;
             }
-            const liberty::CompiledCell &cell = *instance.shape;
+            const le::liberty::CompiledCell &cell = *instance.shape;
             // A clock-gating cell holds a latch too, but its clock goes
             // straight through to the gated clock.
             const bool data_latch = is_latch(cell) && !cell.is_clock_gate;
@@ -169,7 +169,7 @@ namespace sta::graph
             auto flat = [&](int lib_pin) { return lib_pin >= 0 ? lib_to_flat[lib_pin] : netlist::none; };
             for (std::size_t a = 0; a < cell.arcs.size(); ++a)
             {
-                const liberty::CompiledArc &arc = cell.arcs[a];
+                const le::liberty::CompiledArc &arc = cell.arcs[a];
                 if (is_ignored(arc.timing_type))
                     continue;
                 const netlist::Index from = flat(arc.from_pin), to = flat(arc.to_pin);
@@ -822,15 +822,15 @@ namespace sta::graph
         {
         public:
             // No libraries: the leaves' own cells.
-            explicit Binder(const std::vector<const liberty::CompiledLibrary *> &libraries) : libraries_(libraries) {}
+            explicit Binder(const std::vector<const le::liberty::CompiledLibrary *> &libraries) : libraries_(libraries) {}
 
             // The leaf's cell here, by name, from the first library that has it.
-            std::pair<const liberty::CompiledCell *, const liberty::CompiledLibrary *> cell(const netlist::LeafCells::Leaf &leaf)
+            std::pair<const le::liberty::CompiledCell *, const le::liberty::CompiledLibrary *> cell(const netlist::LeafCells::Leaf &leaf)
             {
                 if (!leaf.cell || libraries_.empty())
                     return {leaf.cell, leaf.library};
-                for (const liberty::CompiledLibrary *library : libraries_)
-                    if (const liberty::CompiledCell *found = library->cell(leaf.cell->name))
+                for (const le::liberty::CompiledLibrary *library : libraries_)
+                    if (const le::liberty::CompiledCell *found = library->cell(leaf.cell->name))
                     {
                         ++maps_[{leaf.cell, found}].instances;
                         return {found, library};
@@ -840,10 +840,10 @@ namespace sta::graph
             }
 
             // Another leaf that has `here`.
-            void count(const netlist::LeafCells::Leaf &leaf, const liberty::CompiledCell *here) { ++maps_[{leaf.cell, here}].instances; }
+            void count(const netlist::LeafCells::Leaf &leaf, const le::liberty::CompiledCell *here) { ++maps_[{leaf.cell, here}].instances; }
 
             // Arc `index` of a leaf's own cell in the one it has here, or -1.
-            int arc(const liberty::CompiledCell *own, const liberty::CompiledCell *here, int index)
+            int arc(const le::liberty::CompiledCell *own, const le::liberty::CompiledCell *here, int index)
             {
                 if (index < 0 || !here)
                     return -1;
@@ -882,13 +882,13 @@ namespace sta::graph
                 std::size_t instances = 0;
             };
 
-            static void make(ArcMap &map, const liberty::CompiledCell &own, const liberty::CompiledCell &here)
+            static void make(ArcMap &map, const le::liberty::CompiledCell &own, const le::liberty::CompiledCell &here)
             {
                 map.made = true;
-                auto pin_name = [](const liberty::CompiledCell &owner, int pin) { return pin >= 0 ? owner.pins[pin].name : std::string(); };
+                auto pin_name = [](const le::liberty::CompiledCell &owner, int pin) { return pin >= 0 ? owner.pins[pin].name : std::string(); };
                 using Key = std::tuple<std::string, std::string, le::LibertyTimingType, std::string, le::LibertyTimingSense>;
                 // A check's timing_sense means nothing, and libraries differ on it.
-                auto key = [&](const liberty::CompiledCell &owner, const liberty::CompiledArc &arc)
+                auto key = [&](const le::liberty::CompiledCell &owner, const le::liberty::CompiledArc &arc)
                 {
                     return Key{pin_name(owner, arc.from_pin), pin_name(owner, arc.to_pin), arc.timing_type, arc.when,
                                is_check(arc.timing_type) ? le::LibertyTimingSense{} : arc.timing_sense};
@@ -897,7 +897,7 @@ namespace sta::graph
                 for (std::size_t a = 0; a < here.arcs.size(); ++a)
                     candidates[key(here, here.arcs[a])].push_back(static_cast<int>(a));
                 std::map<Key, std::size_t> used;
-                for (const liberty::CompiledArc &arc : own.arcs)
+                for (const le::liberty::CompiledArc &arc : own.arcs)
                 {
                     const Key k = key(own, arc);
                     const std::size_t nth = used[k]++;
@@ -915,9 +915,9 @@ namespace sta::graph
                 }
             }
 
-            const std::vector<const liberty::CompiledLibrary *> &libraries_;
+            const std::vector<const le::liberty::CompiledLibrary *> &libraries_;
             std::map<std::string, std::size_t, std::less<>> missing_cells_;
-            std::map<std::pair<const liberty::CompiledCell *, const liberty::CompiledCell *>, ArcMap> maps_;
+            std::map<std::pair<const le::liberty::CompiledCell *, const le::liberty::CompiledCell *>, ArcMap> maps_;
         };
     }
 
@@ -954,7 +954,7 @@ namespace sta::graph
         };
 
         // The arcs of a leaf whose cell is `here`.
-        void bind_arcs(const TimingGraph &graph, netlist::Index leaf, const liberty::CompiledCell *own, const liberty::CompiledCell *here, Binder &binder, ArcPatch &edges, ArcPatch &checks)
+        void bind_arcs(const TimingGraph &graph, netlist::Index leaf, const le::liberty::CompiledCell *own, const le::liberty::CompiledCell *here, Binder &binder, ArcPatch &edges, ArcPatch &checks)
         {
             const netlist::FlatInstance &instance = graph.netlist().instances()[leaf];
             for (netlist::Index p = instance.first_pin; p < instance.first_pin + instance.pin_count; ++p)
@@ -976,7 +976,7 @@ namespace sta::graph
     }
 
     std::vector<CornerBinding> bind_corners(const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
-                                            const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
+                                            const std::vector<std::vector<const le::liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages)
     {
         const netlist::FlatNetlist &n = graph.netlist();
@@ -1011,7 +1011,7 @@ namespace sta::graph
     }
 
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
-                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages, const GraphChanges &changes)
+                         const std::vector<const le::liberty::CompiledLibrary *> &libraries, util::MessageLog *messages, const GraphChanges &changes)
     {
         CornerBinding out = previous;
         Binder binder(libraries);
@@ -1035,7 +1035,7 @@ namespace sta::graph
         return out;
     }
 
-    const liberty::CompiledCell *CornerBinding::library_cell(netlist::Index leaf) const
+    const le::liberty::CompiledCell *CornerBinding::library_cell(netlist::Index leaf) const
     {
         const delaycalc::InterpolatedCell *made = interpolated ? interpolated->find(cells[leaf]) : nullptr;
         return made ? &made->below() : cells[leaf];
@@ -1044,7 +1044,7 @@ namespace sta::graph
     CornerBinding with_cells(const CornerBinding &corner, const TimingGraph &graph, std::span<const BoundCell> cells, util::MessageLog *messages)
     {
         CornerBinding out = corner;
-        const std::vector<const liberty::CompiledLibrary *> none;
+        const std::vector<const le::liberty::CompiledLibrary *> none;
         Binder binder(none);
         ArcPatch edges(out.edge_arcs), checks(out.check_arcs);
         for (netlist::Index i = 0; i < cells.size(); ++i)

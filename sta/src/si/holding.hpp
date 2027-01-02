@@ -5,7 +5,7 @@
 
 #include "delaycalc/nldm.hpp"
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <optional>
 #include <string_view>
@@ -13,7 +13,7 @@
 namespace sta::si
 {
     /// @brief Where noise takes a held net, in the order of Liberty's noise
-    /// regions (`liberty::CompiledArc::steady_state_resistance`).
+    /// regions (`le::liberty::CompiledArc::steady_state_resistance`).
     enum class NoiseRegion : int
     {
         below_high = 0, ///< held high, pushed down
@@ -58,6 +58,6 @@ namespace sta::si
     ///
     /// Empty when none does (a table that doesn't depend on its load, a pin
     /// nothing drives).
-    std::optional<HoldingResistance> holding_resistance(const liberty::CompiledLibrary &library, const liberty::CompiledCell &cell, int pin,
+    std::optional<HoldingResistance> holding_resistance(const le::liberty::CompiledLibrary &library, const le::liberty::CompiledCell &cell, int pin,
                                                         NoiseRegion region, const delaycalc::Thresholds &thresholds, double load);
 }

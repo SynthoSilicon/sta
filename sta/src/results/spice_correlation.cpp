@@ -468,7 +468,7 @@ namespace sta::results
             std::vector<std::size_t> below; // by voltage: the library next to it, the other is the next
             double low = 0, high = 0;       // what the pairs span
         };
-        Result<BetweenLibraries> between_libraries(std::span<const liberty::CompiledLibrary *const> chosen, std::span<const util::Pattern> cells, const std::vector<std::string> &voltages)
+        Result<BetweenLibraries> between_libraries(std::span<const le::liberty::CompiledLibrary *const> chosen, std::span<const util::Pattern> cells, const std::vector<std::string> &voltages)
         {
             const auto refuse = [](const std::string &text) { return fail("STA-UPF-024", "-voltages " + text); };
             auto libraries = delaycalc::voltage_libraries(chosen, cells);
@@ -601,7 +601,7 @@ namespace sta::results
         const std::string directory = absolute(parsed->text("-dir"));
         std::vector<spice::PathDecks> decks;
         std::vector<std::string> command;
-        std::shared_ptr<const liberty::CompiledLibraries> libraries; // (keeps those of `between`)
+        std::shared_ptr<const le::liberty::CompiledLibraries> libraries; // (keeps those of `between`)
         std::optional<BetweenLibraries> between;
         if (parsed->has("-voltages") && !wanted.arcs)
             return fail("STA-UPF-024", "-voltages needs the arcs: a voltage model is about delays before it is about constraints");
@@ -622,12 +622,12 @@ namespace sta::results
                     return fail("STA-SPC-018", std::format("no corner is named {}", name));
             }
             libraries = engine.libraries(root);
-            std::vector<const liberty::CompiledLibrary *> chosen;
+            std::vector<const le::liberty::CompiledLibrary *> chosen;
             std::optional<spice::CellNetlists> netlists;
             int next = 1;
             for (const std::string &name : parsed->list("-libraries"))
             {
-                const liberty::CompiledLibrary *found = named_library(view, *libraries, name);
+                const le::liberty::CompiledLibrary *found = named_library(view, *libraries, name);
                 if (!found)
                     return fail("STA-SPC-018", std::format("no Liberty library is named {}", name));
                 if (!std::ranges::contains(chosen, found))
@@ -635,7 +635,7 @@ namespace sta::results
             }
             if (chosen.empty())
                 return fail("STA-SPC-018", "-libraries is empty");
-            const auto add = [&](const spice::Setup &at, const liberty::CompiledLibrary &library, const spice::Between *pair) -> Result<void>
+            const auto add = [&](const spice::Setup &at, const le::liberty::CompiledLibrary &library, const spice::Between *pair) -> Result<void>
             {
                 command = at.command;
                 if (!netlists) // (the setup's: the same for every library)
@@ -674,7 +674,7 @@ namespace sta::results
                         return std::unexpected(added.error());
                 }
                 std::vector<std::string> names, volts;
-                for (const liberty::CompiledLibrary *library : set.libraries)
+                for (const le::liberty::CompiledLibrary *library : set.libraries)
                     names.push_back(library->name());
                 for (const double v : between->volts)
                     volts.push_back(std::format("{}", v));
@@ -688,7 +688,7 @@ namespace sta::results
                 made_by.insert(made_by.end(), {"-points", points});
             }
             else
-                for (const liberty::CompiledLibrary *library : chosen)
+                for (const le::liberty::CompiledLibrary *library : chosen)
                 {
                     const auto at = spice::library_setup(root, *setup, corner, *library);
                     if (!at)

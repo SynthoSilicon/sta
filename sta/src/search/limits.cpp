@@ -161,7 +161,7 @@ namespace sta::search
             const graph::TimingGraph &graph_;
             const netlist::FlatNetlist &n_;
 
-            std::unordered_map<const liberty::CompiledCell *, std::vector<PinLimits>> cells_;
+            std::unordered_map<const le::liberty::CompiledCell *, std::vector<PinLimits>> cells_;
             std::vector<const std::vector<PinLimits> *> leaves_[2];
             Settings design_;
             std::vector<Settings> clocks_;
@@ -203,13 +203,13 @@ namespace sta::search
                 return cells_[&made.cell()] = std::move(out);
             }
 
-            const std::vector<PinLimits> &limits_of(const liberty::CompiledCell &cell, const liberty::CompiledLibrary &library)
+            const std::vector<PinLimits> &limits_of(const le::liberty::CompiledCell &cell, const le::liberty::CompiledLibrary &library)
             {
                 const auto [found, added] = cells_.try_emplace(&cell);
                 if (!added)
                     return found->second;
                 const le::LibertyLibraryData &defaults = library.data();
-                for (const liberty::CompiledPin &pin : cell.pins)
+                for (const le::liberty::CompiledPin &pin : cell.pins)
                 {
                     PinLimits &p = found->second.emplace_back();
                     const auto set = [&](LimitKind kind, const std::optional<double> &own, const std::optional<double> &fallback)
@@ -253,7 +253,7 @@ namespace sta::search
             {
                 if (p.is_port() || !leaves_[mm][p.instance])
                     return nullptr;
-                const liberty::CompiledCell *cell = in_.binding[mm]->cells[p.instance];
+                const le::liberty::CompiledCell *cell = in_.binding[mm]->cells[p.instance];
                 const int index = cell == n_.instances()[p.instance].shape ? p.lib_pin : cell->pin(p.name);
                 return index < 0 ? nullptr : &(*leaves_[mm][p.instance])[static_cast<std::size_t>(index)];
             }

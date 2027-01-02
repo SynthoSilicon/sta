@@ -514,7 +514,7 @@ namespace sta::results
         };
 
         // The library cell a leaf has in the first scenario, for late analysis.
-        const liberty::CompiledCell *library_cell(const std::vector<TimedPtr> &all, Index instance) { return all.front()->slacks().inputs().binding[late]->cells[instance]; }
+        const le::liberty::CompiledCell *library_cell(const std::vector<TimedPtr> &all, Index instance) { return all.front()->slacks().inputs().binding[late]->cells[instance]; }
 
         using NetFn = std::function<ComputedValue(ExtensionContext &, const ReadView &, const std::vector<TimedPtr> &, Index)>;
         void add_net(le::ext::Registry &registry, const char *name, const char *description, NetFn get)
@@ -623,7 +623,7 @@ namespace sta::results
                                          {
                                              const auto all = timed(ctx, view);
                                              const Index pin = all.empty() ? netlist::none : all.front()->netlist().pin({id, where});
-                                             const liberty::CompiledPin *found = pin == netlist::none ? nullptr : all.front()->delays().lib_pin(pin, late);
+                                             const le::liberty::CompiledPin *found = pin == netlist::none ? nullptr : all.front()->delays().lib_pin(pin, late);
                                              return found ? ComputedValue(view.format_token(found->id)) : ComputedValue();
                                          });
 
@@ -632,7 +632,7 @@ namespace sta::results
                                               {
                                                   const auto all = timed(ctx, view);
                                                   const Index leaf = all.empty() ? netlist::none : all.front()->netlist().instance({id, where});
-                                                  const liberty::CompiledCell *cell = leaf == netlist::none ? nullptr : library_cell(all, leaf);
+                                                  const le::liberty::CompiledCell *cell = leaf == netlist::none ? nullptr : library_cell(all, leaf);
                                                   return cell ? ComputedValue(view.format_token(cell->id)) : ComputedValue();
                                               });
         add_instance_slack(registry, "sta_setup_slack", "The worst setup slack of the paths through the cell", late);

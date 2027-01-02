@@ -54,7 +54,7 @@ namespace
         std::size_t pg(Index i, const std::string &pin) const
         {
             const auto &pins = s->cells()->leaves[i].cell->pg_pins;
-            const auto at = std::ranges::find(pins, pin, &liberty::CompiledPgPin::name);
+            const auto at = std::ranges::find(pins, pin, &le::liberty::CompiledPgPin::name);
             EXPECT_NE(at, pins.end()) << pin;
             return static_cast<std::size_t>(at - pins.begin());
         }
@@ -499,7 +499,7 @@ namespace
             const std::size_t slash = name.rfind('/');
             const Index i = s->netlist()->find_instance(name.substr(0, slash));
             const auto &pins = s->cells()->leaves[i].cell->pg_pins;
-            const auto at = std::ranges::find(pins, name.substr(slash + 1), &liberty::CompiledPgPin::name);
+            const auto at = std::ranges::find(pins, name.substr(slash + 1), &le::liberty::CompiledPgPin::name);
             const Index supply = s->pg_supply(i, static_cast<std::size_t>(at - pins.begin()));
             return supply == none ? "-" : std::string(s->name(supply));
         }
@@ -556,7 +556,7 @@ TEST(Supplies, AreTheSameInASavedDesign)
         std::filesystem::remove(path);
         ASSERT_TRUE(read) << read.error();
         const std::vector<std::string> libs{(sta::test::liberty_data_dir / "sta_tt_0p9v_nldm.lib").string(), (sta::test::liberty_data_dir / "sta_tt_0p9v_mv.lib").string()};
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(libs), libs));
         const le::Root &root = view.root();
         ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_mvx"), "mvx"))));
     }

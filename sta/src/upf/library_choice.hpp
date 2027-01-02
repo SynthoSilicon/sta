@@ -6,7 +6,7 @@
 #include "delaycalc/interpolated_cell.hpp"
 #include "util/error.hpp"
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <le/extension.hpp>
 
@@ -26,12 +26,12 @@ namespace sta::power
     /// @brief Whether two voltages are the same: to within a millivolt.
     bool same_voltage(double a, double b);
     /// @brief The voltage that a library cell is for at its power pin called `pin`; none where it says none.
-    std::optional<double> characterized(const liberty::CompiledCell &cell, const std::string &pin);
+    std::optional<double> characterized(const le::liberty::CompiledCell &cell, const std::string &pin);
 
     struct LibraryChoice
     {
         /// @brief The library, or the one below; null: none has the cell.
-        const liberty::CompiledLibrary *library = nullptr;
+        const le::liberty::CompiledLibrary *library = nullptr;
         /// @brief Where the cell has to be interpolated; none: `library` is for its voltages.
         std::optional<delaycalc::VoltagePlace> place;
         /// @brief The voltage model that allows it.
@@ -47,7 +47,7 @@ namespace sta::power
     {
     public:
         /// @brief `interpolate`: the option voltage_scaling.
-        LibraryChooser(const le::Root &root, const liberty::CompiledLibraries &loaded, std::vector<const liberty::CompiledLibrary *> libraries, bool late, bool interpolate);
+        LibraryChooser(const le::Root &root, const le::liberty::CompiledLibraries &loaded, std::vector<const le::liberty::CompiledLibrary *> libraries, bool late, bool interpolate);
 
         /// @brief The first library whose voltages for the cell's power pins are `volts`, to
         /// within a millivolt. Else, when interpolating, the two next to it of a voltage model
@@ -55,7 +55,7 @@ namespace sta::power
         /// either STA-UPF-021, which says why. `nearest` (a voltage exception): the library whose
         /// largest difference at one of the pins is the smallest instead, then whose differences
         /// add up to the least, then the first; nothing is interpolated.
-        const Result<LibraryChoice> &choose(const liberty::CompiledCell &cell, const PinVolts &volts, bool nearest = false);
+        const Result<LibraryChoice> &choose(const le::liberty::CompiledCell &cell, const PinVolts &volts, bool nearest = false);
 
     private:
         struct Model
@@ -63,16 +63,16 @@ namespace sta::power
             le::StaVoltageModelId id;
             le::StaVoltageModelData data;
             // Empty: `refused` says why.
-            std::vector<const liberty::CompiledLibrary *> libraries;
+            std::vector<const le::liberty::CompiledLibrary *> libraries;
             std::string refused;
         };
-        std::vector<const liberty::CompiledLibrary *> libraries_;
+        std::vector<const le::liberty::CompiledLibrary *> libraries_;
         const bool late_, interpolate_;
         std::vector<Model> models_;
         std::map<std::tuple<std::string, PinVolts, bool>, Result<LibraryChoice>> chosen_;
 
-        Result<LibraryChoice> work_out(const liberty::CompiledCell &cell, const PinVolts &volts, bool nearest) const;
+        Result<LibraryChoice> work_out(const le::liberty::CompiledCell &cell, const PinVolts &volts, bool nearest) const;
         // Nullopt where the model says nothing of the cell at these voltages; `why` then has the reason, if any.
-        std::optional<LibraryChoice> between(const Model &model, const liberty::CompiledCell &cell, const PinVolts &volts, std::string &why) const;
+        std::optional<LibraryChoice> between(const Model &model, const le::liberty::CompiledCell &cell, const PinVolts &volts, std::string &why) const;
     };
 }

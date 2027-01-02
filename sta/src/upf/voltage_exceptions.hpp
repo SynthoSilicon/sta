@@ -43,7 +43,7 @@ namespace sta::power
     struct OtherVoltage
     {
         Index leaf = none;
-        const liberty::CompiledLibrary *library = nullptr;
+        const le::liberty::CompiledLibrary *library = nullptr;
         std::string pin;
         Index supply = none;
         double volts = 0, library_volts = 0;

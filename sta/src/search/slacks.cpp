@@ -225,8 +225,8 @@ namespace sta::search
                 const graph::CornerBinding &binding = *in_.binding[mm];
                 if (!(mm == late ? in_.setup : in_.hold) || binding.check_arc(c) < 0)
                     continue;
-                const liberty::CompiledCell &cell = *binding.cells[arc.instance];
-                const liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arc(c))];
+                const le::liberty::CompiledCell &cell = *binding.cells[arc.instance];
+                const le::liberty::CompiledArc &timing = cell.arcs[static_cast<std::size_t>(binding.check_arc(c))];
                 const auto type = type_of(timing.timing_type, mm);
                 if (!type || type->mm() != mm)
                     continue;
@@ -360,14 +360,14 @@ namespace sta::search
         const delaycalc::DelayCalc &delays = *clocks.delays_ptr();
         const graph::CheckArc &arc = clocks.network().graph().checks()[c];
         const graph::CornerBinding &binding = *in_.binding[mm];
-        const liberty::CompiledArc &timing = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+        const le::liberty::CompiledArc &timing = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
         const auto kind = rf == rise ? le::LibertyTableKind::RISE_CONSTRAINT : le::LibertyTableKind::FALL_CONSTRAINT;
-        const liberty::CompiledTable *table = timing.table(kind);
+        const le::liberty::CompiledTable *table = timing.table(kind);
         if (!table)
             return {};
         const delaycalc::Thresholds &thresholds = delays.thresholds(mm, arc.instance);
         // The other pin's edge is early for setup, late for hold; so is its slew.
-        const liberty::TableArgs args{.related_transition = thresholds.to_table(delays.slew(arc.related, 1 - mm, clock_rf), clock_rf),
+        const le::liberty::TableArgs args{.related_transition = thresholds.to_table(delays.slew(arc.related, 1 - mm, clock_rf), clock_rf),
                                       .constrained_transition = thresholds.to_table(slew, rf)};
         LibraryCheck out{.value = delaycalc::lookup(*table, args).value};
         delaycalc::Variation v = clocks.sigmas() == 0 ? delaycalc::Variation{} : delaycalc::table_variation(timing, kind, mm == late, args, delays.options().moments);
@@ -1964,7 +1964,7 @@ namespace sta::search
             const graph::CornerBinding &binding = *in_.binding[mm];
             if (!(mm == late ? in_.setup : in_.hold) || binding.check_arc(c) < 0)
                 continue;
-            const liberty::CompiledArc &timing = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
+            const le::liberty::CompiledArc &timing = binding.cells[arc.instance]->arcs[static_cast<std::size_t>(binding.check_arc(c))];
             const auto type = type_of(timing.timing_type, mm);
             if (!type || type->mm() != mm)
                 continue;

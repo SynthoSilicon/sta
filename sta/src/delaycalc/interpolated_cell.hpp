@@ -9,7 +9,7 @@
 #include "delaycalc/current_source.hpp"
 #include "util/error.hpp"
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <le/extension.hpp>
 
@@ -26,7 +26,7 @@ namespace sta::delaycalc
     /// @brief Two libraries, and where between them.
     struct VoltagePlace
     {
-        const liberty::CompiledLibrary *below = nullptr, *above = nullptr;
+        const le::liberty::CompiledLibrary *below = nullptr, *above = nullptr;
         double volts = 0, volts_below = 0, volts_above = 0;
         /// @brief Of delays and transition times; everything else is linear.
         le::StaVoltageMethod method{};
@@ -45,19 +45,19 @@ namespace sta::delaycalc
 
         /// @brief It has the ids of the cell below, the power pins' voltages of the place, and no CCS
         /// noise stages: their currents belong to one voltage. Limits are the stricter of the two.
-        const liberty::CompiledCell &cell() const { return cell_; }
+        const le::liberty::CompiledCell &cell() const { return cell_; }
         const VoltagePlace &place() const { return place_; }
-        const liberty::CompiledCell &below() const { return *below_; }
-        const liberty::CompiledCell &above() const { return *above_; }
+        const le::liberty::CompiledCell &below() const { return *below_; }
+        const le::liberty::CompiledCell &above() const { return *above_; }
         /// @brief As CurrentTables::find(); null too for an arc that isn't its own.
-        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const;
+        const CurrentTable *currents(const le::liberty::CompiledArc &arc, int out_rf) const;
 
     private:
         friend class InterpolatedCells;
         using Currents = std::array<std::optional<CurrentTable>, 2>; // [out_rf]
         VoltagePlace place_;
-        const liberty::CompiledCell *below_ = nullptr, *above_ = nullptr;
-        liberty::CompiledCell cell_;
+        const le::liberty::CompiledCell *below_ = nullptr, *above_ = nullptr;
+        le::liberty::CompiledCell cell_;
         std::vector<Currents> currents_; // by arc
     };
 
@@ -69,20 +69,20 @@ namespace sta::delaycalc
         bool empty() const { return cells_.empty(); }
 
         /// @brief The one whose cell() this is, or null: it is a library's.
-        const InterpolatedCell *find(const liberty::CompiledCell *cell) const
+        const InterpolatedCell *find(const le::liberty::CompiledCell *cell) const
         {
             const auto it = cells_.find(cell);
             return it == cells_.end() ? nullptr : it->second.get();
         }
         /// @brief As CurrentTables::find().
-        const CurrentTable *currents(const liberty::CompiledArc &arc, int out_rf) const
+        const CurrentTable *currents(const le::liberty::CompiledArc &arc, int out_rf) const
         {
             const auto it = arcs_.find(&arc);
             return it != arcs_.end() && (*it->second)[out_rf] ? &*(*it->second)[out_rf] : nullptr;
         }
 
     private:
-        std::unordered_map<const liberty::CompiledCell *, std::shared_ptr<const InterpolatedCell>> cells_;
-        std::unordered_map<const liberty::CompiledArc *, const InterpolatedCell::Currents *> arcs_; // those with currents
+        std::unordered_map<const le::liberty::CompiledCell *, std::shared_ptr<const InterpolatedCell>> cells_;
+        std::unordered_map<const le::liberty::CompiledArc *, const InterpolatedCell::Currents *> arcs_; // those with currents
     };
 }

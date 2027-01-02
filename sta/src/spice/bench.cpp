@@ -8,8 +8,8 @@ namespace sta::spice
 {
     using delaycalc::rise;
     using delaycalc::Thresholds;
-    using liberty::CompiledCell;
-    using liberty::CompiledLibrary;
+    using le::liberty::CompiledCell;
+    using le::liberty::CompiledLibrary;
 
     Supplies::Supplies(const le::Root &root, const Setup &setup, le::StaCornerId corner) : corner_(root.get_sta_corner(corner))
     {
@@ -151,7 +151,7 @@ namespace sta::spice
 
     double run_end(double wanted, double corner, double step) { return corner + (std::ceil((wanted - corner) / step) + 0.237) * step; }
 
-    Shape driver_shape(const CompiledLibrary &library, const Thresholds &thresholds, const liberty::CompiledPin &pin, int rf, double slew)
+    Shape driver_shape(const CompiledLibrary &library, const Thresholds &thresholds, const le::liberty::CompiledPin &pin, int rf, double slew)
     {
         const auto *table = library.driver_waveform(rf == rise ? pin.driver_waveform_rise : pin.driver_waveform_fall);
         if (!table || table->dimensions() != 2)
@@ -160,7 +160,7 @@ namespace sta::spice
         const auto fractions = table->axis(across);
         const auto at = [&](double fraction)
         {
-            liberty::TableArgs args;
+            le::liberty::TableArgs args;
             args.input_transition = thresholds.to_table(slew, rf);
             args.normalized_voltage = fraction;
             return table->lookup_clamped(args);

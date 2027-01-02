@@ -4,7 +4,7 @@
 // against the loaded libraries when there are any; what the settings mean
 // for delay calculation is §5.7's and §5.11's.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "sdc/command_table.hpp"
 #include "sdc/constraint_util.hpp"
 #include "sdc/objects.hpp"
@@ -22,7 +22,7 @@ namespace sta::sdc
         Result<std::vector<le::LibertyLibraryId>> libraries_to_search(const SdcContext &context, const std::string &library, std::string_view command)
         {
             std::vector<le::LibertyLibraryId> out;
-            const liberty::CompiledLibraries *libs = context.libraries();
+            const le::liberty::CompiledLibraries *libs = context.libraries();
             if (!libs || libs->libraries().empty())
                 return out;
             for (const auto &lib : libs->libraries())

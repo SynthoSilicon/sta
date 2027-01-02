@@ -23,7 +23,7 @@ namespace sta::delaycalc
         }
     }
 
-    CellRatios::CellRatios(const std::vector<CellVariation> &variations, const std::vector<const liberty::CompiledLibrary *> &libraries)
+    CellRatios::CellRatios(const std::vector<CellVariation> &variations, const std::vector<const le::liberty::CompiledLibrary *> &libraries)
     {
         if (variations.empty())
             return;
@@ -41,8 +41,8 @@ namespace sta::delaycalc
         for (const CellVariation &variation : variations)
             for (const std::string &pattern : variation.cells)
                 named.push_back({pattern, variation});
-        for (const liberty::CompiledLibrary *library : libraries)
-            for (const liberty::CompiledCell &cell : library->cells())
+        for (const le::liberty::CompiledLibrary *library : libraries)
+            for (const le::liberty::CompiledCell &cell : library->cells())
             {
                 const std::string full = library->name() + "/" + cell.name;
                 Ratios own{{{none, none}, {none, none}}};
@@ -69,7 +69,7 @@ namespace sta::delaycalc
                 unmatched_.push_back(n.pattern);
     }
 
-    bool varies(const liberty::CompiledArc &arc, bool moments)
+    bool varies(const le::liberty::CompiledArc &arc, bool moments)
     {
         using enum le::LibertyTableStatistic;
         for (const Kind kind : {Kind::CELL_RISE, Kind::CELL_FALL})
@@ -79,7 +79,7 @@ namespace sta::delaycalc
         return false;
     }
 
-    bool has_moments(const liberty::CompiledArc &arc)
+    bool has_moments(const le::liberty::CompiledArc &arc)
     {
         using enum le::LibertyTableStatistic;
         for (const Kind kind : {Kind::CELL_RISE, Kind::CELL_FALL, Kind::RISE_CONSTRAINT, Kind::FALL_CONSTRAINT})
@@ -90,29 +90,29 @@ namespace sta::delaycalc
         return false;
     }
 
-    bool has_moments(const liberty::CompiledLibraries &libraries)
+    bool has_moments(const le::liberty::CompiledLibraries &libraries)
     {
         return std::ranges::any_of(libraries.libraries(), [](const auto &library)
-                                   { return std::ranges::any_of(library->cells(), [](const liberty::CompiledCell &cell)
-                                                                { return std::ranges::any_of(cell.arcs, [](const liberty::CompiledArc &arc) { return has_moments(arc); }); }); });
+                                   { return std::ranges::any_of(library->cells(), [](const le::liberty::CompiledCell &cell)
+                                                                { return std::ranges::any_of(cell.arcs, [](const le::liberty::CompiledArc &arc) { return has_moments(arc); }); }); });
     }
 
-    std::unordered_set<const liberty::CompiledLibrary *> with_variation(const liberty::CompiledLibraries &libraries, bool moments)
+    std::unordered_set<const le::liberty::CompiledLibrary *> with_variation(const le::liberty::CompiledLibraries &libraries, bool moments)
     {
-        std::unordered_set<const liberty::CompiledLibrary *> out;
+        std::unordered_set<const le::liberty::CompiledLibrary *> out;
         for (const auto &library : libraries.libraries())
-            if (std::ranges::any_of(library->cells(), [&](const liberty::CompiledCell &cell)
-                                    { return std::ranges::any_of(cell.arcs, [&](const liberty::CompiledArc &arc) { return varies(arc, moments); }); }))
+            if (std::ranges::any_of(library->cells(), [&](const le::liberty::CompiledCell &cell)
+                                    { return std::ranges::any_of(cell.arcs, [&](const le::liberty::CompiledArc &arc) { return varies(arc, moments); }); }))
                 out.insert(&*library);
         return out;
     }
 
-    Variation table_variation(const liberty::CompiledArc &arc, Kind kind, bool late, const liberty::TableArgs &args, bool moments)
+    Variation table_variation(const le::liberty::CompiledArc &arc, Kind kind, bool late, const le::liberty::TableArgs &args, bool moments)
     {
         using enum le::LibertyTableStatistic;
         const auto at = [&](le::LibertyTableStatistic statistic) -> std::optional<double>
         {
-            const liberty::CompiledTable *table = arc.variation(kind, statistic, late);
+            const le::liberty::CompiledTable *table = arc.variation(kind, statistic, late);
             return table ? std::optional(lookup(*table, args).value) : std::nullopt;
         };
         std::optional<double> sigma = moments ? at(STD_DEV) : std::nullopt;
@@ -132,7 +132,7 @@ namespace sta::delaycalc
         return out;
     }
 
-    Variation arc_variation(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
+    Variation arc_variation(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
                             const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments, bool transitions)
     {
         Variation out = table_variation(arc, out_rf == rise ? Kind::CELL_RISE : Kind::CELL_FALL, mm == late,

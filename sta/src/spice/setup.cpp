@@ -193,7 +193,7 @@ namespace sta::spice
         return filled(root, setup, own ? own->section : std::nullopt, own ? own->temperature.value_or(at->temperature) : at->temperature);
     }
 
-    Result<Setup> library_setup(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner, const liberty::CompiledLibrary &library)
+    Result<Setup> library_setup(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner, const le::liberty::CompiledLibrary &library)
     {
         if (!root.get_sta_spice_setup(setup))
             return fail("STA-SPC-008", "the SPICE setup doesn't exist");

@@ -6,7 +6,7 @@
 
 #include "delaycalc/nldm.hpp"
 #include "graph/timing_graph.hpp"
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "search/paths.hpp"
 #include "spice/chain.hpp"
 #include "spice/circuit.hpp"

@@ -860,7 +860,7 @@ endmodule
         const std::vector<double> kept = see(Recalc::listed);
         EXPECT_FALSE(kept == own);
         EXPECT_EQ(see(Recalc::off) == graph, same_graph);
-        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        const auto engine = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
         EXPECT_TRUE(see(Recalc::listed) == kept);
         f.engine = engine;
         f.undo();

@@ -34,7 +34,7 @@ namespace
         {
             const Slacks &s = slacks();
             const le::ext::ReadView view = session.read();
-            std::vector<const liberty::CompiledLibrary *> libraries;
+            std::vector<const le::liberty::CompiledLibrary *> libraries;
             for (const auto &library : s.inputs().libraries->libraries())
                 libraries.push_back(library.get());
             return check_limits(view.root(), {.arrivals = s.arrivals(), .binding = {s.inputs().binding[early], s.inputs().binding[late]}, .libraries = libraries, .passing = passing},

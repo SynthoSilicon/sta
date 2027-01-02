@@ -191,7 +191,7 @@ namespace
         void same_as_new(bool slack = true)
         {
             le::ext::ReadView view = session.read();
-            sta::Engine fresh(ctx.other("liberty").value());
+            sta::Engine fresh(ctx);
             if (!slack)
             {
                 const auto a = engine->delay_calc(view, scenario), b = fresh.delay_calc(view, scenario);
@@ -2089,7 +2089,7 @@ TEST(Incremental, ReportsNameTheCellsOfTheirTime)
     EXPECT_EQ(f.timed->inputs().binding[late]->leaves->leaves[g].cell->name, "NAND2_X4");
     EXPECT_FALSE(f.worked().slacks_full);
     le::ext::ReadView view = f.session.read();
-    sta::Engine fresh(f.ctx.other("liberty").value());
+    sta::Engine fresh(f.ctx);
     const std::vector<std::string> args{"-to", "e0/D"};
     const auto report = sta::report::report_paths(*f.engine, view, args, "today"), again = sta::report::report_paths(fresh, view, args, "today");
     ASSERT_TRUE(report && again);
@@ -2295,7 +2295,7 @@ TEST(Incremental, SavedAfterEditsAndReopened)
         std::filesystem::remove(path);
         ASSERT_TRUE(read) << read.error();
         const std::vector<std::string> libs{(liberty_data_dir / "sta_tt_0p9v_nldm.lib").string()};
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(libs), libs));
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(libs), libs));
         const le::Root &root = view.root();
         ASSERT_TRUE(view.set_current_schematic(root.get_design_schematic(root.get_design_by_name(root.get_library_by_name("d_reread"), "reread"))));
         scenario = (*sta::model::ensure_scenarios(view)).front();
@@ -2934,7 +2934,7 @@ TEST(Incremental, BenchCrosstalk)
     const auto in_full = [&]
     {
         const le::ext::ReadView view = f.session.read();
-        sta::Engine fresh(f.ctx.other("liberty").value());
+        sta::Engine fresh(f.ctx);
         fresh.executor().set_concurrency(threads);
         EXPECT_TRUE(fresh.graph(view));
         EXPECT_TRUE(fresh.parasitics(view));

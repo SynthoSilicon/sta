@@ -76,8 +76,8 @@ undo
 expect "without it" [value pin:u1/A sta_setup_slew_rise] {}
 
 # Next to cells that have Liberty.
-liberty_read [file join [liberty::test_data] sta_tt_0p9v_nldm.lib]
-read_verilog -netlist -library boxes [file join [liberty::test_data] cells.v] [written sta_no_liberty_test_b.v {module mixed (in, out);
+read_liberty [file join $::env(LE_LIBERTY_TEST_DATA_DIR) sta_tt_0p9v_nldm.lib]
+read_verilog -netlist -library boxes [file join $::env(LE_LIBERTY_TEST_DATA_DIR) cells.v] [written sta_no_liberty_test_b.v {module mixed (in, out);
 input in;
 output out;
 wire a, b, c;

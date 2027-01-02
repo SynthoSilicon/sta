@@ -3,7 +3,7 @@
 // StaScenario objects. With no scenario defined, the `default` mode, corner
 // and scenario are made on first use.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -46,8 +46,8 @@ namespace sta::model
     /// @brief A corner's libraries for early or late analysis, in link order:
     /// its early/late names, else its library names, else every loaded
     /// library. STA-SCN-004 for a name that isn't loaded.
-    Result<std::vector<const liberty::CompiledLibrary *>> corner_libraries(const le::StaCornerData &corner,
-                                                                           const liberty::CompiledLibraries &libraries, bool late);
+    Result<std::vector<const le::liberty::CompiledLibrary *>> corner_libraries(const le::StaCornerData &corner,
+                                                                           const le::liberty::CompiledLibraries &libraries, bool late);
 
     /// @brief A corner's RC corner for early or late analysis: the one its
     /// rc_corner names, or its rc_corner_early (for late, rc_corner_late, else

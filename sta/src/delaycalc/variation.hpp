@@ -38,10 +38,10 @@ namespace sta::delaycalc
         };
 
         CellRatios() = default;
-        CellRatios(const std::vector<CellVariation> &variations, const std::vector<const liberty::CompiledLibrary *> &libraries);
+        CellRatios(const std::vector<CellVariation> &variations, const std::vector<const le::liberty::CompiledLibrary *> &libraries);
 
         /// @brief A cell's ratios, or null when no variation gives it one.
-        const Ratios *of(const liberty::CompiledCell *cell) const
+        const Ratios *of(const le::liberty::CompiledCell *cell) const
         {
             const auto it = cells_.find(cell);
             return it == cells_.end() ? nullptr : &it->second;
@@ -50,7 +50,7 @@ namespace sta::delaycalc
         const std::vector<std::string> &unmatched() const { return unmatched_; }
 
     private:
-        std::unordered_map<const liberty::CompiledCell *, Ratios> cells_;
+        std::unordered_map<const le::liberty::CompiledCell *, Ratios> cells_;
         std::vector<std::string> unmatched_;
     };
 
@@ -100,21 +100,21 @@ namespace sta::delaycalc
     CarriedVariation carried(const Variation &own, const SlewVariation &in, const SlewSlopes &slopes);
 
     /// @brief Whether a library says how an arc's delay varies; `moments`: they count too.
-    bool varies(const liberty::CompiledArc &arc, bool moments = false);
+    bool varies(const le::liberty::CompiledArc &arc, bool moments = false);
     /// @brief Whether it gives moments of it, or of a check's time.
-    bool has_moments(const liberty::CompiledArc &arc);
-    bool has_moments(const liberty::CompiledLibraries &libraries);
+    bool has_moments(const le::liberty::CompiledArc &arc);
+    bool has_moments(const le::liberty::CompiledLibraries &libraries);
     /// @brief The libraries that say how some cell's delay varies (LVF tables).
-    std::unordered_set<const liberty::CompiledLibrary *> with_variation(const liberty::CompiledLibraries &libraries, bool moments = false);
+    std::unordered_set<const le::liberty::CompiledLibrary *> with_variation(const le::liberty::CompiledLibraries &libraries, bool moments = false);
 
     /// @brief How the time in an arc's table of this kind varies at `args`; a sigma of NaN: the
     /// library doesn't say.
-    Variation table_variation(const liberty::CompiledArc &arc, le::LibertyTableKind kind, bool late, const liberty::TableArgs &args, bool moments);
+    Variation table_variation(const le::liberty::CompiledArc &arc, le::LibertyTableKind kind, bool late, const le::liberty::TableArgs &args, bool moments);
 
     /// @brief How the delay of one arc case whose timing is `delay` varies,
     /// looked up at the same input slew and effective capacitance; a sigma of NaN when
     /// neither the library nor `ratios` (may be null) says. `transitions`: the output slew's
     /// too, from the library's table, or by the ratio where the delay's is; 0 where neither says it.
-    Variation arc_variation(const liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
+    Variation arc_variation(const le::liberty::CompiledArc &arc, const Thresholds &thresholds, int mm, int in_rf, int out_rf, double in_slew,
                             const LoadedArcDelay &delay, const CellRatios::Ratios *ratios, bool moments, bool transitions = false);
 }

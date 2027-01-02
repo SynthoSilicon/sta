@@ -25,7 +25,7 @@ namespace sta::delaycalc
     public:
         /// @brief None when a waveform is missing, or isn't one of a transition to `out_rf`:
         /// its times go back, or its charge has the wrong sign.
-        static std::optional<CurrentTable> of(const liberty::CompiledTable &table, int out_rf);
+        static std::optional<CurrentTable> of(const le::liberty::CompiledTable &table, int out_rf);
         /// @brief One with the slews and loads of both, and at each `time(one's, the other's)` for each
         /// fraction, but never one before the last.
         static CurrentTable combined(const CurrentTable &a, const CurrentTable &b, const std::function<double(double, double)> &time);
@@ -63,18 +63,18 @@ namespace sta::delaycalc
     class CurrentTables
     {
     public:
-        static std::shared_ptr<const CurrentTables> of(const liberty::CompiledLibraries &libraries, util::Executor *executor);
+        static std::shared_ptr<const CurrentTables> of(const le::liberty::CompiledLibraries &libraries, util::Executor *executor);
 
         bool empty() const { return arcs_.empty(); }
         /// @brief An arc's, or null: it has no currents for this transition that can be used.
-        const CurrentTable *find(const liberty::CompiledArc &arc, int out_rf) const
+        const CurrentTable *find(const le::liberty::CompiledArc &arc, int out_rf) const
         {
             const auto it = arcs_.find(&arc);
             return it != arcs_.end() && it->second[out_rf] ? &*it->second[out_rf] : nullptr;
         }
 
     private:
-        std::unordered_map<const liberty::CompiledArc *, std::array<std::optional<CurrentTable>, 2>> arcs_;
+        std::unordered_map<const le::liberty::CompiledArc *, std::array<std::optional<CurrentTable>, 2>> arcs_;
     };
 
     /// @brief One arc's timing into an RC load, from its currents. The load is `before` until the

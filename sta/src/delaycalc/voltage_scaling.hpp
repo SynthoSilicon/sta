@@ -6,7 +6,7 @@
 #include "util/error.hpp"
 #include "util/match.hpp"
 
-#include <liberty/compiled.hpp>
+#include <le/liberty.hpp>
 
 #include <le/extension.hpp>
 
@@ -25,12 +25,12 @@ namespace sta::delaycalc
     /// @brief For each of a cell's arcs, the one of another library's cell between the same pins,
     /// of the same type, sense and condition; null for none. Of several alike, the first with
     /// the first and so on.
-    std::vector<const liberty::CompiledArc *> equal_arcs(const liberty::CompiledCell &cell, const liberty::CompiledCell &other);
+    std::vector<const le::liberty::CompiledArc *> equal_arcs(const le::liberty::CompiledCell &cell, const le::liberty::CompiledCell &other);
 
     /// @brief Libraries that differ only in voltage, the lowest first.
     struct VoltageLibraries
     {
-        std::vector<const liberty::CompiledLibrary *> libraries;
+        std::vector<const le::liberty::CompiledLibrary *> libraries;
         std::vector<double> volts;
         /// @brief The supplies that have this voltage, sorted; none where the cells have no
         /// pg_pins and the libraries' nom_voltage says it.
@@ -46,7 +46,7 @@ namespace sta::delaycalc
     /// @brief Puts them in order, looking at the cells that one of `cells` fits. STA-UPF-024
     /// when they have other cells, process, temperature or thresholds, when one supply has the
     /// same voltage twice, or when two supplies change apart from each other.
-    Result<VoltageLibraries> voltage_libraries(std::span<const liberty::CompiledLibrary *const> libraries, std::span<const util::Pattern> cells);
+    Result<VoltageLibraries> voltage_libraries(std::span<const le::liberty::CompiledLibrary *const> libraries, std::span<const util::Pattern> cells);
 
     /// @brief How far interpolated values are from real ones.
     class VoltageErrors

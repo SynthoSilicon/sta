@@ -327,9 +327,9 @@ namespace sta::graph
     {
         /// @brief The cells the leaves have, whatever the corner's libraries.
         std::shared_ptr<const netlist::LeafCells> leaves;
-        std::vector<const liberty::CompiledCell *> cells;
+        std::vector<const le::liberty::CompiledCell *> cells;
         /// @brief The library each leaf's cell came from (null for none).
-        std::vector<const liberty::CompiledLibrary *> libraries;
+        std::vector<const le::liberty::CompiledLibrary *> libraries;
         // Shared by the bindings rebind() makes, which seldom differ in them.
         std::shared_ptr<const std::vector<int>> edge_arcs;
         std::shared_ptr<const std::vector<int>> check_arcs;
@@ -352,7 +352,7 @@ namespace sta::graph
             return at != crossings->end() && at->edge == edge ? &*at : nullptr;
         }
         /// @brief A leaf's cell as its library has it: of an interpolated one, the cell below.
-        const liberty::CompiledCell *library_cell(netlist::Index leaf) const;
+        const le::liberty::CompiledCell *library_cell(netlist::Index leaf) const;
     };
 
     /// @brief Binds the leaves' cells in every corner. `corners[c]` is corner c's
@@ -361,20 +361,20 @@ namespace sta::graph
     /// timing_sense); a cell missing from a corner (STA-GRF-003) or an arc
     /// missing from its cell (STA-GRF-004) disables the edges there, reported once per cell.
     std::vector<CornerBinding> bind_corners(const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
-                                            const std::vector<std::vector<const liberty::CompiledLibrary *>> &corners,
+                                            const std::vector<std::vector<const le::liberty::CompiledLibrary *>> &corners,
                                             util::MessageLog *messages = nullptr);
 
     /// @brief `previous`, a binding in the same `libraries` of a graph that differs
     /// from `graph` by `changes`, with the cells of `leaves`: equal to bind_corners(),
     /// but only other leaves and those whose cell differs are bound again and reported.
     CornerBinding rebind(const CornerBinding &previous, const TimingGraph &graph, std::shared_ptr<const netlist::LeafCells> leaves,
-                         const std::vector<const liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr,
+                         const std::vector<const le::liberty::CompiledLibrary *> &libraries, util::MessageLog *messages = nullptr,
                          const GraphChanges &changes = {});
     /// @brief A leaf's cell and the library it is from.
     struct BoundCell
     {
-        const liberty::CompiledCell *cell = nullptr;
-        const liberty::CompiledLibrary *library = nullptr;
+        const le::liberty::CompiledCell *cell = nullptr;
+        const le::liberty::CompiledLibrary *library = nullptr;
         bool operator==(const BoundCell &) const = default;
     };
     /// @brief `corner` with other cells: `cells` has each leaf's, null for the corner's own.

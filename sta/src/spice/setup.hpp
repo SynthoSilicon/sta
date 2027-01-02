@@ -2,7 +2,7 @@
 // How SPICE correlation simulates (plan §5.16.1, STA-080): the StaSpiceSetup
 // objects, their checks, and what one of them means at a corner.
 
-#include "liberty/compiled.hpp"
+#include <le/liberty.hpp>
 #include "util/error.hpp"
 
 #include <le/extension.hpp>
@@ -54,7 +54,7 @@ namespace sta::spice
     /// `corner` says which section of the device models: that of its StaSpiceCorner. With no
     /// corner (an invalid id) it is the one all corners with the library have, or the models'
     /// own if none has any; STA-SPC-018 when they have different ones.
-    Result<Setup> library_setup(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner, const liberty::CompiledLibrary &library);
+    Result<Setup> library_setup(const le::Root &root, le::StaSpiceSetupId setup, le::StaCornerId corner, const le::liberty::CompiledLibrary &library);
 
     /// @brief The command of a simulator that is free to use, so that its command
     /// line is known; empty for the others, which sites usually wrap in their own.

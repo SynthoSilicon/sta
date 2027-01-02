@@ -23,7 +23,7 @@ foreach cell {inv_1 inv_4 inv_16 clkinv_2 buf_1 buf_8 clkbuf_1 clkbuf_16 nand2_1
     lappend cells $prefix$cell
 }
 foreach corner {ss_n40C_1v28 ss_n40C_1v35 ss_n40C_1v40 ss_n40C_1v44 ss_n40C_1v60 ss_n40C_1v76 ff_n40C_1v56 ff_n40C_1v65 ff_n40C_1v76 ff_n40C_1v95} {
-    liberty_read [file join $directory $prefix$corner.lib]
+    read_liberty [file join $directory $prefix$corner.lib]
 }
 
 # Libraries, method, then what the median error and that of 95 % are: of delays, transition

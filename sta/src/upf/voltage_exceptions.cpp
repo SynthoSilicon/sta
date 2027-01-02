@@ -68,14 +68,14 @@ namespace sta::power
             blocks[i] = blocks[i] || blocks[netlist.hier_instances()[i].parent];
 
         std::vector<bool> used(patterns.size());
-        std::unordered_map<const liberty::CompiledCell *, bool> known;
+        std::unordered_map<const le::liberty::CompiledCell *, bool> known;
         covered_.resize(leaves.size());
         for (Index i = 0; i < leaves.size(); ++i)
         {
             if (any_block && blocks[leaves[i].hier_parent])
                 named[i] = true;
             bool match = false;
-            if (const liberty::CompiledCell *cell = cells.leaves[i].cell; cell && !patterns.empty())
+            if (const le::liberty::CompiledCell *cell = cells.leaves[i].cell; cell && !patterns.empty())
             {
                 const auto [at, added] = known.try_emplace(cell, false);
                 for (std::size_t p = 0; added && p < patterns.size(); ++p)
@@ -118,7 +118,7 @@ namespace sta::power
             return out;
         for (const Index leaf : *binding.other_voltage)
         {
-            const liberty::CompiledCell &own = *supplies.cells()->leaves[leaf].cell;
+            const le::liberty::CompiledCell &own = *supplies.cells()->leaves[leaf].cell;
             for (std::size_t pg = 0; pg < own.pg_pins.size(); ++pg)
             {
                 const Index supply = supplies.pg_supply(leaf, pg);

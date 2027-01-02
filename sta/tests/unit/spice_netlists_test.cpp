@@ -1,7 +1,7 @@
 // The cell netlist reader and the matching of .subckt ports to Liberty pins
 // (STA-080, plan §5.16.1).
 
-#include "liberty/store.hpp"
+#include <le/liberty.hpp>
 #include "spice/cell_netlists.hpp"
 
 #include <gtest/gtest.h>
@@ -54,37 +54,37 @@ namespace
         }
     };
 
-    liberty::CompiledPin pin(const std::string &name, le::LibertyPinDirection direction = le::LibertyPinDirection::INPUT)
+    le::liberty::CompiledPin pin(const std::string &name, le::LibertyPinDirection direction = le::LibertyPinDirection::INPUT)
     {
-        liberty::CompiledPin p;
+        le::liberty::CompiledPin p;
         p.name = name;
         p.direction = direction;
         return p;
     }
 
     // An inverter with an internal pin, and pg_pins if asked for.
-    liberty::CompiledCell inverter(bool rails = true)
+    le::liberty::CompiledCell inverter(bool rails = true)
     {
-        liberty::CompiledCell cell;
+        le::liberty::CompiledCell cell;
         cell.name = "INV_X1";
         cell.pins = {pin("A"), pin("Y", le::LibertyPinDirection::OUTPUT), pin("IQ", le::LibertyPinDirection::INTERNAL)};
         if (rails)
             for (const char *name : {"VPWR", "VGND"})
             {
-                liberty::CompiledPgPin p;
+                le::liberty::CompiledPgPin p;
                 p.name = name;
                 cell.pg_pins.push_back(p);
             }
         return cell;
     }
 
-    std::vector<CellPort> matched(const liberty::CompiledCell &cell, const Ports &ports, const Setup &setup = {})
+    std::vector<CellPort> matched(const le::liberty::CompiledCell &cell, const Ports &ports, const Setup &setup = {})
     {
         auto out = match_ports(cell, Subckt{"INV_X1", ports, "cells.sp", 3}, setup);
         EXPECT_TRUE(out) << (out ? "" : out.error().text);
         return out.value_or(std::vector<CellPort>{});
     }
-    std::string mismatch(const liberty::CompiledCell &cell, const Ports &ports, const Setup &setup = {})
+    std::string mismatch(const le::liberty::CompiledCell &cell, const Ports &ports, const Setup &setup = {})
     {
         const auto out = match_ports(cell, Subckt{"INV_X1", ports, "cells.sp", 3}, setup);
         return out ? "" : out.error().id + " " + out.error().text;
@@ -265,8 +265,8 @@ TEST(SpiceMatch, TheOpenPdksCells)
         le::Session session;
         const std::vector<std::string> files{(cells / "lib" / pdk.library).string()};
         le::ext::WriteView view = session.write("read");
-        ASSERT_TRUE(liberty::load_libraries(view, liberty::build_files(files), files));
-        const auto libraries = liberty::CompiledLibraries::compile(view.root(), nullptr, true);
+        ASSERT_TRUE(le::liberty::load_libraries(view, le::liberty::build_files(files), files));
+        const auto libraries = le::liberty::CompiledLibraries::compile(view.root(), nullptr, true);
         ASSERT_EQ(libraries->libraries().size(), 1u);
         sta::spice::Setup setup;
         setup.supply_nodes = pdk.supplies;
@@ -276,7 +276,7 @@ TEST(SpiceMatch, TheOpenPdksCells)
             ASSERT_TRUE(read) << read.error().text;
             std::size_t matching = 0;
             const auto &all = libraries->libraries().front()->cells();
-            for (const liberty::CompiledCell &cell : all)
+            for (const le::liberty::CompiledCell &cell : all)
             {
                 const Subckt *subckt = read->find(cell.name);
                 EXPECT_TRUE(subckt) << netlist << " has no " << cell.name;

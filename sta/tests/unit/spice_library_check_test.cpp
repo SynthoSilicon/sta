@@ -49,7 +49,7 @@ namespace
             const std::vector files{(dir / "more.lib").string()};
             std::ofstream(files.front()) << text;
             le::ext::WriteView view = session.write("read");
-            const auto done = liberty::load_libraries(view, liberty::build_files(files), files);
+            const auto done = le::liberty::load_libraries(view, le::liberty::build_files(files), files);
             ASSERT_TRUE(done);
         }
     };
