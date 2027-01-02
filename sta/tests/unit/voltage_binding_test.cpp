@@ -176,7 +176,7 @@ TEST(VoltageBinding, WithoutDeletedCells)
     {
         const auto slacks = f.checked();
         const std::string kept = reports();
-        const auto own = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx.other("liberty").value()));
+        const auto own = std::exchange(f.engine, std::make_shared<sta::Engine>(f.ctx));
         EXPECT_EQ(kept, reports());
         f.engine = own;
         return slacks;

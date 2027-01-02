@@ -105,7 +105,9 @@ project yet: `le init --layout-engine-path <a Layout Engine checkout>`
   `ctx.transaction(label)`, one undo step per user action. Call
   `view.fail()` when the operation fails: its edits roll back.
   `unrecorded_root()` is for bulk imports only (not validated, not
-  undoable).
+  undoable). Optimization leaves an `Instance` marked `dont_touch` as it
+  is, with all inside it, and only resizes a `size_only` one: no edit
+  refuses either.
 - **Locks.** A view holds the session lock. Never open a second view, or
   call `ctx.current_*()`, `ctx.write(label)` or `ctx.transaction()`, while
   one is open on the same thread: it deadlocks (a debug build aborts). Use

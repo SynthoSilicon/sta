@@ -91,7 +91,7 @@ namespace
         void as_new()
         {
             const std::string kept = all();
-            const auto own = std::exchange(engine, std::make_shared<sta::Engine>(ctx.other("liberty").value()));
+            const auto own = std::exchange(engine, std::make_shared<sta::Engine>(ctx));
             EXPECT_EQ(kept, all());
             engine = own;
         }
