@@ -49,10 +49,13 @@ expect_match "shared, by pin" [report sta_shared_clock -from pin:r1/CK -to pin:r
 
 set before [report sta_failures]
 expect_match "failures" $before {setup}
-expect_match "summary only" [report sta_failures -count 0] {setup}
+set summary [report sta_failures -count 0]
+expect_match "summary only" $summary {setup}
 expect_match "summary" [report sta_summary] {\mclk\M}
 sta_sdc_eval { create_clock -name clk -period 25 [get_ports clk] }
-if {[report sta_failures -count 0] eq $before} { error "sta_failures doesn't follow the clock" }
+# (The dates differ anyway.)
+proc body {text} { regsub -line {^sta [0-9.]+, .*$} $text "" text; return $text }
+if {[body [report sta_failures -count 0]] eq [body $summary]} { error "sta_failures doesn't follow the clock" }
 undo
 
 expect_match "net" [report sta_net net:n1] {RC from: none}
