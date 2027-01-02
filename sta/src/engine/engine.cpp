@@ -461,7 +461,7 @@ namespace sta
                 return std::unexpected(found.error());
             corners[late] = *found;
         }
-        return si::coupled_nets(**rc, (*rc)->netlist_ptr()->nets().size(), corners);
+        return si::coupled_nets(**rc, corners);
     }
 
     Result<std::shared_ptr<const si::Glitches>> Engine::glitches(const le::ReadView &view, le::StaScenarioId scenario, unsigned regions)

@@ -478,7 +478,9 @@ namespace sta::search
             void black_boxes()
             {
                 for (Index i = 0; i < n_.instances().size(); ++i)
-                    if (n_.instances()[i].black_box())
+                    if (n_.instances()[i].deleted())
+                        continue;
+                    else if (n_.instances()[i].black_box())
                         found(Object::cell, i, "no library has it");
                     else if (!in_.binding[early]->cells[i] || !in_.binding[late]->cells[i])
                         found(Object::cell, i, "not in the corner's libraries");

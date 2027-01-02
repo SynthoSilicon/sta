@@ -134,7 +134,8 @@ namespace sta
         /// @brief The design timed.
         le::DesignId design() const;
 
-        /// @brief The pins and ports there are: Pin{0} and on.
+        /// @brief The pins and ports there are: Pin{0} and on. Some may be of a cell deleted since
+        /// the design was linked: on no net, without timing, and with no pin_id().
         std::size_t pin_count() const;
         /// @brief By its full name, `u1/A`, or a port's.
         std::optional<Pin> pin(std::string_view name) const;
@@ -142,7 +143,8 @@ namespace sta
         std::optional<Pin> pin(const le::OccurrenceOf<le::PinId> &pin) const;
         std::optional<Pin> port(le::PortId port) const;
         std::string name(Pin pin) const;
-        /// @brief Its database Pin and place; an invalid id for a port, and for a pin that has none.
+        /// @brief Its database Pin and place; an invalid id for a port, and for a pin that has none
+        /// or is deleted.
         le::OccurrenceOf<le::PinId> pin_id(Pin pin) const;
         /// @brief Its database Port; invalid for a cell's pin.
         le::PortId port_id(Pin pin) const;

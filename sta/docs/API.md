@@ -78,6 +78,8 @@ threads may read it at once.
 A `sta::Pin` is a number. It means the same in later results as long as `same_pins()` says so, which it does after
 a resize or a change of constraints or parasitics, but not after a change of the netlist.
 
+Some numbers may be of pins of cells that have been deleted. Those have no slack, no arrivals and an invalid `pin_id()`.
+
 The slack at a pin still has clock reconvergence pessimism in it, so no path is worse than it says. `endpoints()` is
 without. Pins on a clock's own network have no slack and no arrivals.
 
