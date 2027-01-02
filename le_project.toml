@@ -10,7 +10,7 @@ github = "SynthoSilicon/layout_engine"
 # Unreleased: LE-1…LE-15, the read_verilog and connectivity fixes, and unset
 # neighbours in NetParasitics are not yet in a release. Move back to
 # version = ">=0.3, <0.4" once 0.3.2 is tagged (plan §6).
-rev = "386ec9c09a59edc21e71b485ea08f3da34404cc5"
+rev = "831e405f1b81a2188e435e0f4e867c62e930a26a"
 allow_unsigned = true
 
 [build]
